@@ -19,8 +19,8 @@ Pi Runtime (runtime/pi, @mariozechner/pi-coding-agent 0.73.1)
 
 ```bash
 pnpm install && pnpm build:runtime
-~/.cargo/bin/cargo test          # 23 tests
-~/.cargo/bin/cargo build
+cargo test          # 23 tests
+cargo build
 cd apps/desktop/ui && nsh check  # NSH Rust app type/build check
 ```
 
@@ -151,6 +151,6 @@ crates/
   forge-nsh          NSH DTO bridge (transactional snapshot + dispatch)
 ```
 
-`~/.cargo/bin/cargo test`: 44 tests pass across all crates. `nsh check` / `cargo check --manifest-path apps/desktop/ui/Cargo.toml` passes.
+`cargo test`: 44 tests pass across all crates. `nsh check` / `cargo check --manifest-path apps/desktop/ui/Cargo.toml` passes.
 
 Note: storage layer still uses `rusqlite` (not SQLx); the rest of the previous backlog is complete. `nsh test` headless runner still times out in this environment.
