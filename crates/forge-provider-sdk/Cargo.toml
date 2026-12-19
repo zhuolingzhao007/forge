@@ -1,0 +1,10 @@
+[package]
+name = "forge-provider-sdk"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+forge-domain = { path = "../forge-domain" }
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true

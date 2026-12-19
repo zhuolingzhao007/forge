@@ -206,7 +206,27 @@ impl VerificationEngine {
                 level.as_str()
             ));
         } else {
-            detect_fallback(&root, level, &mut checks, &mut rationale);
+            let level_num = match level {
+                VerificationLevel::L1 => 1,
+                VerificationLevel::L2 => 2,
+                VerificationLevel::L3 => 3,
+                VerificationLevel::L4 => 4,
+                VerificationLevel::L5 => 5,
+            };
+            let registry = forge_provider_sdk::ProviderRegistry::load_for_project(&root);
+            for plan in registry.verification_commands(&root, level_num, changed) {
+                checks.push(VerificationCheck {
+                    id: plan.id,
+                    kind: plan.kind,
+                    program: plan.program,
+                    args: plan.args,
+                    cwd: plan.cwd,
+                    timeout_seconds: plan.timeout_seconds,
+                });
+            }
+            if !checks.is_empty() {
+                rationale.push("discovered verification commands via provider registry".into());
+            }
         }
 
         if !changed.is_empty() {

@@ -16,6 +16,8 @@ forge-tools = { path = "../../crates/forge-tools" }
 forge-workspace = { path = "../../crates/forge-workspace" }
 forge-verification = { path = "../../crates/forge-verification" }
 forge-observability = { path = "../../crates/forge-observability" }
+forge-host = { path = "../../crates/forge-host" }
+forge-provider-sdk = { path = "../../crates/forge-provider-sdk" }
 forge-context = { path = "../../crates/forge-context" }
 forge-knowledge = { path = "../../crates/forge-knowledge" }
 forge-domain = { path = "../../crates/forge-domain" }

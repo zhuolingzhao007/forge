@@ -14,9 +14,11 @@ members = [
     "crates/forge-knowledge",
     "crates/forge-application",
     "crates/forge-project",
+    "crates/forge-provider-sdk",
     "crates/forge-execution",
     "crates/forge-evaluation",
     "crates/forge-observability",
+    "crates/forge-host",
     "crates/forge-nsh",
 ]
 
@@ -35,4 +37,4 @@ similar = "2"
 blake3 = "1"
 uuid = { version = "1", features = ["v4"] }
 globset = "0.4"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "signal", "net"] }

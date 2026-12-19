@@ -39,6 +39,8 @@ const USAGE: &str = "usage:
   forge mission create --workspace DIR objective | list | handoff <id> [--run ID --completed TEXT --remaining TEXT] | resume <id>
   forge storage inspect | gc [--data-dir DIR] [--dry-run]
   forge project index|inspect|symbols <query> [--workspace DIR] [--data-dir DIR]
+  forge providers list [--workspace DIR]
+  forge serve [--listen 127.0.0.1:7878] --token TOKEN [--data-dir DIR]
   forge --help
 
 run options:
@@ -223,6 +225,8 @@ async fn main() {
         Some("mission") => cmd_mission(args[1..].to_vec()),
         Some("storage") => cmd_storage(args[1..].to_vec()),
         Some("project") => cmd_project(args[1..].to_vec()),
+        Some("providers") => cmd_providers(args[1..].to_vec()),
+        Some("serve") => cmd_serve(args[1..].to_vec()).await,
         Some("team") => cmd_team(args[1..].to_vec()).await,
         Some("run") => cmd_run(args[1..].to_vec()).await,
         _ => cmd_run(args).await,
@@ -250,7 +254,7 @@ fn default_resources_dir() -> PathBuf {
         })
 }
 
-fn build_context(objective_phase: &str, base: &str, forge: &Forge, project_id: &str) -> Result<String, String> {
+fn build_context(objective_phase: &str, base: &str, forge: &Forge, project_id: &str, project_root: &Path) -> Result<String, String> {
     let registry = SkillRegistry::load_dir(&default_resources_dir().join("skills")).unwrap_or_default();
     let mut items = vec![ContextItem::new("base-instructions", "instruction", base, 100, 1.0, true).with_confidence(1.0)];
     for skill in registry.select_for_phase(objective_phase).into_iter().take(2) {
@@ -263,6 +267,15 @@ fn build_context(objective_phase: &str, base: &str, forge: &Forge, project_id: &
             0.9,
             false,
         ));
+    }
+    let registry = forge_provider_sdk::ProviderRegistry::load_for_project(project_root);
+    let request = forge_provider_sdk::ContextRequest {
+        root: project_root.to_string_lossy().into_owned(),
+        objective: String::new(),
+        phase: objective_phase.to_string(),
+    };
+    for item in registry.context_items(&request) {
+        items.push(ContextItem::new(&item.id, &item.kind, item.content, item.priority, item.relevance, item.required));
     }
     let knowledge = forge.knowledge();
     if let Ok(facts) = knowledge.list_knowledge(Some(project_id), 6) {
@@ -442,6 +455,7 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         &base_prompt,
         &forge,
         project.id.as_str(),
+        &project_root,
     )
     .unwrap_or_else(|err| {
         eprintln!("[forge] context assembly failed, using base prompt: {err}");
@@ -1545,5 +1559,56 @@ fn cmd_project(args: Vec<String>) -> Result<i32, String> {
         }
         other => return Err(format!("unknown project subcommand: {other}")),
     }
+    Ok(0)
+}
+
+
+fn cmd_providers(args: Vec<String>) -> Result<i32, String> {
+    let sub = args.first().map(|s| s.as_str()).unwrap_or("list");
+    if sub != "list" {
+        return Err(format!("unknown providers subcommand: {sub}"));
+    }
+    let mut workspace = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut iter = args.into_iter().skip(1);
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--workspace" | "--cwd" => workspace = PathBuf::from(iter.next().ok_or("missing value for --workspace")?),
+            other => return Err(format!("unknown providers option: {other}")),
+        }
+    }
+    let root = workspace.canonicalize().map_err(|e| e.to_string())?;
+    let registry = forge_provider_sdk::ProviderRegistry::load_for_project(&root);
+    for (kind, id) in registry.list() {
+        let disabled = if registry.disabled.iter().any(|d| d == id) { " (disabled)" } else { "" };
+        println!("{kind}\t{id}{disabled}");
+    }
+    let discovery = registry.discover(&root);
+    for target in discovery.iter().flat_map(|d| d.test_targets.iter()) {
+        println!("target\t{}\t{}\t{}\t{}", target.id, target.program, target.args.join(" "), target.cwd);
+    }
+    Ok(0)
+}
+
+async fn cmd_serve(args: Vec<String>) -> Result<i32, String> {
+    let mut data_dir = default_data_dir();
+    let mut listen = "127.0.0.1:7878".to_string();
+    let mut token = std::env::var("FORGE_HOST_TOKEN").ok();
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        let mut next = |name: &str| iter.next().ok_or(format!("missing value for {name}"));
+        match arg.as_str() {
+            "--data-dir" => data_dir = PathBuf::from(next("--data-dir")?),
+            "--listen" => listen = next("--listen")?,
+            "--token" => token = Some(next("--token")?),
+            other => return Err(format!("unknown serve option: {other}")),
+        }
+    }
+    let token = token.ok_or("forge serve requires --token or FORGE_HOST_TOKEN")?;
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let listener = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("bind {listen}: {e}"))?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    eprintln!("[forge-host] listening on http://{addr} (bearer token required)");
+    let server = forge_host::HostServer::new(&forge, token);
+    server.serve(listener).await;
     Ok(0)
 }

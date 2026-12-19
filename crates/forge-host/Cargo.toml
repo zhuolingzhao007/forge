@@ -1,0 +1,14 @@
+[package]
+name = "forge-host"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+forge-application = { path = "../forge-application" }
+forge-nsh = { path = "../forge-nsh" }
+forge-protocol = { path = "../forge-protocol" }
+forge-domain = { path = "../forge-domain" }
+forge-store = { path = "../forge-store" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

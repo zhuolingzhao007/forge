@@ -13,6 +13,7 @@ pub enum AppCommand {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CommandEnvelope {
     pub command_id: String,
     pub client_id: String,
@@ -22,6 +23,7 @@ pub struct CommandEnvelope {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CommandReceipt {
     pub command_id: String,
     pub accepted: bool,
@@ -32,6 +34,7 @@ pub struct CommandReceipt {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProjectDto {
     pub id: String,
     pub name: String,
@@ -40,6 +43,7 @@ pub struct ProjectDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RunDto {
     pub id: String,
     pub project_id: String,
@@ -52,6 +56,7 @@ pub struct RunDto {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct EventDto {
     pub seq: i64,
     pub event_type: String,
@@ -61,6 +66,7 @@ pub struct EventDto {
 
 /// Snapshot cursor + data must be read in one SQLite read transaction by the store.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
     pub cursor: i64,
     pub projects: Vec<ProjectDto>,

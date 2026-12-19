@@ -119,6 +119,11 @@ The scheduler is event-driven: dependencies, file ownership (overlapping write s
 - Retention GC: `[retention] session_days/evaluation_days` in `<data>/config.toml`; `forge storage gc` removes only aged orphan session dirs and expired evaluation records (`--dry-run` supported, tested).
 - NSH bridge: added `OpenProject`, `RecoverRun`, `ResumeRun` commands; UI run detail shows observability metrics summary; NSH check passes.
 
+## Remote host and provider SDK
+
+- Provider SDK (`forge-provider-sdk`): `DiscoveryProvider` / `VerificationProvider` / `ContextProvider` traits, built-in Cargo + npm verification/discovery providers and README/architecture context provider, `.agent/providers.toml` enable/disable; VerificationEngine fallback now uses the registry; CLI `forge providers list`.
+- Remote Host (`forge-host`): token-authenticated HTTP/1.1 JSON host exposing `/health`, `/snapshot`, `/events?cursor=&limit=`, `POST /command` using `CommandEnvelope`/`CommandReceipt`; CLI `forge serve --listen 127.0.0.1:7878 --token T`; tested with real TCP requests (401 without token, 200 health, OpenProject dispatch, snapshot cursor).
+
 ## Status
 
 Physical v0.3 crate layout is in place:
