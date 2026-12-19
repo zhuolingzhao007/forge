@@ -1,0 +1,7 @@
+{
+  "name": "forge",
+  "private": true,
+  "scripts": {
+    "build:runtime": "pnpm --filter @forge/pi-runtime build"
+  }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "forge-application"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+forge-domain = { path = "../forge-domain" }
+forge-store = { path = "../forge-store" }
+forge-verification = { path = "../forge-verification" }
+forge-knowledge = { path = "../forge-knowledge" }
+serde_json.workspace = true
+uuid.workspace = true
+serde.workspace = true
+blake3.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,14 @@
+[package]
+name = "forge-verification"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+forge-domain = { path = "../forge-domain" }
+forge-store = { path = "../forge-store" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+blake3.workspace = true
+uuid.workspace = true
+toml.workspace = true

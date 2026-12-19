@@ -1,0 +1,6 @@
+id = "review-changes"
+version = "1.0.0"
+category = "review"
+phases = ["review"]
+requires_tools = ["read_file", "inspect_diff"]
+max_context_tokens = 800

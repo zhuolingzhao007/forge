@@ -1,0 +1,123 @@
+# Forge
+
+Local-first software engineering agent platform (NSH + Pi SDK + Rust) implementing the Forge TDD.
+
+```
+NSH Desktop (apps/desktop/ui, Rust)     CLI (apps/cli)
+        │                                    │
+        └──────────────┬─────────────────────┘
+                       ▼
+Rust Core (forge-core / domain / storage / runtime / protocol)
+  Adaptive tools, SQLite persistence, verification cache, task graph + scheduler,
+  file ownership leases, resource pools, knowledge/experiences, retro, readiness audit
+                       │ NDJSON JSON-RPC 2.0 over stdio
+Pi Runtime (runtime/pi, @mariozechner/pi-coding-agent 0.73.1)
+  multi-session, persistent/resumable sessions, allowlisted custom tools only
+```
+
+## Build & test
+
+```bash
+pnpm install && pnpm build:runtime
+~/.cargo/bin/cargo test          # 23 tests
+~/.cargo/bin/cargo build
+cd apps/desktop/ui && nsh check  # NSH Rust app type/build check
+```
+
+## CLI
+
+```bash
+forge run [--workspace DIR] [options] <prompt>
+  --read-only | --ask | --worktree | --verify L1..L5
+  --resume SESSION_ID          # continue a persisted Pi session (history restored)
+  --provider P --model M       # default: first available Pi model
+forge team --plan plan.json [--max-agents N] [--resource KEY=CAP] [--verify L2] [--read-only|--ask]
+forge verify [--workspace DIR] [--level L1..L5] [--changed PATH] [--no-cache]
+forge runs | forge snapshot --json
+forge knowledge add --kind fact --title T --content C | forge knowledge list
+forge retro <run-id>           # deterministic retro -> candidate experiences
+forge experience list [--status active] | approve <id> | reject <id>
+forge audit [--workspace DIR] [--deep]   # readiness score + .agent/readiness.md
+```
+
+### Team plan (`plan.json`)
+
+```json
+{
+  "tasks": [
+    { "id": "contract", "objective": "Define the shared type", "write_scope": ["src/types.ts"] },
+    { "id": "impl", "objective": "Use the type", "depends_on": ["contract"], "write_scope": ["src/service.ts"], "resources": ["heavy_build"] }
+  ]
+}
+```
+
+The scheduler is event-driven: dependencies, file ownership (overlapping write scopes serialize; actual writes are also scope-checked in the tool gateway), resource capacities, longest-downstream priority, and blocked detection. Each task runs in its own Pi session over a shared workspace; sessions are persisted under `$FORGE_DATA_DIR/sessions/<id>`.
+
+### Tools (all through Rust ToolGateway)
+
+`read_file`, `list_files`, `search_code`, `write_file`, `edit_file` (blake3 `expected_hash` conflict guard + unified diff), `run_command` (program+args, no shell string, timeout 1–600s, output truncated, env filtered, denied in read-only mode), `get_project_info`.
+
+### Verification
+
+`.agent/project.toml` `[[commands]]` with capabilities `type-check | lint | targeted-test | test | integration-test | verify`; fallback Cargo.toml (`cargo check`, `cargo test`) / package.json (`npm run lint|typecheck|test`). L1–L5 plan selection, structured `Passed/Failed/Blocked/Inconclusive`, persisted results, and content-addressed cache keyed on plan + git HEAD/status/diff + config.
+
+### Knowledge / Retro / Readiness
+
+- Project knowledge + scoped experiences in SQLite; active experiences and project facts are injected into run system prompts.
+- Retro derives candidate experiences from persisted tool calls/verification outcomes, dedups by title, bumps occurrences; human approves/rejects.
+- Readiness audit writes 8-dimension score + `.agent/readiness.md` and stores measurements.
+
+## v0.3 implementation additions
+
+- **Typed state machine** (`forge-core::state_machine`): `TaskTransition` + `transition()` rejecting illegal jumps (e.g. Running → Succeeded without verification, Cancelling → Cancelled only), `TaskStatus::Cancelling`.
+- **Progress / failure analysis** (`progress`): snapshot fingerprints, oscillation/repeated-failure/no-progress/excessive-cost detection, remediation mapping.
+- **Metrics** (`metrics`): execution spans, wall-clock union across parallel agents (interval merge), duplicate read fingerprints.
+- **Context Engine** (`context`): `ContextItem` + token budget, mandatory overflow error, relevance×confidence ranking, untrusted-reference framing, context manifest output.
+- **Skill Registry** (`skills` + `resources/skills/*`): SKILL.md frontmatter + manifest.toml, phase selection, token caps; `forge skills list`; CLI run now assembles system prompt through assembled context instead of string concatenation.
+- **Transactional state+event**: `runs` transition/insert and durable `events` row commit in one SQLite transaction.
+- **Recovery entry**: `forge recover [--mark-paused]` detects interrupted runs and requires explicit human decision instead of auto-restarting.
+
+## v0.3 second pass
+
+- **Actor scheduler**: new `crates/forge-execution` with `SchedulerHandle` (bounded mpsc + oneshot) and `SchedulerActor` (JoinSet children, never awaits an agent directly). `forge team` now submits through the Actor.
+- **Terminal tools + Planning**: Rust `submit_plan` validates `ProposedPlan` (camelCase, deny unknown fields, duplicate ids, unknown deps, cycles via Kahn, unsafe scopes, unmapped acceptance) and persists `plan_revisions`; `submit_result` validates status/summary and stores a checkpoint. Tool schemas added to TS adapter.
+- **Edit journal + checkpoints**: every write/edit records an `intent` row before the write and `applied` + checkpoint after; `forge recover --workspace DIR` reconciles unfinished intents by comparing current content hash against before/after (applied / not applied / conflict) and never replays writes.
+- **In-flight verification dedup**: identical input fingerprints share one running verification job via `watch` channels; followers return `deduplicated=true` without re-running commands.
+- **Mock / Replay Runtime**: `forge_runtime::mock` scripted `MockRuntime` (text/delay/tool/failure/complete, cancel, ToolHandler routing) and JSONL replay parser/player (no real side effects).
+- **CLI**: `forge recover --workspace DIR`, `forge skills list`, `forge team` via Actor.
+
+## v0.3 third pass (remaining functional backlog)
+
+- **Evaluation runner** `crates/forge-evaluation`: fixture.toml + verification.toml + variants/*.toml, isolated repository copy per variant, placeholder expansion `{workspace}`/`{prompt}`, independent acceptance checks, persisted in `evaluation_runs`; `forge benchmark --fixture DIR [--variant ID]`.
+- **Plan replanning** `forge-core::replan`: `diff_plans` computes added/removed/modified/unchanged and transitive `affected` tasks for revalidation; unit tested.
+- **Knowledge dependencies/invalidation**: `knowledge_dependencies` + `knowledge_invalidations`; edits to a dependency path invalidate linked knowledge; retrieval filters invalidated items; `KnowledgeService::add_knowledge_dependency/invalidate_for_path`.
+- **Process-tree timeout kill**: `run_command` spawns in its own process group and kills the group on timeout.
+- **Worktree Pool** `WorktreePool`: idle slot reuse with `git reset --hard <base>` + `git clean -fd`, capacity bound, tested.
+- **NSH DTO bridge** `forge-protocol::app` + new `crates/forge-nsh`: command envelope/receipt, consistent transactional snapshot (cursor + projects + runs read in one SQLite transaction), `events_since` cursor paging, dispatch create/cancel run; tested.
+
+## Status
+
+Physical v0.3 crate layout is in place:
+
+```
+apps/cli, apps/desktop/ui (NSH)
+crates/
+  forge-domain       ids/models/state enums/planning/paths/errors, TaskGraph
+  forge-protocol     JSON-RPC runtime + tool wire types, app DTOs
+  forge-store        SQLite migrations, repositories, durable events, edit journal, snapshots
+  forge-runtime      Pi child process, RPC client, Mock/Replay runtime
+  forge-tools        ToolGateway, policies/approvals, scoped tools, SessionToolRouter
+  forge-workspace    git worktrees + WorktreePool
+  forge-verification VerificationEngine, cache + in-flight dedup
+  forge-context      Context Engine + Skill Registry
+  forge-knowledge    Knowledge/Experience/Retro/Readiness
+  forge-project      project inventory/discovery
+  forge-execution    DAG scheduler, Actor, state machine, progress, replanning
+  forge-application  Forge facade/services, edit reconciliation
+  forge-evaluation   benchmark fixture/variant runner
+  forge-nsh          NSH DTO bridge (transactional snapshot + dispatch)
+```
+
+`~/.cargo/bin/cargo test`: 44 tests pass across all crates. `nsh check` / `cargo check --manifest-path apps/desktop/ui/Cargo.toml` passes.
+
+Note: storage layer still uses `rusqlite` (not SQLx); the rest of the previous backlog is complete. `nsh test` headless runner still times out in this environment.

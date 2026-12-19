@@ -1,0 +1,1246 @@
+use async_trait::async_trait;
+use forge_application::{default_data_dir, Forge};
+use forge_context::{assemble_context, ContextItem, SkillRegistry};
+use forge_domain::*;
+use forge_execution::SchedulerConfig;
+use forge_knowledge::{ReadinessReport, RetroReport};
+use forge_tools::{
+    ApprovalGate, ApprovalRequest, SessionToolRouter, ToolGateway, WritePolicy, TOOL_NAMES,
+};
+use forge_verification::VerificationOutcome;
+use forge_workspace::WorkspaceManager;
+use forge_protocol::runtime::{SessionCreateParams, SessionPersistence};
+use forge_protocol::tools::{ToolExecuteParams, ToolExecuteResult};
+use forge_runtime::{model_ref, PiRuntime, RuntimeOptions, ToolHandler};
+use forge_store::AgentSessionRecord;
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+const USAGE: &str = "usage:
+  forge [run] [options] <prompt>      run the coding agent
+  forge team --plan plan.json [options]
+  forge verify [options]
+  forge runs [--workspace DIR] [--limit N]
+  forge snapshot [--workspace DIR] --json
+  forge knowledge add|list ...
+  forge experience list|approve|reject ...
+  forge retro <run-id>
+  forge audit [--workspace DIR] [--deep]
+  forge skills list
+  forge recover [--data-dir DIR] [--mark-paused] [--workspace DIR]
+  forge benchmark --fixture DIR [--variant ID] [--data-dir DIR]
+  forge --help
+
+run options:
+  --workspace DIR        project root (default: cwd)
+  --provider P --model M model override (default: first available Pi model)
+  --read-only            deny write/edit/command tools
+  --ask                  ask for approval before every write/edit/command
+  --worktree             run in a fresh detached git worktree (kept after run)
+  --verify LEVEL         run verification after agent completion (L1..L5)
+  --resume SESSION_ID    resume a persisted Pi session
+  --system-prompt TEXT   override system prompt
+
+team options:
+  --plan FILE            JSON plan: {tasks:[{id,objective,depends_on,write_scope,resources,kind}]}
+  --max-agents N         max concurrent task sessions (default 2)
+  --resource KEY=CAP     resource capacity (repeatable; defaults: heavy_build=1, light_tests=4, llm_sessions=4, worktrees=3)
+  plus --workspace/--data-dir/--runtime-dir/--provider/--model/--read-only/--ask/--verify
+
+verify options:
+  --workspace DIR | --level L1..L5 | --changed PATH (repeatable) | --no-cache";
+
+struct RunArgs {
+    workspace: PathBuf,
+    workspace_explicit: bool,
+    runtime_dir: PathBuf,
+    data_dir: PathBuf,
+    provider: Option<String>,
+    model: Option<String>,
+    system_prompt: String,
+    read_only: bool,
+    ask: bool,
+    worktree: bool,
+    verify: Option<VerificationLevel>,
+    resume: Option<String>,
+    prompt: String,
+}
+
+fn default_runtime_dir() -> PathBuf {
+    std::env::var_os("FORGE_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../runtime/pi")
+                .canonicalize()
+                .unwrap_or_else(|_| PathBuf::from("runtime/pi"))
+        })
+}
+
+fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
+    let mut workspace = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut workspace_explicit = false;
+    let mut runtime_dir = default_runtime_dir();
+    let mut data_dir = default_data_dir();
+    let mut provider = None;
+    let mut model = None;
+    let mut read_only = false;
+    let mut ask = false;
+    let mut worktree = false;
+    let mut verify = None;
+    let mut resume = None;
+    let mut system_prompt =
+        "You are Forge's coding agent. Work on the user's project using only the provided tools. Read files before editing; pass the sha256 from read_file as expected_hash. Keep answers concise."
+            .to_string();
+    let mut words = Vec::new();
+    let mut iter = raw.into_iter();
+    while let Some(arg) = iter.next() {
+        let mut next = |name: &str| iter.next().ok_or(format!("missing value for {name}"));
+        match arg.as_str() {
+            "--workspace" | "--cwd" => {
+                workspace = PathBuf::from(next("--workspace")?);
+                workspace_explicit = true;
+            }
+            "--runtime-dir" => runtime_dir = PathBuf::from(next("--runtime-dir")?),
+            "--data-dir" => data_dir = PathBuf::from(next("--data-dir")?),
+            "--provider" => provider = Some(next("--provider")?),
+            "--model" => model = Some(next("--model")?),
+            "--system-prompt" => system_prompt = next("--system-prompt")?,
+            "--resume" => resume = Some(next("--resume")?),
+            "--read-only" => read_only = true,
+            "--ask" => ask = true,
+            "--worktree" => worktree = true,
+            "--verify" => {
+                let value = next("--verify")?;
+                verify = Some(VerificationLevel::parse(&value).ok_or(format!("invalid level: {value}"))?);
+            }
+            "-h" | "--help" => return Err(USAGE.into()),
+            other if other.starts_with('-') => return Err(format!("unknown option: {other}")),
+            other => words.push(other.to_string()),
+        }
+    }
+    if read_only && ask {
+        return Err("--read-only and --ask are mutually exclusive".into());
+    }
+    if words.is_empty() {
+        return Err("missing prompt".into());
+    }
+    Ok(RunArgs {
+        workspace,
+        workspace_explicit,
+        runtime_dir,
+        data_dir,
+        provider,
+        model,
+        system_prompt,
+        read_only,
+        ask,
+        worktree,
+        verify,
+        resume,
+        prompt: words.join(" "),
+    })
+}
+
+struct CliApprovalGate;
+
+#[async_trait]
+impl ApprovalGate for CliApprovalGate {
+    async fn approve(&self, request: &ApprovalRequest) -> bool {
+        let summary = request.summary.clone();
+        let tool = request.tool.clone();
+        eprintln!("\n[approval] {tool}: {summary}\n[approval] allow? [y/N]");
+        tokio::task::spawn_blocking(|| {
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line).map(|_| ()).unwrap_or(());
+            matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+        })
+        .await
+        .unwrap_or(false)
+    }
+}
+
+struct SharedGateway(Arc<ToolGateway>);
+
+#[async_trait]
+impl ToolHandler for SharedGateway {
+    async fn execute(&self, params: ToolExecuteParams) -> ToolExecuteResult {
+        self.0.execute(params).await
+    }
+}
+
+fn event_field<'a>(params: &'a Value, key: &str) -> &'a str {
+    params.get(key).and_then(|v| v.as_str()).unwrap_or("")
+}
+
+fn policy_from_flags(read_only: bool, ask: bool) -> WritePolicy {
+    if read_only {
+        WritePolicy::Deny
+    } else if ask {
+        WritePolicy::Ask(Arc::new(CliApprovalGate))
+    } else {
+        WritePolicy::Allow
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let code = match args.first().map(|s| s.as_str()) {
+        Some("-h") | Some("--help") | None => {
+            println!("{USAGE}");
+            Ok(0)
+        }
+        Some("verify") => cmd_verify(args[1..].to_vec()).await,
+        Some("runs") => cmd_runs(args[1..].to_vec()),
+        Some("snapshot") => cmd_snapshot(args[1..].to_vec()),
+        Some("knowledge") => cmd_knowledge(args[1..].to_vec()),
+        Some("experience") => cmd_experience(args[1..].to_vec()),
+        Some("retro") => cmd_retro(args[1..].to_vec()),
+        Some("audit") => cmd_audit(args[1..].to_vec()),
+        Some("skills") => cmd_skills(args[1..].to_vec()),
+        Some("recover") => cmd_recover(args[1..].to_vec()),
+        Some("benchmark") => cmd_benchmark(args[1..].to_vec()).await,
+        Some("team") => cmd_team(args[1..].to_vec()).await,
+        Some("run") => cmd_run(args[1..].to_vec()).await,
+        _ => cmd_run(args).await,
+    };
+    let code = match code {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("error: {err}");
+            1
+        }
+    };
+    if code != 0 {
+        std::process::exit(code);
+    }
+}
+
+fn default_resources_dir() -> PathBuf {
+    std::env::var_os("FORGE_RESOURCES_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../resources")
+                .canonicalize()
+                .unwrap_or_else(|_| PathBuf::from("resources"))
+        })
+}
+
+fn build_context(objective_phase: &str, base: &str, forge: &Forge, project_id: &str) -> Result<String, String> {
+    let registry = SkillRegistry::load_dir(&default_resources_dir().join("skills")).unwrap_or_default();
+    let mut items = vec![ContextItem::new("base-instructions", "instruction", base, 100, 1.0, true).with_confidence(1.0)];
+    for skill in registry.select_for_phase(objective_phase).into_iter().take(2) {
+        let content: String = skill.content.chars().take(skill.max_context_tokens * 3).collect();
+        items.push(ContextItem::new(
+            &skill.id,
+            "skill",
+            format!("{}\n{}", skill.description, content),
+            70,
+            0.9,
+            false,
+        ));
+    }
+    let knowledge = forge.knowledge();
+    if let Ok(facts) = knowledge.list_knowledge(Some(project_id), 6) {
+        for item in facts {
+            items.push(ContextItem::new(
+                &item.id,
+                &item.kind,
+                format!("{}: {}", item.title, item.content),
+                55,
+                0.75,
+                false,
+            ));
+        }
+    }
+    if let Ok(active) = knowledge.list_experiences(Some(ExperienceStatus::Active), 5) {
+        for exp in active {
+            items.push(ContextItem::new(
+                &exp.id,
+                "experience",
+                format!("{} — {}", exp.title, exp.rule),
+                55,
+                0.7,
+                false,
+            ));
+        }
+    }
+    let artifact = assemble_context(items, 6000)?;
+    eprintln!(
+        "[forge] context tokens≈{} items={:?}",
+        artifact.used_tokens,
+        artifact.manifest.iter().map(|(k, id, _)| format!("{k}:{id}")).collect::<Vec<_>>()
+    );
+    Ok(artifact.text)
+}
+
+fn cmd_skills(args: Vec<String>) -> Result<i32, String> {
+    let sub = args.first().map(|s| s.as_str()).unwrap_or("list");
+    if sub != "list" {
+        return Err(format!("unknown skills subcommand: {sub}"));
+    }
+    let registry = SkillRegistry::load_dir(&default_resources_dir().join("skills"))?;
+    if registry.skills.is_empty() {
+        println!("no skills found in {}", default_resources_dir().join("skills").display());
+        return Ok(0);
+    }
+    for skill in &registry.skills {
+        println!(
+            "{}\t{}\tphases={}\ttools={}\t{}",
+            skill.id,
+            skill.version,
+            skill.phases.join(","),
+            skill.requires_tools.join(","),
+            skill.description
+        );
+    }
+    Ok(0)
+}
+
+fn cmd_recover(args: Vec<String>) -> Result<i32, String> {
+    let mut data_dir = default_data_dir();
+    let mut mark_paused = false;
+    let mut workspace: Option<PathBuf> = None;
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
+            "--workspace" | "--cwd" => workspace = Some(PathBuf::from(iter.next().ok_or("missing value for --workspace")?)),
+            "--mark-paused" => mark_paused = true,
+            other => return Err(format!("unknown recover option: {other}")),
+        }
+    }
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    if let Some(root) = workspace {
+        let root = root.canonicalize().map_err(|e| e.to_string())?;
+        let report = forge_application::reconcile_edits(&forge.storage, &root).map_err(|e| e.to_string())?;
+        if report.checked > 0 {
+            println!("reconcile: checked={} applied={} not_applied={} conflicts={}", report.checked, report.applied, report.not_applied, report.conflicts);
+            for entry in report.entries {
+                println!("  {entry}");
+            }
+        }
+    }
+    let mut stale = Vec::new();
+    for project in forge.projects.list().map_err(|e| e.to_string())? {
+        for run in forge.runs.list_runs(Some(project.id.as_str()), 200).map_err(|e| e.to_string())? {
+            if matches!(run.status, RunStatus::Executing | RunStatus::Verifying | RunStatus::Recovering) {
+                stale.push(run);
+            }
+        }
+    }
+    if stale.is_empty() {
+        println!("no interrupted runs");
+        return Ok(0);
+    }
+    for mut run in stale {
+        if mark_paused {
+            forge.runs.transition(&mut run, RunStatus::Paused).map_err(|e| e.to_string())?;
+            println!("{}\tpaused\t{}", run.id, run.request);
+        } else {
+            println!("{}\t{}\t{}", run.id, run.status.as_str(), run.request);
+        }
+    }
+    Ok(0)
+}
+
+async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
+    let mut args = parse_run_args(args)?;
+    let forge = Forge::open(&args.data_dir).map_err(|e| e.to_string())?;
+
+    if let Some(session_id) = &args.resume {
+        if let Some(record) = forge.storage.get_agent_session(session_id).map_err(|e| e.to_string())? {
+            if !args.workspace_explicit {
+                args.workspace = PathBuf::from(&record.workspace_root);
+            }
+        } else {
+            return Err(format!("session not found: {session_id}"));
+        }
+    }
+
+    let project_root = args.workspace.canonicalize().map_err(|e| {
+        format!("cannot open workspace {}: {e}", args.workspace.display())
+    })?;
+    let project = forge.projects.open_project(&project_root).map_err(|e| e.to_string())?;
+    let base_revision = WorkspaceManager::head(&project_root).await.ok().flatten();
+
+    let mut run = forge
+        .runs
+        .create_run(
+            &project.id,
+            &args.prompt,
+            ExecutionStrategy::Focused,
+            RiskLevel::Low,
+            base_revision.clone(),
+        )
+        .map_err(|e| e.to_string())?;
+    eprintln!("[forge] project={} run={}", project.name, run.id);
+
+    let mut workspace_root = project_root.clone();
+    if args.worktree {
+        if base_revision.is_none() {
+            return Err("--worktree requires a git repository with at least one commit".into());
+        }
+        let dest = WorkspaceManager::worktree_path(&args.data_dir, project.id.as_str(), run.id.as_str());
+        WorkspaceManager::create_worktree(&project_root, &dest).await.map_err(|e| e.to_string())?;
+        eprintln!("[forge] worktree={} (kept after run)", dest.display());
+        workspace_root = dest.canonicalize().map_err(|e| e.to_string())?;
+    }
+
+    forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
+
+    let gateway = Arc::new(
+        ToolGateway::new(&workspace_root, policy_from_flags(args.read_only, args.ask))
+            .map_err(|e| e.to_string())?
+            .with_storage(forge.storage.clone(), Some(run.id.clone())),
+    );
+    let runtime = start_runtime(args.runtime_dir.clone(), Arc::new(SharedGateway(gateway))).await?;
+
+    let session_id = args
+        .resume
+        .clone()
+        .unwrap_or_else(|| format!("session-{}", run.id));
+    let invocation_id = format!("invocation-{}", run.id);
+    let model = match (args.provider.as_deref(), args.model.as_deref()) {
+        (Some(p), Some(m)) => model_ref(p, m),
+        (None, None) => None,
+        _ => return Err("--provider and --model must be given together".into()),
+    };
+    let assembled_system_prompt = build_context(
+        "implement",
+        &args.system_prompt,
+        &forge,
+        project.id.as_str(),
+    )
+    .unwrap_or_else(|err| {
+        eprintln!("[forge] context assembly failed, using base prompt: {err}");
+        args.system_prompt.clone()
+    });
+    let session_dir = args.data_dir.join("sessions").join(&session_id);
+    let created = runtime
+        .create_session(SessionCreateParams {
+            session_id: session_id.clone(),
+            workspace_id: "workspace-local".into(),
+            cwd: workspace_root.to_string_lossy().into_owned(),
+            system_prompt: assembled_system_prompt,
+            model,
+            skills: vec![],
+            tools: TOOL_NAMES.iter().map(|s| s.to_string()).collect(),
+            persistence: Some(SessionPersistence {
+                mode: "persistent".into(),
+                directory: Some(session_dir.to_string_lossy().into_owned()),
+                restore: args.resume.is_some(),
+            }),
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    eprintln!(
+        "[forge] session={} model={} file={}",
+        created.session_id,
+        created.model.as_ref().map(|m| format!("{}/{}", m.provider, m.id)).unwrap_or_else(|| "default".into()),
+        created.session_file.clone().unwrap_or_else(|| "memory".into())
+    );
+    let now = now_millis();
+    let _ = forge.storage.upsert_agent_session(&AgentSessionRecord {
+        id: session_id.clone(),
+        project_id: Some(project.id.to_string()),
+        run_id: Some(run.id.to_string()),
+        workspace_root: workspace_root.to_string_lossy().into_owned(),
+        session_file: created.session_file.clone(),
+        model_provider: created.model.as_ref().map(|m| m.provider.clone()),
+        model_id: created.model.as_ref().map(|m| m.id.clone()),
+        created_at: now,
+        updated_at: now,
+    });
+
+    install_ctrl_c(&runtime, &session_id);
+
+    let mut events = runtime.subscribe();
+    let accepted = runtime.prompt(&session_id, &invocation_id, &args.prompt).await.map_err(|e| e.to_string())?;
+    if !accepted.accepted {
+        return Err("runtime rejected prompt".into());
+    }
+
+    let mut agent_failed = false;
+    let mut cancelled = false;
+    loop {
+        let event = match events.recv().await {
+            Ok(e) => e,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                eprintln!("[forge] dropped {n} events");
+                continue;
+            }
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                return Err("runtime event stream closed".into())
+            }
+        };
+        let params = &event.params;
+        if event_field(params, "sessionId") != session_id || event_field(params, "invocationId") != invocation_id {
+            continue;
+        }
+        match event.method.as_str() {
+            "agent.textDelta" => {
+                print!("{}", event_field(params, "text"));
+                let _ = std::io::stdout().flush();
+            }
+            "agent.toolStarted" => {
+                eprintln!("\n[forge] → {}({})", event_field(params, "name"), params.get("arguments").cloned().unwrap_or(Value::Null));
+            }
+            "agent.toolFinished" => {
+                let ok = !params.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
+                eprintln!("[forge] ← {} {}", event_field(params, "name"), if ok { "ok" } else { "error" });
+            }
+            "agent.usage" => {
+                if let Some(usage) = params.get("usage") {
+                    eprintln!(
+                        "[forge] usage in={} out={}",
+                        usage.get("input").and_then(|v| v.as_u64()).unwrap_or(0),
+                        usage.get("output").and_then(|v| v.as_u64()).unwrap_or(0)
+                    );
+                }
+            }
+            "agent.completed" => {
+                println!("\n[forge] completed");
+                break;
+            }
+            "agent.aborted" => {
+                println!("\n[forge] aborted");
+                cancelled = true;
+                break;
+            }
+            "agent.failed" => {
+                eprintln!("\n[forge] failed: {}", event_field(params, "error"));
+                agent_failed = true;
+                break;
+            }
+            _ => {}
+        }
+    }
+
+    let _ = runtime.close_session(&session_id).await;
+    runtime.stop().await;
+
+    let mut exit_code = if agent_failed { 1 } else if cancelled { 130 } else { 0 };
+    if agent_failed {
+        let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+    } else if cancelled {
+        let _ = forge.runs.transition(&mut run, RunStatus::Cancelled);
+    } else if let Some(level) = args.verify {
+        let _ = forge.runs.transition(&mut run, RunStatus::Verifying);
+        match run_verification(&forge, &project_root, level, &[], project.id.as_str(), run.id.as_str(), true).await {
+            Ok(passed) => {
+                let _ = forge.runs.transition(&mut run, if passed { RunStatus::Completed } else { RunStatus::Failed });
+                if !passed {
+                    exit_code = 1;
+                }
+            }
+            Err(err) => {
+                eprintln!("[forge] verification error: {err}");
+                let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+                exit_code = 1;
+            }
+        }
+    } else {
+        let _ = forge.runs.transition(&mut run, RunStatus::Completed);
+    }
+    eprintln!("[forge] run {} finished with status {}", run.id, run.status.as_str());
+    Ok(exit_code)
+}
+
+async fn start_runtime(runtime_dir: PathBuf, handler: Arc<dyn ToolHandler>) -> Result<Arc<PiRuntime>, String> {
+    let runtime = Arc::new(
+        PiRuntime::new(RuntimeOptions {
+            runtime_dir,
+            tool_handler: handler,
+            stderr_prefix: "pi".into(),
+        })
+        .map_err(|e| e.to_string())?,
+    );
+    let info = runtime.initialize(env!("CARGO_PKG_VERSION")).await.map_err(|e| e.to_string())?;
+    eprintln!("[forge] runtime={} sdk={} protocol={}", info.runtime, info.sdk_version, info.protocol_version);
+    Ok(runtime)
+}
+
+fn install_ctrl_c(runtime: &Arc<PiRuntime>, session_id: &str) {
+    let runtime = runtime.clone();
+    let session_id = session_id.to_string();
+    let cancel_count = Arc::new(AtomicUsize::new(0));
+    tokio::spawn(async move {
+        while tokio::signal::ctrl_c().await.is_ok() {
+            let count = cancel_count.fetch_add(1, Ordering::SeqCst);
+            if count == 0 {
+                eprintln!("\n[forge] aborting invocation…");
+                let _ = runtime.abort(&session_id).await;
+            } else {
+                eprintln!("[forge] forced exit");
+                std::process::exit(130);
+            }
+        }
+    });
+}
+
+async fn run_verification(
+    forge: &Forge,
+    project_root: &Path,
+    level: VerificationLevel,
+    changed: &[String],
+    project_id: &str,
+    run_id: &str,
+    use_cache: bool,
+) -> Result<bool, String> {
+    let plan = forge.verification.plan(project_root, level, changed).map_err(|e| e.to_string())?;
+    println!("[verify] level={} revision={}", plan.level.as_str(), plan.revision);
+    for rationale in &plan.rationale {
+        println!("[verify] rationale: {rationale}");
+    }
+    for check in &plan.checks {
+        println!("[verify] check {} ({}): {} {}", check.id, check.kind, check.program, check.args.join(" "));
+    }
+    let engine = if use_cache {
+        (*forge.verification).clone()
+    } else {
+        (*forge.verification).clone().with_cache(false)
+    };
+    let result = engine
+        .execute(project_root, &plan, Some(project_id), Some(run_id))
+        .await
+        .map_err(|e| e.to_string())?;
+    for check in &result.checks {
+        println!("[verify] {} {} ({} ms)", check.outcome.as_str(), check.check_id, check.duration_ms);
+        if check.outcome != VerificationOutcome::Passed {
+            if let Some(err) = &check.error {
+                println!("         error: {err}");
+            }
+            if !check.stderr_tail.trim().is_empty() {
+                println!("         stderr tail:\n{}", check.stderr_tail);
+            }
+            if !check.stdout_tail.trim().is_empty() {
+                println!("         stdout tail:\n{}", check.stdout_tail);
+            }
+        }
+    }
+    println!(
+        "[verify] outcome={} executed={} cached={} duration={}ms",
+        result.outcome.as_str(),
+        result.executed_level.as_str(),
+        result.cached,
+        result.duration_ms
+    );
+    Ok(result.outcome == VerificationOutcome::Passed)
+}
+
+async fn cmd_verify(args: Vec<String>) -> Result<i32, String> {
+    let mut workspace = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut level = VerificationLevel::L2;
+    let mut changed = Vec::new();
+    let mut data_dir = default_data_dir();
+    let mut use_cache = true;
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        let mut next = |name: &str| iter.next().ok_or(format!("missing value for {name}"));
+        match arg.as_str() {
+            "--workspace" | "--cwd" => workspace = PathBuf::from(next("--workspace")?),
+            "--data-dir" => data_dir = PathBuf::from(next("--data-dir")?),
+            "--level" => {
+                let value = next("--level")?;
+                level = VerificationLevel::parse(&value).ok_or(format!("invalid level: {value}"))?;
+            }
+            "--changed" => changed.push(next("--changed")?),
+            "--no-cache" => use_cache = false,
+            other => return Err(format!("unknown verify option: {other}")),
+        }
+    }
+    let root = workspace.canonicalize().map_err(|e| e.to_string())?;
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
+    let passed = run_verification(&forge, &root, level, &changed, project.id.as_str(), "", use_cache).await?;
+    Ok(if passed { 0 } else { 1 })
+}
+
+fn cmd_runs(args: Vec<String>) -> Result<i32, String> {
+    let mut workspace: Option<PathBuf> = None;
+    let mut data_dir = default_data_dir();
+    let mut limit = 10usize;
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        let mut next = |name: &str| iter.next().ok_or(format!("missing value for {name}"));
+        match arg.as_str() {
+            "--workspace" | "--cwd" => workspace = Some(PathBuf::from(next("--workspace")?)),
+            "--data-dir" => data_dir = PathBuf::from(next("--data-dir")?),
+            "--limit" => limit = next("--limit")?.parse().map_err(|_| "invalid --limit".to_string())?,
+            other => return Err(format!("unknown runs option: {other}")),
+        }
+    }
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let project_id = match workspace {
+        Some(root) => {
+            let root = root.canonicalize().map_err(|e| e.to_string())?;
+            let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
+            Some(project.id.to_string())
+        }
+        None => None,
+    };
+    let runs = forge.runs.list_runs(project_id.as_deref(), limit).map_err(|e| e.to_string())?;
+    if runs.is_empty() {
+        println!("no runs");
+        return Ok(0);
+    }
+    for run in runs {
+        let request: String = run.request.chars().take(80).collect();
+        println!("{}\t{}\t{}\t{}\t{}", run.id, run.status.as_str(), run.strategy.as_str(), run.created_at, request.replace('\n', " "));
+    }
+    Ok(0)
+}
+
+fn cmd_snapshot(args: Vec<String>) -> Result<i32, String> {
+    let mut workspace: Option<PathBuf> = None;
+    let mut data_dir = default_data_dir();
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        let mut next = |name: &str| iter.next().ok_or(format!("missing value for {name}"));
+        match arg.as_str() {
+            "--workspace" | "--cwd" => workspace = Some(PathBuf::from(next("--workspace")?)),
+            "--data-dir" => data_dir = PathBuf::from(next("--data-dir")?),
+            "--json" => {}
+            other => return Err(format!("unknown snapshot option: {other}")),
+        }
+    }
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let projects = if let Some(root) = workspace {
+        let root = root.canonicalize().map_err(|e| e.to_string())?;
+        vec![forge.projects.open_project(&root).map_err(|e| e.to_string())?]
+    } else {
+        forge.projects.list().map_err(|e| e.to_string())?
+    };
+    let mut runs = Vec::new();
+    for project in &projects {
+        for run in forge.runs.list_runs(Some(project.id.as_str()), 20).map_err(|e| e.to_string())? {
+            runs.push(serde_json::json!({
+                "id": run.id, "projectId": run.project_id, "request": run.request,
+                "strategy": run.strategy.as_str(), "status": run.status.as_str(),
+                "risk": run.risk.as_str(), "baseRevision": run.base_revision,
+                "createdAt": run.created_at, "updatedAt": run.updated_at,
+            }));
+        }
+    }
+    runs.sort_by_key(|r| -r["createdAt"].as_i64().unwrap_or(0));
+    runs.truncate(50);
+    let snapshot = serde_json::json!({
+        "sequence": forge.storage.latest_event_seq().map_err(|e| e.to_string())?,
+        "projects": projects.iter().map(|p| serde_json::json!({
+            "id": p.id, "name": p.name, "root": p.root, "updatedAt": p.updated_at
+        })).collect::<Vec<_>>(),
+        "runs": runs,
+    });
+    println!("{}", serde_json::to_string_pretty(&snapshot).map_err(|e| e.to_string())?);
+    Ok(0)
+}
+
+fn cmd_knowledge(args: Vec<String>) -> Result<i32, String> {
+    let sub = args.first().map(|s| s.as_str()).unwrap_or("list");
+    let mut workspace = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut data_dir = default_data_dir();
+    let mut kind = "fact".to_string();
+    let mut title = None;
+    let mut content = None;
+    let mut source = None;
+    let mut limit = 20usize;
+    let mut iter = args[1.min(args.len())..].iter();
+    while let Some(arg) = iter.next() {
+        let mut next = |name: &str| iter.next().cloned().ok_or(format!("missing value for {name}"));
+        match arg.as_str() {
+            "--workspace" | "--cwd" => workspace = PathBuf::from(next("--workspace")?),
+            "--data-dir" => data_dir = PathBuf::from(next("--data-dir")?),
+            "--kind" => kind = next("--kind")?,
+            "--title" => title = Some(next("--title")?),
+            "--content" => content = Some(next("--content")?),
+            "--source" => source = Some(next("--source")?),
+            "--limit" => limit = next("--limit")?.parse().map_err(|_| "invalid --limit".to_string())?,
+            other => return Err(format!("unknown knowledge option: {other}")),
+        }
+    }
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let root = workspace.canonicalize().map_err(|e| e.to_string())?;
+    let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
+    let service = forge.knowledge();
+    match sub {
+        "add" => {
+            let title = title.ok_or("knowledge add requires --title")?;
+            let content = content.ok_or("knowledge add requires --content")?;
+            let item = service
+                .add_knowledge(Some(project.id.as_str()), &kind, &title, &content, source.as_deref())
+                .map_err(|e| e.to_string())?;
+            println!("{}", serde_json::to_string_pretty(&item).map_err(|e| e.to_string())?);
+            Ok(0)
+        }
+        "list" => {
+            let items = service.list_knowledge(Some(project.id.as_str()), limit).map_err(|e| e.to_string())?;
+            for item in items {
+                println!("{}\t[{}]\t{}\t{}", item.id, item.kind, item.title, item.content);
+            }
+            Ok(0)
+        }
+        other => Err(format!("unknown knowledge subcommand: {other}")),
+    }
+}
+
+fn cmd_experience(args: Vec<String>) -> Result<i32, String> {
+    let sub = args.first().cloned().unwrap_or_else(|| "list".into());
+    let mut data_dir = default_data_dir();
+    let mut status_filter = None;
+    let mut limit = 20usize;
+    let mut id = None;
+    let mut iter = args[1.min(args.len())..].iter();
+    while let Some(arg) = iter.next() {
+        let mut next = |name: &str| iter.next().cloned().ok_or(format!("missing value for {name}"));
+        match arg.as_str() {
+            "--data-dir" => data_dir = PathBuf::from(next("--data-dir")?),
+            "--status" => {
+                if let Some(value) = iter.next() {
+                    status_filter = Some(ExperienceStatus::parse(value).ok_or(format!("invalid status: {value}"))?);
+                }
+            }
+            "--limit" => limit = next("--limit")?.parse().map_err(|_| "invalid --limit".to_string())?,
+            other if !other.starts_with('-') && id.is_none() => id = Some(other.to_string()),
+            other => return Err(format!("unknown experience option: {other}")),
+        }
+    }
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let service = forge.knowledge();
+    match sub.as_str() {
+        "list" => {
+            for exp in service.list_experiences(status_filter, limit).map_err(|e| e.to_string())? {
+                println!("{}\t{}\tocc={}\tconf={:.2}\t{}\t{}", exp.id, exp.status.as_str(), exp.occurrences, exp.confidence, exp.title, exp.rule);
+            }
+            Ok(0)
+        }
+        "approve" => {
+            let id = id.ok_or("experience approve requires an id")?;
+            let changed = service.set_experience_status(&id, ExperienceStatus::Active).map_err(|e| e.to_string())?;
+            println!("{}", if changed { "active" } else { "not found" });
+            Ok(if changed { 0 } else { 1 })
+        }
+        "reject" => {
+            let id = id.ok_or("experience reject requires an id")?;
+            let changed = service.set_experience_status(&id, ExperienceStatus::Deprecated).map_err(|e| e.to_string())?;
+            println!("{}", if changed { "deprecated" } else { "not found" });
+            Ok(if changed { 0 } else { 1 })
+        }
+        other => Err(format!("unknown experience subcommand: {other}")),
+    }
+}
+
+fn cmd_retro(args: Vec<String>) -> Result<i32, String> {
+    let mut data_dir = default_data_dir();
+    let mut run_id = None;
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
+            other if run_id.is_none() && !other.starts_with('-') => run_id = Some(other.to_string()),
+            other => return Err(format!("unknown retro option: {other}")),
+        }
+    }
+    let run_id = run_id.ok_or("retro requires a run id")?;
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let report: RetroReport = forge.knowledge().retro(&run_id).map_err(|e| e.to_string())?;
+    if !report.candidates.is_empty() {
+        eprintln!("[retro] recorded {} candidate experience(s); review with `forge experience list` then `forge experience approve <id>`", report.candidates.len());
+    }
+    println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+    Ok(0)
+}
+
+fn cmd_audit(args: Vec<String>) -> Result<i32, String> {
+    let mut workspace = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut data_dir = default_data_dir();
+    let mut deep = false;
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        let mut next = |name: &str| iter.next().ok_or(format!("missing value for {name}"));
+        match arg.as_str() {
+            "--workspace" | "--cwd" => workspace = PathBuf::from(next("--workspace")?),
+            "--data-dir" => data_dir = PathBuf::from(next("--data-dir")?),
+            "--deep" => deep = true,
+            other => return Err(format!("unknown audit option: {other}")),
+        }
+    }
+    let root = workspace.canonicalize().map_err(|e| e.to_string())?;
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
+    let report: ReadinessReport = forge
+        .knowledge()
+        .readiness_audit(&root, Some(project.id.as_str()), deep)
+        .map_err(|e| e.to_string())?;
+    println!("readiness total: {}/100", report.total);
+    for (key, score) in &report.scores {
+        println!("  {key}: {score}");
+    }
+    println!("report: {}", report.report_path);
+    Ok(0)
+}
+
+#[derive(Debug, Deserialize)]
+struct PlanFile {
+    tasks: Vec<PlanTask>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PlanTask {
+    id: String,
+    objective: String,
+    #[serde(default)]
+    depends_on: Vec<String>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    write_scope: Vec<String>,
+    #[serde(default)]
+    resources: Vec<String>,
+}
+
+struct TeamArgs {
+    workspace: PathBuf,
+    runtime_dir: PathBuf,
+    data_dir: PathBuf,
+    plan_path: PathBuf,
+    max_agents: usize,
+    resources: HashMap<String, usize>,
+    provider: Option<String>,
+    model: Option<String>,
+    read_only: bool,
+    ask: bool,
+    verify: Option<VerificationLevel>,
+}
+
+fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
+    let mut workspace = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut runtime_dir = default_runtime_dir();
+    let mut data_dir = default_data_dir();
+    let mut plan_path = None;
+    let mut max_agents = 2usize;
+    let mut resources: HashMap<String, usize> = HashMap::from([
+        ("heavy_build".into(), 1),
+        ("light_tests".into(), 4),
+        ("llm_sessions".into(), 4),
+        ("worktrees".into(), 3),
+        ("integration_tests".into(), 1),
+    ]);
+    let mut provider = None;
+    let mut model = None;
+    let mut read_only = false;
+    let mut ask = false;
+    let mut verify = None;
+    let mut iter = raw.into_iter();
+    while let Some(arg) = iter.next() {
+        let mut next = |name: &str| iter.next().ok_or(format!("missing value for {name}"));
+        match arg.as_str() {
+            "--workspace" | "--cwd" => workspace = PathBuf::from(next("--workspace")?),
+            "--runtime-dir" => runtime_dir = PathBuf::from(next("--runtime-dir")?),
+            "--data-dir" => data_dir = PathBuf::from(next("--data-dir")?),
+            "--plan" => plan_path = Some(PathBuf::from(next("--plan")?)),
+            "--max-agents" => max_agents = next("--max-agents")?.parse().map_err(|_| "invalid --max-agents".to_string())?,
+            "--resource" => {
+                let value = next("--resource")?;
+                let (key, cap) = value.split_once('=').ok_or("--resource expects KEY=CAP")?;
+                resources.insert(key.to_string(), cap.parse().map_err(|_| "invalid resource capacity")?);
+            }
+            "--provider" => provider = Some(next("--provider")?),
+            "--model" => model = Some(next("--model")?),
+            "--read-only" => read_only = true,
+            "--ask" => ask = true,
+            "--verify" => {
+                let value = next("--verify")?;
+                verify = Some(VerificationLevel::parse(&value).ok_or(format!("invalid level: {value}"))?);
+            }
+            other => return Err(format!("unknown team option: {other}")),
+        }
+    }
+    if read_only && ask {
+        return Err("--read-only and --ask are mutually exclusive".into());
+    }
+    Ok(TeamArgs {
+        workspace,
+        runtime_dir,
+        data_dir,
+        plan_path: plan_path.ok_or("team requires --plan FILE")?,
+        max_agents: max_agents.max(1),
+        resources,
+        provider,
+        model,
+        read_only,
+        ask,
+        verify,
+    })
+}
+
+fn task_kind(raw: Option<&str>) -> TaskKind {
+    match raw.unwrap_or("implement").to_ascii_lowercase().as_str() {
+        "explore" => TaskKind::Explore,
+        "analyze" => TaskKind::Analyze,
+        "specify" => TaskKind::Specify,
+        "design" => TaskKind::Design,
+        "implement" => TaskKind::Implement,
+        "test" => TaskKind::Test,
+        "verify" => TaskKind::Verify,
+        "review" => TaskKind::Review,
+        "integrate" => TaskKind::Integrate,
+        "audit" => TaskKind::Audit,
+        _ => TaskKind::Custom,
+    }
+}
+
+async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
+    let args = parse_team_args(args)?;
+    let root = args.workspace.canonicalize().map_err(|e| format!("cannot open workspace: {e}"))?;
+    let plan_text = std::fs::read_to_string(&args.plan_path).map_err(|e| format!("cannot read plan: {e}"))?;
+    let plan: PlanFile = serde_json::from_str(&plan_text).map_err(|e| format!("invalid plan json: {e}"))?;
+    if plan.tasks.is_empty() {
+        return Err("plan has no tasks".into());
+    }
+
+    let forge = Forge::open(&args.data_dir).map_err(|e| e.to_string())?;
+    let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
+    let base_revision = WorkspaceManager::head(&root).await.ok().flatten();
+    let strategy = if plan.tasks.len() > 1 { ExecutionStrategy::Parallel } else { ExecutionStrategy::Planned };
+    let mut run = forge
+        .runs
+        .create_run(&project.id, &format!("team plan: {}", args.plan_path.display()), strategy, RiskLevel::Low, base_revision)
+        .map_err(|e| e.to_string())?;
+    eprintln!("[team] run={} tasks={} max_agents={}", run.id, plan.tasks.len(), args.max_agents);
+    forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
+
+    let mut graph = TaskGraph::new();
+    for pt in &plan.tasks {
+        let resources = pt
+            .resources
+            .iter()
+            .map(|key| ResourceRequirement { key: key.clone(), units: 1, access: ResourceAccess::Exclusive })
+            .collect();
+        let task = Task {
+            id: TaskId::from(pt.id.as_str()),
+            run_id: run.id.clone(),
+            objective: pt.objective.clone(),
+            kind: task_kind(pt.kind.as_deref()),
+            status: TaskStatus::Pending,
+            dependencies: pt.depends_on.iter().map(|d| TaskId::from(d.as_str())).collect(),
+            profile: "worker".into(),
+            skills: vec![],
+            scope: FileScope { read: vec!["**".into()], write: pt.write_scope.clone(), exclude: vec![], protected: vec![".agent/**".into()] },
+            isolation: "shared".into(),
+            risk: RiskLevel::Low,
+            acceptance: vec![],
+            resources,
+            revision: 0,
+        };
+        graph.add_task(task).map_err(|e| format!("plan lint: {e}"))?;
+        forge.storage.save_task(&graph.tasks[&TaskId::from(pt.id.as_str())]).map_err(|e| e.to_string())?;
+    }
+    let lint = graph.lint();
+    for warning in &lint.warnings {
+        eprintln!("[team] plan warning: {warning}");
+    }
+    if !lint.errors.is_empty() {
+        return Err(format!("plan lint errors: {}", lint.errors.join("; ")));
+    }
+
+    let router = Arc::new(SessionToolRouter::new());
+    let runtime = start_runtime(args.runtime_dir.clone(), router.clone()).await?;
+    let policy = policy_from_flags(args.read_only, args.ask);
+    let model = match (args.provider.as_deref(), args.model.as_deref()) {
+        (Some(p), Some(m)) => model_ref(p, m),
+        (None, None) => None,
+        _ => return Err("--provider and --model must be given together".into()),
+    };
+
+    let rt = runtime.clone();
+    let router_c = router.clone();
+    let storage = forge.storage.clone();
+    let run_id = run.id.clone();
+    let root_c = root.clone();
+    let data_dir = args.data_dir.clone();
+    let executor: Arc<dyn forge_execution::TaskExecutor> = Arc::new(forge_execution::AsyncFnExecutor(move |task: Task| {
+            let rt = rt.clone();
+            let router = router_c.clone();
+            let storage = storage.clone();
+            let run_id = run_id.clone();
+            let root = root_c.clone();
+            let data_dir = data_dir.clone();
+            let policy = policy.clone();
+            let model = model.clone();
+            async move {
+                let task_id = task.id.to_string();
+                let session_id = format!("task-{}", task_id);
+                let invocation_id = format!("inv-{}", task_id);
+                let gateway = match ToolGateway::new(&root, policy)
+                    .map(|g| g.with_storage(storage, Some(run_id)).with_write_scope(task.scope.write.clone()))
+                {
+                    Ok(g) => Arc::new(g),
+                    Err(err) => {
+                        eprintln!("[team][{task_id}] gateway error: {err}");
+                        return TaskStatus::Failed;
+                    }
+                };
+                router.register(&session_id, gateway);
+                let session_dir = data_dir.join("sessions").join(&session_id);
+                let created = rt
+                    .create_session(SessionCreateParams {
+                        session_id: session_id.clone(),
+                        workspace_id: "workspace-local".into(),
+                        cwd: root.to_string_lossy().into_owned(),
+                        system_prompt: format!(
+                            "You are Forge worker '{}'. Execute only this task in the shared workspace. Write only within: {}. Read other files freely. Report a concise summary.",
+                            task_id,
+                            if task.scope.write.is_empty() { "(no writes allowed)".into() } else { task.scope.write.join(", ") }
+                        ),
+                        model,
+                        skills: vec![],
+                        tools: TOOL_NAMES.iter().map(|s| s.to_string()).collect(),
+                        persistence: Some(SessionPersistence {
+                            mode: "persistent".into(),
+                            directory: Some(session_dir.to_string_lossy().into_owned()),
+                            restore: false,
+                        }),
+                    })
+                    .await;
+                if let Err(err) = created {
+                    eprintln!("[team][{task_id}] create session failed: {err}");
+                    router.unregister(&session_id);
+                    return TaskStatus::Failed;
+                }
+                let mut events = rt.subscribe();
+                let prompt = format!("Task {}: {}", task.id, task.objective);
+                if let Err(err) = rt.prompt(&session_id, &invocation_id, &prompt).await {
+                    eprintln!("[team][{task_id}] prompt failed: {err}");
+                    let _ = rt.close_session(&session_id).await;
+                    router.unregister(&session_id);
+                    return TaskStatus::Failed;
+                }
+                let mut status = TaskStatus::Succeeded;
+                let mut summary = String::new();
+                loop {
+                    let event = match events.recv().await {
+                        Ok(e) => e,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                            status = TaskStatus::Failed;
+                            break;
+                        }
+                    };
+                    let p = &event.params;
+                    if event_field(p, "sessionId") != session_id || event_field(p, "invocationId") != invocation_id {
+                        continue;
+                    }
+                    match event.method.as_str() {
+                        "agent.textDelta" => summary.push_str(event_field(p, "text")),
+                        "agent.toolStarted" => eprintln!("[team][{task_id}] → {}", event_field(p, "name")),
+                        "agent.completed" => break,
+                        "agent.failed" => {
+                            eprintln!("[team][{task_id}] failed: {}", event_field(p, "error"));
+                            status = TaskStatus::Failed;
+                            break;
+                        }
+                        "agent.aborted" => {
+                            status = TaskStatus::Cancelled;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                let _ = rt.close_session(&session_id).await;
+                router.unregister(&session_id);
+                let trimmed: String = summary.trim().chars().take(400).collect();
+                eprintln!("[team][{task_id}] {} {}", status.as_str(), trimmed.replace('\n', " "));
+                status
+            }
+    }));
+    let (scheduler, actor) = forge_execution::SchedulerHandle::spawn();
+    let actor_task = tokio::spawn(actor.run());
+    let final_graph = scheduler
+        .submit(graph, SchedulerConfig { max_concurrent: args.max_agents, resources: args.resources.clone() }, executor)
+        .await
+        .map_err(|e| e.to_string())?;
+    scheduler.shutdown().await;
+    let _ = actor_task.await;
+
+    runtime.stop().await;
+    let mut failures = 0;
+    for task in final_graph.tasks.values() {
+        println!("{}\t{}\t{}", task.id, task.status.as_str(), task.objective);
+        if task.status != TaskStatus::Succeeded {
+            failures += 1;
+        }
+    }
+    let mut exit_code = if failures == 0 { 0 } else { 1 };
+    if failures == 0 {
+        if let Some(level) = args.verify {
+            let _ = forge.runs.transition(&mut run, RunStatus::Verifying);
+            let passed = run_verification(&forge, &root, level, &[], project.id.as_str(), run.id.as_str(), true).await?;
+            let _ = forge.runs.transition(&mut run, if passed { RunStatus::Completed } else { RunStatus::Failed });
+            if !passed {
+                exit_code = 1;
+            }
+        } else {
+            let _ = forge.runs.transition(&mut run, RunStatus::Completed);
+        }
+    } else {
+        let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+    }
+    eprintln!("[team] run {} finished with {} failure(s)", run.id, failures);
+    Ok(exit_code)
+}
+
+
+async fn cmd_benchmark(args: Vec<String>) -> Result<i32, String> {
+    let mut fixture_dir = None;
+    let mut data_dir = default_data_dir();
+    let mut only_variants: Vec<String> = Vec::new();
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        let mut next = |name: &str| iter.next().ok_or(format!("missing value for {name}"));
+        match arg.as_str() {
+            "--fixture" => fixture_dir = Some(PathBuf::from(next("--fixture")?)),
+            "--data-dir" => data_dir = PathBuf::from(next("--data-dir")?),
+            "--variant" => only_variants.push(next("--variant")?),
+            other => return Err(format!("unknown benchmark option: {other}")),
+        }
+    }
+    let dir = fixture_dir.ok_or("benchmark requires --fixture DIR")?;
+    let fixture = forge_evaluation::load_fixture(&dir)?;
+    let mut variants = forge_evaluation::load_variants(&fixture)?;
+    if !only_variants.is_empty() {
+        variants.retain(|v| only_variants.contains(&v.id));
+    }
+    if variants.is_empty() {
+        return Err("no variants selected".into());
+    }
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let mut failures = 0;
+    for variant in &variants {
+        let outcome = forge_evaluation::run_variant(Some(forge.storage.clone()), &fixture, variant).await?;
+        println!(
+            "{}\t{}\t{}ms\t{} check(s)",
+            outcome.variant_id,
+            if outcome.success { "pass" } else { "fail" },
+            outcome.duration_ms,
+            outcome.checks.len()
+        );
+        if !outcome.success {
+            failures += 1;
+            eprintln!("[benchmark][{}] {}", outcome.variant_id, outcome.output_tail);
+            for check in &outcome.checks {
+                if !check.success {
+                    eprintln!("[benchmark][{}] check {} failed: {}", outcome.variant_id, check.id, check.output_tail);
+                }
+            }
+        }
+    }
+    Ok(if failures == 0 { 0 } else { 1 })
+}

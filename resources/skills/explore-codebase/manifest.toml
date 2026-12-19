@@ -1,0 +1,6 @@
+id = "explore-codebase"
+version = "1.0.0"
+category = "core"
+phases = ["explore"]
+requires_tools = ["list_files", "search_code", "read_file"]
+max_context_tokens = 600

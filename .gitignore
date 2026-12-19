@@ -1,0 +1,37 @@
+# Rust build output
+/target
+**/target/
+
+# Node / pnpm
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+*.tsbuildinfo
+
+# NSH generated state
+.nsh/
+**/.nsh/
+
+# Local secrets and environment
+.env
+.env.*
+!.env.example
+
+# Local runtime data / databases
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+/tmp/
+.local/
+
+# OS / editor / logs
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*.log

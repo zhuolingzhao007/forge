@@ -1,0 +1,9 @@
+[package]
+name = "forge-workspace"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+forge-domain = { path = "../forge-domain" }
+tokio.workspace = true
+uuid.workspace = true
