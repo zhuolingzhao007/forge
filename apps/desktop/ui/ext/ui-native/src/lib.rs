@@ -12,9 +12,10 @@ use forge_runtime::{PiRuntime, RuntimeOptions, ToolHandler};
 use forge_tools::{ToolGateway, WritePolicy, TOOL_NAMES};
 use nsh_core::prelude::*;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 #[native_module("ui-native")]
 fn native(registry: &mut Registry) {
@@ -26,6 +27,15 @@ struct LiveRun {
     running: bool,
     status: String,
     transcript: String,
+}
+
+fn cancel_set() -> &'static Mutex<HashSet<String>> {
+    static SET: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SET.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn is_cancelled(run_id: &str) -> bool {
+    cancel_set().lock().map(|set| set.contains(run_id)).unwrap_or(false)
 }
 
 fn live_map() -> &'static Mutex<HashMap<String, LiveRun>> {
@@ -165,6 +175,11 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             Ok(json!({"runId": run_id}).to_string())
         }
         "/live" => Ok(json!({"runs": live_json()}).to_string()),
+        "/cancel" => {
+            let run_id = params.get("run_id").and_then(|v| v.as_str()).ok_or("missing run_id")?;
+            cancel_set().lock().map_err(|e| e.to_string())?.insert(run_id.to_string());
+            Ok(json!({"ok": true}).to_string())
+        }
         "/events" => {
             let run_id = params.get("run_id").and_then(|v| v.as_str()).ok_or("missing run_id")?;
             let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
@@ -312,10 +327,16 @@ async fn run_agent_background(
         let mut outcome = RunStatus::Completed;
         let mut error_msg: Option<String> = None;
         loop {
-            let event = match rx.recv().await {
-                Ok(e) => e,
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+            if is_cancelled(&run_id) {
+                let _ = runtime.abort(&session_id).await;
+                outcome = RunStatus::Cancelled;
+                break;
+            }
+            let event = match tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
+                Err(_) => continue,
+                Ok(Ok(e)) => e,
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
                     error_msg = Some("runtime event stream closed".into());
                     outcome = RunStatus::Failed;
                     break;
