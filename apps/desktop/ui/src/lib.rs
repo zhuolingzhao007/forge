@@ -322,15 +322,20 @@ pub fn App() -> impl IntoElement {
             .flex_col()
             .bg(move || theme().background)
             .text_color(move || theme().foreground)
-            .p(px(14.0))
-            .gap(px(12.0))
+            .gap(px(0.0))
             .child(
                 // Header
                 view()
+                    .h(px(48.0))
+                    .flex_none()
                     .flex_row()
                     .items_center()
                     .gap(px(10.0))
-                    .child(text("Forge").text_size(px(20.0)))
+                    .px(px(12.0))
+                    .bg(move || theme().card)
+                    .border_b_1()
+                    .border_color(move || theme().border)
+                    .child(text("Forge").text_size(px(18.0)).text_color(move || theme().foreground))
                     .child(
                         view()
                             .px(px(12.0))
@@ -391,8 +396,12 @@ pub fn App() -> impl IntoElement {
             .child(when(move || show_models.get(), move || {
                 let models = models_panel.clone();
                 view()
+                    .mx(px(10.0))
+                    .my(px(8.0))
                     .rounded(move || theme().radius)
                     .bg(move || theme().card)
+                    .border_1()
+                    .border_color(move || theme().border)
                     .p(px(8.0))
                     .child(
                         list({
@@ -432,17 +441,23 @@ pub fn App() -> impl IntoElement {
                 // Body
                 view()
                     .flex_1()
+                    .min_h(px(0.0))
                     .flex_row()
-                    .gap(px(12.0))
+                    .gap(px(10.0))
+                    .p(px(10.0))
                     .child(
                         // Sidebar runs
                         view()
-                            .w(px(360.0))
+                            .w(px(240.0))
+                            .h_full()
+                            .flex_none()
                             .flex_col()
                             .gap(px(8.0))
                             .rounded(move || theme().radius)
                             .bg(move || theme().card)
-                            .p(px(12.0))
+                            .border_1()
+                            .border_color(move || theme().border)
+                            .p(px(10.0))
                             .child(text("运行记录").text_size(px(14.0)).text_color(move || theme().card_foreground))
                             .child(
                                 list(move || runs.get().len(), {
@@ -454,6 +469,8 @@ pub fn App() -> impl IntoElement {
                                             .gap(px(4.0))
                                             .flex_col()
                                             .bg(move || if selected.get() == at.index() { theme().primary } else { theme().background })
+                                            .border_1()
+                                            .border_color(move || if selected.get() == at.index() { theme().primary } else { theme().border })
                                             .on_press({
                                                 let dir = dir.clone();
                                                 move || {
@@ -471,11 +488,11 @@ pub fn App() -> impl IntoElement {
                                             .child(text(move || {
                                                 let r = &runs.get()[at.index()];
                                                 format!("{} · {}", r.status, r.strategy)
-                                            }).text_size(px(12.0)))
+                                            }).text_size(px(12.0)).text_color(move || if selected.get() == at.index() { theme().primary_foreground } else { theme().foreground }))
                                             .child(text(move || {
                                                 let r = &runs.get()[at.index()];
                                                 r.request.chars().take(80).collect::<String>()
-                                            }).text_size(px(12.0)).text_color(move || theme().muted_foreground))
+                                            }).text_size(px(11.0)).text_color(move || if selected.get() == at.index() { theme().primary_foreground } else { theme().muted_foreground }))
                                     }
                                 })
                                 .estimated_item_size(px(58.0))
@@ -487,10 +504,13 @@ pub fn App() -> impl IntoElement {
                         view()
                             .flex_1()
                             .min_w(px(0.0))
+                            .h_full()
                             .flex_col()
                             .gap(px(10.0))
                             .rounded(move || theme().radius)
                             .bg(move || theme().card)
+                            .border_1()
+                            .border_color(move || theme().border)
                             .p(px(14.0))
                             .child(text("任务对话").text_size(px(15.0)).text_color(move || theme().card_foreground))
                             .child(
@@ -573,11 +593,15 @@ pub fn App() -> impl IntoElement {
                     .child(
                         // Right status / events
                         view()
-                            .w(px(360.0))
+                            .w(px(320.0))
+                            .h_full()
+                            .flex_none()
                             .flex_col()
                             .gap(px(10.0))
                             .rounded(move || theme().radius)
                             .bg(move || theme().card)
+                            .border_1()
+                            .border_color(move || theme().border)
                             .p(px(14.0))
                             .child(text("运行状态").text_size(px(15.0)).text_color(move || theme().card_foreground))
                             .child(text(move || status.get()).text_size(px(12.0)).text_color(move || theme().muted_foreground))
