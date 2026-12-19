@@ -1,70 +1,66 @@
 # ui
 
-An app written in Rust: its UI is `src/lib.rs`, and `nsh.json` names the root component (`"root": "App"`).
+A TSX app extended with Rust. `App.tsx` is the app (split it into modules under `src/` as it grows), and its Rust lives
+in `ext/`: `ext/ui-native` is an [nshm](https://nsh.dev/docs/nshm) of the app's own, listed in `nsh.json` `"dependencies"` by
+path, whose `#[native_module("ui-native")]` exports a component (`Badge`), a module (`Format`) and a class
+(`Counter`) that `App.tsx` imports from `ui-native`.
+
+```text
+App.tsx              the entry
+src/                 the app's TSX modules
+ext/                 the app's Rust: one nshm crate per directory
+└── ui-native/
+    ├── Cargo.toml
+    └── src/lib.rs
+nsh.json             "dependencies": { "ui-native": { "path": "ext/ui-native" } }
+```
+
+Add another crate with `cargo new --lib ext/<name>` and `nsh add --path ext/<name>`.
 
 ```sh
-nsh run                      # this machine's backend; --target ios, android, web, macos, linux or windows
-nsh check                    # cargo check of the crate, then type checks App.test.tsx
-nsh test                     # cargo test, then App.test.tsx: the root tested from TypeScript, headless; --target to run it on a platform
-nsh test nsh.json --trace    # headless: what the root mounts, and the time of each commit
+nsh run                      # this machine's backend; --target ios, android, web, macos, linux, windows or gpui
+nsh check                    # type checks App.tsx against the declarations generated from it
+nsh test                     # App.test.tsx, headless (cargo test in ext/<crate> for the Rust); --target to run it on a platform
 nsh package --target web     # or ios, android, macos, linux, windows
 ```
 
-`nsh run` and `nsh package` mount the root on every platform, the browser included, without QuickJS: the app is Rust
-and native code from start to end (in the browser, with NSH's page script). Rust edits rebuild and restart the app.
+`nsh` describes the crate's exports with a small program of the crate and builds the app's hosts with it linked in.
+TSX edits are hot updates; Rust edits rebuild and restart the app. The first build writes the crate's TypeScript declarations into
+`.nsh/types/ui-native.d.ts`, doc comments included.
 
-```sh
-cargo run
-```
+A function or a member runs the way its Rust signature says: one that is not `async` runs inside the TSX call and
+returns its value (`Format.times(2)`, `counter.count`); an `async fn` returns a Promise and runs as a task with NSH's
+services; a module function taking `cx: &mut ModuleCx` reaches the platform in order with the UI and returns a Promise.
+Register more in `ext/ui-native/src/lib.rs` with `registry.register::<…>()` (components), `registry.module::<…>()` and
+`registry.class::<…>()`.
 
-This starts the root directly on the machine's native desktop backend: GTK 4 on Linux, AppKit on macOS, Win32 on
-Windows. Install the backend's development libraries before building.
-
-The `nsh` commands build the app's runners from the NSH crates `Cargo.toml` depends on: crates.io's at the version of
-the `nsh` you run (keep the `nsh-*` dependencies at that version when you upgrade `nsh`), or an NSH checkout's by path.
+The `nsh` commands build the app's hosts with the nshm linked in, from the NSH crates its `Cargo.toml` depends on: crates.io's at the version of the
+`nsh` you run (keep the `nsh-*` dependencies at that version when you upgrade `nsh`), or an NSH checkout's by path.
 
 ## A title bar of your own
 
 The window keeps the system's title bar. To draw your own in its place (the window's background up to its top edge,
-your controls beside the window's), hide the system's and lay out a `title_bar()` row at the top: it moves the window
+your controls beside the window's), hide the system's and lay out a `TitleBar` row at the top: it moves the window
 and keeps its content clear of the window controls where it meets them, so a bar over each pane of a split view only
 steps aside on the pane at the window's edge.
 
-```rust
-use nsh_base::title_bar;
-use nsh_core::{desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes}, prelude::*};
+```tsx
+import { mount, Text, View } from "nsh";
+import { TitleBar } from "nsh/base";
+import { Window } from "nsh/desktop";
 
-app_window()
-    .id("main")
-    .attributes(WindowAttributes {
-        title_bar: Some(TitleBarOptions { style: TitleBarStyle::Hidden, ..Default::default() }),
-        ..Default::default()
-    })
-    .content(|| {
-        view().flex_1().child(
-            title_bar().h(px(44.0)).child(view().px_3().child(text("ui"))),
-        )
-    })
+mount(() => (
+  <Window id="main" titleBar={{ style: "hidden" }}>
+    <View class="flex-1">
+      <TitleBar class="h-11 border-b border-border">
+        <Text class="px-3 font-semibold">ui</Text>
+      </TitleBar>
+    </View>
+  </Window>
+));
 ```
 
 Its own padding goes on a view inside it; see [TitleBar](https://nsh.dev/elements/title-bar).
-
-## Adding a TSX entry
-
-TSX screens can use the Rust components and modules, with hot reloading for the TSX. The crate's set,
-`#[native_module("ui/native")]` in `src/lib.rs`, already exports `App`. Add an `App.tsx`:
-
-```tsx
-import { mount } from "nsh";
-import { App } from "ui/native";
-
-mount(App);
-```
-
-then run it with `nsh run App.tsx` (`tsconfig.json` is there for it and the test): a named TSX entry
-runs on QuickJS, while `nsh run` alone keeps running the Rust root. The first `nsh build App.tsx` writes the TypeScript
-declarations of `ui/native` into `.nsh/types`. Register more with `registry.register::<…>()` (components),
-`registry.module::<…>()` and `registry.class::<…>()`.
 
 NSH-generated files stay in `.nsh/`: runner sources in `.nsh/rust/` and default packages in `.nsh/out/`.
 Cargo keeps its normal `target/` directory and respects your existing `CARGO_TARGET_DIR`.
