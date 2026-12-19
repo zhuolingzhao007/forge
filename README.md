@@ -124,6 +124,10 @@ The scheduler is event-driven: dependencies, file ownership (overlapping write s
 - Provider SDK (`forge-provider-sdk`): `DiscoveryProvider` / `VerificationProvider` / `ContextProvider` traits, built-in Cargo + npm verification/discovery providers and README/architecture context provider, `.agent/providers.toml` enable/disable; VerificationEngine fallback now uses the registry; CLI `forge providers list`.
 - Remote Host (`forge-host`): token-authenticated HTTP/1.1 JSON host exposing `/health`, `/snapshot`, `/events?cursor=&limit=`, `POST /command` using `CommandEnvelope`/`CommandReceipt`; CLI `forge serve --listen 127.0.0.1:7878 --token T`; tested with real TCP requests (401 without token, 200 health, OpenProject dispatch, snapshot cursor).
 
+## Usable NSH workbench
+
+`apps/desktop/ui` is now an end-to-end workbench (no terminal needed): 打开项目 (native folder picker), task input box, 发送 starts a real Pi Agent run with streaming text/tool steps, 运行状态, per-run events/metrics, and run history with refresh. 项目/模型默认走 Pi 首可用模型，写工具在项目根目录内自动允许，受 ToolGateway 路径与哈希冲突保护。
+
 ## Status
 
 Physical v0.3 crate layout is in place:
