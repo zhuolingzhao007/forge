@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { colorScheme, setColorScheme, Text, View } from "nsh";
 import { Badge, Button, Select } from "nsh-shadcn";
 import type { AppState } from "../store";
 
@@ -23,16 +23,24 @@ export function TopBar(props: { state: AppState }) {
         onPress={() => void s.openProject()}
       />
       <View style={{ width: 240 }}>
-        <Select
-          items={items()}
-          value={s.model()}
-          onValueChange={(e) => s.model.set(e.value || "auto")}
-          placeholder="选择模型"
-        />
+        <If when={s.models().length > 0} else={<Text class="text-xs text-muted-foreground">加载模型…</Text>}>
+          <Select
+            items={items()}
+            value={s.model()}
+            onValueChange={(e) => s.model.set(e.value || "auto")}
+            placeholder="选择模型"
+          />
+        </If>
       </View>
       <View class="flex-1" />
       <Badge label={s.busy() ? "执行中" : "Runtime 就绪"} variant={s.busy() ? "default" : "secondary"} />
-      <Button label="设置" variant="ghost" size="sm" onPress={() => s.settingsOpen.set(true)} />
+      <Button
+        label={colorScheme() === "dark" ? "浅色" : "深色"}
+        variant="ghost"
+        size="sm"
+        onPress={() => setColorScheme(colorScheme() === "dark" ? "light" : "dark")}
+      />
+      <Button label="设置" icon="settings" variant="ghost" size="sm" onPress={() => s.settingsOpen.set(true)} />
     </View>
   );
 }

@@ -59,10 +59,25 @@ export function createAppState() {
       runMeta.set(data.run || null);
       currentRun.set(runId);
       const live = (await api("/live")).runs || {};
+      const run = runs().find((r) => r.id === runId);
+      currentPrompt.set(run ? run.request : "");
       if (live[runId]) {
         transcript.set(live[runId].transcript || "");
         liveStatus.set(live[runId].status || "");
       } else {
+        const rep = data.report;
+        const lines: string[] = [];
+        if (data.run) lines.push(`历史运行 · ${data.run.status} · ${data.run.strategy}`);
+        if (rep) lines.push(`工具调用 ${rep.tool_calls} 次 · 修改文件 ${rep.files_changed} 个 · 耗时 ${rep.wall_time_ms}ms`);
+        for (const f of data.files || []) {
+          lines.push(`· ${f.tool === "write_file" ? "write_file" : "edit_file"} ${f.path}`);
+        }
+        if (rep && rep.verification_outcomes && rep.verification_outcomes.length > 0) {
+          lines.push(`验证: ${rep.verification_outcomes.join(", ")}`);
+        } else {
+          lines.push("未执行验证");
+        }
+        transcript.set(lines.join("\n"));
         liveStatus.set(data.run ? `历史运行 · ${data.run.status}` : "");
       }
     } catch (err) {
@@ -117,6 +132,17 @@ export function createAppState() {
     }
   };
 
+  const cancel = async () => {
+    const rid = currentRun();
+    if (!busy() || !rid) return;
+    liveStatus.set("正在取消…");
+    try {
+      await api("/cancel", { run_id: rid });
+    } catch (err) {
+      liveStatus.set("取消失败: " + String(err));
+    }
+  };
+
   const newTask = () => {
     if (busy()) return;
     currentRun.set(null);
@@ -155,7 +181,7 @@ export function createAppState() {
     projects, runs, models, project, model, draft, busy, currentRun, selectedRun,
     currentPrompt, transcript, liveStatus, events, files, report, runMeta, settingsOpen,
     dataDir, nav,
-    refreshBootstrap, loadRun, openProject, send, newTask,
+    refreshBootstrap, loadRun, openProject, send, cancel, newTask,
   };
 }
 

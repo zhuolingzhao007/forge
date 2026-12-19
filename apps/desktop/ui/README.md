@@ -65,4 +65,4 @@ Its own padding goes on a view inside it; see [TitleBar](https://nsh.dev/element
 NSH-generated files stay in `.nsh/`: runner sources in `.nsh/rust/` and default packages in `.nsh/out/`.
 Cargo keeps its normal `target/` directory and respects your existing `CARGO_TARGET_DIR`.
 
-Use the official Cargo toolchain (`cargo`).
+Use the cached Cargo fork (`~/.cargo/bin/cargo`) in PATH for fast shared builds: `PATH="$HOME/.cargo/bin:$PATH" nsh run .`

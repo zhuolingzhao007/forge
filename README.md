@@ -19,8 +19,8 @@ Pi Runtime (runtime/pi, @mariozechner/pi-coding-agent 0.73.1)
 
 ```bash
 pnpm install && pnpm build:runtime
-cargo test          # 23 tests
-cargo build
+~/.cargo/bin/cargo test          # 23 tests
+~/.cargo/bin/cargo build
 cd apps/desktop/ui && nsh check  # NSH Rust app type/build check
 ```
 
@@ -151,6 +151,15 @@ crates/
   forge-nsh          NSH DTO bridge (transactional snapshot + dispatch)
 ```
 
-`cargo test`: 44 tests pass across all crates. `nsh check` / `cargo check --manifest-path apps/desktop/ui/Cargo.toml` passes.
+`~/.cargo/bin/cargo test`: 44 tests pass across all crates. `nsh check` / `cargo check --manifest-path apps/desktop/ui/Cargo.toml` passes.
 
 Note: storage layer still uses `rusqlite` (not SQLx); the rest of the previous backlog is complete. `nsh test` headless runner still times out in this environment.
+
+
+## UI development notes
+
+- UI is TSX + `nsh-shadcn` (`apps/desktop/ui`), Rust bridge in `ext/ui-native`.
+- Start dev host with the cached Cargo fork so builds reuse `~/.cargo/targets`:
+  `cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh run .`
+- TSX edits hot-reload in place; do not restart the host for UI changes.
+- Layered components: `src/store.ts`, `src/api.ts`, `src/types.ts`, `src/components/{TopBar,Sidebar,ChatPanel,Inspector,SettingsDialog}.tsx`.

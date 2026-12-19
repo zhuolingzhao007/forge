@@ -80,12 +80,9 @@ export function ChatPanel(props: { state: AppState }) {
           <View class="flex-row items-center gap-2">
             <Badge label="项目内自动允许写入" variant="secondary" />
             <View class="flex-1" />
-            <Button
-              label={s.busy() ? "运行中…" : "发送"}
-              onPress={() => void s.send()}
-              disabled={s.busy()}
-              size="sm"
-            />
+            <If when={s.busy()} else={<Button label="发送" icon="send" onPress={() => void s.send()} size="sm" />}>
+              <Button label="停止" variant="destructive" onPress={() => void s.cancel()} size="sm" />
+            </If>
           </View>
         </View>
       </CardContent>
