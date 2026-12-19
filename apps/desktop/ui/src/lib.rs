@@ -65,6 +65,27 @@ fn load_events(dir: &Path, run_id: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+fn load_models() -> Vec<(String, String)> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let path = home.join(".pi/agent/models.json");
+    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new(); };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new(); };
+    let mut out = Vec::new();
+    if let Some(providers) = value.get("providers").and_then(|p| p.as_object()) {
+        for (provider, cfg) in providers {
+            if let Some(models) = cfg.get("models").and_then(|m| m.as_array()) {
+                for model in models {
+                    if let Some(id) = model.get("id").and_then(|v| v.as_str()) {
+                        out.push((provider.clone(), id.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    out.truncate(60);
+    out
+}
+
 fn default_runtime_dir() -> PathBuf {
     std::env::var_os("FORGE_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -93,6 +114,7 @@ async fn execute_agent(
     data_dir: PathBuf,
     workspace: PathBuf,
     prompt: String,
+    model_choice: Option<(String, String)>,
     status: Signal<String>,
     transcript: Signal<String>,
     busy: Signal<bool>,
@@ -152,7 +174,7 @@ async fn execute_agent(
                 workspace_id: "workspace-local".into(),
                 cwd: workspace.to_string_lossy().into_owned(),
                 system_prompt,
-                model: None,
+                model: model_choice.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
                 skills: vec![],
                 tools: TOOL_NAMES.iter().map(|s| s.to_string()).collect(),
                 persistence: Some(SessionPersistence {
@@ -278,13 +300,20 @@ pub fn App() -> impl IntoElement {
     let busy = signal(false);
     let project_name = signal(initial_project.as_ref().map(|p| p.name.clone()).unwrap_or_else(|| "未选择项目".into()));
     let project_path = signal(initial_project.as_ref().map(|p| p.root.clone()).unwrap_or_default());
+    let models = load_models();
+    let selected_model = signal(None::<(String, String)>);
+    let model_label = signal(String::from("Auto"));
+    let show_models = signal(false);
+    let input_h = signal(px(22.0));
 
     let dir_for_select = data_dir.clone();
+    let models_for_ui = models.clone();
     let dir_for_open = data_dir.clone();
     let dir_for_send = data_dir.clone();
 
     app_window().id("main").content(move || {
         let dir_open = dir_for_open.clone();
+        let models_panel = models_for_ui.clone();
         let dir_refresh = dir_for_select.clone();
         let dir_send = dir_for_send.clone();
         let dir_rows = dir_for_select.clone();
@@ -310,6 +339,9 @@ pub fn App() -> impl IntoElement {
                             .bg(move || theme().card)
                             .child(text(move || format!("项目: {}", project_name.get())).text_size(px(12.0)))
                             .text_color(move || theme().muted_foreground),
+                    )
+                    .child(
+                        button_like_ghost("模型: ", model_label, move || show_models.update(|v| *v = !*v)),
                     )
                     .child(view().flex_1())
                     .child(
@@ -356,6 +388,46 @@ pub fn App() -> impl IntoElement {
                         }
                     })),
             )
+            .child(when(move || show_models.get(), move || {
+                let models = models_panel.clone();
+                view()
+                    .rounded(move || theme().radius)
+                    .bg(move || theme().card)
+                    .p(px(8.0))
+                    .child(
+                        list({
+                            let count_models = models.clone();
+                            move || count_models.len()
+                        }, {
+                            let row_models = models.clone();
+                            move |at| {
+                                let press_models = row_models.clone();
+                                let text_models = row_models.clone();
+                                view()
+                                    .px(px(10.0))
+                                    .py(px(7.0))
+                                    .rounded(px(6.0))
+                                    .bg(move || theme().background)
+                                    .on_press(move || {
+                                        if let Some((provider, id)) = press_models.get(at.index()).cloned() {
+                                            let label = format!("{}/{}", provider, id);
+                                            model_label.set(label.clone());
+                                            selected_model.set(Some((provider, id)));
+                                        }
+                                        show_models.set(false);
+                                    })
+                                    .child(text(move || {
+                                        text_models
+                                            .get(at.index())
+                                            .map(|(p, id)| format!("{p} / {id}"))
+                                            .unwrap_or_default()
+                                    }).text_size(px(12.0)))
+                            }
+                        })
+                        .estimated_item_size(px(30.0))
+                        .h(px(180.0)),
+                    )
+            }))
             .child(
                 // Body
                 view()
@@ -414,6 +486,7 @@ pub fn App() -> impl IntoElement {
                         // Center conversation / composer
                         view()
                             .flex_1()
+                            .min_w(px(0.0))
                             .flex_col()
                             .gap(px(10.0))
                             .rounded(move || theme().radius)
@@ -421,11 +494,23 @@ pub fn App() -> impl IntoElement {
                             .p(px(14.0))
                             .child(text("任务对话").text_size(px(15.0)).text_color(move || theme().card_foreground))
                             .child(
-                                view()
+                                scroll()
                                     .flex_1()
-                                    .flex_col()
-                                    .gap(px(6.0))
-                                    .child(text(move || transcript.get()).text_size(px(13.0)).text_color(move || theme().card_foreground)),
+                                    .w_full()
+                                    .child(
+                                        view()
+                                            .w_full()
+                                            .p(px(2.0))
+                                            .child(
+                                                text(move || {
+                                                    let t = transcript.get();
+                                                    if t.is_empty() { "任务输出会实时显示在这里…".to_string() } else { t }
+                                                })
+                                                .w_full()
+                                                .text_size(px(13.0))
+                                                .text_color(move || theme().card_foreground),
+                                            ),
+                                    ),
                             )
                             .child(
                                 view()
@@ -434,9 +519,12 @@ pub fn App() -> impl IntoElement {
                                     .gap(px(8.0))
                                     .child(
                                         input()
+                                            .multiline(true)
                                             .value(move || draft.get())
                                             .on_change(move |text: &str| draft.set(text.to_owned()))
+                                            .on_content_size_change(move |e: &Size<Points>| input_h.set(e.height.min(px(140.0))))
                                             .placeholder("描述你要完成的任务…")
+                                            .h(move || input_h.get().max(px(22.0)) + px(22.0))
                                             .flex_1()
                                             .px(px(12.0))
                                             .py(px(10.0))
@@ -470,6 +558,7 @@ pub fn App() -> impl IntoElement {
                                                 dir_send.clone(),
                                                 PathBuf::from(root),
                                                 prompt,
+                                                selected_model.get(),
                                                 status,
                                                 transcript,
                                                 busy,
@@ -518,4 +607,24 @@ fn button_like(label: &'static str, on_press: impl Fn() + 'static) -> impl IntoE
         .active(|s| s.opacity(0.7))
         .on_press(on_press)
         .child(text(label).text_size(px(12.0)).text_color(move || theme().primary_foreground))
+}
+
+
+fn button_like_ghost(
+    prefix: &'static str,
+    label: Signal<String>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    view()
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(move || theme().radius)
+        .bg(move || theme().background)
+        .active(|s| s.opacity(0.7))
+        .on_press(on_press)
+        .child(
+            text(move || format!("{prefix}{}", label.get()))
+                .text_size(px(12.0))
+                .text_color(move || theme().foreground),
+        )
 }
