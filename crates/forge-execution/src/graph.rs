@@ -403,3 +403,55 @@ mod tests {
         assert!(!patterns_overlap("src/a/**", "src/b/**"));
     }
 }
+
+
+/// Add a Verification node per write-scoped implementation task; verification runs
+/// as an independently scheduled node, not inside the agent invocation.
+pub fn expand_with_verification(mut graph: TaskGraph, level: VerificationLevel) -> TaskGraph {
+    let tasks: Vec<Task> = graph.tasks.values().cloned().collect();
+    for t in tasks {
+        if t.kind != TaskKind::Implement || t.scope.write.is_empty() || t.profile == "verification" {
+            continue;
+        }
+        let verify_id = format!("{}-verify", t.id);
+        if graph.tasks.contains_key(&TaskId::from(verify_id.as_str())) {
+            continue;
+        }
+        let mut verify = t.clone();
+        verify.id = TaskId::from(verify_id.as_str());
+        verify.objective = format!("Verify changes of task {}", t.id);
+        verify.kind = TaskKind::Verify;
+        verify.profile = "verification".into();
+        verify.skills = vec![format!("verify:{}", level.as_str())];
+        verify.dependencies = vec![t.id.clone()];
+        verify.scope.write.clear();
+        verify.resources.clear();
+        let _ = graph.add_task(verify);
+    }
+    graph
+}
+
+#[cfg(test)]
+mod verification_tests {
+    use super::*;
+    #[test]
+    fn adds_verification_nodes_depending_on_tasks() {
+        let mut graph = TaskGraph::new();
+        let mut t = Task {
+            id: TaskId::from("impl-a"), run_id: RunId::from("r"), objective: "impl".into(),
+            kind: TaskKind::Implement, status: TaskStatus::Pending, dependencies: vec![],
+            profile: "worker".into(), skills: vec![], scope: FileScope { write: vec!["src/a.rs".into()], ..FileScope::default() },
+            isolation: "shared".into(), risk: RiskLevel::Low, acceptance: vec![], resources: vec![], revision: 0,
+        };
+        graph.add_task(t.clone()).unwrap();
+        t.id = TaskId::from("impl-b");
+        t.scope.write = vec!["src/b.rs".into()];
+        graph.add_task(t).unwrap();
+        let expanded = expand_with_verification(graph, VerificationLevel::L2);
+        assert_eq!(expanded.tasks.len(), 4);
+        let v = expanded.tasks.get(&TaskId::from("impl-a-verify")).unwrap();
+        assert_eq!(v.kind, TaskKind::Verify);
+        assert_eq!(v.dependencies, vec![TaskId::from("impl-a")]);
+        assert!(v.scope.write.is_empty());
+    }
+}

@@ -111,6 +111,14 @@ The scheduler is event-driven: dependencies, file ownership (overlapping write s
 - Benchmark repetitions: fixture `repetitions` runs each variant repeatedly, reports pass rate and average duration; stores every attempt.
 - Spans recorded by ToolGateway and inspectable with `forge inspect <run-id>`; `forge doctor` checks DB migrations/Node/Pi entry.
 
+## Project index, mission automation, verification DAG nodes
+
+- Project Model index (`forge-project::index`): Cargo/npm workspace component discovery, incremental content-hash file indexing, symbol extraction (Rust/TS/JS/Python/Go), SQLite tables `indexed_files/project_components/project_symbols/project_index_meta`, ToolGateway edit invalidation; CLI `forge project index|inspect|symbols <query>` (verified on repo: 103 files, 17 components, 800 symbols).
+- Mission automation: `forge run --mission ID` injects handoff context and auto-records handoff; `forge team --mission ID` auto records remaining failed tasks.
+- Per-task Verification DAG nodes: `forge team --verify-nodes L1..L5` expands write-task graphs with independent Verify nodes executed by VerificationEngine (not inside Pi sessions); tested graph expansion.
+- Retention GC: `[retention] session_days/evaluation_days` in `<data>/config.toml`; `forge storage gc` removes only aged orphan session dirs and expired evaluation records (`--dry-run` supported, tested).
+- NSH bridge: added `OpenProject`, `RecoverRun`, `ResumeRun` commands; UI run detail shows observability metrics summary; NSH check passes.
+
 ## Status
 
 Physical v0.3 crate layout is in place:

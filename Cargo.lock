@@ -162,6 +162,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "toml",
  "uuid",
 ]
 
@@ -177,6 +178,7 @@ dependencies = [
  "forge-execution",
  "forge-knowledge",
  "forge-observability",
+ "forge-project",
  "forge-protocol",
  "forge-runtime",
  "forge-store",
@@ -276,6 +278,9 @@ dependencies = [
 name = "forge-project"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "forge-domain",
+ "forge-store",
  "serde",
  "serde_json",
  "toml",
@@ -322,6 +327,7 @@ dependencies = [
  "blake3",
  "forge-domain",
  "forge-observability",
+ "forge-project",
  "forge-protocol",
  "forge-runtime",
  "forge-store",

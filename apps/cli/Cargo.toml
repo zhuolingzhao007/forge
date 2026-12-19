@@ -11,6 +11,7 @@ path = "src/main.rs"
 forge-application = { path = "../../crates/forge-application" }
 forge-execution = { path = "../../crates/forge-execution" }
 forge-evaluation = { path = "../../crates/forge-evaluation" }
+forge-project = { path = "../../crates/forge-project" }
 forge-tools = { path = "../../crates/forge-tools" }
 forge-workspace = { path = "../../crates/forge-workspace" }
 forge-verification = { path = "../../crates/forge-verification" }

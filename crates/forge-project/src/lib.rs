@@ -1,3 +1,5 @@
+pub mod index;
+pub use index::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 

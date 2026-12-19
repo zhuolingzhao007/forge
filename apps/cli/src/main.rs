@@ -38,6 +38,7 @@ const USAGE: &str = "usage:
   forge doctor [--data-dir DIR] [--runtime-dir DIR]
   forge mission create --workspace DIR objective | list | handoff <id> [--run ID --completed TEXT --remaining TEXT] | resume <id>
   forge storage inspect | gc [--data-dir DIR] [--dry-run]
+  forge project index|inspect|symbols <query> [--workspace DIR] [--data-dir DIR]
   forge --help
 
 run options:
@@ -48,11 +49,14 @@ run options:
   --worktree             run in a fresh detached git worktree (kept after run)
   --verify LEVEL         run verification after agent completion (L1..L5)
   --resume SESSION_ID    resume a persisted Pi session
+  --mission MISSION_ID   inject mission handoff context and auto-record handoff
   --system-prompt TEXT   override system prompt
 
 team options:
   --plan FILE            JSON plan: {tasks:[{id,objective,depends_on,write_scope,resources,kind}]}
   --max-agents N         max concurrent task sessions (default 2)
+  --mission MISSION_ID   auto-record handoff for failed/pending tasks
+  --verify-nodes LEVEL   add per-task Verification DAG nodes (L1..L5)
   --resource KEY=CAP     resource capacity (repeatable; defaults: heavy_build=1, light_tests=4, llm_sessions=4, worktrees=3)
   plus --workspace/--data-dir/--runtime-dir/--provider/--model/--read-only/--ask/--verify
 
@@ -72,6 +76,7 @@ struct RunArgs {
     worktree: bool,
     verify: Option<VerificationLevel>,
     resume: Option<String>,
+    mission: Option<String>,
     prompt: String,
 }
 
@@ -98,6 +103,7 @@ fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
     let mut worktree = false;
     let mut verify = None;
     let mut resume = None;
+    let mut mission = None;
     let mut system_prompt =
         "You are Forge's coding agent. Work on the user's project using only the provided tools. Read files before editing; pass the sha256 from read_file as expected_hash. Keep answers concise."
             .to_string();
@@ -116,6 +122,7 @@ fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
             "--model" => model = Some(next("--model")?),
             "--system-prompt" => system_prompt = next("--system-prompt")?,
             "--resume" => resume = Some(next("--resume")?),
+            "--mission" => mission = Some(next("--mission")?),
             "--read-only" => read_only = true,
             "--ask" => ask = true,
             "--worktree" => worktree = true,
@@ -147,6 +154,7 @@ fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
         worktree,
         verify,
         resume,
+        mission,
         prompt: words.join(" "),
     })
 }
@@ -214,6 +222,7 @@ async fn main() {
         Some("doctor") => cmd_doctor(args[1..].to_vec()).await,
         Some("mission") => cmd_mission(args[1..].to_vec()),
         Some("storage") => cmd_storage(args[1..].to_vec()),
+        Some("project") => cmd_project(args[1..].to_vec()),
         Some("team") => cmd_team(args[1..].to_vec()).await,
         Some("run") => cmd_run(args[1..].to_vec()).await,
         _ => cmd_run(args).await,
@@ -421,9 +430,16 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         (None, None) => None,
         _ => return Err("--provider and --model must be given together".into()),
     };
+    let base_prompt = match &args.mission {
+        Some(mission_id) => match forge_application::MissionService::new(forge.storage.clone()).resume_context(mission_id) {
+            Ok(ctx) => format!("{ctx}\n\n{}", args.system_prompt),
+            Err(err) => { eprintln!("[forge] mission context unavailable: {err}"); args.system_prompt.clone() }
+        },
+        None => args.system_prompt.clone(),
+    };
     let assembled_system_prompt = build_context(
         "implement",
-        &args.system_prompt,
+        &base_prompt,
         &forge,
         project.id.as_str(),
     )
@@ -557,6 +573,19 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         }
     } else {
         let _ = forge.runs.transition(&mut run, RunStatus::Completed);
+    }
+    if let Some(mission_id) = &args.mission {
+        let remaining = if run.status == RunStatus::Completed { String::new() } else { run.status.as_str().to_string() };
+        let service = forge_application::MissionService::new(forge.storage.clone());
+        if let Err(err) = service.add_handoff(
+            mission_id,
+            Some(run.id.as_str()),
+            &args.prompt,
+            &remaining,
+            run.base_revision.as_deref().unwrap_or(""),
+        ) {
+            eprintln!("[forge] mission handoff failed: {err}");
+        }
     }
     eprintln!("[forge] run {} finished with status {}", run.id, run.status.as_str());
     Ok(exit_code)
@@ -926,6 +955,8 @@ struct TeamArgs {
     read_only: bool,
     ask: bool,
     verify: Option<VerificationLevel>,
+    verify_nodes: Option<VerificationLevel>,
+    mission: Option<String>,
 }
 
 fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
@@ -946,6 +977,8 @@ fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
     let mut read_only = false;
     let mut ask = false;
     let mut verify = None;
+    let mut verify_nodes = None;
+    let mut mission = None;
     let mut iter = raw.into_iter();
     while let Some(arg) = iter.next() {
         let mut next = |name: &str| iter.next().ok_or(format!("missing value for {name}"));
@@ -964,6 +997,11 @@ fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
             "--model" => model = Some(next("--model")?),
             "--read-only" => read_only = true,
             "--ask" => ask = true,
+            "--mission" => mission = Some(next("--mission")?),
+            "--verify-nodes" => {
+                let value = next("--verify-nodes")?;
+                verify_nodes = Some(VerificationLevel::parse(&value).ok_or(format!("invalid level: {value}"))?);
+            }
             "--verify" => {
                 let value = next("--verify")?;
                 verify = Some(VerificationLevel::parse(&value).ok_or(format!("invalid level: {value}"))?);
@@ -986,6 +1024,8 @@ fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
         read_only,
         ask,
         verify,
+        verify_nodes,
+        mission,
     })
 }
 
@@ -1058,6 +1098,9 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     if !lint.errors.is_empty() {
         return Err(format!("plan lint errors: {}", lint.errors.join("; ")));
     }
+    if let Some(level) = args.verify_nodes {
+        graph = forge_execution::expand_with_verification(graph, level);
+    }
 
     let router = Arc::new(SessionToolRouter::new());
     let runtime = start_runtime(args.runtime_dir.clone(), router.clone()).await?;
@@ -1074,6 +1117,8 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     let run_id = run.id.clone();
     let root_c = root.clone();
     let data_dir = args.data_dir.clone();
+    let engine = forge.verification.clone();
+    let project_id_c = project.id.clone();
     let executor: Arc<dyn forge_execution::TaskExecutor> = Arc::new(forge_execution::AsyncFnExecutor(move |task: Task| {
             let rt = rt.clone();
             let router = router_c.clone();
@@ -1083,8 +1128,32 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             let data_dir = data_dir.clone();
             let policy = policy.clone();
             let model = model.clone();
+            let engine = engine.clone();
+            let project_id_c = project_id_c.clone();
             async move {
                 let task_id = task.id.to_string();
+                if task.kind == TaskKind::Verify && task.profile == "verification" {
+                    let level = task
+                        .skills
+                        .iter()
+                        .find_map(|s| s.strip_prefix("verify:").and_then(VerificationLevel::parse))
+                        .unwrap_or(VerificationLevel::L2);
+                    let plan = match engine.plan(&root, level, &[]) {
+                        Ok(p) => p,
+                        Err(err) => { eprintln!("[team][{task_id}] verification plan error: {err}"); return TaskStatus::Failed; }
+                    };
+                    match engine.execute(&root, &plan, Some(project_id_c.as_str()), Some(run_id.as_str())).await {
+                        Ok(res) if res.outcome == VerificationOutcome::Passed => {
+                            eprintln!("[team][{task_id}] verification {} passed", level.as_str());
+                            return TaskStatus::Succeeded;
+                        }
+                        Ok(res) => {
+                            eprintln!("[team][{task_id}] verification {} {}", level.as_str(), res.outcome.as_str());
+                            return TaskStatus::Failed;
+                        }
+                        Err(err) => { eprintln!("[team][{task_id}] verification error: {err}"); return TaskStatus::Failed; }
+                    }
+                }
                 let session_id = format!("task-{}", task_id);
                 let invocation_id = format!("inv-{}", task_id);
                 let gateway = match ToolGateway::new(&root, policy)
@@ -1180,10 +1249,12 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
 
     runtime.stop().await;
     let mut failures = 0;
+    let mut remaining_tasks = Vec::new();
     for task in final_graph.tasks.values() {
         println!("{}\t{}\t{}", task.id, task.status.as_str(), task.objective);
         if task.status != TaskStatus::Succeeded {
             failures += 1;
+            remaining_tasks.push(format!("{}: {} ({})", task.id, task.objective, task.status.as_str()));
         }
     }
     let mut exit_code = if failures == 0 { 0 } else { 1 };
@@ -1200,6 +1271,18 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         }
     } else {
         let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+    }
+    if let Some(mission_id) = &args.mission {
+        let service = forge_application::MissionService::new(forge.storage.clone());
+        if let Err(err) = service.add_handoff(
+            mission_id,
+            Some(run.id.as_str()),
+            &format!("team plan {}", args.plan_path.display()),
+            &remaining_tasks.join("\n"),
+            run.base_revision.as_deref().unwrap_or(""),
+        ) {
+            eprintln!("[team] mission handoff failed: {err}");
+        }
     }
     eprintln!("[team] run {} finished with {} failure(s)", run.id, failures);
     Ok(exit_code)
@@ -1399,13 +1482,68 @@ fn cmd_storage(args: Vec<String>) -> Result<i32, String> {
             println!("{}", serde_json::to_string_pretty(&inv).map_err(|e| e.to_string())?);
         }
         "gc" => {
-            let removed = forge_application::gc_storage(&forge.storage, &data_dir, dry_run).map_err(|e| e.to_string())?;
-            println!("{} orphan session dir(s) {}", removed.len(), if dry_run { "would be removed" } else { "removed" });
-            for item in removed {
+            let report = forge_application::gc_storage(&forge.storage, &data_dir, dry_run).map_err(|e| e.to_string())?;
+            println!(
+                "{} orphan session dir(s) {}, {} expired evaluation run(s) {}",
+                report.orphans.len(),
+                if dry_run { "would be removed" } else { "removed" },
+                report.expired_evaluation_runs,
+                if dry_run { "would be removed" } else { "removed" }
+            );
+            for item in report.orphans {
                 println!("  {item}");
             }
         }
         other => return Err(format!("unknown storage subcommand: {other}")),
+    }
+    Ok(0)
+}
+
+
+fn cmd_project(args: Vec<String>) -> Result<i32, String> {
+    let sub = args.first().cloned().unwrap_or_else(|| "inspect".into());
+    let mut workspace = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut data_dir = default_data_dir();
+    let mut positional: Vec<String> = Vec::new();
+    let mut iter = args[1.min(args.len())..].iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--workspace" | "--cwd" => workspace = PathBuf::from(iter.next().ok_or("missing value for --workspace")?),
+            "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
+            other if other.starts_with('-') => return Err(format!("unknown project option: {other}")),
+            other => positional.push(other.to_string()),
+        }
+    }
+    let root = workspace.canonicalize().map_err(|e| e.to_string())?;
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
+    match sub.as_str() {
+        "index" => {
+            let report = forge_project::index_project(&root, project.id.as_str(), &forge.storage)
+                .map_err(|e| e.to_string())?;
+            println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+        }
+        "inspect" => {
+            let files = forge.storage.list_indexed_files(project.id.as_str()).map_err(|e| e.to_string())?;
+            let components = forge.storage.list_components(project.id.as_str()).map_err(|e| e.to_string())?;
+            let generation = forge.storage.index_generation(project.id.as_str()).map_err(|e| e.to_string())?;
+            println!("indexed files: {}", files.len());
+            println!("generation: {generation}");
+            for c in components {
+                println!("component {} root={} language={:?} manifest={:?}", c.name, c.root, c.language, c.manifest);
+            }
+        }
+        "symbols" => {
+            let query = positional.join(" ");
+            if query.is_empty() {
+                return Err("project symbols requires a query".into());
+            }
+            let symbols = forge.storage.search_symbols(project.id.as_str(), &query, 50).map_err(|e| e.to_string())?;
+            for sym in symbols {
+                println!("{}\t{}:{}\t{}", sym.kind, sym.path, sym.line, sym.name);
+            }
+        }
+        other => return Err(format!("unknown project subcommand: {other}")),
     }
     Ok(0)
 }

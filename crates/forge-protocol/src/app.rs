@@ -4,8 +4,11 @@ use serde_json::Value;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "payload", rename_all = "snake_case")]
 pub enum AppCommand {
+    OpenProject { path: String },
     CreateRun { project_id: String, request: String },
     CancelRun { run_id: String },
+    RecoverRun { run_id: String },
+    ResumeRun { run_id: String },
     ResolveApproval { approval_id: String, approve: bool },
 }
 

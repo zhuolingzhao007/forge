@@ -48,10 +48,16 @@ fn load_runs(dir: &Path) -> Result<Vec<RunRow>, String> {
 fn load_events(dir: &Path, run_id: &str) -> Result<Vec<String>, String> {
     let forge = Forge::open(dir).map_err(|e| e.to_string())?;
     let events = forge.runs.events(run_id, 0, 100).map_err(|e| e.to_string())?;
-    Ok(events
-        .into_iter()
-        .map(|e| format!("#{} {} {}", e.seq, e.event_type, e.payload_json))
-        .collect())
+    let mut out = Vec::new();
+    if let Ok(report) = forge_observability::build_run_report(&forge.storage, run_id) {
+        out.push(format!(
+            "metrics: wall={}ms spans={} tools={} changed={} conflicts={} verify={:?}",
+            report.wall_time_ms, report.span_count, report.tool_calls, report.files_changed,
+            report.edit_conflicts, report.verification_outcomes
+        ));
+    }
+    out.extend(events.into_iter().map(|e| format!("#{} {} {}", e.seq, e.event_type, e.payload_json)));
+    Ok(out)
 }
 
 #[component]

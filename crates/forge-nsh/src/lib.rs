@@ -61,6 +61,11 @@ impl NshBridge {
     pub async fn dispatch(&self, envelope: CommandEnvelope) -> CommandReceipt {
         let command_id = envelope.command_id.clone();
         let result: Result<Option<String>, String> = match envelope.command {
+            AppCommand::OpenProject { path } => self
+                .projects
+                .open_project(&path)
+                .map(|p| Some(p.id.to_string()))
+                .map_err(|e| e.to_string()),
             AppCommand::CreateRun { project_id, request } => {
                 let pid = forge_domain::ProjectId::from(project_id.as_str());
                 self.runs
@@ -78,6 +83,22 @@ impl NshBridge {
                         .map_err(|e| e.to_string()),
                     Ok(None) => Err("run not found".into()),
                     Err(e) => Err(e),
+                }
+            }
+            AppCommand::RecoverRun { run_id } | AppCommand::ResumeRun { run_id } => {
+                match self.storage.get_run(&run_id) {
+                    Ok(Some(mut run)) => {
+                        if run.status.is_terminal() {
+                            Err(format!("run {run_id} is already terminal ({})", run.status.as_str()))
+                        } else {
+                            self.runs
+                                .transition(&mut run, RunStatus::Paused)
+                                .map(|_| Some(run_id))
+                                .map_err(|e| e.to_string())
+                        }
+                    }
+                    Ok(None) => Err("run not found".into()),
+                    Err(e) => Err(e.to_string()),
                 }
             }
             AppCommand::ResolveApproval { approval_id, .. } => {

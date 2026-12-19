@@ -9,6 +9,7 @@ forge-protocol = { path = "../forge-protocol" }
 forge-runtime = { path = "../forge-runtime" }
 forge-store = { path = "../forge-store" }
 forge-observability = { path = "../forge-observability" }
+forge-project = { path = "../forge-project" }
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -532,6 +532,7 @@ impl ToolGateway {
     fn finish_edit(&self, intent: Option<String>, rel: &str, after_hash: &str) {
         let Some(storage) = self.storage.as_ref() else { return };
         let _ = storage.invalidate_knowledge_for_path(rel);
+        let _ = forge_project::invalidate_path(storage, &self.root, rel);
         if let Some(id) = intent {
             if let Err(err) = storage.update_edit_status(&id, "applied") {
                 eprintln!("[forge] failed to update edit journal: {err}");
