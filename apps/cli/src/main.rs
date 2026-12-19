@@ -34,6 +34,8 @@ const USAGE: &str = "usage:
   forge skills list
   forge recover [--data-dir DIR] [--mark-paused] [--workspace DIR]
   forge benchmark --fixture DIR [--variant ID] [--data-dir DIR]
+  forge inspect <run-id> [--data-dir DIR]    # metrics/span report
+  forge doctor [--data-dir DIR] [--runtime-dir DIR]
   forge --help
 
 run options:
@@ -206,6 +208,8 @@ async fn main() {
         Some("skills") => cmd_skills(args[1..].to_vec()),
         Some("recover") => cmd_recover(args[1..].to_vec()),
         Some("benchmark") => cmd_benchmark(args[1..].to_vec()).await,
+        Some("inspect") => cmd_inspect(args[1..].to_vec()),
+        Some("doctor") => cmd_doctor(args[1..].to_vec()).await,
         Some("team") => cmd_team(args[1..].to_vec()).await,
         Some("run") => cmd_run(args[1..].to_vec()).await,
         _ => cmd_run(args).await,
@@ -1243,4 +1247,65 @@ async fn cmd_benchmark(args: Vec<String>) -> Result<i32, String> {
         }
     }
     Ok(if failures == 0 { 0 } else { 1 })
+}
+
+
+fn cmd_inspect(args: Vec<String>) -> Result<i32, String> {
+    let mut data_dir = default_data_dir();
+    let mut run_id = None;
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
+            other if run_id.is_none() && !other.starts_with('-') => run_id = Some(other.to_string()),
+            other => return Err(format!("unknown inspect option: {other}")),
+        }
+    }
+    let run_id = run_id.ok_or("inspect requires a run id")?;
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let report = forge_observability::build_run_report(&forge.storage, &run_id)?;
+    println!("Run                 {}", report.run_id);
+    println!("Wall Time           {} ms", report.wall_time_ms);
+    println!("Span Wall           {:?}", report.by_kind_wall_ms);
+    println!("Cumulative Spans    {} ms ({} spans)", report.cumulative_span_ms, report.span_count);
+    println!("Tool Calls          {} ({} failed)", report.tool_calls, report.failed_tool_calls);
+    println!("Files Read          {} ({} unique, {} duplicate)", report.files_read, report.unique_files_read, report.duplicate_file_reads);
+    println!("Files Changed       {}", report.files_changed);
+    println!("Commands            {} ({} duplicate)", report.commands_executed, report.duplicate_commands);
+    println!("Edit Conflicts      {}", report.edit_conflicts);
+    println!("Verification        {:?}", report.verification_outcomes);
+    Ok(0)
+}
+
+async fn cmd_doctor(args: Vec<String>) -> Result<i32, String> {
+    let mut data_dir = default_data_dir();
+    let mut runtime_dir = default_runtime_dir();
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
+            "--runtime-dir" => runtime_dir = PathBuf::from(iter.next().ok_or("missing value for --runtime-dir")?),
+            other => return Err(format!("unknown doctor option: {other}")),
+        }
+    }
+    let mut ok = true;
+    match Forge::open(&data_dir) {
+        Ok(forge) => match forge.storage.applied_migrations() {
+            Ok(versions) => println!("ok   database: {} migrations applied", versions.len()),
+            Err(err) => { ok = false; println!("fail database migrations: {err}"); }
+        },
+        Err(err) => { ok = false; println!("fail database: {err}"); }
+    }
+    match tokio::process::Command::new("node").arg("--version").output().await {
+        Ok(out) if out.status.success() => println!("ok   node: {}", String::from_utf8_lossy(&out.stdout).trim()),
+        _ => { ok = false; println!("fail node not available"); }
+    }
+    let entry = runtime_dir.join("dist/main.js");
+    if entry.exists() {
+        println!("ok   pi runtime: {}", entry.display());
+    } else {
+        ok = false;
+        println!("fail pi runtime entry missing: {} (run pnpm build:runtime)", entry.display());
+    }
+    Ok(if ok { 0 } else { 1 })
 }

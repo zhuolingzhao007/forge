@@ -176,6 +176,7 @@ dependencies = [
  "forge-evaluation",
  "forge-execution",
  "forge-knowledge",
+ "forge-observability",
  "forge-protocol",
  "forge-runtime",
  "forge-store",
@@ -261,6 +262,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-observability"
+version = "0.1.0"
+dependencies = [
+ "forge-domain",
+ "forge-store",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "forge-project"
 version = "0.1.0"
 dependencies = [
@@ -309,6 +321,7 @@ dependencies = [
  "async-trait",
  "blake3",
  "forge-domain",
+ "forge-observability",
  "forge-protocol",
  "forge-runtime",
  "forge-store",
@@ -337,7 +350,10 @@ dependencies = [
 name = "forge-workspace"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "forge-domain",
+ "serde",
+ "serde_json",
  "tokio",
  "uuid",
 ]

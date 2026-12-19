@@ -16,6 +16,7 @@ members = [
     "crates/forge-project",
     "crates/forge-execution",
     "crates/forge-evaluation",
+    "crates/forge-observability",
     "crates/forge-nsh",
 ]
 

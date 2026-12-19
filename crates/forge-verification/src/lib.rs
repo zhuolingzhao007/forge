@@ -81,6 +81,22 @@ pub struct VerificationResult {
 struct ProjectConfig {
     #[serde(default)]
     commands: Vec<CommandConfig>,
+    #[serde(default)]
+    verification: VerificationRules,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct VerificationRules {
+    #[serde(default)]
+    rules: Vec<VerificationRule>,
+}
+
+#[derive(Debug, Deserialize)]
+struct VerificationRule {
+    name: String,
+    #[serde(default)]
+    paths: Vec<String>,
+    minimum_level: u8,
 }
 
 #[derive(Debug, Deserialize)]
@@ -128,14 +144,34 @@ impl VerificationEngine {
     ) -> Result<VerificationPlan, ForgeError> {
         let root = project_root.canonicalize()?;
         let config_path = root.join(".agent/project.toml");
-        let configured = if config_path.exists() {
+        let parsed = if config_path.exists() {
             let text = std::fs::read_to_string(&config_path)?;
-            toml::from_str::<ProjectConfig>(&text)
-                .map_err(|e| ForgeError::InvalidInput(format!(".agent/project.toml: {e}")))?
-                .commands
+            Some(toml::from_str::<ProjectConfig>(&text)
+                .map_err(|e| ForgeError::InvalidInput(format!(".agent/project.toml: {e}")))?)
         } else {
-            Vec::new()
+            None
         };
+        let mut effective_level = level;
+        let mut rule_reasons = Vec::new();
+        if let Some(config) = &parsed {
+            for rule in &config.verification.rules {
+                let lvl = match rule.minimum_level {
+                    1 => VerificationLevel::L1,
+                    2 => VerificationLevel::L2,
+                    3 => VerificationLevel::L3,
+                    4 => VerificationLevel::L4,
+                    _ => VerificationLevel::L5,
+                };
+                if changed.iter().any(|path| rule.paths.iter().any(|p| forge_domain::paths::path_matches(p, path))) {
+                    if lvl as u8 > effective_level as u8 {
+                        effective_level = lvl;
+                    }
+                    rule_reasons.push(format!("rule '{}' matches changed paths -> min {}", rule.name, lvl.as_str()));
+                }
+            }
+        }
+        let level = effective_level;
+        let configured = parsed.map(|c| c.commands).unwrap_or_default();
 
         let mut checks = Vec::new();
         let mut rationale = Vec::new();
@@ -149,6 +185,7 @@ impl VerificationEngine {
             }
         };
 
+        rationale.extend(rule_reasons);
         if !configured.is_empty() {
             for command in configured {
                 if !wanted.contains(&command.capability.as_str()) {
@@ -545,6 +582,37 @@ args = ["-c", "echo run >> count.txt; echo ok"]
         assert!(second.cached);
         let lines = std::fs::read_to_string(root.join("count.txt")).unwrap().lines().count();
         assert_eq!(lines, 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn verification_rules_escalate_level_for_contract_paths() {
+        let root = temp_project(
+            "rules",
+            r#"
+[[commands]]
+id = "unit"
+capability = "test"
+program = "sh"
+args = ["-c", "true"]
+
+[[verification.rules]]
+name = "docs"
+paths = ["docs/**", "**/*.md"]
+minimum_level = 1
+
+[[verification.rules]]
+name = "public-contract"
+paths = ["contracts/**"]
+minimum_level = 4
+"#,
+        );
+        let engine = VerificationEngine::new(None);
+        let docs = engine.plan(&root, VerificationLevel::L2, &["docs/readme.md".into()]).unwrap();
+        assert_eq!(docs.level, VerificationLevel::L2);
+        let contract = engine.plan(&root, VerificationLevel::L2, &["contracts/api.proto".into()]).unwrap();
+        assert_eq!(contract.level, VerificationLevel::L4);
+        assert!(contract.rationale.iter().any(|r| r.contains("public-contract")));
         let _ = std::fs::remove_dir_all(root);
     }
 

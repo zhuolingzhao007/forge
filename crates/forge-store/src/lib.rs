@@ -22,6 +22,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0005_sessions", include_str!("../../../migrations/0005_sessions.sql")),
     ("0007_execution_plans", include_str!("../../../migrations/0007_execution_plans.sql")),
     ("0008_knowledge_deps", include_str!("../../../migrations/0008_knowledge_deps.sql")),
+    ("0009_observability", include_str!("../../../migrations/0009_observability.sql")),
 ];
 
 pub struct Storage {
@@ -100,6 +101,19 @@ pub struct EvaluationRunRecord {
     pub duration_ms: i64,
     pub result_json: String,
     pub created_at: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct SpanRecord {
+    pub id: String,
+    pub run_id: String,
+    pub task_id: Option<String>,
+    pub attempt_id: Option<String>,
+    pub parent_id: Option<String>,
+    pub kind: String,
+    pub started_at_ms: u64,
+    pub finished_at_ms: Option<u64>,
+    pub attributes_json: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -691,6 +705,36 @@ impl Storage {
         Ok(())
     }
 
+    pub fn insert_span(&self, span: &SpanRecord) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO execution_spans(id, run_id, task_id, attempt_id, parent_id, kind, started_at_ms, finished_at_ms, attributes_json)\n             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![span.id, span.run_id, span.task_id, span.attempt_id, span.parent_id, span.kind, span.started_at_ms as i64, span.finished_at_ms.map(|v| v as i64), span.attributes_json],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_spans(&self, run_id: &str) -> Result<Vec<SpanRecord>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, run_id, task_id, attempt_id, parent_id, kind, started_at_ms, finished_at_ms, attributes_json\n             FROM execution_spans WHERE run_id=?1 ORDER BY started_at_ms, id",
+        )?;
+        let mapped = stmt.query_map(params![run_id], |row| {
+            Ok(SpanRecord {
+                id: row.get(0)?,
+                run_id: row.get(1)?,
+                task_id: row.get(2)?,
+                attempt_id: row.get(3)?,
+                parent_id: row.get(4)?,
+                kind: row.get(5)?,
+                started_at_ms: row.get::<_, i64>(6)? as u64,
+                finished_at_ms: row.get::<_, Option<i64>>(7)?.map(|v| v as u64),
+                attributes_json: row.get(8)?,
+            })
+        })?;
+        Ok(mapped.collect::<Result<Vec<_>, _>>()?)
+    }
+
     pub fn list_tool_calls(&self, run_id: &str) -> Result<Vec<ToolCallRecord>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
@@ -940,7 +984,7 @@ mod tests {
     #[test]
     fn migrations_apply_once_and_roundtrip_run_and_events() {
         let storage = Storage::open_in_memory().unwrap();
-        assert_eq!(storage.applied_migrations().unwrap().len(), 7);
+        assert_eq!(storage.applied_migrations().unwrap().len(), 8);
         let project = sample_project();
         storage.upsert_project(&project).unwrap();
         let run = Run {

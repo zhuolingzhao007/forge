@@ -95,6 +95,15 @@ The scheduler is event-driven: dependencies, file ownership (overlapping write s
 - **Worktree Pool** `WorktreePool`: idle slot reuse with `git reset --hard <base>` + `git clean -fd`, capacity bound, tested.
 - **NSH DTO bridge** `forge-protocol::app` + new `crates/forge-nsh`: command envelope/receipt, consistent transactional snapshot (cursor + projects + runs read in one SQLite transaction), `events_since` cursor paging, dispatch create/cancel run; tested.
 
+## Execution correctness / observability pass
+
+- **Observability crate** (`forge-observability`): span kinds, span recording from ToolGateway into `execution_spans`, wall-clock interval union, RunReport aggregation (wall/cumulative/by-kind, tool calls, duplicate reads/commands, edit conflicts, verification outcomes). CLI `forge inspect <run-id>` and `forge doctor`.
+- **Execution invariants** (`forge-execution::invariants`): `ExecutionIdentity`, `ActiveExecution::accepts_event` (identity/generation, sequence ordering, single terminal, post-cancel rejection), `InvocationRegistry` (one active invocation per session), cancellation stage progression; DB partial unique index prevents two active attempts per task.
+- **ChangeSet** (`forge-workspace::changeset`): per-task created/modified/deleted changes chained from edit entries with deterministic fingerprint.
+- **Verification escalation rules**: `.agent/project.toml` `[[verification.rules]]` paths + `minimum_level` raise effective L1–L5 based on changed paths (e.g. contracts/** → L4).
+- **Adaptive execution assessment** (`forge-execution::adaptive`): heuristic Chat/Direct/Focused/Planned/Team recommendation without extra model calls.
+- **Quality gates** (`forge-execution::gate`): required-gate completeness and precedence aggregation.
+
 ## Status
 
 Physical v0.3 crate layout is in place:

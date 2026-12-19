@@ -7,3 +7,6 @@ edition.workspace = true
 forge-domain = { path = "../forge-domain" }
 tokio.workspace = true
 uuid.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+blake3.workspace = true

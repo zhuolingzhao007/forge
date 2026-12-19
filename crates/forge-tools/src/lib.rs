@@ -643,6 +643,17 @@ impl ToolHandler for ToolGateway {
         let result = self.execute_inner(&params.name, params.arguments.clone(), &params.session_id).await;
         let duration_ms = started.elapsed().as_millis() as i64;
         if let Some(storage) = &self.storage {
+            let started_at = (now_millis() - duration_ms).max(0) as u64;
+            forge_observability::record_tool_span(
+                storage,
+                self.run_id.as_ref(),
+                None,
+                None,
+                &params.name,
+                started_at,
+                duration_ms.max(0) as u64,
+                result.success,
+            );
             let mut result_json = serde_json::to_string(&result).unwrap_or_default();
             if result_json.len() > 8000 {
                 result_json.truncate(8000);

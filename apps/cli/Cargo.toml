@@ -14,6 +14,7 @@ forge-evaluation = { path = "../../crates/forge-evaluation" }
 forge-tools = { path = "../../crates/forge-tools" }
 forge-workspace = { path = "../../crates/forge-workspace" }
 forge-verification = { path = "../../crates/forge-verification" }
+forge-observability = { path = "../../crates/forge-observability" }
 forge-context = { path = "../../crates/forge-context" }
 forge-knowledge = { path = "../../crates/forge-knowledge" }
 forge-domain = { path = "../../crates/forge-domain" }

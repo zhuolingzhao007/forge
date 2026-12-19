@@ -60,4 +60,8 @@ id_type!(
     BaselineId,
     ExperienceId,
     VerificationPlanId,
+    InvocationId,
+    ToolCallId,
+    CheckpointId,
+    LeaseId,
 );
