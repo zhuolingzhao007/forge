@@ -36,6 +36,8 @@ const USAGE: &str = "usage:
   forge benchmark --fixture DIR [--variant ID] [--data-dir DIR]
   forge inspect <run-id> [--data-dir DIR]    # metrics/span report
   forge doctor [--data-dir DIR] [--runtime-dir DIR]
+  forge mission create --workspace DIR objective | list | handoff <id> [--run ID --completed TEXT --remaining TEXT] | resume <id>
+  forge storage inspect | gc [--data-dir DIR] [--dry-run]
   forge --help
 
 run options:
@@ -210,6 +212,8 @@ async fn main() {
         Some("benchmark") => cmd_benchmark(args[1..].to_vec()).await,
         Some("inspect") => cmd_inspect(args[1..].to_vec()),
         Some("doctor") => cmd_doctor(args[1..].to_vec()).await,
+        Some("mission") => cmd_mission(args[1..].to_vec()),
+        Some("storage") => cmd_storage(args[1..].to_vec()),
         Some("team") => cmd_team(args[1..].to_vec()).await,
         Some("run") => cmd_run(args[1..].to_vec()).await,
         _ => cmd_run(args).await,
@@ -1227,23 +1231,34 @@ async fn cmd_benchmark(args: Vec<String>) -> Result<i32, String> {
     }
     let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
     let mut failures = 0;
+    let repetitions = fixture.meta.repetitions.max(1);
     for variant in &variants {
-        let outcome = forge_evaluation::run_variant(Some(forge.storage.clone()), &fixture, variant).await?;
-        println!(
-            "{}\t{}\t{}ms\t{} check(s)",
-            outcome.variant_id,
-            if outcome.success { "pass" } else { "fail" },
-            outcome.duration_ms,
-            outcome.checks.len()
-        );
-        if !outcome.success {
-            failures += 1;
-            eprintln!("[benchmark][{}] {}", outcome.variant_id, outcome.output_tail);
-            for check in &outcome.checks {
-                if !check.success {
-                    eprintln!("[benchmark][{}] check {} failed: {}", outcome.variant_id, check.id, check.output_tail);
+        let mut passed = 0u32;
+        let mut total_ms = 0u64;
+        for _ in 0..repetitions {
+            let outcome = forge_evaluation::run_variant(Some(forge.storage.clone()), &fixture, variant).await?;
+            total_ms += outcome.duration_ms;
+            if outcome.success {
+                passed += 1;
+            } else {
+                eprintln!("[benchmark][{}] attempt failed: {}", outcome.variant_id, outcome.output_tail);
+                for check in &outcome.checks {
+                    if !check.success {
+                        eprintln!("[benchmark][{}] check {} failed: {}", outcome.variant_id, check.id, check.output_tail);
+                    }
                 }
             }
+        }
+        println!(
+            "{}\t{}/{}\tpass_rate={:.0}%\tavg={}ms",
+            variant.id,
+            passed,
+            repetitions,
+            100.0 * passed as f64 / repetitions as f64,
+            total_ms / repetitions as u64
+        );
+        if passed < repetitions {
+            failures += 1;
         }
     }
     Ok(if failures == 0 { 0 } else { 1 })
@@ -1308,4 +1323,89 @@ async fn cmd_doctor(args: Vec<String>) -> Result<i32, String> {
         println!("fail pi runtime entry missing: {} (run pnpm build:runtime)", entry.display());
     }
     Ok(if ok { 0 } else { 1 })
+}
+
+
+fn cmd_mission(args: Vec<String>) -> Result<i32, String> {
+    let sub = args.first().cloned().unwrap_or_else(|| "list".into());
+    let mut workspace = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut data_dir = default_data_dir();
+    let mut run_id = None;
+    let mut completed = String::new();
+    let mut remaining = String::new();
+    let mut revision = String::new();
+    let mut positional: Vec<String> = Vec::new();
+    let mut iter = args[1.min(args.len())..].iter();
+    while let Some(arg) = iter.next() {
+        let mut next = |name: &str| iter.next().cloned().ok_or(format!("missing value for {name}"));
+        match arg.as_str() {
+            "--workspace" | "--cwd" => workspace = PathBuf::from(next("--workspace")?),
+            "--data-dir" => data_dir = PathBuf::from(next("--data-dir")?),
+            "--run" => run_id = Some(next("--run")?),
+            "--completed" => completed = next("--completed")?,
+            "--remaining" => remaining = next("--remaining")?,
+            "--revision" => revision = next("--revision")?,
+            other if other.starts_with('-') => return Err(format!("unknown mission option: {other}")),
+            other => positional.push(other.to_string()),
+        }
+    }
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let root = workspace.canonicalize().map_err(|e| e.to_string())?;
+    let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
+    let service = forge_application::MissionService::new(forge.storage.clone());
+    match sub.as_str() {
+        "create" => {
+            let objective = positional.join(" ");
+            let mission = service.create(project.id.as_str(), &objective).map_err(|e| e.to_string())?;
+            println!("{}\t{}", mission.id, mission.objective);
+        }
+        "list" => {
+            for m in service.list(Some(project.id.as_str()), 20).map_err(|e| e.to_string())? {
+                println!("{}\t{}\t{}", m.id, m.status, m.objective);
+            }
+        }
+        "handoff" => {
+            let id = positional.first().ok_or("mission handoff requires mission id")?;
+            let h = service
+                .add_handoff(id, run_id.as_deref(), &completed, &remaining, &revision)
+                .map_err(|e| e.to_string())?;
+            println!("{}", serde_json::to_string_pretty(&h).map_err(|e| e.to_string())?);
+        }
+        "resume" => {
+            let id = positional.first().ok_or("mission resume requires mission id")?;
+            println!("{}", service.resume_context(id).map_err(|e| e.to_string())?);
+        }
+        other => return Err(format!("unknown mission subcommand: {other}")),
+    }
+    Ok(0)
+}
+
+fn cmd_storage(args: Vec<String>) -> Result<i32, String> {
+    let sub = args.first().cloned().unwrap_or_else(|| "inspect".into());
+    let mut data_dir = default_data_dir();
+    let mut dry_run = false;
+    let mut iter = args[1.min(args.len())..].iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
+            "--dry-run" => dry_run = true,
+            other => return Err(format!("unknown storage option: {other}")),
+        }
+    }
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    match sub.as_str() {
+        "inspect" => {
+            let inv = forge_application::inspect_storage(&forge.storage, &data_dir).map_err(|e| e.to_string())?;
+            println!("{}", serde_json::to_string_pretty(&inv).map_err(|e| e.to_string())?);
+        }
+        "gc" => {
+            let removed = forge_application::gc_storage(&forge.storage, &data_dir, dry_run).map_err(|e| e.to_string())?;
+            println!("{} orphan session dir(s) {}", removed.len(), if dry_run { "would be removed" } else { "removed" });
+            for item in removed {
+                println!("  {item}");
+            }
+        }
+        other => return Err(format!("unknown storage subcommand: {other}")),
+    }
+    Ok(0)
 }

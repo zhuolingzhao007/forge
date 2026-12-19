@@ -23,6 +23,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0007_execution_plans", include_str!("../../../migrations/0007_execution_plans.sql")),
     ("0008_knowledge_deps", include_str!("../../../migrations/0008_knowledge_deps.sql")),
     ("0009_observability", include_str!("../../../migrations/0009_observability.sql")),
+    ("0010_missions", include_str!("../../../migrations/0010_missions.sql")),
 ];
 
 pub struct Storage {
@@ -100,6 +101,33 @@ pub struct EvaluationRunRecord {
     pub success: bool,
     pub duration_ms: i64,
     pub result_json: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct MissionRecord {
+    pub id: String,
+    pub project_id: String,
+    pub objective: String,
+    pub status: String,
+    pub milestones_json: String,
+    pub decisions_json: String,
+    pub unresolved_json: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct HandoffRecord {
+    pub id: String,
+    pub mission_id: String,
+    pub run_id: Option<String>,
+    pub completed_json: String,
+    pub remaining_json: String,
+    pub decisions_json: String,
+    pub contracts_json: String,
+    pub evidence_json: String,
+    pub workspace_revision: String,
     pub created_at: i64,
 }
 
@@ -705,6 +733,71 @@ impl Storage {
         Ok(())
     }
 
+    pub fn upsert_mission(&self, m: &MissionRecord) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO missions(id, project_id, objective, status, milestones_json, decisions_json, unresolved_json, remaining_budget_json, created_at, updated_at)\n             VALUES (?1,?2,?3,?4,?5,?6,?7,'{}',?8,?9)\n             ON CONFLICT(id) DO UPDATE SET objective=excluded.objective, status=excluded.status, milestones_json=excluded.milestones_json, decisions_json=excluded.decisions_json, unresolved_json=excluded.unresolved_json, updated_at=excluded.updated_at",
+            params![m.id, m.project_id, m.objective, m.status, m.milestones_json, m.decisions_json, m.unresolved_json, m.created_at, m.updated_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_mission(&self, id: &str) -> Result<Option<MissionRecord>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, project_id, objective, status, milestones_json, decisions_json, unresolved_json, created_at, updated_at FROM missions WHERE id=?1",
+            params![id],
+            |row| Ok(MissionRecord {
+                id: row.get(0)?, project_id: row.get(1)?, objective: row.get(2)?, status: row.get(3)?,
+                milestones_json: row.get(4)?, decisions_json: row.get(5)?, unresolved_json: row.get(6)?,
+                created_at: row.get(7)?, updated_at: row.get(8)?,
+            }),
+        ).optional().map_err(Into::into)
+    }
+
+    pub fn list_missions(&self, project_id: Option<&str>, limit: usize) -> Result<Vec<MissionRecord>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut out = Vec::new();
+        if let Some(pid) = project_id {
+            let mut stmt = conn.prepare("SELECT id, project_id, objective, status, milestones_json, decisions_json, unresolved_json, created_at, updated_at FROM missions WHERE project_id=?1 ORDER BY updated_at DESC LIMIT ?2")?;
+            let mapped = stmt.query_map(params![pid, limit as i64], map_mission)?;
+            for r in mapped { out.push(r?); }
+        } else {
+            let mut stmt = conn.prepare("SELECT id, project_id, objective, status, milestones_json, decisions_json, unresolved_json, created_at, updated_at FROM missions ORDER BY updated_at DESC LIMIT ?1")?;
+            let mapped = stmt.query_map(params![limit as i64], map_mission)?;
+            for r in mapped { out.push(r?); }
+        }
+        Ok(out)
+    }
+
+    pub fn insert_handoff(&self, h: &HandoffRecord) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO mission_handoffs(id, mission_id, run_id, completed_json, remaining_json, decisions_json, contracts_json, evidence_json, workspace_revision, created_at)\n             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![h.id, h.mission_id, h.run_id, h.completed_json, h.remaining_json, h.decisions_json, h.contracts_json, h.evidence_json, h.workspace_revision, h.created_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn latest_handoff(&self, mission_id: &str) -> Result<Option<HandoffRecord>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, mission_id, run_id, completed_json, remaining_json, decisions_json, contracts_json, evidence_json, workspace_revision, created_at\n             FROM mission_handoffs WHERE mission_id=?1 ORDER BY created_at DESC LIMIT 1",
+            params![mission_id],
+            |row| Ok(HandoffRecord {
+                id: row.get(0)?, mission_id: row.get(1)?, run_id: row.get(2)?, completed_json: row.get(3)?,
+                remaining_json: row.get(4)?, decisions_json: row.get(5)?, contracts_json: row.get(6)?,
+                evidence_json: row.get(7)?, workspace_revision: row.get(8)?, created_at: row.get(9)?,
+            }),
+        ).optional().map_err(Into::into)
+    }
+
+    pub fn optimize(&self) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute_batch("PRAGMA optimize;")?;
+        Ok(())
+    }
+
     pub fn insert_span(&self, span: &SpanRecord) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
@@ -984,7 +1077,7 @@ mod tests {
     #[test]
     fn migrations_apply_once_and_roundtrip_run_and_events() {
         let storage = Storage::open_in_memory().unwrap();
-        assert_eq!(storage.applied_migrations().unwrap().len(), 8);
+        assert_eq!(storage.applied_migrations().unwrap().len(), 9);
         let project = sample_project();
         storage.upsert_project(&project).unwrap();
         let run = Run {
@@ -1110,4 +1203,12 @@ impl From<StorageError> for ForgeError {
     fn from(err: StorageError) -> Self {
         ForgeError::Storage(err.to_string())
     }
+}
+
+fn map_mission(row: &rusqlite::Row<'_>) -> rusqlite::Result<MissionRecord> {
+    Ok(MissionRecord {
+        id: row.get(0)?, project_id: row.get(1)?, objective: row.get(2)?, status: row.get(3)?,
+        milestones_json: row.get(4)?, decisions_json: row.get(5)?, unresolved_json: row.get(6)?,
+        created_at: row.get(7)?, updated_at: row.get(8)?,
+    })
 }

@@ -104,6 +104,13 @@ The scheduler is event-driven: dependencies, file ownership (overlapping write s
 - **Adaptive execution assessment** (`forge-execution::adaptive`): heuristic Chat/Direct/Focused/Planned/Team recommendation without extra model calls.
 - **Quality gates** (`forge-execution::gate`): required-gate completeness and precedence aggregation.
 
+## Mission, storage lifecycle and benchmark repetitions
+
+- Mission/Handoff: `missions` + `mission_handoffs` tables, `MissionService` (create/list/handoff/resume context bounded to objective + latest handoff), CLI `forge mission create|list|handoff|resume`.
+- Storage lifecycle: `forge storage inspect` (db/session/worktree/orphan inventory), `forge storage gc [--dry-run]` deletes only unreferenced session dirs + `PRAGMA optimize`, never referenced artifacts; tested.
+- Benchmark repetitions: fixture `repetitions` runs each variant repeatedly, reports pass rate and average duration; stores every attempt.
+- Spans recorded by ToolGateway and inspectable with `forge inspect <run-id>`; `forge doctor` checks DB migrations/Node/Pi entry.
+
 ## Status
 
 Physical v0.3 crate layout is in place:

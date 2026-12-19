@@ -13,6 +13,12 @@ pub struct FixtureMeta {
     pub description: String,
     #[serde(default = "default_timeout")]
     pub timeout_seconds: u64,
+    #[serde(default = "one_repetition")]
+    pub repetitions: u32,
+}
+
+fn one_repetition() -> u32 {
+    1
 }
 
 fn default_timeout() -> u64 {
