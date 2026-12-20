@@ -1,0 +1,33 @@
+# 项目配置
+
+- 状态：已配置
+- 配置时间：2026-12-19
+- 技术栈：Rust Cargo workspace（17 个 `crates/forge-*` + `apps/cli`，edition 2021，rusqlite bundled SQLite）；NSH 0.10.1 桌面 UI（`apps/desktop/ui` TSX + nsh-shadcn + `ext/ui-native` nshm Rust）；Node 24 / pnpm 10 workspace（`runtime/pi` @forge/pi-runtime，TypeScript 5.9 + Pi SDK 0.73.1）
+- 安装命令：`pnpm install --frozen-lockfile && pnpm build:runtime`（已验证 ✓，~2s；Rust 依赖由 cargo 自动缓存）
+- 测试命令：`PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" cargo test --workspace && (cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" nsh check)`（已验证 ✓；`cargo test` 58 tests / 0 failed，冷跑 ~30s，nsh check 冷跑 ~45s，合计首次 ~75s；已写入 `.claude/test-command`）
+- 测试加速：已生成 `scripts/agent-test.sh` + `.claude/agent-test.conf`，已验证 ✓
+  - scopes：`full`（上述全量）、`rust`（cargo test --workspace，17s 热跑）、`ui`（nsh check，46s）、`runtime`（pnpm build:runtime，2s）
+  - 成功缓存：`/tmp/thunder-agent-test-cache`（按 git HEAD + diff + untracked 哈希 + 命令做 key；每个 scope 二次运行均命中，已实测）；`--force` 可忽略缓存
+  - 并发锁定：`scripts/agent-test.sh` 对所有 scope 持全局目录锁 `/tmp/thunder-agent-test.lock`（最长等待 900s，超 30 分钟视为陈锁回收）。**并发上限 = 每仓库 1 个测试/构建任务**；Rust 共享目标目录 `~/.cargo/targets`（`~/.cargo/bin/cargo` 缓存 fork）与 `nsh check` 共用 `apps/desktop/ui` 的 `.nsh` 产物，禁止在锁外并行跑 cargo / nsh。`AGENT_TEST_NO_LOCK=1` 仅用于明确隔离的调试
+  - sccache：`/opt/homebrew/bin/sccache` 可用；`agent-test.sh` 自动 export `RUSTC_WRAPPER=sccache`、`CARGO_INCREMENTAL=0`。实测 rust scope 编译请求经 sccache（17 次 miss 首跑后缓存）；`AGENT_TEST_NO_SCCACHE=1` 可关
+  - affected：`.claude/agent-test.conf` 含 `@crates/*`/`@apps/cli/*`/`@migrations/*`/`@resources/*`/`@Cargo.toml`/`@Cargo.lock` → `rust`，`@apps/desktop/ui/*` → `ui`，`@runtime/pi/*`/`@pnpm-lock.yaml` → `runtime`；`scripts/agent-test.sh affected HEAD` 已验证（改 `crates/forge-domain/src/lib.rs` 时输出 `scripts/agent-test.sh run rust`；无改动时提示保守跑全量）
+  - Maven 构建缓存：不适用（非 Maven 项目）
+- 机械检查：`~/.claude/scripts/plan-lint.py` 存在且 `--help` 可用（`usage: plan-lint.py [-h] [--run RUN]`）；项目无自定义任务卡/迁移规范，未复制到 `scripts/plan-lint.py`
+- lint / 类型检查：项目无独立 lint 配置；类型检查 = `PATH="$HOME/.cargo/bin:$PATH" cargo check` + `cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh check`（已验证 ✓）
+- 专业技能：已生成 `.claude/skills/stack-rust-core`、`stack-database`、`stack-nsh-ui`、`stack-runtime`
+- 实际运行验证：
+  - CLI：`./target/debug/forge doctor --data-dir /tmp/forge-check` → 输出 `ok database: 10 migrations applied` / `ok node: v24.23.0` / `ok pi runtime: .../runtime/pi/dist/main.js`（已验证 ✓）；`./target/debug/forge snapshot --data-dir /tmp/forge-check --json` → `{"projects":[],"runs":[],"sequence":0}`（已验证 ✓）
+  - 桌面：`cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh run .` → 构建 `App.tsx`、连接 `ws://127.0.0.1:8791/ws`、启动 macOS host 进程（已验证可启动并连接，随后终止；无 HTTP 健康检查，无浏览器自动化）
+  - 代码索引：`.codegraph/` 已存在，`codegraph status`：55 files / 1155 nodes / 3741 edges / 5.08 MB
+- 已知失败的测试：无（Rust `cargo test --workspace` 58 通过 / 0 失败；`nsh check` 通过）
+- 已知环境问题：
+  - `nsh test` 无头测试运行器在本机会挂起超时（本次后台运行 180s 未返回后终止；README 已记录）。因此 `apps/desktop/ui/App.test.tsx` 未纳入 `.claude/test-command`，UI 以 `nsh check` 校验类型；不要将 `nsh test` 加入自动化测试命令
+  - `nsh` 位于 `~/.local/bin/nsh`（0.10.1），非默认 PATH 时命令需带 `PATH="$HOME/.local/bin:$PATH"`；Rust 必须优先用 `~/.cargo/bin/cargo`（缓存 fork，共享 `~/.cargo/targets`），系统 `/opt/homebrew/bin/cargo` 1.100.1 不走共享缓存
+  - 运行 `forge doctor`/任何 Pi 调用前必须 `pnpm build:runtime`，否则缺 `runtime/pi/dist/main.js`
+  - 仓库无 `.env` / `.env.test`；测试均使用临时 `--data-dir`，`.worktreeinclude` 暂无可列出的测试本地配置
+  - `apps/desktop/ui` 从根 Cargo workspace `exclude`，`cargo test` 不覆盖 UI 的 Rust（`ext/ui-native` 由 `nsh check` 编译检查）
+- 慢测试：无单个测试文件/套件 >60s；整体耗时点为 `nsh check` 冷构建 ui-native/nsh-shadcn（~45s，热缓存 ~0.4s）。`cargo test` 单测试均秒级
+- 生成 / 修改的文件：
+  - 生成：`CLAUDE.md`、`.claude/test-command`、`.claude/agent-test.conf`、`.claude/skills/stack-rust-core/SKILL.md`、`.claude/skills/stack-database/SKILL.md`、`.claude/skills/stack-nsh-ui/SKILL.md`、`.claude/skills/stack-runtime/SKILL.md`、`.agent/memory.md`、`.agent/glossary.md`、`.agent/README.md`、`.agent/setup.md`、`.worktreeinclude`、`.github/workflows/ci.yml`、`scripts/agent-test.sh`
+  - 修改：`.gitignore`（追加 `.claude/worktrees/`、`.agent/current-run`、`.agent/runs/*/evidence/`、`.agent/runs/*/agent-calls`、`.agent/runs/*/budget`）
+  - 未提交 git（按调用者要求）；未改动任何业务代码

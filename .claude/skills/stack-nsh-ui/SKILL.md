@@ -1,0 +1,57 @@
+---
+name: stack-nsh-ui
+description: 本项目 NSH 桌面 UI（apps/desktop/ui 的 TSX + nsh-shadcn 与 ext/ui-native 的 Rust nshm）开发规范与配方。修改
+  apps/desktop/ui 下 TSX/Rust 代码时使用。
+---
+
+# NSH 桌面 UI 开发规范（本项目）
+
+## 技术栈与位置
+- 框架 / 版本：NSH 0.10.1（TSX + Rust），`nsh-shadcn ^0.1.3` 组件库，Rust bridge 在 `apps/desktop/ui/ext/ui-native`（`#[native_module("ui-native")]`）
+- 代码位置：入口 `apps/desktop/ui/App.tsx`（`mount(() => <Window id="main"><App/></Window>)`）；状态 `src/store.ts`；后端边界 `src/api.ts`；类型 `src/types.ts`；组件 `src/components/{TopBar,Sidebar,ChatPanel,Inspector,SettingsDialog}.tsx`；主题 `theme.json`
+- 测试位置与写法：`apps/desktop/ui/App.test.tsx`（`nsh/test` 的 `test`/`open`/`expect`）；**注意 `nsh test` 无头运行器在当前环境会挂起**，日常用 `nsh check` 做类型检查
+
+## 本项目的写法（附真实示例）
+- 组件：函数组件，props 收 `{ state: AppState }`，`export function ChatPanel(props: { state: AppState })`（`src/components/ChatPanel.tsx`）；界面用 `nsh`（`View`/`Text`/`Scroll`/`If`/`Each`/`signal`）+ `nsh-shadcn`（`Card`/`Button`/`Badge`/`Dialog`/`Select`/`Input`/`Textarea` 等）
+- 样式：8px 网格、语义 token 类名（`bg-background`/`text-muted-foreground`/`border-border`/`bg-card` 等，见 `theme.json` 与 `docs/UI_SPEC.md`）；动态尺寸/滚动用 `style={{ minHeight: 0, flex: 1 }}` + class
+- 状态管理：全部集中在 `src/store.ts` 的 `createAppState()`，用 `signal(...)`；组件里 `s.xxx()` 读、`s.xxx.set(...)` 写（参照 `store.ts` 的 `createAppState` 与 `SettingsDialog.tsx`）
+- 调用后端：统一 `src/api.ts` 的 `api(route, body= {})` → `ForgeApi.request(route, JSON.stringify(body))`，返回解析后的 JSON；不要直接写 `ForgeApi`
+- 现有路由：`/bootstrap`、`/pick_project`、`/open_project`、`/run`、`/cancel`、`/live`、`/events`（见 `ext/ui-native/src/lib.rs` 的 `handle` match 与 `store.ts`）
+- 长任务/轮询：`store.ts` 的 `refreshBootstrap`/定时刷新 `/live` 与 `/bootstrap`；取消走 `/cancel`（`forge-nsh` 侧取消集合）
+- Rust 原生模块：`ext/ui-native/src/lib.rs` 的 `ForgeApi::request` 用 `blocking(...)` 包同步逻辑；路由 handler 放 `handle(route, body) -> Result<String, String>`，返回 JSON 字符串
+- 原生文件选择：`/pick_project` 直接用 `nsh_core::file_dialog::OpenDialog::folders()` + `pick_paths`
+
+## 配方：在本项目里怎么做
+### 新增一个 UI 页面/面板动作
+1. 需要数据：先在 `src/types.ts` 加类型，`ext/ui-native/src/lib.rs` 的 `handle` 加路由（必要时调 `Forge` facade）
+2. 在 `src/store.ts` 加 signal + 加载/触发函数（参照 `loadRun`/`openProject`/`refreshBootstrap`）
+3. 新建或修改 `src/components/Xxx.tsx`，在 `App.tsx` 组装；文案按 `docs/UI_SPEC.md`，中文界面
+4. 验证：`cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh check`；需要看界面时 `PATH="$HOME/.cargo/bin:$PATH" nsh run .`（TSX 热更新，Rust 改动会重建重启）
+5. 改 UI 测试时更新 `App.test.tsx`（当前测试断言窗口文本包含 "Forge" 与 "任务对话"）
+
+### 给 Rust bridge 加路由
+1. `ext/ui-native/src/lib.rs`：`handle` 的 `match route` 加分支 → 解析 body JSON → 调 `Forge::open(&default_data_dir())` 的已有服务或新服务
+2. 错误用 `Err(String)` 返回，前端 `api()` 会 reject 到 `try/catch`
+3. `nsh check` 确认 nshm 重新生成类型声明（`.nsh/types/ui-native.d.ts`）
+4. 同步 `src/api.ts`/`store.ts` 的类型与调用
+
+## 禁忌与坑
+- **`nsh test` 在本机会挂起超时**，不要把它放进 test-command 或作为阻塞验证；用 `nsh check` + `nsh run .` 启动确认
+- `.nsh/` 是生成目录（runner 源码/类型/产物），不要手改
+- `apps/desktop/ui` 不在根 Cargo workspace；构建统一用 `nsh`，cargo 只通过 nsh 间接使用（`PATH="$HOME/.cargo/bin:$PATH"` 用缓存版 cargo）
+- `ext/ui-native` 的依赖版本跟随本机 `nsh` 0.10.1，不要随意升级 nsh-* 或改成路径依赖
+- TSX 组件里不要做阻塞 IO / 直接读文件系统；全部走 Rust bridge
+- 不要修改 `theme.json` 的语义 token 名（各组件已用类名引用）
+- 不要绕过 `ForgeApi` 的 JSON 边界直接加新的导出函数（单边界便于校验与测试）
+- 当前 UI 的 `docs/UI_SPEC.md` 里列有尚未实现项，不要把它们当成已存在功能引用
+
+## 关键实践（该技术栈容易出错的点，≤ 8 条）
+- NSH 条件渲染用 `<If when={...}>`，列表用 `<Each of={...} key="index">`，不要用 `&&` 直接短路（参见 `ChatPanel.tsx`）
+- 组件可滚动区必须 `minHeight: 0` / `minWidth: 0`，否则 flex 溢出（`CardContent style={{ flex:1, minHeight:0 }}`）
+- signal 读值要调用 `s.x()`，`If`/`Each` 内闭包用函数取值（`each` 的 `(line) => ...`）
+- 对话框开关状态收在 `store.ts`（`settingsOpen`），`Dialog open={...} onOpenChange={...}` 双向绑定
+- 文本输入/发送：Enter 发送、Shift+Enter 换行；运行中按钮变停止（`docs/UI_SPEC.md` 交互规则）
+- 错误文本给原因和下一步动作，不要直接展示原始 JSON（原始事件放诊断区）
+- TSX 改动后先 `nsh check`；Rust/桥接改动后 `nsh check` 再 `nsh run .` 观察重建输出
+
+## 经验规则（由 /retro 根据实际运行自动追加，每条注明日期和依据）

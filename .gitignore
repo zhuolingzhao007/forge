@@ -35,3 +35,10 @@ Thumbs.db
 *.swp
 *.swo
 *.log
+
+# Agent team state
+.claude/worktrees/
+.agent/current-run
+.agent/runs/*/evidence/
+.agent/runs/*/agent-calls
+.agent/runs/*/budget

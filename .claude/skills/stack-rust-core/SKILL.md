@@ -1,0 +1,57 @@
+---
+name: stack-rust-core
+description: 本项目 Rust 核心（Cargo workspace crates、apps/cli）开发规范与配方。修改 crates/ 或 apps/cli/ 下的 Rust 代码、处理 Rust 领域任务时使用。
+---
+
+# Rust 核心开发规范（本项目）
+
+## 技术栈与位置
+- 框架 / 版本：Rust edition 2021，Cargo workspace（`Cargo.toml` 根，18 个 `crates/forge-*` + `apps/cli`）；异步用 tokio（rt-multi-thread/macros/process/io-util/sync/time/signal/net），错误用 thiserror，序列化用 serde/serde_json，哈希 blake3，globset，similar（diff）
+- 代码位置：`crates/forge-*/src/lib.rs`（及 module 文件）；CLI 在 `apps/cli/src/main.rs`；`apps/desktop/ui` 被根 workspace `exclude`，不在 `cargo test` 范围内
+- 测试位置与写法：内联 `#[cfg(test)] mod tests` 在对应模块文件末尾（参照 `crates/forge-execution/src/state_machine.rs`）；用 `assert!`/`assert_eq!`，不依赖外部服务；验证引擎/网关测试可用 `tempfile` 式临时目录或 `forge_runtime::mock::MockRuntime`
+
+## 本项目的写法（附真实示例）
+- 错误类型：每个 crate 自己定义 `thiserror::Error` 枚举（如 `crates/forge-domain/src/error.rs` 的 `ForgeError`、`crates/forge-store/src/lib.rs` 的 `StorageError`）；CLI/桥接层用 `Result<T, String>` 并 `map_err(|e| e.to_string())`
+- 模块边界：Rust 是唯一状态与策略所有者。新工具 = `crates/forge-tools/src/lib.rs` 的 `TOOL_NAMES` + gateway handler + `forge-protocol` 类型 + `runtime/pi/src/runtime.ts` 的 `TOOL_SCHEMAS`（四处同步）
+- 持久化：通过 `crates/forge-store/src/lib.rs` 的 `Storage` 方法；不要绕过它直接开连接
+- 协议 / DTO：`crates/forge-protocol/src/*.rs`，serde `rename_all = "camelCase"`（如 `app.rs` 的 `CommandEnvelope`/`RunDto`）；状态枚举 `rename_all = "snake_case"`，字符串形式走 `as_str()`（参见 `crates/forge-verification/src/lib.rs` 的 `VerificationOutcome`）
+- 任务状态机：所有状态迁移走 `forge_execution::state_machine::transition`（`crates/forge-execution/src/state_machine.rs`），不要直接赋值
+- 验证：`forge_verification::VerificationEngine` 选择计划（`.agent/project.toml` → Cargo/npm 回退），结果 `Passed/Failed/Blocked/Inconclusive`
+- CLI 子命令：`apps/cli/src/main.rs` 里 `match` 分发 + 单独 `cmd_*` 函数；新增子命令同步更新顶部 `USAGE`
+- 同步 / 并发：共享状态用 `Arc<Storage>`（内部 `Mutex<Connection>`）+ tokio `watch`/`Notify`；调度用 `SchedulerHandle`/Actor（`crates/forge-execution`）
+
+## 配方：在本项目里怎么做
+### 新增一个 crate / 模块
+1. 在根 `Cargo.toml` 的 `members` 添加 `crates/forge-xxx`（依赖用 `[workspace.dependencies]` 已有版本）
+2. 实现 `src/lib.rs`，错误枚举用 thiserror
+3. 在 `src/lib.rs` 末尾加 `#[cfg(test)] mod tests` 覆盖行为
+4. 用 `scripts/agent-test.sh run rust` 或 `PATH="$HOME/.cargo/bin:$PATH" cargo test -p forge-xxx` 验证
+
+### 新增一个 CLI 子命令
+1. `apps/cli/src/main.rs` 顶部 `USAGE` 加一行
+2. 分发 `match` 添分支 → `cmd_xxx(args)`
+3. 需要的服务放 `forge-application` 的 `Forge` facade，不要直接塞进 main
+4. 需要在测试里调用时，用 `cargo test -p forge-cli` 或直接调底层 crate 单测
+
+### 修改运行时协议
+1. 先改 `crates/forge-protocol/src/runtime.rs`（或 `rpc.rs`）
+2. 同步 `runtime/pi/src/runtime.ts` / `rpc.ts` 与 `docs/RUNTIME_PROTOCOL.md`
+3. 跑 `pnpm build:runtime` + `cargo test --workspace`
+
+## 禁忌与坑
+- 不要用系统 `/opt/homebrew/bin/cargo`（不走共享缓存）；统一 `PATH="$HOME/.cargo/bin:$PATH"` 使用缓存版 cargo（共享 `~/.cargo/targets`）
+- 不要改已有 `migrations/*.sql`；新迁移见 stack-database 技能
+- 不要把 `apps/desktop/ui` 的代码纳入根 Cargo workspace 的测试预期；它由 `nsh` 单独构建
+- 不要绕过 `ToolGateway` 的路径白名单 / `expected_hash` 冲突校验 / 写范围检查
+- `run_command` 不接受 shell 字符串（program + args），超时 1–600s，环境变量白名单过滤；不要改回 shell
+- 运行 `forge doctor` 之前必须先 `pnpm build:runtime` 生成 `runtime/pi/dist/main.js`
+
+## 关键实践（该技术栈容易出错的点，≤ 8 条）
+- 新增/修改 `#[serde]` 字段时同步新旧数据兼容（`#[serde(default)]`）与 camelCase 契约（`forge-protocol` 的 `deny_unknown_fields` 在 `ProposedPlan`）
+- 事务性写入：状态变更 + 持久化事件要在一个 SQLite 事务里（`transition_run_with_event` / `insert_run_with_event`）
+- 并发写文件用 blake3 hash 校验（`expected_hash`），`edit_file` 返回统一 diff
+- 异步 trait 用 `async_trait`（见 `ApprovalGate`、`ToolHandler`）；避免在持锁期间 await
+- 测试用临时目录（`std::env::temp_dir()` + 唯一名），不要写用户真实 `~/.forge`
+- 日志写 stderr；stdout 在 runtime 协议里只允许 JSON-RPC 帧
+
+## 经验规则（由 /retro 根据实际运行自动追加，每条注明日期和依据）
