@@ -11,6 +11,9 @@
 - [2026-12-19 ×1] `nsh` 位于 `~/.local/bin/nsh`（0.10.1）；`nsh test` 无头测试在本机会一直挂起超时，不要把它放进测试命令；UI 校验用 `cd apps/desktop/ui && nsh check`。来源：project-setup 实测 + README
 - [2026-12-19 ×1] `apps/desktop/ui` 不在根 Cargo workspace（`exclude`），不要从根 `cargo test` 期望覆盖它；它由 `nsh` 独立构建，nshm 在 `ext/ui-native`。来源：project-setup
 - [2026-12-19 ×1] 测试加速：`scripts/agent-test.sh`（scope `full`/`rust`/`ui`/`runtime`，带成功缓存 + 全局锁；自动启用 `sccache`）；`AGENT_TEST_NO_LOCK=1` 可跳过锁。来源：project-setup
+- [2026-12-20 ×1] 实测模型：`magpie::mistral/deepseek-v4-1-flash-1017`（`mistral/mistral-5-flash` 备选）通过 `~/.forge/ui-settings.json` 记忆为默认模型，CLI `forge run/team` 未传 `--provider/--model` 时读取该文件；免费模型易排队/限流/乱传工具参数，优先用 Mistral。来源：sanguo run11 + team1
+- [2026-12-20 ×1] CLI `forge team` 的 worker 日志现在包含 started（deps/scope/resources）、工具参数摘要、usage in/out、结束 metrics（elapsed_ms/requests/max_in/total_in/total_out）；交接摘要取最后一次工具调用后的模型文本（`pick_worker_summary`）。共享工作区的 swift build/test 任务用 `heavy_build` 资源串行是预期；4 任务 sanguo team 实测约 162s、53 次请求、总输入 ~119k tokens。来源：sanguo team2 监控
+- [2026-12-20 ×1] Team 任务可在 plan 指定 `"isolation": "worktree"`（CLI 与桌面 planner/submit_plan 均支持）：Forge 建 detached worktree、把主工作区未提交状态冻结为临时 base commit，成功后把变更文件拷回主工作区并移除 worktree；并行构建任务应省略 `heavy_build` 资源。来源：sanguo 克隆 worktree 实测（2 任务并行 + 最终 L2 共 79s）
 
 ## 架构与约定
 
@@ -24,6 +27,7 @@
 - [2026-12-19 ×1] README 里写 `cargo test` 23/44 tests 已过时，实际当前 58 tests 全绿。来源：project-setup
 - [2026-12-19 ×1] 项目没有任何 lint 配置（无 eslint/ruff/clippy 配置）；类型/编译检查即 `cargo check` + `nsh check`。来源：project-setup
 - [2026-12-19 ×1] 仓库没有 `.env` / `.env.example` 或测试用本地配置文件；测试都用临时目录（`--data-dir /tmp/...`）。来源：project-setup
+- [2026-12-20 ×1] Pi SDK 的 tool result `details` 只给 UI、不发给模型：模型需要看到的值（如 read_file 的 BLAKE3 `sha256`）必须拼进 content text；`runtime.ts` bridgeTool 已在正文末尾追加 `[metadata] {...}` 行。来源：sanguo dogfooding run10（模型一直传 placeholder hash）
 
 ## 用户对本项目的偏好
 

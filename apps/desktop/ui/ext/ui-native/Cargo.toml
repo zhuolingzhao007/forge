@@ -20,4 +20,5 @@ forge-runtime = { path = "../../../../../crates/forge-runtime" }
 forge-context = { path = "../../../../../crates/forge-context" }
 forge-observability = { path = "../../../../../crates/forge-observability" }
 forge-protocol = { path = "../../../../../crates/forge-protocol" }
+forge-workspace = { path = "../../../../../crates/forge-workspace" }
 tokio = { version = "1", features = ["rt-multi-thread", "time", "io-util", "process", "sync", "net"] }

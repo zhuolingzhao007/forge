@@ -24,9 +24,102 @@ pub const TOOL_NAMES: &[&str] = &[
 ];
 
 const MAX_READ_BYTES: u64 = 1_000_000;
+const DEFAULT_READ_LINES: usize = 500;
 const MAX_LIST_ENTRIES: usize = 500;
 const MAX_SEARCH_MATCHES: usize = 100;
-const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", "dist", ".forge"];
+const MAX_SCAN_FILES: usize = 5000;
+const SKIP_DIRS: &[&str] = &[
+    ".git", "node_modules", "target", "dist", ".forge", ".build", ".swiftpm", "DerivedData",
+    "__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".gradle", ".dart_tool",
+    ".next", ".nuxt", "Pods", ".cache", ".nsh", ".codegraph",
+];
+const SKIP_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "png", "gif", "webp", "bmp", "ico", "tiff", "tif", "heic",
+    "mp3", "wav", "ogg", "flac", "mp4", "mov", "avi", "mkv", "webm",
+    "pdf", "zip", "tar", "gz", "bz2", "xz", "7z", "rar", "jar",
+    "bin", "dat", "class", "o", "a", "dylib", "so", "dll", "exe",
+    "ttf", "otf", "woff", "woff2", "eot", "sqlite", "db",
+];
+
+fn is_skipped_file(name: &str) -> bool {
+    if name == ".DS_Store" || name.starts_with("._") {
+        return true;
+    }
+    name.rsplit_once('.')
+        .map(|(_, ext)| SKIP_EXTENSIONS.iter().any(|skip| ext.eq_ignore_ascii_case(skip)))
+        .unwrap_or(false)
+}
+
+fn has_output_redirect(script: &str) -> bool {
+    let bytes = script.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b != b'>' {
+            continue;
+        }
+        let prev = if i > 0 { bytes[i - 1] } else { 0 };
+        let next = if i + 1 < bytes.len() { bytes[i + 1] } else { 0 };
+        if next != b'&' && !matches!(prev, b'-' | b'=' | b'>') {
+            return true;
+        }
+    }
+    false
+}
+
+fn looks_like_file_write(code: &str) -> bool {
+    const WRITE_MARKERS: &[&str] = &[
+        ".write(", "write_text(", "write_bytes(", "writefile(", "writefilesync(",
+        "write_file(", "fs.write", "os.remove(", "os.unlink(", "os.rename(", "os.replace(",
+        "shutil.", "fileutils.",
+    ];
+    if WRITE_MARKERS.iter().any(|marker| code.contains(marker)) {
+        return true;
+    }
+    let opens_file = code.contains("open(") || code.contains(".open(");
+    let write_mode = ["'w'", "\"w\"", "'wb'", "\"wb\"", "'a'", "\"a\"", "'x'", "\"x\""]
+        .iter()
+        .any(|mode| code.contains(mode));
+    opens_file && write_mode
+}
+
+/// Deterministic guard for the observed bypass: scoped team workers editing source
+/// through inline shell/interpreter commands instead of edit_file/write_file.
+/// Script-file invocations (build/test scripts) stay allowed.
+fn shell_edit_reason(program: &str, args: &[String]) -> Option<&'static str> {
+    let exe = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
+    let exe = exe.trim_end_matches(".exe").trim_end_matches(".cmd");
+    let inline = args.iter().any(|a| {
+        matches!(a.as_str(), "-c" | "-e" | "--eval" | "-p" | "--print")
+            || a.starts_with("-c")
+            || a.starts_with("-e")
+    });
+    let in_place = args.iter().any(|a| {
+        a == "-i" || a.starts_with("-i") || a == "--in-place" || a.starts_with("--in-place=")
+    });
+    if matches!(exe, "sed" | "gsed" | "perl" | "ruby") && in_place {
+        return Some("in-place editing");
+    }
+    if exe == "tee" {
+        return Some("tee file writing");
+    }
+    if !inline {
+        return None;
+    }
+    let code = args.join(" ").to_ascii_lowercase();
+    if matches!(exe, "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "cmd" | "powershell" | "pwsh") {
+        if has_output_redirect(&code) || looks_like_file_write(&code) {
+            return Some("shell file writing");
+        }
+        return None;
+    }
+    if exe.starts_with("python") || matches!(exe, "node" | "nodejs" | "ruby" | "perl" | "php") {
+        if looks_like_file_write(&code) {
+            return Some("interpreter file writing");
+        }
+    } else if matches!(exe, "awk" | "gawk" | "nawk") && code.contains("print") && has_output_redirect(&code) {
+        return Some("awk file writing");
+    }
+    None
+}
 
 #[derive(Clone)]
 pub struct ApprovalRequest {
@@ -73,6 +166,10 @@ impl ToolFailure {
 #[derive(Deserialize)]
 struct ReadArgs {
     path: String,
+    #[serde(default)]
+    offset: Option<usize>,
+    #[serde(default)]
+    limit: Option<usize>,
 }
 #[derive(Deserialize)]
 struct ListArgs {
@@ -166,14 +263,38 @@ impl ToolGateway {
         }
         let text = read_text(&resolved)?;
         let rel = self.relative(&resolved);
-        Ok(ToolExecuteResult::text(
-            text.clone(),
-            json!({
-                "path": rel,
-                "bytes": meta.len(),
-                "sha256": hash_text(&text),
-            }),
-        ))
+        let full_hash = hash_text(&text);
+        let total_lines = text.lines().count();
+        let default_range = args.offset.is_none() && args.limit.is_none();
+        let (body, start_line, end_line, truncated) = if default_range && total_lines <= DEFAULT_READ_LINES {
+            (text, 1, total_lines, false)
+        } else {
+            let lines: Vec<&str> = text.lines().collect();
+            let start = args.offset.unwrap_or(1).max(1);
+            let from = (start - 1).min(lines.len());
+            let requested = args.limit.unwrap_or_else(|| lines.len().saturating_sub(from));
+            let take = if default_range { requested.min(DEFAULT_READ_LINES) } else { requested.max(1) };
+            let slice: Vec<&str> = lines.iter().skip(from).take(take).copied().collect();
+            let end = if slice.is_empty() { start.saturating_sub(1) } else { start + slice.len() - 1 };
+            let truncated = from + slice.len() < lines.len();
+            (slice.join("\n"), start, end, truncated)
+        };
+        let mut metadata = json!({
+            "path": rel,
+            "bytes": meta.len(),
+            "sha256": full_hash,
+            "hashAlgorithm": "blake3",
+            "totalLines": total_lines,
+        });
+        if args.offset.is_some() || args.limit.is_some() || truncated {
+            metadata["startLine"] = json!(start_line);
+            metadata["endLine"] = json!(end_line);
+            metadata["truncated"] = json!(truncated);
+            if truncated {
+                metadata["nextOffset"] = json!(end_line + 1);
+            }
+        }
+        Ok(ToolExecuteResult::text(body, metadata))
     }
 
     fn list_files(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
@@ -185,11 +306,12 @@ impl ToolGateway {
         let mut files = Vec::new();
         collect_files(&self.root, &base, &mut files);
         files.sort();
+        let total = files.len();
         files.truncate(MAX_LIST_ENTRIES);
         let body = files.join("\n");
         Ok(ToolExecuteResult::text(
             body,
-            json!({"count": files.len(), "truncated": files.len() >= MAX_LIST_ENTRIES}),
+            json!({"count": total, "shown": files.len(), "truncated": total > MAX_LIST_ENTRIES}),
         ))
     }
 
@@ -206,6 +328,7 @@ impl ToolGateway {
         let mut files = Vec::new();
         collect_files(&self.root, &base, &mut files);
         files.sort();
+        let terms = search_terms(&args.query);
         let mut matches = Vec::new();
         'outer: for file in files {
             let full = self.root.join(&file);
@@ -215,7 +338,7 @@ impl ToolGateway {
             }
             let Ok(text) = std::fs::read_to_string(&full) else { continue };
             for (idx, line) in text.lines().enumerate() {
-                if line.contains(&args.query) {
+                if terms.iter().any(|term| line.contains(term.as_str())) {
                     let snippet: String = line.chars().take(200).collect();
                     matches.push(format!("{}:{}: {}", file, idx + 1, snippet));
                     if matches.len() >= MAX_SEARCH_MATCHES {
@@ -224,7 +347,11 @@ impl ToolGateway {
                 }
             }
         }
-        let body = matches.join("\n");
+        let body = if matches.is_empty() {
+            format!("No matches for {:?}", args.query)
+        } else {
+            matches.join("\n")
+        };
         Ok(ToolExecuteResult::text(
             body,
             json!({"count": matches.len(), "truncated": matches.len() >= MAX_SEARCH_MATCHES}),
@@ -268,7 +395,7 @@ impl ToolGateway {
                 Some(_) => {
                     return Err(ToolFailure::new(
                         "EDIT_CONFLICT",
-                        format!("{rel} changed since it was read (hash mismatch); re-read the file first"),
+                        format!("{rel} changed since it was read (hash mismatch); re-read the file and use its sha256 metadata value (BLAKE3) as expected_hash"),
                     ))
                 }
                 None => {
@@ -310,7 +437,7 @@ impl ToolGateway {
         if hash_text(&original) != args.expected_hash {
             return Err(ToolFailure::new(
                 "EDIT_CONFLICT",
-                format!("{rel} changed since it was read (hash mismatch); re-read the file first"),
+                format!("{rel} changed since it was read (hash mismatch); re-read the file and use its sha256 metadata value (BLAKE3) as expected_hash"),
             ));
         }
         let mut updated = original.clone();
@@ -321,7 +448,7 @@ impl ToolGateway {
             let Some(pos) = updated.find(&edit.old_text) else {
                 return Err(ToolFailure::new(
                     "EDIT_NOT_FOUND",
-                    format!("edit {index} did not match any text in {rel}"),
+                    format!("edit {index} did not match any text in {rel}; no edits were applied"),
                 ));
             };
             updated.replace_range(pos..pos + edit.old_text.len(), &edit.new_text);
@@ -355,6 +482,16 @@ impl ToolGateway {
             .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("run_command: {e}")))?;
         if args.program.trim().is_empty() {
             return Err(ToolFailure::new("INVALID_ARGS", "run_command requires a program"));
+        }
+        if self.write_scope.is_some() {
+            if let Some(reason) = shell_edit_reason(&args.program, &args.args) {
+                return Err(ToolFailure::new(
+                    "SCOPE_DENIED",
+                    format!(
+                        "run_command cannot modify files in a scoped task ({reason}); use edit_file/write_file instead"
+                    ),
+                ));
+            }
         }
         let cwd = match args.cwd.as_deref() {
             Some(path) if !path.is_empty() => {
@@ -561,7 +698,7 @@ impl ToolGateway {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "project".into());
-        let markers: Vec<&str> = ["Cargo.toml", "package.json", "pyproject.toml", "go.mod", ".agent/project.toml"]
+        let markers: Vec<&str> = ["Cargo.toml", "package.json", "Package.swift", "pyproject.toml", "go.mod", ".agent/project.toml"]
             .into_iter()
             .filter(|m| self.root.join(m).exists())
             .collect();
@@ -657,7 +794,7 @@ impl ToolHandler for ToolGateway {
             );
             let mut result_json = serde_json::to_string(&result).unwrap_or_default();
             if result_json.len() > 8000 {
-                result_json.truncate(8000);
+                truncate_utf8_bytes(&mut result_json, 8000);
                 result_json.push_str("…(truncated)");
             }
             let record = ToolCallRecord {
@@ -693,6 +830,17 @@ fn truncate_output(text: &str) -> String {
     format!("…{}", &text[start..])
 }
 
+fn truncate_utf8_bytes(text: &mut String, limit: usize) {
+    if text.len() <= limit {
+        return;
+    }
+    let mut cut = limit;
+    while cut > 0 && !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    text.truncate(cut);
+}
+
 fn read_text(path: &Path) -> Result<String, ToolFailure> {
     std::fs::read_to_string(path)
         .map_err(|e| ToolFailure::new("NOT_TEXT", format!("cannot read {} as UTF-8 text: {e}", path.display())))
@@ -710,8 +858,54 @@ fn unified_diff(path: &str, old: &str, new: &str) -> String {
         .to_string()
 }
 
+fn search_terms(query: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut chars = query.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.peek().copied() {
+                Some('|') => {
+                    chars.next();
+                    let trimmed = current.trim();
+                    if !trimmed.is_empty() {
+                        parts.push(trimmed.to_string());
+                    }
+                    current.clear();
+                }
+                Some('t') => {
+                    chars.next();
+                    current.push('\t');
+                }
+                Some('\\') => {
+                    chars.next();
+                    current.push('\\');
+                }
+                _ => current.push(c),
+            }
+        } else if c == '|' {
+            let trimmed = current.trim();
+            if !trimmed.is_empty() {
+                parts.push(trimmed.to_string());
+            }
+            current.clear();
+        } else {
+            current.push(c);
+        }
+    }
+    let trimmed = current.trim();
+    if !trimmed.is_empty() {
+        parts.push(trimmed.to_string());
+    }
+    if parts.is_empty() {
+        vec![query.to_string()]
+    } else {
+        parts
+    }
+}
+
 fn collect_files(root: &Path, base: &Path, out: &mut Vec<String>) {
-    if out.len() >= MAX_LIST_ENTRIES {
+    if out.len() >= MAX_SCAN_FILES {
         return;
     }
     let Ok(meta) = std::fs::metadata(base) else { return };
@@ -731,7 +925,7 @@ fn collect_files(root: &Path, base: &Path, out: &mut Vec<String>) {
         }
     }
     for (name, path) in entries {
-        if out.len() >= MAX_LIST_ENTRIES {
+        if out.len() >= MAX_SCAN_FILES {
             break;
         }
         if path.is_dir() {
@@ -739,8 +933,13 @@ fn collect_files(root: &Path, base: &Path, out: &mut Vec<String>) {
                 continue;
             }
             collect_files(root, &path, out);
-        } else if let Ok(rel) = path.strip_prefix(root) {
-            out.push(rel.to_string_lossy().into_owned());
+        } else {
+            if is_skipped_file(&name) {
+                continue;
+            }
+            if let Ok(rel) = path.strip_prefix(root) {
+                out.push(rel.to_string_lossy().into_owned());
+            }
         }
     }
 }
@@ -867,6 +1066,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[test]
+    fn shell_edit_guard_flags_inline_writes_but_allows_reads_and_builds() {
+        let args = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(shell_edit_reason("python3", &args(&["-c", "open('x.txt', 'w').write('x')"])).is_some());
+        assert!(shell_edit_reason("node", &args(&["-e", "require('fs').writeFileSync('x.txt','x')"])).is_some());
+        assert!(shell_edit_reason("sh", &args(&["-c", "echo hi > other.txt"])).is_some());
+        assert!(shell_edit_reason("sed", &args(&["-i", "s/a/b/", "other.txt"])).is_some());
+        assert!(shell_edit_reason("tee", &args(&["other.txt"])).is_some());
+        assert!(shell_edit_reason("python3", &args(&["-c", "import json; print(json.load(open('a.json')))"])).is_none());
+        assert!(shell_edit_reason("python3", &args(&["-c", "print(2 > 1)"])).is_none());
+        assert!(shell_edit_reason("python3", &args(&["scripts/gen.py"])).is_none());
+        assert!(shell_edit_reason("sh", &args(&["-c", "echo hi"])).is_none());
+        assert!(shell_edit_reason("sh", &args(&["-c", "swift test 2>&1"])).is_none());
+        assert!(shell_edit_reason("swift", &args(&["build"])).is_none());
+    }
+
+    #[tokio::test]
+    async fn scoped_run_command_blocks_shell_redirection_edits() {
+        let root = temp_root("cmd-scope-edit");
+        let gateway = ToolGateway::new(&root, WritePolicy::Allow)
+            .unwrap()
+            .with_write_scope(vec!["src/**".into()]);
+        let blocked = gateway
+            .execute(params("run_command", json!({"program": "sh", "args": ["-c", "echo hi > other.txt"]})))
+            .await;
+        assert_eq!(blocked.error.unwrap().code, "SCOPE_DENIED");
+        assert!(!root.join("other.txt").exists(), "blocked command must not run");
+        let unscoped = ToolGateway::new(&root, WritePolicy::Allow).unwrap();
+        let allowed = unscoped
+            .execute(params("run_command", json!({"program": "sh", "args": ["-c", "echo hi > other.txt"]})))
+            .await;
+        assert!(allowed.success);
+        assert!(root.join("other.txt").exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn read_file_chunks_large_files_by_default() {
+        let root = temp_root("chunked-read");
+        let content: String = (1..=620).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+        std::fs::write(root.join("big.txt"), &content).unwrap();
+        let gateway = ToolGateway::new(&root, WritePolicy::Allow).unwrap();
+        let first = gateway.execute(params("read_file", json!({"path": "big.txt"}))).await;
+        assert!(first.success);
+        assert_eq!(first.content[0].text.lines().count(), DEFAULT_READ_LINES);
+        assert!(first.content[0].text.starts_with("line 1\n"));
+        assert!(first.content[0].text.ends_with("line 500"));
+        assert_eq!(first.metadata["totalLines"], 620);
+        assert_eq!(first.metadata["startLine"], 1);
+        assert_eq!(first.metadata["endLine"], 500);
+        assert_eq!(first.metadata["truncated"], true);
+        assert_eq!(first.metadata["nextOffset"], 501);
+
+        let rest = gateway
+            .execute(params("read_file", json!({"path": "big.txt", "offset": 501})))
+            .await;
+        assert!(rest.success);
+        assert!(rest.content[0].text.starts_with("line 501\n"));
+        assert!(rest.content[0].text.ends_with("line 620"));
+        assert_eq!(rest.metadata["endLine"], 620);
+        assert_eq!(rest.metadata["truncated"], false);
+        assert_eq!(rest.metadata["sha256"], first.metadata["sha256"]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[tokio::test]
     async fn lists_and_searches_files() {
         let root = temp_root("search");
@@ -878,6 +1142,55 @@ mod tests {
         assert!(list.content[0].text.contains("src/lib.rs"));
         let search = gateway.execute(params("search_code", json!({"query": "answer"}))).await;
         assert!(search.content[0].text.contains("src/lib.rs:1:"));
+        let alternatives = gateway.execute(params("search_code", json!({"query": "missing\\|answer"}))).await;
+        assert!(alternatives.content[0].text.contains("src/lib.rs:1:"));
+        let none = gateway.execute(params("search_code", json!({"query": "missing_symbol"}))).await;
+        assert!(none.content[0].text.contains("No matches"));
+        let full = gateway.execute(params("read_file", json!({"path": "src/lib.rs"}))).await;
+        let expected_hash = full.metadata["sha256"].as_str().unwrap().to_string();
+        let ranged = gateway
+            .execute(params("read_file", json!({"path": "src/lib.rs", "offset": 1, "limit": 1})))
+            .await;
+        assert_eq!(ranged.content[0].text, "fn answer() -> u32 { 42 }");
+        assert_eq!(ranged.metadata["startLine"], 1);
+        assert_eq!(ranged.metadata["endLine"], 1);
+        assert_eq!(ranged.metadata["totalLines"], 1);
+        assert_eq!(ranged.metadata["sha256"], expected_hash);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn records_large_utf8_tool_results_without_panicking() {
+        let root = temp_root("utf8");
+        std::fs::write(root.join("big.txt"), "中文内容".repeat(2000)).unwrap();
+        let storage = Arc::new(forge_store::Storage::open_in_memory().unwrap());
+        let gateway = ToolGateway::new(&root, WritePolicy::Allow).unwrap().with_storage(storage, None);
+        let read = gateway.execute(params("read_file", json!({"path": "big.txt"}))).await;
+        assert!(read.success);
+        assert!(read.content[0].text.contains("中文内容"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn skips_generated_dirs_and_binary_assets_when_listing_and_searching() {
+        let root = temp_root("skipbuild");
+        std::fs::create_dir_all(root.join(".build/checkouts/many")).unwrap();
+        for i in 0..600 {
+            std::fs::write(root.join(format!(".build/checkouts/many/f{i}.swift")), "func hidden() {}\n").unwrap();
+        }
+        std::fs::create_dir_all(root.join("Sources/Core")).unwrap();
+        std::fs::write(root.join("Sources/Core/Game.swift"), "func runAITurn() {}\n").unwrap();
+        std::fs::create_dir_all(root.join("Sources/App/Resources/art")).unwrap();
+        std::fs::write(root.join("Sources/App/Resources/art/map.jpg"), [0xff, 0xd8, 0xff]).unwrap();
+        let gateway = ToolGateway::new(&root, WritePolicy::Allow).unwrap();
+        let list = gateway.execute(params("list_files", json!({}))).await;
+        assert!(list.content[0].text.contains("Sources/Core/Game.swift"));
+        assert!(!list.content[0].text.contains(".build"));
+        assert!(!list.content[0].text.contains("map.jpg"));
+        let search = gateway.execute(params("search_code", json!({"query": "runAITurn"}))).await;
+        assert!(search.content[0].text.contains("Sources/Core/Game.swift:1:"));
+        let hidden = gateway.execute(params("search_code", json!({"query": "hidden"}))).await;
+        assert!(hidden.content[0].text.contains("No matches"));
         let _ = std::fs::remove_dir_all(root);
     }
 }

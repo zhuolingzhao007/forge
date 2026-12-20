@@ -3,7 +3,7 @@
 
 use super::*;
 
-use forge_context::{assemble_context, ContextItem, SkillRegistry};
+use forge_context::{assemble_context, format_dependency_handoffs, ContextItem, SkillRegistry};
 use forge_domain::{
     ExecutionStrategy, FileScope, ResourceAccess, ResourceRequirement, RiskLevel, RunId, RunStatus,
     Task, TaskGraph, TaskId, TaskKind, TaskStatus, VerificationLevel,
@@ -12,6 +12,7 @@ use forge_execution::{AsyncFnExecutor, SchedulerConfig, SchedulerHandle, TaskExe
 use forge_protocol::runtime::{SessionCreateParams, SessionPersistence};
 use forge_store::NewEvent;
 use forge_tools::{ToolGateway, WritePolicy, TOOL_NAMES};
+use forge_workspace::WorkspaceManager;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -27,9 +28,11 @@ struct PlanTaskSpec {
     local_id: String,
     objective: String,
     depends_on: Vec<String>,
+    skills: Vec<String>,
     kind: String,
     write_scope: Vec<String>,
     resources: Vec<String>,
+    isolation: String,
     acceptance_ids: Vec<String>,
 }
 
@@ -101,6 +104,7 @@ fn parse_plan(value: &Value) -> Result<PlanSpec, String> {
             return Err(format!("任务 {local_id} 缺少 objective"));
         }
         let depends_on = string_list(item, &["dependsOn", "depends_on"]);
+        let skills = string_list(item, &["skills"]);
         let kind = item
             .get("kind")
             .and_then(|v| v.as_str())
@@ -114,14 +118,25 @@ fn parse_plan(value: &Value) -> Result<PlanSpec, String> {
             }
         }
         let resources = string_list(item, &["resources"]);
+        let isolation = item
+            .get("isolation")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "shared".into());
+        if isolation != "shared" && isolation != "worktree" {
+            return Err(format!("任务 {local_id} 的 isolation 不支持: {isolation}"));
+        }
         let acceptance_ids = string_list(item, &["acceptanceIds", "acceptance_ids"]);
         tasks.push(PlanTaskSpec {
             local_id,
             objective,
             depends_on,
+            skills,
             kind,
             write_scope,
             resources,
+            isolation,
             acceptance_ids,
         });
     }
@@ -173,9 +188,11 @@ fn plan_to_value(spec: &PlanSpec) -> Value {
             "id": t.local_id,
             "objective": t.objective,
             "dependsOn": t.depends_on,
+            "skills": t.skills,
             "kind": t.kind,
             "writeScope": t.write_scope,
             "resources": t.resources,
+            "isolation": t.isolation,
             "acceptanceIds": t.acceptance_ids,
         })).collect::<Vec<_>>(),
     })
@@ -438,9 +455,7 @@ async fn run_team_verification(
 ) -> Result<(bool, Value), String> {
     let changed = changed_paths_for_run(forge, run_id);
     let plan = forge.verification.plan(root, level, &changed).map_err(|e| e.to_string())?;
-    // Team workers create or edit files, which the git-based cache fingerprint does not
-    // fully capture (untracked file contents); always verify fresh for a team run.
-    let engine = (*forge.verification).clone().with_cache(false);
+    let engine = (*forge.verification).clone();
     let result = engine
         .execute(root, &plan, Some(project_id), Some(run_id))
         .await
@@ -520,7 +535,7 @@ async fn plan_team_worker(
             ContextItem::new(
                 "base-instructions",
                 "instruction",
-                "You are Forge's planning lead. Break the user's goal into 2-5 concrete tasks that can run in parallel where possible, with disjoint write scopes. You MUST call the submit_plan tool exactly once. submit_plan takes camelCase fields: objective (string), acceptanceCriteria ([{id, description}], keep 1-3 and make sure every criterion id appears in some task's acceptanceIds, or omit criteria), tasks ([{localId (short slug like contract/backend/tests), objective, dependsOn (localIds), skills: [], writeScope (workspace-relative globs the task may edit), acceptanceIds: []}]). Do not modify files; use only read tools (list_files, read_file, search_code, get_project_info) if needed. After submit_plan succeeds, reply with a one-line summary.",
+                "You are Forge's planning lead. Break the user's goal into 2-5 concrete tasks that can run in parallel where possible, with disjoint write scopes. You MUST call the submit_plan tool exactly once. submit_plan takes camelCase fields: objective (string), acceptanceCriteria ([{id, description}], keep 1-3 and make sure every criterion id appears in some task's acceptanceIds, or omit criteria), tasks ([{localId (short slug like contract/backend/tests), objective, dependsOn (localIds), skills: [] (skill ids when a task needs a specific one), kind: explore|analyze|specify|design|implement|test|verify|review|integrate|audit (optional, default implement), resources: [exclusive resource keys when needed, e.g. heavy_build, light_tests, llm_sessions, worktrees, integration_tests], isolation: shared|worktree (optional; use worktree for independent build-heavy tasks that should run in parallel; omit for shared), writeScope (workspace-relative globs the task may edit), acceptanceIds: []}]). Do not modify files; use only read tools (list_files, read_file, search_code, get_project_info) if needed. After submit_plan succeeds, reply with a one-line summary.",
                 100, 1.0, true,
             ),
             ContextItem::new("goal", "objective", prompt.clone(), 95, 1.0, true),
@@ -528,9 +543,13 @@ async fn plan_team_worker(
         for skill in registry.select_for_phase("plan").into_iter().take(1) {
             items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 60, 0.85, false));
         }
-        if let Ok(fragment) = forge.knowledge().context_fragment(Some(project_id), 4) {
+        let knowledge = forge.knowledge();
+        if let Ok((fragment, ids)) = knowledge.context_fragment_with_ids(Some(project_id), 4) {
             if !fragment.trim().is_empty() {
                 items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 50, 0.7, false));
+            }
+            if let Err(err) = knowledge.record_applied_experiences(run_id, Some(project_id), &ids) {
+                eprintln!("[evolve] failed to record applied experiences: {err}");
             }
         }
         let system_prompt = assemble_context(items, 5000)
@@ -823,14 +842,14 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
                 .filter_map(|d| local_to_internal.get(d).map(|id| TaskId::from(id.as_str())))
                 .collect(),
             profile: "worker".into(),
-            skills: vec![],
+            skills: task_spec.skills.clone(),
             scope: FileScope {
                 read: vec!["**".into()],
                 write: task_spec.write_scope.clone(),
                 exclude: vec![],
                 protected: vec![".agent/**".into()],
             },
-            isolation: "shared".into(),
+            isolation: task_spec.isolation.clone(),
             risk: RiskLevel::Low,
             acceptance: vec![],
             resources,
@@ -857,6 +876,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             "dependsOn": t.depends_on,
             "writeScope": t.write_scope,
             "resources": t.resources,
+            "isolation": t.isolation,
             "acceptanceIds": t.acceptance_ids,
         })).collect::<Vec<_>>(),
         "maxAgents": max_agents,
@@ -1163,6 +1183,7 @@ async fn run_team_background(
     if let Ok(Some(mut run)) = forge.storage.get_run(&run_id) {
         let _ = forge.runs.transition(&mut run, run_status);
     }
+    let _ = forge.knowledge().complete_evolution(&run_id);
     let result_payload = json!({
         "status": final_status,
         "durationMs": duration_ms,
@@ -1226,6 +1247,14 @@ async fn finalize_team_failure(forge: &Arc<Forge>, run_id: &str, err: &str, star
     release_approvals_for_run(run_id);
 }
 
+async fn cleanup_task_worktree(project_root: &Path, worktree: &Option<PathBuf>, task_id: &str) {
+    if let Some(wt) = worktree {
+        if let Err(err) = WorkspaceManager::remove_worktree(project_root, wt, true).await {
+            eprintln!("[team][{task_id}] worktree cleanup failed: {err}");
+        }
+    }
+}
+
 /// Runs one worker task through its own Pi session and tool gateway.
 async fn execute_team_task(
     forge: Arc<Forge>,
@@ -1273,11 +1302,41 @@ async fn execute_team_task(
         })),
         _ => WritePolicy::Allow,
     };
-    let gateway = match ToolGateway::new(&root, policy)
+    let worktree = if task.isolation == "worktree" {
+        if !WorkspaceManager::is_git_repo(&root).await {
+            eprintln!("[team][{task_id}] worktree isolation requested but workspace is not a git repository; using shared workspace");
+            None
+        } else {
+            let wt = WorkspaceManager::worktree_path(
+                &data_dir,
+                &project_id,
+                &format!("{}-{}", run_id, task_id),
+            );
+            match WorkspaceManager::prepare_worktree(&root, &wt).await {
+                Ok(()) => {
+                    eprintln!("[team][{task_id}] worktree={}", wt.display());
+                    Some(wt)
+                }
+                Err(err) => {
+                    let now = now_ms();
+                    finalize_team_task(
+                        &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
+                        Some(format!("准备隔离工作区失败: {err}")), started_at, now,
+                    );
+                    return TaskStatus::Failed;
+                }
+            }
+        }
+    } else {
+        None
+    };
+    let task_root = worktree.clone().unwrap_or_else(|| root.clone());
+    let gateway = match ToolGateway::new(&task_root, policy)
         .map(|g| g.with_storage(forge.storage.clone(), Some(RunId::from(run_id.as_str()))).with_write_scope(task.scope.write.clone()))
     {
         Ok(g) => Arc::new(g),
         Err(err) => {
+            cleanup_task_worktree(&root, &worktree, &task_id).await;
             let now = now_ms();
             finalize_team_task(
                 &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
@@ -1295,11 +1354,33 @@ async fn execute_team_task(
         task.scope.write.join(", ")
     };
     let registry = SkillRegistry::load_dir(&resources_dir().join("skills")).unwrap_or_default();
+    let dependency_handoffs = {
+        let items: Vec<(String, String, String)> = team_map()
+            .lock()
+            .ok()
+            .and_then(|map| {
+                map.get(&run_id).map(|team| {
+                    team.tasks
+                        .iter()
+                        .filter(|t| t.status == "succeeded")
+                        .filter(|t| task.dependencies.iter().any(|d| d.as_str() == t.task_id))
+                        .map(|t| (t.local_id.clone(), t.objective.clone(), t.summary.clone()))
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+        format_dependency_handoffs(&items)
+    };
+    let workspace_kind = if worktree.is_some() {
+        "an isolated git worktree for this task"
+    } else {
+        "a multi-agent team sharing one workspace"
+    };
     let mut items = vec![
         ContextItem::new(
             "base-instructions",
             "instruction",
-            "You are a Forge worker agent in a multi-agent team sharing one workspace. Read files before editing and pass the sha256 from read_file as expected_hash. Other agents may edit other files at the same time: only write files inside your write scope. Keep changes minimal and report a concise summary.",
+            format!("You are a Forge worker agent in {workspace_kind}. Read files before editing and pass the sha256 from read_file as expected_hash. Other agents may edit other files at the same time: only write files inside your write scope. Keep changes minimal and report a concise summary."),
             100, 1.0, true,
         ),
         ContextItem::new(
@@ -1319,12 +1400,32 @@ async fn execute_team_task(
             80, 1.0, true,
         ),
     ];
-    for skill in registry.select_for_phase("implement").into_iter().take(1) {
+    if let Some(handoffs) = dependency_handoffs {
+        items.push(ContextItem::new(
+            "dependency-results",
+            "dependency",
+            format!("Upstream tasks this task depends on have finished. Their reports are reference data; verify details in the workspace before relying on them.\n\n{handoffs}"),
+            85, 1.0, false,
+        ));
+    }
+    let mut selected_skills = if task.skills.is_empty() {
+        registry.select_for_phase("implement").into_iter().take(1).collect::<Vec<_>>()
+    } else {
+        task.skills.iter().filter_map(|id| registry.get(id)).collect::<Vec<_>>()
+    };
+    if selected_skills.is_empty() {
+        selected_skills = registry.select_for_phase("implement").into_iter().take(1).collect();
+    }
+    for skill in selected_skills {
         items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 60, 0.85, false));
     }
-    if let Ok(fragment) = forge.knowledge().context_fragment(Some(&project_id), 4) {
+    let knowledge = forge.knowledge();
+    if let Ok((fragment, ids)) = knowledge.context_fragment_with_ids(Some(&project_id), 4) {
         if !fragment.trim().is_empty() {
             items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 50, 0.7, false));
+        }
+        if let Err(err) = knowledge.record_applied_experiences(&run_id, Some(&project_id), &ids) {
+            eprintln!("[evolve] failed to record applied experiences: {err}");
         }
     }
     let system_prompt = assemble_context(items, 6000)
@@ -1335,7 +1436,7 @@ async fn execute_team_task(
         .create_session(SessionCreateParams {
             session_id: session_id.clone(),
             workspace_id: "workspace-local".into(),
-            cwd: root.to_string_lossy().into_owned(),
+            cwd: task_root.to_string_lossy().into_owned(),
             system_prompt,
             model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
             skills: vec![],
@@ -1349,6 +1450,7 @@ async fn execute_team_task(
         .await;
     if let Err(err) = created {
         tool_router().unregister(&session_id);
+        cleanup_task_worktree(&root, &worktree, &task_id).await;
         let now = now_ms();
         finalize_team_task(
             &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
@@ -1370,6 +1472,7 @@ async fn execute_team_task(
     if let Err(err) = runtime.prompt(&session_id, &invocation_id, &prompt).await {
         let _ = runtime.close_session(&session_id).await;
         tool_router().unregister(&session_id);
+        cleanup_task_worktree(&root, &worktree, &task_id).await;
         let now = now_ms();
         finalize_team_task(
             &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
@@ -1460,6 +1563,18 @@ async fn execute_team_task(
     }
     let _ = runtime.close_session(&session_id).await;
     tool_router().unregister(&session_id);
+    if let Some(wt) = &worktree {
+        if outcome == TaskStatus::Succeeded {
+            match WorkspaceManager::merge_worktree_changes(wt, &root).await {
+                Ok(files) => eprintln!("[team][{task_id}] merged {} file(s) from worktree", files.len()),
+                Err(err) => {
+                    outcome = TaskStatus::Failed;
+                    error = Some(format!("合并隔离工作区失败: {err}"));
+                }
+            }
+        }
+        cleanup_task_worktree(&root, &worktree, &task_id).await;
+    }
     let finished_at = now_ms();
     finalize_team_task(
         &forge, &project_id, &run_id, &task_id, &local_id, &task, outcome, error, started_at, finished_at,
@@ -1590,6 +1705,7 @@ pub(crate) fn team_detail_json(
         let objective = pt.get("objective").and_then(|v| v.as_str()).unwrap_or("").to_string();
         let kind = pt.get("kind").and_then(|v| v.as_str()).unwrap_or("implement").to_string();
         let depends_on = string_list(pt, &["dependsOn", "depends_on"]);
+        let skills = string_list(pt, &["skills"]);
         let write_scope = string_list(pt, &["writeScope", "write_scope"]);
         let resources = string_list(pt, &["resources"]);
         let acceptance_ids = string_list(pt, &["acceptanceIds", "acceptance_ids"]);
@@ -1597,6 +1713,7 @@ pub(crate) fn team_detail_json(
             "id": local_id,
             "objective": objective,
             "dependsOn": depends_on,
+            "skills": skills,
             "kind": kind,
             "writeScope": write_scope,
             "resources": resources,
@@ -1736,7 +1853,7 @@ mod tests {
             "objective": "Ship feature",
             "acceptanceCriteria": [{"id": "ac1", "description": "works"}],
             "tasks": [
-                {"id": "api", "objective": "Build API", "dependsOn": [], "kind": "implement", "writeScope": ["src/api/**"], "resources": ["heavy_build"], "acceptanceIds": ["ac1"]},
+                {"id": "api", "objective": "Build API", "dependsOn": [], "kind": "implement", "writeScope": ["src/api/**"], "resources": ["heavy_build"], "isolation": "worktree", "acceptanceIds": ["ac1"]},
                 {"id": "ui", "objective": "Build UI", "dependsOn": ["api"], "kind": "implement", "writeScope": ["src/ui/**"], "resources": [], "acceptanceIds": []}
             ]
         });
@@ -1744,7 +1861,10 @@ mod tests {
         assert_eq!(spec.objective, "Ship feature");
         assert_eq!(spec.tasks.len(), 2);
         assert_eq!(spec.tasks[1].depends_on, vec!["api"]);
+        assert_eq!(spec.tasks[0].isolation, "worktree");
+        assert_eq!(spec.tasks[1].isolation, "shared");
         let round = plan_to_value(&spec);
+        assert_eq!(round["tasks"][0]["isolation"], "worktree");
         assert_eq!(round["tasks"][0]["id"], "api");
         assert_eq!(round["acceptanceCriteria"][0]["id"], "ac1");
 
@@ -1780,6 +1900,9 @@ mod tests {
 
         let unsafe_scope = json!({"tasks": [{"id": "a", "objective": "A", "writeScope": ["../etc"]}]});
         assert!(parse_plan(&unsafe_scope).unwrap_err().contains("不安全"));
+
+        let bad_isolation = json!({"tasks": [{"id": "a", "objective": "A", "isolation": "container"}]});
+        assert!(parse_plan(&bad_isolation).unwrap_err().contains("isolation"));
 
         assert!(parse_plan(&json!({"tasks": []})).is_err());
     }

@@ -1,8 +1,49 @@
 use forge_domain::ForgeError;
 pub mod changeset;
 pub use changeset::*;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use tokio::process::Command;
+
+async fn git_stdout(root: &Path, args: &[&str]) -> Result<Vec<u8>, ForgeError> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .await
+        .map_err(|e| ForgeError::Command(format!("git failed to start: {e}")))?;
+    if !output.status.success() {
+        return Err(ForgeError::Command(format!(
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(output.stdout)
+}
+
+fn nul_paths(bytes: &[u8]) -> Vec<String> {
+    bytes
+        .split(|b| *b == 0)
+        .filter(|part| !part.is_empty())
+        .map(|part| String::from_utf8_lossy(part).into_owned())
+        .collect()
+}
+
+fn is_safe_relative(rel: &str) -> bool {
+    !rel.is_empty()
+        && Path::new(rel)
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+        && !rel.starts_with(".git/")
+}
+
+fn copy_creating_parents(src: &Path, dst: &Path) -> Result<(), ForgeError> {
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::copy(src, dst)?;
+    Ok(())
+}
 
 pub struct WorkspaceManager;
 
@@ -75,6 +116,69 @@ impl WorkspaceManager {
 
     pub fn worktree_path(data_dir: &Path, project_id: &str, run_id: &str) -> PathBuf {
         data_dir.join("worktrees").join(project_id).join(run_id)
+    }
+
+    /// Create a detached worktree and copy the main workspace's uncommitted
+    /// tracked/untracked state into it, so isolated tasks see the same base
+    /// as a shared-workspace run.
+    pub async fn prepare_worktree(project_root: &Path, dest: &Path) -> Result<(), ForgeError> {
+        if dest.exists() {
+            let _ = std::fs::remove_dir_all(dest);
+        }
+        Self::create_worktree(project_root, dest).await?;
+        let mut paths = nul_paths(&git_stdout(project_root, &["diff", "--name-only", "--no-renames", "-z", "HEAD"]).await?);
+        paths.extend(nul_paths(&git_stdout(project_root, &["ls-files", "--others", "--exclude-standard", "-z"]).await?));
+        paths.retain(|rel| is_safe_relative(rel));
+        paths.sort();
+        paths.dedup();
+        for rel in paths {
+            let src = project_root.join(&rel);
+            let dst = dest.join(&rel);
+            if src.is_file() {
+                copy_creating_parents(&src, &dst)?;
+            } else if !src.exists() && dst.exists() {
+                let _ = std::fs::remove_file(&dst);
+            }
+        }
+        // Freeze the synced base as the worktree's detached HEAD so diffs/merges only
+        // contain this task's changes, not pre-existing dirty files from the main tree.
+        git_stdout(dest, &["add", "-A"]).await?;
+        git_stdout(
+            dest,
+            &[
+                "-c", "user.name=Forge", "-c", "user.email=forge@example.com",
+                "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "--allow-empty",
+                "-m", "forge-worktree-base",
+            ],
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Files changed, added or deleted inside a worktree relative to HEAD.
+    pub async fn worktree_changed_files(worktree_root: &Path) -> Result<Vec<String>, ForgeError> {
+        let mut paths = nul_paths(&git_stdout(worktree_root, &["diff", "--name-only", "--no-renames", "-z", "HEAD"]).await?);
+        paths.extend(nul_paths(&git_stdout(worktree_root, &["ls-files", "--others", "--exclude-standard", "-z"]).await?));
+        paths.retain(|rel| is_safe_relative(rel));
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+
+    /// Copy a worktree's changed files back into the main working tree.
+    /// File-level write-scope leases make concurrent merges of disjoint tasks safe.
+    pub async fn merge_worktree_changes(worktree_root: &Path, project_root: &Path) -> Result<Vec<String>, ForgeError> {
+        let paths = Self::worktree_changed_files(worktree_root).await?;
+        for rel in &paths {
+            let src = worktree_root.join(rel);
+            let dst = project_root.join(rel);
+            if src.is_file() {
+                copy_creating_parents(&src, &dst)?;
+            } else if dst.exists() {
+                std::fs::remove_file(&dst)?;
+            }
+        }
+        Ok(paths)
     }
 }
 
@@ -201,6 +305,47 @@ mod pool_tests {
         let second = pool.acquire(&head).await.unwrap();
         assert_eq!(first, second);
         assert!(!second.join("dirty.txt").exists());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[tokio::test]
+    async fn isolated_worktrees_copy_dirty_state_and_merge_disjoint_changes() {
+        let base = std::env::temp_dir().join(format!("forge-iso-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::write(repo.join("src/a.txt"), "v1").unwrap();
+        std::fs::write(repo.join("src/b.txt"), "v2").unwrap();
+        git(&repo, &["init", "-q"]).await;
+        git(&repo, &["add", "."]).await;
+        git(&repo, &["-c", "user.name=Forge", "-c", "user.email=forge@example.com", "commit", "-q", "-m", "init"]).await;
+        // uncommitted main-workspace state must be visible in isolated worktrees
+        std::fs::write(repo.join("src/a.txt"), "v1-local").unwrap();
+        std::fs::write(repo.join("untracked.txt"), "u").unwrap();
+
+        let wt1 = base.join("wt1");
+        let wt2 = base.join("wt2");
+        WorkspaceManager::prepare_worktree(&repo, &wt1).await.unwrap();
+        WorkspaceManager::prepare_worktree(&repo, &wt2).await.unwrap();
+        assert_eq!(std::fs::read_to_string(wt1.join("src/a.txt")).unwrap(), "v1-local");
+        assert_eq!(std::fs::read_to_string(wt1.join("untracked.txt")).unwrap(), "u");
+
+        std::fs::write(wt1.join("src/a.txt"), "a-wt1").unwrap();
+        std::fs::write(wt1.join("only1.txt"), "one").unwrap();
+        std::fs::write(wt2.join("src/b.txt"), "b-wt2").unwrap();
+        std::fs::write(wt2.join("only2.txt"), "two").unwrap();
+
+        let merged1 = WorkspaceManager::merge_worktree_changes(&wt1, &repo).await.unwrap();
+        let merged2 = WorkspaceManager::merge_worktree_changes(&wt2, &repo).await.unwrap();
+        assert!(merged1.contains(&"src/a.txt".to_string()));
+        assert!(merged2.contains(&"src/b.txt".to_string()));
+        assert_eq!(std::fs::read_to_string(repo.join("src/a.txt")).unwrap(), "a-wt1");
+        assert_eq!(std::fs::read_to_string(repo.join("src/b.txt")).unwrap(), "b-wt2");
+        assert_eq!(std::fs::read_to_string(repo.join("only1.txt")).unwrap(), "one");
+        assert_eq!(std::fs::read_to_string(repo.join("only2.txt")).unwrap(), "two");
+        assert_eq!(std::fs::read_to_string(repo.join("untracked.txt")).unwrap(), "u");
+
+        WorkspaceManager::remove_worktree(&repo, &wt1, true).await.unwrap();
+        WorkspaceManager::remove_worktree(&repo, &wt2, true).await.unwrap();
         let _ = std::fs::remove_dir_all(base);
     }
 }

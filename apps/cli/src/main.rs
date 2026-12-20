@@ -30,6 +30,7 @@ const USAGE: &str = "usage:
   forge knowledge add|list ...
   forge experience list|approve|reject ...
   forge retro <run-id>
+  forge evolve <run-id>       # complete self-evolution cycle: retro + feedback + promotion
   forge audit [--workspace DIR] [--deep]
   forge skills list
   forge recover [--data-dir DIR] [--mark-paused] [--workspace DIR]
@@ -45,7 +46,7 @@ const USAGE: &str = "usage:
 
 run options:
   --workspace DIR        project root (default: cwd)
-  --provider P --model M model override (default: first available Pi model)
+  --provider P --model M model override (default: remembered UI model from ui-settings.json, else first available Pi model)
   --read-only            deny write/edit/command tools
   --ask                  ask for approval before every write/edit/command
   --worktree             run in a fresh detached git worktree (kept after run)
@@ -55,7 +56,7 @@ run options:
   --system-prompt TEXT   override system prompt
 
 team options:
-  --plan FILE            JSON plan: {tasks:[{id,objective,depends_on,write_scope,resources,kind}]}
+  --plan FILE            JSON plan: {tasks:[{id,objective,depends_on,write_scope,resources,kind,isolation:shared|worktree}]}
   --max-agents N         max concurrent task sessions (default 2)
   --mission MISSION_ID   auto-record handoff for failed/pending tasks
   --verify-nodes LEVEL   add per-task Verification DAG nodes (L1..L5)
@@ -93,6 +94,50 @@ fn default_runtime_dir() -> PathBuf {
         })
 }
 
+fn remembered_model(data_dir: &Path) -> Option<(String, String)> {
+    let text = std::fs::read_to_string(data_dir.join("ui-settings.json")).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let raw = value.get("model")?.as_str()?;
+    if raw.is_empty() || raw == "auto" {
+        return None;
+    }
+    let (provider, id) = raw.split_once("::")?;
+    if provider.is_empty() || id.is_empty() {
+        return None;
+    }
+    Some((provider.to_string(), id.to_string()))
+}
+
+async fn remove_task_worktree(project_root: &Path, worktree: &Option<PathBuf>, task_id: &str) {
+    if let Some(wt) = worktree {
+        if let Err(err) = WorkspaceManager::remove_worktree(project_root, wt, true).await {
+            eprintln!("[team][{task_id}] worktree cleanup failed: {err}");
+        }
+    }
+}
+
+fn pick_worker_summary<'a>(last: &'a str, all: &'a str, fallback: &'a str) -> &'a str {
+    if !last.trim().is_empty() {
+        last.trim()
+    } else if !all.trim().is_empty() {
+        all.trim()
+    } else {
+        fallback
+    }
+}
+
+fn resolve_run_model(
+    provider: Option<&str>,
+    model: Option<&str>,
+    data_dir: &Path,
+) -> Result<Option<forge_protocol::runtime::ModelRef>, String> {
+    match (provider, model) {
+        (Some(p), Some(m)) => Ok(model_ref(p, m)),
+        (None, None) => Ok(remembered_model(data_dir).and_then(|(p, m)| model_ref(&p, &m))),
+        _ => Err("--provider and --model must be given together".into()),
+    }
+}
+
 fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
     let mut workspace = std::env::current_dir().map_err(|e| e.to_string())?;
     let mut workspace_explicit = false;
@@ -107,7 +152,7 @@ fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
     let mut resume = None;
     let mut mission = None;
     let mut system_prompt =
-        "You are Forge's coding agent. Work on the user's project using only the provided tools. Read files before editing; pass the sha256 from read_file as expected_hash. Keep answers concise."
+        "You are Forge's coding agent. Work on the user's project using only the provided tools. Read files before editing; read_file returns a `[metadata]` JSON line whose `sha256` field (BLAKE3, whole file) must be passed verbatim as expected_hash to edit_file/write_file. Never compute hashes externally. Never modify source files through run_command (no python/sed heredocs, redirection or tee): always use edit_file/write_file so write scope, conflict checks and the edit journal apply. Be efficient: search first and read only relevant line ranges with read_file offset/limit; implement the change and run tests instead of reading unrelated files. Do not stop until the requested task is complete. Keep answers concise."
             .to_string();
     let mut words = Vec::new();
     let mut iter = raw.into_iter();
@@ -216,6 +261,7 @@ async fn main() {
         Some("knowledge") => cmd_knowledge(args[1..].to_vec()),
         Some("experience") => cmd_experience(args[1..].to_vec()),
         Some("retro") => cmd_retro(args[1..].to_vec()),
+        Some("evolve") => cmd_evolve(args[1..].to_vec()),
         Some("audit") => cmd_audit(args[1..].to_vec()),
         Some("skills") => cmd_skills(args[1..].to_vec()),
         Some("recover") => cmd_recover(args[1..].to_vec()),
@@ -254,7 +300,14 @@ fn default_resources_dir() -> PathBuf {
         })
 }
 
-fn build_context(objective_phase: &str, base: &str, forge: &Forge, project_id: &str, project_root: &Path) -> Result<String, String> {
+fn build_context(
+    objective_phase: &str,
+    base: &str,
+    forge: &Forge,
+    project_id: &str,
+    project_root: &Path,
+    run_id: Option<&str>,
+) -> Result<String, String> {
     let registry = SkillRegistry::load_dir(&default_resources_dir().join("skills")).unwrap_or_default();
     let mut items = vec![ContextItem::new("base-instructions", "instruction", base, 100, 1.0, true).with_confidence(1.0)];
     for skill in registry.select_for_phase(objective_phase).into_iter().take(2) {
@@ -291,7 +344,9 @@ fn build_context(objective_phase: &str, base: &str, forge: &Forge, project_id: &
         }
     }
     if let Ok(active) = knowledge.list_experiences(Some(ExperienceStatus::Active), 5) {
+        let mut applied_ids = Vec::new();
         for exp in active {
+            applied_ids.push(exp.id.clone());
             items.push(ContextItem::new(
                 &exp.id,
                 "experience",
@@ -300,6 +355,11 @@ fn build_context(objective_phase: &str, base: &str, forge: &Forge, project_id: &
                 0.7,
                 false,
             ));
+        }
+        if let Some(run_id) = run_id {
+            if let Err(err) = knowledge.record_applied_experiences(run_id, Some(project_id), &applied_ids) {
+                eprintln!("[evolve] failed to record applied experiences: {err}");
+            }
         }
     }
     let artifact = assemble_context(items, 6000)?;
@@ -438,11 +498,7 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         .clone()
         .unwrap_or_else(|| format!("session-{}", run.id));
     let invocation_id = format!("invocation-{}", run.id);
-    let model = match (args.provider.as_deref(), args.model.as_deref()) {
-        (Some(p), Some(m)) => model_ref(p, m),
-        (None, None) => None,
-        _ => return Err("--provider and --model must be given together".into()),
-    };
+    let model = resolve_run_model(args.provider.as_deref(), args.model.as_deref(), &args.data_dir)?;
     let base_prompt = match &args.mission {
         Some(mission_id) => match forge_application::MissionService::new(forge.storage.clone()).resume_context(mission_id) {
             Ok(ctx) => format!("{ctx}\n\n{}", args.system_prompt),
@@ -456,6 +512,7 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         &forge,
         project.id.as_str(),
         &project_root,
+        Some(run.id.as_str()),
     )
     .unwrap_or_else(|err| {
         eprintln!("[forge] context assembly failed, using base prompt: {err}");
@@ -601,6 +658,7 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             eprintln!("[forge] mission handoff failed: {err}");
         }
     }
+    run_evolution(&forge, run.id.as_str());
     eprintln!("[forge] run {} finished with status {}", run.id, run.status.as_str());
     Ok(exit_code)
 }
@@ -909,6 +967,44 @@ fn cmd_retro(args: Vec<String>) -> Result<i32, String> {
     Ok(0)
 }
 
+fn run_evolution(forge: &Forge, run_id: &str) {
+    match forge.knowledge().complete_evolution(run_id) {
+        Ok(report) => eprintln!(
+            "[evolve] applied={} promoted={} deprecated={} retro_candidates={}",
+            report.applied.len(),
+            report.promoted.len(),
+            report.deprecated.len(),
+            report.retro.candidates.len()
+        ),
+        Err(err) => eprintln!("[evolve] failed: {err}"),
+    }
+}
+
+fn cmd_evolve(args: Vec<String>) -> Result<i32, String> {
+    let mut data_dir = default_data_dir();
+    let mut run_id = None;
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
+            other if run_id.is_none() && !other.starts_with('-') => run_id = Some(other.to_string()),
+            other => return Err(format!("unknown evolve option: {other}")),
+        }
+    }
+    let run_id = run_id.ok_or("evolve requires a run id")?;
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let report = forge.knowledge().complete_evolution(&run_id).map_err(|e| e.to_string())?;
+    eprintln!(
+        "[evolve] applied={} promoted={} deprecated={} retro_candidates={}",
+        report.applied.len(),
+        report.promoted.len(),
+        report.deprecated.len(),
+        report.retro.candidates.len()
+    );
+    println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+    Ok(0)
+}
+
 fn cmd_audit(args: Vec<String>) -> Result<i32, String> {
     let mut workspace = std::env::current_dir().map_err(|e| e.to_string())?;
     let mut data_dir = default_data_dir();
@@ -943,6 +1039,10 @@ struct PlanFile {
     tasks: Vec<PlanTask>,
 }
 
+fn default_isolation() -> String {
+    "shared".into()
+}
+
 #[derive(Debug, Deserialize)]
 struct PlanTask {
     id: String,
@@ -952,9 +1052,13 @@ struct PlanTask {
     #[serde(default)]
     kind: Option<String>,
     #[serde(default)]
+    skills: Vec<String>,
+    #[serde(default)]
     write_scope: Vec<String>,
     #[serde(default)]
     resources: Vec<String>,
+    #[serde(default = "default_isolation")]
+    isolation: String,
 }
 
 struct TeamArgs {
@@ -1081,6 +1185,10 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
 
     let mut graph = TaskGraph::new();
     for pt in &plan.tasks {
+        let isolation = pt.isolation.trim().to_ascii_lowercase();
+        if isolation != "shared" && isolation != "worktree" {
+            return Err(format!("task {} has invalid isolation '{}' (expected shared or worktree)", pt.id, pt.isolation));
+        }
         let resources = pt
             .resources
             .iter()
@@ -1094,9 +1202,9 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             status: TaskStatus::Pending,
             dependencies: pt.depends_on.iter().map(|d| TaskId::from(d.as_str())).collect(),
             profile: "worker".into(),
-            skills: vec![],
+            skills: pt.skills.clone(),
             scope: FileScope { read: vec!["**".into()], write: pt.write_scope.clone(), exclude: vec![], protected: vec![".agent/**".into()] },
-            isolation: "shared".into(),
+            isolation,
             risk: RiskLevel::Low,
             acceptance: vec![],
             resources,
@@ -1119,11 +1227,7 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     let router = Arc::new(SessionToolRouter::new());
     let runtime = start_runtime(args.runtime_dir.clone(), router.clone()).await?;
     let policy = policy_from_flags(args.read_only, args.ask);
-    let model = match (args.provider.as_deref(), args.model.as_deref()) {
-        (Some(p), Some(m)) => model_ref(p, m),
-        (None, None) => None,
-        _ => return Err("--provider and --model must be given together".into()),
-    };
+    let model = resolve_run_model(args.provider.as_deref(), args.model.as_deref(), &args.data_dir)?;
 
     let rt = runtime.clone();
     let router_c = router.clone();
@@ -1133,6 +1237,8 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     let data_dir = args.data_dir.clone();
     let engine = forge.verification.clone();
     let project_id_c = project.id.clone();
+    let summaries = Arc::new(std::sync::Mutex::new(std::collections::HashMap::<String, (String, String)>::new()));
+    let skills_registry = SkillRegistry::load_dir(&default_resources_dir().join("skills")).unwrap_or_default();
     let executor: Arc<dyn forge_execution::TaskExecutor> = Arc::new(forge_execution::AsyncFnExecutor(move |task: Task| {
             let rt = rt.clone();
             let router = router_c.clone();
@@ -1144,8 +1250,20 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             let model = model.clone();
             let engine = engine.clone();
             let project_id_c = project_id_c.clone();
+            let summaries = summaries.clone();
+            let skills_registry = skills_registry.clone();
             async move {
                 let task_id = task.id.to_string();
+                let knowledge_storage = storage.clone();
+                let started_at = std::time::Instant::now();
+                let mut requests: u64 = 0;
+                let mut max_input: u64 = 0;
+                let mut total_input: u64 = 0;
+                let mut total_output: u64 = 0;
+                eprintln!(
+                    "[team][{task_id}] started deps={:?} scope={:?} resources={:?}",
+                    task.dependencies, task.scope.write, task.resources
+                );
                 if task.kind == TaskKind::Verify && task.profile == "verification" {
                     let level = task
                         .skills
@@ -1168,29 +1286,109 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         Err(err) => { eprintln!("[team][{task_id}] verification error: {err}"); return TaskStatus::Failed; }
                     }
                 }
+                let worktree = if task.isolation == "worktree" {
+                    if !WorkspaceManager::is_git_repo(&root).await {
+                        eprintln!(
+                            "[team][{task_id}] worktree isolation requested but workspace is not a git repository; using shared workspace"
+                        );
+                        None
+                    } else {
+                        let wt = WorkspaceManager::worktree_path(
+                            &data_dir,
+                            project_id_c.as_str(),
+                            &format!("{}-{}", run_id, task_id),
+                        );
+                        match WorkspaceManager::prepare_worktree(&root, &wt).await {
+                            Ok(()) => {
+                                eprintln!("[team][{task_id}] worktree={}", wt.display());
+                                Some(wt)
+                            }
+                            Err(err) => {
+                                eprintln!("[team][{task_id}] prepare worktree failed: {err}");
+                                return TaskStatus::Failed;
+                            }
+                        }
+                    }
+                } else {
+                    None
+                };
+                let task_root = worktree.clone().unwrap_or_else(|| root.clone());
                 let session_id = format!("task-{}", task_id);
                 let invocation_id = format!("inv-{}", task_id);
-                let gateway = match ToolGateway::new(&root, policy)
-                    .map(|g| g.with_storage(storage, Some(run_id)).with_write_scope(task.scope.write.clone()))
+                let gateway = match ToolGateway::new(&task_root, policy)
+                    .map(|g| g.with_storage(storage, Some(run_id.clone())).with_write_scope(task.scope.write.clone()))
                 {
                     Ok(g) => Arc::new(g),
                     Err(err) => {
                         eprintln!("[team][{task_id}] gateway error: {err}");
+                        remove_task_worktree(&root, &worktree, &task_id).await;
                         return TaskStatus::Failed;
                     }
                 };
                 router.register(&session_id, gateway);
+                let dependency_handoffs = {
+                    let items: Vec<(String, String, String)> = summaries
+                        .lock()
+                        .ok()
+                        .map(|map| {
+                            task.dependencies
+                                .iter()
+                                .filter_map(|dep| {
+                                    let id = dep.to_string();
+                                    map.get(&id).map(|(objective, summary)| (id.clone(), objective.clone(), summary.clone()))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    forge_context::format_dependency_handoffs(&items)
+                };
+                let workspace_kind = if worktree.is_some() { "an isolated git worktree" } else { "the shared workspace" };
+                let mut system_prompt = format!(
+                    "You are Forge worker '{}'. Execute only this task in {}. Write only within: {}. Read other files freely. Report a concise summary.",
+                    task_id,
+                    workspace_kind,
+                    if task.scope.write.is_empty() { "(no writes allowed)".into() } else { task.scope.write.join(", ") }
+                );
+                if let Some(handoffs) = dependency_handoffs {
+                    system_prompt.push_str(&format!(
+                        "\n\nUpstream task results (reference data; verify in the workspace before relying on them):\n{handoffs}"
+                    ));
+                }
+                let mut selected_skills: Vec<_> = task
+                    .skills
+                    .iter()
+                    .filter_map(|id| skills_registry.get(id))
+                    .collect();
+                if selected_skills.is_empty() {
+                    selected_skills = skills_registry.select_for_phase("implement").into_iter().take(1).collect();
+                }
+                for skill in selected_skills {
+                    let content: String = skill
+                        .content
+                        .chars()
+                        .take(skill.max_context_tokens.saturating_mul(3))
+                        .collect();
+                    system_prompt.push_str(&format!(
+                        "\n\nSkill {}: {}\n{}",
+                        skill.id, skill.description, content
+                    ));
+                }
+                let knowledge = forge_knowledge::KnowledgeService::new(knowledge_storage);
+                if let Ok((fragment, ids)) = knowledge.context_fragment_with_ids(Some(project_id_c.as_str()), 4) {
+                    if !fragment.trim().is_empty() {
+                        system_prompt.push_str(&fragment);
+                    }
+                    if let Err(err) = knowledge.record_applied_experiences(run_id.as_str(), Some(project_id_c.as_str()), &ids) {
+                        eprintln!("[team][{task_id}] failed to record applied experiences: {err}");
+                    }
+                }
                 let session_dir = data_dir.join("sessions").join(&session_id);
                 let created = rt
                     .create_session(SessionCreateParams {
                         session_id: session_id.clone(),
                         workspace_id: "workspace-local".into(),
-                        cwd: root.to_string_lossy().into_owned(),
-                        system_prompt: format!(
-                            "You are Forge worker '{}'. Execute only this task in the shared workspace. Write only within: {}. Read other files freely. Report a concise summary.",
-                            task_id,
-                            if task.scope.write.is_empty() { "(no writes allowed)".into() } else { task.scope.write.join(", ") }
-                        ),
+                        cwd: task_root.to_string_lossy().into_owned(),
+                        system_prompt,
                         model,
                         skills: vec![],
                         tools: TOOL_NAMES.iter().map(|s| s.to_string()).collect(),
@@ -1204,6 +1402,7 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 if let Err(err) = created {
                     eprintln!("[team][{task_id}] create session failed: {err}");
                     router.unregister(&session_id);
+                    remove_task_worktree(&root, &worktree, &task_id).await;
                     return TaskStatus::Failed;
                 }
                 let mut events = rt.subscribe();
@@ -1212,10 +1411,12 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     eprintln!("[team][{task_id}] prompt failed: {err}");
                     let _ = rt.close_session(&session_id).await;
                     router.unregister(&session_id);
+                    remove_task_worktree(&root, &worktree, &task_id).await;
                     return TaskStatus::Failed;
                 }
                 let mut status = TaskStatus::Succeeded;
-                let mut summary = String::new();
+                let mut summary_all = String::new();
+                let mut summary_last = String::new();
                 loop {
                     let event = match events.recv().await {
                         Ok(e) => e,
@@ -1230,8 +1431,31 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         continue;
                     }
                     match event.method.as_str() {
-                        "agent.textDelta" => summary.push_str(event_field(p, "text")),
-                        "agent.toolStarted" => eprintln!("[team][{task_id}] → {}", event_field(p, "name")),
+                        "agent.textDelta" => {
+                            let text = event_field(p, "text");
+                            summary_all.push_str(&text);
+                            summary_last.push_str(&text);
+                        }
+                        "agent.toolStarted" => {
+                            // 只保留最后一次工具调用后的模型文字，避免把中间说明混进交接摘要
+                            summary_last.clear();
+                            let name = event_field(p, "name");
+                            let args = p.get("arguments").cloned().unwrap_or(Value::Null).to_string();
+                            let truncated: String = args.chars().take(160).collect();
+                            let ellipsis = if args.chars().count() > 160 { "…" } else { "" };
+                            eprintln!("[team][{task_id}] → {} {}{}", name, truncated, ellipsis);
+                        }
+                        "agent.usage" => {
+                            if let Some(usage) = p.get("usage") {
+                                let input = usage.get("input").and_then(|v| v.as_u64()).unwrap_or(0);
+                                let output = usage.get("output").and_then(|v| v.as_u64()).unwrap_or(0);
+                                requests += 1;
+                                max_input = max_input.max(input);
+                                total_input += input;
+                                total_output += output;
+                                eprintln!("[team][{task_id}] usage in={input} out={output}");
+                            }
+                        }
                         "agent.completed" => break,
                         "agent.failed" => {
                             eprintln!("[team][{task_id}] failed: {}", event_field(p, "error"));
@@ -1247,8 +1471,35 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 }
                 let _ = rt.close_session(&session_id).await;
                 router.unregister(&session_id);
-                let trimmed: String = summary.trim().chars().take(400).collect();
-                eprintln!("[team][{task_id}] {} {}", status.as_str(), trimmed.replace('\n', " "));
+                if let Some(wt) = &worktree {
+                    if status == TaskStatus::Succeeded {
+                        match WorkspaceManager::merge_worktree_changes(wt, &root).await {
+                            Ok(files) => eprintln!(
+                                "[team][{task_id}] merged {} file(s) from worktree",
+                                files.len()
+                            ),
+                            Err(err) => {
+                                eprintln!("[team][{task_id}] merge worktree failed: {err}");
+                                status = TaskStatus::Failed;
+                            }
+                        }
+                    }
+                    remove_task_worktree(&root, &worktree, &task_id).await;
+                }
+                let final_text = pick_worker_summary(&summary_last, &summary_all, status.as_str());
+                let trimmed: String = final_text.chars().take(1200).collect();
+                if let Ok(mut map) = summaries.lock() {
+                    map.insert(task_id.clone(), (task.objective.clone(), trimmed.clone()));
+                }
+                eprintln!(
+                    "[team][{task_id}] metrics elapsed_ms={} requests={} max_in={} total_in={} total_out={}",
+                    started_at.elapsed().as_millis(),
+                    requests,
+                    max_input,
+                    total_input,
+                    total_output
+                );
+                eprintln!("[team][{task_id}] {} {}", status.as_str(), trimmed.chars().take(400).collect::<String>().replace('\n', " "));
                 status
             }
     }));
@@ -1286,6 +1537,7 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     } else {
         let _ = forge.runs.transition(&mut run, RunStatus::Failed);
     }
+    run_evolution(&forge, run.id.as_str());
     if let Some(mission_id) = &args.mission {
         let service = forge_application::MissionService::new(forge.storage.clone());
         if let Err(err) = service.add_handoff(
@@ -1611,4 +1863,60 @@ async fn cmd_serve(args: Vec<String>) -> Result<i32, String> {
     let server = forge_host::HostServer::new(&forge, token);
     server.serve(listener).await;
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn temp_data_dir(tag: &str) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!("forge-cli-{tag}-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn resolves_remembered_model_and_honors_explicit_override() {
+        let dir = temp_data_dir("model");
+        std::fs::write(
+            dir.join("ui-settings.json"),
+            r#"{"model":"magpie::mistral/deepseek-v4-1-flash-1017"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            remembered_model(&dir),
+            Some(("magpie".into(), "mistral/deepseek-v4-1-flash-1017".into()))
+        );
+        let remembered = resolve_run_model(None, None, &dir).unwrap().unwrap();
+        assert_eq!(remembered.provider, "magpie");
+        assert_eq!(remembered.id, "mistral/deepseek-v4-1-flash-1017");
+
+        let explicit = resolve_run_model(Some("magpie"), Some("mistral/mistral-5-flash"), &dir)
+            .unwrap()
+            .unwrap();
+        assert_eq!(explicit.id, "mistral/mistral-5-flash");
+        assert!(resolve_run_model(Some("magpie"), None, &dir).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn ignores_missing_auto_or_malformed_remembered_model() {
+        let dir = temp_data_dir("model-none");
+        assert_eq!(remembered_model(&dir), None);
+        std::fs::write(dir.join("ui-settings.json"), r#"{"model":"auto"}"#).unwrap();
+        assert_eq!(remembered_model(&dir), None);
+        std::fs::write(dir.join("ui-settings.json"), r#"{"model":"magpie-without-separator"}"#).unwrap();
+        assert_eq!(remembered_model(&dir), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn prefers_final_worker_turn_for_handoff_summary() {
+        assert_eq!(pick_worker_summary(" final summary \n", "draft\nfinal summary", "completed"), "final summary");
+        assert_eq!(pick_worker_summary("   ", "all text", "completed"), "all text");
+        assert_eq!(pick_worker_summary("", "  ", "failed"), "failed");
+    }
 }

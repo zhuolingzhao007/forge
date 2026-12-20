@@ -17,9 +17,11 @@ Transport: UTF-8 NDJSON, one JSON-RPC 2.0 message per line. stdout is protocol-o
 
 ## Pi → Rust
 
-Request: `tool.execute {sessionId, invocationId, toolCallId, name, arguments}` → `{success, content: [{type:"text", text}], error?: {code, message}, metadata}`.
+Request: `tool.execute {sessionId, invocationId, toolCallId, name, arguments}` → `{success, content: [{type:"text", text}], error?: {code, message}, metadata}`. Pi exposes `details` to the UI only, so non-empty `metadata` is also appended to the model-visible text as a `\n\n[metadata] {...}` line (e.g. `read_file`'s BLAKE3 `sha256`).
 
 Notifications: `agent.started`, `agent.textDelta {sequence, text}`, `agent.toolStarted`, `agent.toolFinished`, `agent.usage {usage}`, `agent.completed`, `agent.failed {error}`, `agent.aborted`.
+
+Idle timeout: if an invocation produces no session events while no tool is executing for 180 s (override with `FORGE_PI_IDLE_TIMEOUT_MS`), Pi aborts the SDK request and emits `agent.failed` with an idle-timeout error. Tool execution pauses the timer; `run_command` has its own timeout.
 
 Tools exposed (allowlisted in `session.create.tools`): `read_file`, `list_files`, `search_code`, `write_file`, `edit_file`, `run_command`, `get_project_info`.
 

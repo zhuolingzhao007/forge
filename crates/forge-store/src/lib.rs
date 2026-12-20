@@ -223,6 +223,8 @@ impl Storage {
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         if path.is_some() {
             let _ = conn.pragma_update(None, "journal_mode", "WAL");
+            // WAL + NORMAL keeps commits durable across app crashes while avoiding an fsync per write.
+            let _ = conn.pragma_update(None, "synchronous", "NORMAL");
         }
         let storage = Self { conn: Mutex::new(conn), path };
         storage.migrate()?;
@@ -1072,6 +1074,35 @@ impl Storage {
             params![id, evidence_json],
         )?;
         Ok(())
+    }
+
+    pub fn get_experience(&self, id: &str) -> Result<Option<Experience>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, title, rule, scope_json, status, evidence_json, occurrences, confidence, created_at, last_applied_at FROM experiences WHERE id=?1",
+            params![id],
+            map_experience,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn mark_experience_applied(&self, id: &str, at: i64) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE experiences SET last_applied_at=?2 WHERE id=?1",
+            params![id, at],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn update_experience_feedback(&self, id: &str, status: ExperienceStatus, confidence: f32) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE experiences SET status=?2, confidence=?3 WHERE id=?1",
+            params![id, status.as_str(), confidence as f64],
+        )?;
+        Ok(changed > 0)
     }
 
     pub fn set_experience_status(&self, id: &str, status: ExperienceStatus) -> Result<bool, StorageError> {

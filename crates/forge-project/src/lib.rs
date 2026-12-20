@@ -22,7 +22,7 @@ pub struct ProjectInventory {
 /// Cheap project discovery: manifest markers + declared commands from .agent/project.toml.
 pub fn discover(root: &Path) -> Result<ProjectInventory, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let markers = ["Cargo.toml", "package.json", "pyproject.toml", "go.mod", ".agent/project.toml"]
+    let markers = ["Cargo.toml", "package.json", "Package.swift", "pyproject.toml", "go.mod", ".agent/project.toml"]
         .into_iter()
         .filter(|m| root.join(m).exists())
         .map(|m| m.to_string())

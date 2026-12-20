@@ -613,6 +613,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-workspace"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "forge-domain",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1889,6 +1901,7 @@ dependencies = [
  "forge-runtime",
  "forge-store",
  "forge-tools",
+ "forge-workspace",
  "nsh-base",
  "nsh-core",
  "serde_json",

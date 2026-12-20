@@ -112,9 +112,43 @@ pub fn assemble_context(items: Vec<ContextItem>, budget: usize) -> Result<Contex
     Ok(ContextArtifact { text, used_tokens: used, manifest })
 }
 
+/// Formats completed upstream task results into a bounded handoff block for
+/// dependent workers. Entries are `(local_id, objective, summary)`.
+pub fn format_dependency_handoffs(items: &[(String, String, String)]) -> Option<String> {
+    let mut blocks = Vec::new();
+    for (local_id, objective, summary) in items {
+        let text = summary.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let bounded: String = text.chars().take(1200).collect();
+        blocks.push(format!("### {local_id}: {objective}\n{bounded}"));
+    }
+    if blocks.is_empty() {
+        None
+    } else {
+        Some(blocks.join("\n\n"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formats_bounded_dependency_handoffs() {
+        let items = vec![
+            ("contract".into(), "Define API".into(), "Added POST /orders and types.".into()),
+            ("empty".into(), "Nothing".into(), "   ".into()),
+            ("long".into(), "Big".into(), "x".repeat(2000)),
+        ];
+        let text = format_dependency_handoffs(&items).unwrap();
+        assert!(text.contains("### contract: Define API"));
+        assert!(text.contains("Added POST /orders and types."));
+        assert!(!text.contains("Nothing"));
+        assert!(text.len() < 1600);
+        assert!(format_dependency_handoffs(&[]).is_none());
+    }
 
     #[test]
     fn mandatory_overflow_fails_loudly() {

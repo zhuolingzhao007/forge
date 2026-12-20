@@ -175,9 +175,11 @@ export type TeamPlanTask = {
   id: string;
   objective: string;
   dependsOn: string[];
+  skills: string[];
   kind: string;
   writeScope: string[];
   resources: string[];
+  isolation: string;
   acceptanceIds: string[];
 };
 

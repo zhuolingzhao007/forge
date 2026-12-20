@@ -26,6 +26,12 @@ pub struct ProposedTask {
     #[serde(default)]
     pub skills: Vec<String>,
     #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub resources: Vec<String>,
+    #[serde(default)]
+    pub isolation: Option<String>,
+    #[serde(default)]
     pub write_scope: Vec<String>,
     #[serde(default)]
     pub acceptance_ids: Vec<String>,
@@ -68,6 +74,27 @@ pub fn validate_plan(plan: &ProposedPlan) -> Vec<PlanError> {
         }
         if task.objective.trim().is_empty() {
             errors.push(PlanError::new(&format!("tasks[{i}].objective"), "EMPTY_OBJECTIVE", "task objective is required"));
+        }
+        if let Some(kind) = &task.kind {
+            if !matches!(
+                kind.as_str(),
+                "explore" | "analyze" | "specify" | "design" | "implement" | "test" | "verify" | "review" | "integrate" | "audit" | "custom"
+            ) {
+                errors.push(PlanError::new(
+                    &format!("tasks[{i}].kind"),
+                    "INVALID_KIND",
+                    format!("unknown task kind: {kind}"),
+                ));
+            }
+        }
+        if let Some(isolation) = &task.isolation {
+            if !matches!(isolation.as_str(), "shared" | "worktree") {
+                errors.push(PlanError::new(
+                    &format!("tasks[{i}].isolation"),
+                    "INVALID_ISOLATION",
+                    format!("unknown isolation mode: {isolation} (expected shared or worktree)"),
+                ));
+            }
         }
         for (j, scope) in task.write_scope.iter().enumerate() {
             if scope.starts_with('/') || scope.split('/').any(|s| s == "..") {
@@ -150,8 +177,8 @@ mod tests {
             objective: "Add feature".into(),
             acceptance_criteria: vec![ProposedAcceptance { id: "AC-1".into(), description: "works".into() }],
             tasks: vec![
-                ProposedTask { local_id: "T1".into(), objective: "api".into(), depends_on: vec![], skills: vec![], write_scope: vec!["src/api/**".into()], acceptance_ids: vec!["AC-1".into()] },
-                ProposedTask { local_id: "T2".into(), objective: "ui".into(), depends_on: vec!["T1".into()], skills: vec![], write_scope: vec!["src/ui/**".into()], acceptance_ids: vec![] },
+                ProposedTask { local_id: "T1".into(), objective: "api".into(), depends_on: vec![], skills: vec![], kind: Some("implement".into()), resources: vec![], isolation: None, write_scope: vec!["src/api/**".into()], acceptance_ids: vec!["AC-1".into()] },
+                ProposedTask { local_id: "T2".into(), objective: "ui".into(), depends_on: vec!["T1".into()], skills: vec![], kind: None, resources: vec![], isolation: Some("worktree".into()), write_scope: vec!["src/ui/**".into()], acceptance_ids: vec![] },
             ],
         }
     }
@@ -170,6 +197,9 @@ mod tests {
         let mut bad_path = sample();
         bad_path.tasks[0].write_scope = vec!["../escape".into()];
         assert!(validate_plan(&bad_path).iter().any(|e| e.code == "INVALID_SCOPE"));
+        let mut bad_isolation = sample();
+        bad_isolation.tasks[0].isolation = Some("container".into());
+        assert!(validate_plan(&bad_isolation).iter().any(|e| e.code == "INVALID_ISOLATION"));
     }
 
     #[test]

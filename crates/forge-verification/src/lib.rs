@@ -349,25 +349,90 @@ impl VerificationEngine {
     }
 }
 
-/// Fingerprint ties cache reuse to the plan, git revision/worktree state, and project config.
+/// Ties cache reuse to the verification plan and the actual workspace state:
+/// git revision/diff plus untracked file contents, or a deterministic tree hash
+/// outside git. Untracked contents matter because agents create files before the
+/// integrator commits them.
 fn project_fingerprint(root: &Path, plan: &VerificationPlan) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(plan.revision.as_bytes());
     hasher.update(plan.level.as_str().as_bytes());
-    for (args, name) in [
-        (vec!["rev-parse", "HEAD"], "head"),
-        (vec!["status", "--porcelain"], "status"),
-        (vec!["diff", "HEAD"], "diff"),
-    ] {
-        hasher.update(name.as_bytes());
-        if let Ok(output) = std::process::Command::new("git").args(&args).current_dir(root).output() {
-            hasher.update(&output.stdout);
+    let in_git = git_output(root, &["rev-parse", "--is-inside-work-tree"])
+        .map(|out| String::from_utf8_lossy(&out).trim() == "true")
+        .unwrap_or(false);
+    if in_git {
+        hasher.update(b"git\0");
+        match git_output(root, &["rev-parse", "HEAD"]) {
+            Some(head) => {
+                hasher.update(b"head\0");
+                hasher.update(&head);
+                if let Some(diff) = git_output(root, &["diff", "HEAD"]) {
+                    hasher.update(b"diff\0");
+                    hasher.update(&diff);
+                }
+            }
+            None => {
+                hasher.update(b"unborn\0");
+            }
         }
+        if let Some(status) = git_output(root, &["status", "--porcelain"]) {
+            hasher.update(b"status\0");
+            hasher.update(&status);
+        }
+        if let Some(list) = git_output(root, &["ls-files", "--others", "--exclude-standard", "-z"]) {
+            let mut files: Vec<Vec<u8>> = list
+                .split(|b| *b == 0)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_vec())
+                .collect();
+            files.sort();
+            for file in files {
+                hasher.update(b"untracked\0");
+                hasher.update(&file);
+                let path = root.join(String::from_utf8_lossy(&file).as_ref());
+                if let Ok(bytes) = std::fs::read(&path) {
+                    hasher.update(&bytes);
+                }
+            }
+        }
+    } else {
+        hasher.update(b"tree\0");
+        hash_workspace_tree(&mut hasher, root, root);
     }
     if let Ok(config) = std::fs::read(root.join(".agent/project.toml")) {
         hasher.update(&config);
     }
     hasher.finalize().to_hex().to_string()
+}
+
+fn git_output(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    std::process::Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| output.stdout)
+}
+
+fn hash_workspace_tree(hasher: &mut blake3::Hasher, root: &Path, dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut paths: Vec<PathBuf> = entries.filter_map(|entry| entry.ok().map(|e| e.path())).collect();
+    paths.sort();
+    for path in paths {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if path.is_dir() {
+            if matches!(name, ".git" | "node_modules" | "target" | "dist" | ".forge") {
+                continue;
+            }
+            hash_workspace_tree(hasher, root, &path);
+        } else if let Ok(rel) = path.strip_prefix(root) {
+            hasher.update(rel.to_string_lossy().as_bytes());
+            if let Ok(bytes) = std::fs::read(&path) {
+                hasher.update(&bytes);
+            }
+        }
+    }
 }
 
 fn detect_fallback(
@@ -579,6 +644,16 @@ args = ["-c", "echo boom >&2; exit 3"]
         let _ = std::fs::remove_dir_all(root);
     }
 
+    fn git_init(root: &Path) {
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git").args(args).current_dir(root).output().unwrap();
+            assert!(out.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["-c", "user.name=Forge", "-c", "user.email=forge@example.com", "commit", "-q", "-m", "init"]);
+    }
+
     #[tokio::test]
     async fn caches_repeat_results_for_unchanged_project_state() {
         let root = temp_project(
@@ -591,6 +666,8 @@ program = "sh"
 args = ["-c", "echo run >> count.txt; echo ok"]
 "#,
         );
+        std::fs::write(root.join(".gitignore"), "count.txt\n").unwrap();
+        git_init(&root);
         let storage = std::sync::Arc::new(forge_store::Storage::open_in_memory().unwrap());
         let engine = VerificationEngine::new(Some(storage));
         let plan = engine.plan(&root, VerificationLevel::L2, &[]).unwrap();
@@ -602,6 +679,55 @@ args = ["-c", "echo run >> count.txt; echo ok"]
         assert!(second.cached);
         let lines = std::fs::read_to_string(root.join("count.txt")).unwrap().lines().count();
         assert_eq!(lines, 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn invalidates_cache_when_untracked_file_content_changes() {
+        let root = temp_project(
+            "untracked",
+            r#"
+[[commands]]
+id = "unit"
+capability = "test"
+program = "sh"
+args = ["-c", "true"]
+"#,
+        );
+        git_init(&root);
+        let engine = VerificationEngine::new(Some(std::sync::Arc::new(forge_store::Storage::open_in_memory().unwrap())));
+        let plan = engine.plan(&root, VerificationLevel::L2, &[]).unwrap();
+        std::fs::write(root.join("new-file.txt"), "v1").unwrap();
+        let first = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert!(!first.cached);
+        let repeat = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert!(repeat.cached);
+        std::fs::write(root.join("new-file.txt"), "v2").unwrap();
+        let changed = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert!(!changed.cached);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn invalidates_cache_when_non_git_workspace_changes() {
+        let root = temp_project(
+            "nongit",
+            r#"
+[[commands]]
+id = "unit"
+capability = "test"
+program = "sh"
+args = ["-c", "true"]
+"#,
+        );
+        std::fs::write(root.join("source.txt"), "v1").unwrap();
+        let engine = VerificationEngine::new(Some(std::sync::Arc::new(forge_store::Storage::open_in_memory().unwrap())));
+        let plan = engine.plan(&root, VerificationLevel::L2, &[]).unwrap();
+        let first = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert!(!first.cached);
+        std::fs::write(root.join("source.txt"), "v2").unwrap();
+        let changed = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert!(!changed.cached);
         let _ = std::fs::remove_dir_all(root);
     }
 

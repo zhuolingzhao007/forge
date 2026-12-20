@@ -18,9 +18,11 @@ export function normalizeTeamPlan(raw: unknown): TeamPlan | null {
       id: String(t.id ?? t.localId ?? `task-${i + 1}`),
       objective: String(t.objective ?? ""),
       dependsOn: stringList(t.dependsOn, t.depends_on),
+      skills: stringList(t.skills),
       kind: String(t.kind ?? "implement"),
       writeScope: stringList(t.writeScope, t.write_scope),
       resources: stringList(t.resources),
+      isolation: String(t.isolation ?? "shared"),
       acceptanceIds: stringList(t.acceptanceIds, t.acceptance_ids),
     };
   });

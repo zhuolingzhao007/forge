@@ -111,6 +111,30 @@ impl VerificationProvider for NpmProvider {
     }
 }
 
+pub struct SwiftProvider;
+impl DiscoveryProvider for SwiftProvider {
+    fn id(&self) -> &'static str { "swift" }
+    fn detect(&self, root: &Path) -> bool { root.join("Package.swift").exists() }
+    fn discover(&self, root: &Path) -> DiscoveryResult {
+        DiscoveryResult {
+            provider: DiscoveryProvider::id(self).into(),
+            markers: vec!["Package.swift".into()],
+            test_targets: vec![TestTarget { id: "swift-test".into(), component: None, program: "swift".into(), args: vec!["test".into()], cwd: ".".into() }],
+        }
+    }
+}
+impl VerificationProvider for SwiftProvider {
+    fn id(&self) -> &'static str { "swift" }
+    fn commands(&self, root: &Path, level: u8, _changed: &[String]) -> Vec<CommandPlan> {
+        if !root.join("Package.swift").exists() { return vec![]; }
+        let mut out = vec![CommandPlan { id: "swift-build".into(), kind: "type-check".into(), program: "swift".into(), args: vec!["build".into()], cwd: ".".into(), timeout_seconds: 900 }];
+        if level >= 2 {
+            out.push(CommandPlan { id: "swift-test".into(), kind: "test".into(), program: "swift".into(), args: vec!["test".into()], cwd: ".".into(), timeout_seconds: 900 });
+        }
+        out
+    }
+}
+
 pub struct ReadmeContextProvider;
 impl ContextProvider for ReadmeContextProvider {
     fn id(&self) -> &'static str { "readme-context" }
@@ -139,8 +163,8 @@ pub struct ProviderRegistry {
 impl ProviderRegistry {
     pub fn builtin() -> Self {
         Self {
-            discovery: vec![Box::new(CargoProvider), Box::new(NpmProvider)],
-            verification: vec![Box::new(CargoProvider), Box::new(NpmProvider)],
+            discovery: vec![Box::new(CargoProvider), Box::new(NpmProvider), Box::new(SwiftProvider)],
+            verification: vec![Box::new(CargoProvider), Box::new(NpmProvider), Box::new(SwiftProvider)],
             context: vec![Box::new(ReadmeContextProvider)],
             disabled: Vec::new(),
         }
@@ -201,6 +225,25 @@ mod tests {
         assert_eq!(reg.verification_commands(&dir, 2, &[]).len(), 2);
         let ctx = reg.context_items(&ContextRequest { root: dir.to_string_lossy().into(), objective: "x".into(), phase: "implement".into() });
         assert!(ctx.iter().any(|c| c.id == "project-readme"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn swift_provider_returns_build_and_test_commands() {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!("forge-prov-swift-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Package.swift"), "// swift-tools-version: 5.10\n").unwrap();
+        let reg = ProviderRegistry::load_for_project(&dir);
+        let discovered = reg.discover(&dir);
+        assert!(discovered.iter().any(|d| d.provider == "swift"));
+        let l1 = reg.verification_commands(&dir, 1, &[]);
+        assert_eq!(l1.len(), 1);
+        assert_eq!(l1[0].program, "swift");
+        assert_eq!(l1[0].args, vec!["build"]);
+        let l2 = reg.verification_commands(&dir, 2, &[]);
+        assert_eq!(l2.len(), 2);
+        assert_eq!(l2[1].args, vec!["test"]);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

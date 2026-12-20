@@ -1017,7 +1017,7 @@ async fn run_agent_background(
             ContextItem::new(
                 "base-instructions",
                 "instruction",
-                "You are Forge's coding agent. Read files before editing; pass the sha256 from read_file as expected_hash. Stay inside the workspace. Keep answers concise.",
+                "You are Forge's coding agent. Read files before editing; read_file returns a `[metadata]` JSON line whose `sha256` field (BLAKE3, whole file) must be passed verbatim as expected_hash to edit_file/write_file. Never compute hashes externally. Never modify source files through run_command (no python/sed heredocs, redirection or tee): always use edit_file/write_file so write scope, conflict checks and the edit journal apply. Stay inside the workspace. Be efficient: search first and read only relevant line ranges with read_file offset/limit; implement the change and run tests instead of reading unrelated files. Do not stop until the requested task is complete. Keep answers concise.",
                 100, 1.0, true,
             ),
             ContextItem::new("objective", "objective", prompt.clone(), 90, 1.0, true),
@@ -1025,9 +1025,13 @@ async fn run_agent_background(
         for skill in registry.select_for_phase("implement").into_iter().take(2) {
             items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 70, 0.9, false));
         }
-        if let Ok(fragment) = forge.knowledge().context_fragment(Some(project_id.as_str()), 6) {
+        let knowledge = forge.knowledge();
+        if let Ok((fragment, ids)) = knowledge.context_fragment_with_ids(Some(project_id.as_str()), 6) {
             if !fragment.trim().is_empty() {
                 items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 55, 0.75, false));
+            }
+            if let Err(err) = knowledge.record_applied_experiences(&run_id, Some(&project_id), &ids) {
+                eprintln!("[evolve] failed to record applied experiences: {err}");
             }
         }
         let system_prompt = assemble_context(items, 6000).map(|a| a.text).unwrap_or_else(|_| "You are Forge's coding agent.".into());
@@ -1211,6 +1215,7 @@ async fn run_agent_background(
             };
             let _ = forge.runs.transition(&mut run, final_status);
         }
+        let _ = forge.knowledge().complete_evolution(&run_id);
     }
 }
 

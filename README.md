@@ -30,7 +30,7 @@ cd apps/desktop/ui && nsh check  # NSH Rust app type/build check
 forge run [--workspace DIR] [options] <prompt>
   --read-only | --ask | --worktree | --verify L1..L5
   --resume SESSION_ID          # continue a persisted Pi session (history restored)
-  --provider P --model M       # default: first available Pi model
+  --provider P --model M       # default: remembered model in ui-settings.json, else first available Pi model
 forge team --plan plan.json [--max-agents N] [--resource KEY=CAP] [--verify L2] [--read-only|--ask]
 forge verify [--workspace DIR] [--level L1..L5] [--changed PATH] [--no-cache]
 forge runs | forge snapshot --json
@@ -46,12 +46,15 @@ forge audit [--workspace DIR] [--deep]   # readiness score + .agent/readiness.md
 {
   "tasks": [
     { "id": "contract", "objective": "Define the shared type", "write_scope": ["src/types.ts"] },
-    { "id": "impl", "objective": "Use the type", "depends_on": ["contract"], "write_scope": ["src/service.ts"], "resources": ["heavy_build"] }
+    { "id": "impl", "objective": "Use the type", "depends_on": ["contract"], "write_scope": ["src/service.ts"], "resources": ["heavy_build"] },
+    { "id": "parallel-build", "objective": "Independent build-heavy task", "write_scope": ["src/other.ts"], "isolation": "worktree" }
   ]
 }
 ```
 
-The scheduler is event-driven: dependencies, file ownership (overlapping write scopes serialize; actual writes are also scope-checked in the tool gateway), resource capacities, longest-downstream priority, and blocked detection. Each task runs in its own Pi session over a shared workspace; sessions are persisted under `$FORGE_DATA_DIR/sessions/<id>`.
+The scheduler is event-driven: dependencies, file ownership (overlapping write scopes serialize; actual writes are also scope-checked in the tool gateway), resource capacities, longest-downstream priority, and blocked detection. Each task runs in its own Pi session; sessions are persisted under `$FORGE_DATA_DIR/sessions/<id>`.
+
+Tasks default to the shared workspace. Set `"isolation": "worktree"` for independent build-heavy tasks: Forge creates a detached git worktree under `$FORGE_DATA_DIR/worktrees/...`, copies the main workspace's uncommitted state into a temporary base commit, runs the worker there (so e.g. Swift/Cargo builds get their own build directory and can run concurrently), then copies changed files back on success and removes the worktree. Because each isolated task has its own build directory, omit shared `heavy_build` resource requirements when you want such tasks to run in parallel. Non-git workspaces fall back to shared mode.
 
 ### Tools (all through Rust ToolGateway)
 
@@ -61,10 +64,11 @@ The scheduler is event-driven: dependencies, file ownership (overlapping write s
 
 `.agent/project.toml` `[[commands]]` with capabilities `type-check | lint | targeted-test | test | integration-test | verify`; fallback Cargo.toml (`cargo check`, `cargo test`) / package.json (`npm run lint|typecheck|test`). L1–L5 plan selection, structured `Passed/Failed/Blocked/Inconclusive`, persisted results, and content-addressed cache keyed on plan + git HEAD/status/diff + config.
 
-### Knowledge / Retro / Readiness
+### Knowledge / Retro / Readiness / Self-evolution
 
-- Project knowledge + scoped experiences in SQLite; active experiences and project facts are injected into run system prompts.
-- Retro derives candidate experiences from persisted tool calls/verification outcomes, dedups by title, bumps occurrences; human approves/rejects.
+- Project knowledge + scoped experiences in SQLite; active experiences and project facts are injected into run/team/chat system prompts, and injected experience ids are recorded per run (`evolution.applied` event).
+- Retro derives candidate experiences from persisted tool calls/verification outcomes, dedups by title, bumps occurrences.
+- Closed self-evolution loop: every CLI `run`/`team` and desktop chat/team run automatically calls `KnowledgeService::complete_evolution` on finish (also available manually via `forge evolve <run-id>`): auto-retro candidates, feed run outcome back into applied experiences (`+0.05` confidence on completed, `-0.15` on failed, deprecated at `<= 0.25`), and auto-promote repeated candidates (`occurrences >= 3` → `validated`, `>= 5` → `active`, invalidated experiences are never resurrected). Manual `forge experience approve/reject` remains available as override.
 - Readiness audit writes 8-dimension score + `.agent/readiness.md` and stores measurements.
 
 ## v0.3 implementation additions

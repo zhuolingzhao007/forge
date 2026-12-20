@@ -1,0 +1,63 @@
+# ADR-002: LayerFS vs git worktree for team workspaces
+
+Status: Proposed (evaluation only; no code integration yet)
+
+## Context
+
+Forge's multi-agent Team mode currently runs every worker in the project's shared
+workspace and serializes overlapping write scopes (`FileLockManager`). The
+repository already contains `WorktreePool` / `WorkspaceManager` and a
+`Task.isolation` field, but Team workers always use `"shared"`. We evaluated
+[`Ephemeral-AI-Lab/layerfs`](https://github.com/Ephemeral-AI-Lab/layerfs) (v2.0.0,
+inspected at `a3845491`) as an alternative isolation and caching layer.
+
+## What LayerFS provides
+
+- Versioned filesystem with Projects, Branches, Commits, diff/merge/publish and
+  file-level history; a Store is SQLite or PostgreSQL on a machine.
+- Workspaces mount a Branch into a Sandbox and run commands there (`workspace exec`);
+  on macOS the built-in `macos-host` machine uses host processes plus a loopback NFS
+  mount served by a per-Store daemon. Other machines: docker, apple-container, lima.
+- `file` API for read/write/edit/apply/list/glob/grep; `branch merge` / `.lww`
+  conflict rules; `workspace commit`, `status`, `changes`.
+- CLI (`layerfs`), Node (`@layerfs/node`, Node 22), MCP server.
+
+## Why we do not replace worktree with LayerFS now
+
+1. **External runtime and lifecycle**: LayerFS is a separate binary/daemon with a
+   home directory, Stores and mounted workspaces; Forge's `ToolGateway`,
+   `run_command`, and verification all assume plain POSIX paths and system `git`.
+   Integrating it means owning daemon lifecycle, mounts, cleanup, and failure modes
+   in the macOS desktop app.
+2. **Git semantics differ**: LayerFS has its own commit/branch/merge history. Our
+   verification fingerprint, `forge workspace --worktree`, change sets and existing
+   git-based workflows rely on git; running git inside a LayerFS workspace needs a
+   defined bridge/upstream strategy.
+3. **Maturity/durability**: v2.0.0 is source-only, its release gates were waived by
+   the owner, the README states no power-loss durability claim yet, and the
+   limitations page notes unfinished areas (e.g. binary reads via `file.read`).
+4. **Lowest-risk path already exists**: wiring `Task.isolation = "worktree"` to the
+   existing git worktree primitives plus APFS `clonefile` for build/dependency
+   caches solves the immediate Team concurrency/merge need without a new daemon,
+   and keeps the shared-workspace fast path for small non-conflicting tasks.
+
+## Decision
+
+- Keep git worktree (and shared workspace) as the supported Team isolation backends
+  for now. Do not add LayerFS as a dependency in this round.
+- Before any future worktree integration, fix `WorktreePool::release` (it uses
+  `try_lock` and can silently leak a slot), define per-task commit/ChangeSet and a
+  DAG-ordered integration/merge step, and add cache reuse for ignored build dirs.
+- Introduce a `WorkspaceBackend` seam (`shared` / `git-worktree` / future `layerfs`)
+  when the second real backend lands; do not hard-wire a filesystem backend into
+  the scheduler or `ToolGateway`.
+- Revisit LayerFS when it has a release with durability guarantees and a stable
+  macOS sandbox/mount story; run a spike behind the seam (one project, two workers,
+  merge + verification) before committing to it.
+
+## Consequences
+
+- Team runs stay on the shared workspace today; overlapping writers remain
+  serialized by write-scope leases.
+- Worktree + APFS clone caching remains the planned low-risk isolation upgrade.
+- LayerFS is tracked as an optional future backend, not an immediate replacement.

@@ -109,7 +109,7 @@ export function TeamPlanPreview(props: { s: AppState }) {
         <If when={editOpen()}>
           <View class="flex-col gap-1.5 pt-1">
             <Text class="text-[11.5px] text-muted-foreground">
-              {"JSON：objective / acceptanceCriteria / tasks[{id, objective, dependsOn, kind, writeScope, resources}]"}
+              {"JSON：objective / acceptanceCriteria / tasks[{id, objective, dependsOn, skills, kind, writeScope, resources, isolation, acceptanceIds}]"}
             </Text>
             <Input
               value={editText()}

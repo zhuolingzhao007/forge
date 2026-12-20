@@ -3,7 +3,7 @@ use forge_domain::*;
 use forge_store::Storage;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -28,6 +28,21 @@ pub struct ReadinessReport {
     pub notes: Vec<String>,
     pub report_path: String,
 }
+
+/// Result of one closed self-evolution cycle: retro candidates, experiences
+/// applied during the run, status upgrades, and experiences deprecated by failure feedback.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EvolutionReport {
+    pub run_id: String,
+    pub retro: RetroReport,
+    pub applied: Vec<String>,
+    pub promoted: Vec<String>,
+    pub deprecated: Vec<String>,
+}
+
+const EXPERIENCE_APPLIED_EVENT: &str = "evolution.applied";
+const EVOLUTION_RETRO_EVENT: &str = "evolution.retro";
+const EVOLUTION_FEEDBACK_EVENT: &str = "evolution.feedback";
 
 impl KnowledgeService {
     pub fn new(storage: Arc<Storage>) -> Self {
@@ -114,10 +129,19 @@ impl KnowledgeService {
 
     /// Context fragment injected into agent prompts: project knowledge + active experiences.
     pub fn context_fragment(&self, project_id: Option<&str>, max_items: usize) -> Result<String, ForgeError> {
+        Ok(self.context_fragment_with_ids(project_id, max_items)?.0)
+    }
+
+    /// Same as `context_fragment`, also returning the ids of experiences that were injected.
+    pub fn context_fragment_with_ids(
+        &self,
+        project_id: Option<&str>,
+        max_items: usize,
+    ) -> Result<(String, Vec<String>), ForgeError> {
         let knowledge = self.storage.list_knowledge(project_id, max_items)?;
-        let active = self.storage.list_experiences(Some(ExperienceStatus::Active), max_items)?;
+        let active = self.learned_experiences(max_items)?;
         if knowledge.is_empty() && active.is_empty() {
-            return Ok(String::new());
+            return Ok((String::new(), Vec::new()));
         }
         let mut out = String::from("\n\nProject knowledge (verified by the team):\n");
         for item in &knowledge {
@@ -129,7 +153,164 @@ impl KnowledgeService {
                 out.push_str(&format!("- {} (confidence {:.2}, {} uses)\n", exp.rule, exp.confidence, exp.occurrences));
             }
         }
-        Ok(out)
+        let ids = active.into_iter().map(|e| e.id).collect();
+        Ok((out, ids))
+    }
+
+    fn learned_experiences(&self, max_items: usize) -> Result<Vec<Experience>, ForgeError> {
+        let mut all = self.storage.list_experiences(None, 200)?;
+        all.retain(|e| matches!(e.status, ExperienceStatus::Active | ExperienceStatus::Promoted));
+        all.truncate(max_items);
+        Ok(all)
+    }
+
+    /// Record which active experiences were injected into a run so its outcome can adjust
+    /// confidence later (the feedback edge of the evolution loop).
+    pub fn record_applied_experiences(
+        &self,
+        run_id: &str,
+        project_id: Option<&str>,
+        experience_ids: &[String],
+    ) -> Result<(), ForgeError> {
+        if experience_ids.is_empty() {
+            return Ok(());
+        }
+        let now = now_millis();
+        for id in experience_ids {
+            self.storage.mark_experience_applied(id, now)?;
+        }
+        self.storage.append_event(forge_store::NewEvent {
+            project_id: project_id.map(str::to_string),
+            run_id: Some(run_id.to_string()),
+            task_id: None,
+            attempt_id: None,
+            event_type: EXPERIENCE_APPLIED_EVENT.into(),
+            payload_json: json!({"experienceIds": experience_ids}).to_string(),
+        })?;
+        Ok(())
+    }
+
+    /// Closed evolution loop after a run: auto-retro candidates, apply outcome feedback to
+    /// experiences injected into this run, and promote repeated candidates automatically.
+    /// Idempotent: repeated calls for the same run do not re-count retro evidence or feedback.
+    pub fn complete_evolution(&self, run_id: &str) -> Result<EvolutionReport, ForgeError> {
+        let run = self
+            .storage
+            .get_run(run_id)?
+            .ok_or_else(|| ForgeError::InvalidInput(format!("run not found: {run_id}")))?;
+        let events = self.storage.list_events(Some(run_id), 0, 2000)?;
+        let existing_retro = events
+            .iter()
+            .rev()
+            .find(|e| e.event_type == EVOLUTION_RETRO_EVENT)
+            .and_then(|e| serde_json::from_str::<RetroReport>(&e.payload_json).ok());
+        let retro = match existing_retro {
+            Some(report) => report,
+            None => {
+                let report = self.retro(run_id)?;
+                self.storage.append_event(forge_store::NewEvent {
+                    project_id: Some(run.project_id.to_string()),
+                    run_id: Some(run_id.to_string()),
+                    task_id: None,
+                    attempt_id: None,
+                    event_type: EVOLUTION_RETRO_EVENT.into(),
+                    payload_json: serde_json::to_string(&report).unwrap_or_else(|_| "{}".into()),
+                })?;
+                report
+            }
+        };
+
+        let mut applied_ids: HashSet<String> = HashSet::new();
+        let mut feedback_already_applied = false;
+        for event in &events {
+            if event.event_type == EVOLUTION_FEEDBACK_EVENT {
+                feedback_already_applied = true;
+            }
+            if event.event_type != EXPERIENCE_APPLIED_EVENT {
+                continue;
+            }
+            if let Ok(payload) = serde_json::from_str::<Value>(&event.payload_json) {
+                for id in payload.get("experienceIds").and_then(|v| v.as_array()).into_iter().flatten() {
+                    if let Some(id) = id.as_str() {
+                        applied_ids.insert(id.to_string());
+                    }
+                }
+            }
+        }
+
+        let success = match run.status {
+            RunStatus::Completed => Some(true),
+            RunStatus::Failed => Some(false),
+            _ => None,
+        };
+        let mut applied = Vec::new();
+        let mut deprecated = Vec::new();
+        if !feedback_already_applied && !applied_ids.is_empty() {
+            for id in &applied_ids {
+                let Some(exp) = self.storage.get_experience(id)? else { continue };
+                applied.push(exp.title.clone());
+                if let Some(ok) = success {
+                    let mut confidence = exp.confidence;
+                    let mut status = exp.status;
+                    if ok {
+                        confidence = (confidence + 0.05).min(1.0);
+                    } else {
+                        confidence = (confidence - 0.15).max(0.0);
+                        if confidence <= 0.25 && status != ExperienceStatus::Deprecated {
+                            status = ExperienceStatus::Deprecated;
+                            deprecated.push(exp.title.clone());
+                        }
+                    }
+                    if (confidence - exp.confidence).abs() > f32::EPSILON || status != exp.status {
+                        self.storage.update_experience_feedback(id, status, confidence)?;
+                    }
+                }
+            }
+            if success.is_some() {
+                self.storage.append_event(forge_store::NewEvent {
+                    project_id: Some(run.project_id.to_string()),
+                    run_id: Some(run_id.to_string()),
+                    task_id: None,
+                    attempt_id: None,
+                    event_type: EVOLUTION_FEEDBACK_EVENT.into(),
+                    payload_json: json!({
+                        "experienceIds": applied_ids.iter().cloned().collect::<Vec<_>>(),
+                        "outcome": if success == Some(true) { "success" } else { "failure" },
+                    })
+                    .to_string(),
+                })?;
+            }
+        }
+
+        let mut promoted = Vec::new();
+        for exp in self.storage.list_experiences(None, 500)? {
+            if exp.status == ExperienceStatus::Deprecated {
+                continue;
+            }
+            let (next_status, next_confidence) = match exp.status {
+                ExperienceStatus::Candidate if exp.occurrences >= 3 => {
+                    (ExperienceStatus::Validated, exp.confidence.max(0.7))
+                }
+                ExperienceStatus::Validated if exp.occurrences >= 5 => {
+                    (ExperienceStatus::Active, exp.confidence.max(0.8))
+                }
+                _ => continue,
+            };
+            if next_status != exp.status || (next_confidence - exp.confidence).abs() > f32::EPSILON {
+                self.storage.update_experience_feedback(&exp.id, next_status, next_confidence)?;
+                if next_status != exp.status {
+                    promoted.push(exp.title.clone());
+                }
+            }
+        }
+
+        Ok(EvolutionReport {
+            run_id: run_id.to_string(),
+            retro,
+            applied,
+            promoted,
+            deprecated,
+        })
     }
 
     /// Deterministic retro over persisted tool calls and verification results.
@@ -379,6 +560,93 @@ mod tests {
         assert_eq!(after.len(), 2);
         assert_eq!(after[0].occurrences, calls_before + 1);
         assert_eq!(after[0].status, ExperienceStatus::Candidate);
+    }
+
+    #[tokio::test]
+    async fn evolution_loop_promotes_repeated_candidates_and_tracks_outcome_feedback() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let project = Project {
+            id: ProjectId::new(),
+            name: "p".into(),
+            root: "/tmp/p".into(),
+            created_at: now_millis(),
+            updated_at: now_millis(),
+        };
+        storage.upsert_project(&project).unwrap();
+        let insert_run = |status: RunStatus| {
+            let run = Run {
+                id: RunId::new(),
+                project_id: project.id.clone(),
+                request: "evolve".into(),
+                strategy: ExecutionStrategy::Focused,
+                status,
+                risk: RiskLevel::Low,
+                base_revision: None,
+                plan_revision: 0,
+                created_at: now_millis(),
+                updated_at: now_millis(),
+            };
+            storage.insert_run(&run).unwrap();
+            run.id.to_string()
+        };
+        let completed = insert_run(RunStatus::Completed);
+        let knowledge = KnowledgeService::new(storage.clone());
+
+        for _ in 0..5 {
+            knowledge
+                .add_experience_candidate("Read before edit", "Always re-read before editing.", json!({}), json!({}))
+                .unwrap();
+        }
+        knowledge.complete_evolution(&completed).unwrap();
+        let after_first = knowledge.list_experiences(None, 10).unwrap();
+        let exp = after_first.iter().find(|e| e.title == "Read before edit").unwrap();
+        assert_eq!(exp.status, ExperienceStatus::Validated, "3+ occurrences auto-validate a candidate");
+        knowledge.complete_evolution(&completed).unwrap();
+        let after_second = knowledge.list_experiences(None, 10).unwrap();
+        let exp = after_second.iter().find(|e| e.title == "Read before edit").unwrap();
+        assert_eq!(exp.status, ExperienceStatus::Active, "5+ occurrences auto-activate a validated experience");
+
+        let (fragment, ids) = knowledge.context_fragment_with_ids(Some(project.id.as_str()), 5).unwrap();
+        assert!(fragment.contains("Always re-read before editing."));
+        assert_eq!(ids.len(), 1, "active experience id is reported for application tracking");
+        let confidence_active = knowledge
+            .list_experiences(None, 10)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.id == ids[0])
+            .unwrap()
+            .confidence;
+
+        knowledge.record_applied_experiences(&completed, Some(project.id.as_str()), &ids).unwrap();
+        let report = knowledge.complete_evolution(&completed).unwrap();
+        assert_eq!(report.applied, vec!["Read before edit".to_string()]);
+        let after_success = knowledge.list_experiences(None, 10).unwrap();
+        let exp = after_success.iter().find(|e| e.title == "Read before edit").unwrap();
+        assert!(exp.confidence > confidence_active, "successful application raises confidence");
+        assert_eq!(exp.occurrences, 5, "repeated complete_evolution for one run is idempotent");
+        assert!(exp.last_applied_at.is_some());
+        let confidence_after_success = exp.confidence;
+        knowledge.complete_evolution(&completed).unwrap();
+        let after_repeat = knowledge.list_experiences(None, 10).unwrap();
+        let exp = after_repeat.iter().find(|e| e.title == "Read before edit").unwrap();
+        assert_eq!(exp.confidence, confidence_after_success, "outcome feedback is applied once per run");
+
+        let mut deprecated_seen = false;
+        for _ in 0..5 {
+            let failed = insert_run(RunStatus::Failed);
+            knowledge.record_applied_experiences(&failed, Some(project.id.as_str()), &ids).unwrap();
+            let report = knowledge.complete_evolution(&failed).unwrap();
+            if !report.deprecated.is_empty() {
+                deprecated_seen = true;
+                break;
+            }
+        }
+        assert!(deprecated_seen);
+        let final_exp = knowledge.list_experiences(None, 10).unwrap().into_iter().find(|e| e.title == "Read before edit").unwrap();
+        assert_eq!(final_exp.status, ExperienceStatus::Deprecated, "repeated failed applications deprecate an experience");
+        let (fragment_empty, ids_empty) = knowledge.context_fragment_with_ids(Some(project.id.as_str()), 5).unwrap();
+        assert!(!ids_empty.contains(&final_exp.id));
+        assert!(!fragment_empty.contains("Always re-read before editing."));
     }
 
     #[test]

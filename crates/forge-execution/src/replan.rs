@@ -79,6 +79,9 @@ mod tests {
             objective: objective.into(),
             depends_on: deps.iter().map(|s| s.to_string()).collect(),
             skills: vec![],
+            kind: None,
+            resources: vec![],
+            isolation: None,
             write_scope: vec![format!("src/{id}/**")],
             acceptance_ids: vec![],
         }
