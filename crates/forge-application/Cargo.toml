@@ -9,6 +9,12 @@ forge-store = { path = "../forge-store" }
 forge-verification = { path = "../forge-verification" }
 forge-knowledge = { path = "../forge-knowledge" }
 forge-artifacts = { path = "../forge-artifacts" }
+forge-observability = { path = "../forge-observability" }
+forge-evaluation = { path = "../forge-evaluation" }
+forge-workspace = { path = "../forge-workspace" }
+forge-environment = { path = "../forge-environment" }
+async-trait = { workspace = true }
+tokio = { workspace = true }
 serde_json.workspace = true
 uuid.workspace = true
 toml.workspace = true

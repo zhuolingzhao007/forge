@@ -41,7 +41,7 @@ crates/                    21 个 Rust crate：domain/protocol/store/runtime/too
                            verification/context/knowledge/project/execution/application/
                            evaluation/observability/provider-sdk/host/nsh/environment/
                            intelligence/artifacts/codegraph
-migrations/                SQLite 迁移 SQL（0001..0016，只新增不改旧文件）
+migrations/                SQLite 迁移 SQL（0001..0020，只新增不改旧文件）
 resources/skills/          Forge 内置技能（explore-codebase / implement-feature / review-changes）
 runtime/pi/                Pi Node 子进程（@forge/pi-runtime，TS 编译到 dist/）
 docs/                      架构、NSH UI 契约、运行时协议、UI 规格、ADR

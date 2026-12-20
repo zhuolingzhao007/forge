@@ -6,6 +6,8 @@ edition.workspace = true
 [dependencies]
 forge-store = { path = "../forge-store" }
 forge-domain = { path = "../forge-domain" }
+async-trait.workspace = true
+blake3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

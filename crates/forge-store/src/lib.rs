@@ -8,6 +8,10 @@ mod agents;
 mod artifacts;
 mod collaboration;
 mod conversations;
+mod evolution;
+mod fabric;
+mod lab;
+mod layers;
 mod teams;
 
 #[derive(Debug, Error)]
@@ -36,6 +40,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0014_artifacts", include_str!("../../../migrations/0014_artifacts.sql")),
     ("0015_teams", include_str!("../../../migrations/0015_teams.sql")),
     ("0016_team_collab", include_str!("../../../migrations/0016_team_collab.sql")),
+    ("0017_fabric_foundation", include_str!("../../../migrations/0017_fabric_foundation.sql")),
+    ("0018_virtual_workspace", include_str!("../../../migrations/0018_virtual_workspace.sql")),
+    ("0019_evolution", include_str!("../../../migrations/0019_evolution.sql")),
+    ("0020_lab", include_str!("../../../migrations/0020_lab.sql")),
 ];
 
 pub struct Storage {
@@ -1259,7 +1267,7 @@ mod tests {
     #[test]
     fn migrations_apply_once_and_roundtrip_run_and_events() {
         let storage = Storage::open_in_memory().unwrap();
-        assert_eq!(storage.applied_migrations().unwrap().len(), 15);
+        assert_eq!(storage.applied_migrations().unwrap().len(), 19);
         let project = sample_project();
         storage.upsert_project(&project).unwrap();
         let run = Run {

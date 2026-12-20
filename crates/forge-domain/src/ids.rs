@@ -75,6 +75,8 @@ id_type!(
     ObservationId,
     ExperimentId,
     EvolutionProposalId,
+    OpportunityId,
+    PromotionId,
     ContractId,
     WorkflowId,
     NodeId,
@@ -83,4 +85,6 @@ id_type!(
     SnapshotId,
     LayerId,
     AssignmentId,
+    LabCandidateId,
+    RuntimeBundleId,
 );

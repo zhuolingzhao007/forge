@@ -10,6 +10,10 @@ import { RunsView } from "./src/components/RunsView";
 import { TeamView } from "./src/components/team/TeamView";
 import { VerifyView } from "./src/components/VerifyView";
 import { KnowledgeView } from "./src/components/KnowledgeView";
+import { FabricView } from "./src/components/FabricView";
+import { GraphView } from "./src/components/GraphView";
+import { EvolutionView } from "./src/components/EvolutionView";
+import { LabView } from "./src/components/LabView";
 
 function App() {
   const state = createAppState();
@@ -23,6 +27,10 @@ function App() {
         <If when={state.nav() === "team"}><TeamView state={state} /></If>
         <If when={state.nav() === "verify"}><VerifyView state={state} /></If>
         <If when={state.nav() === "knowledge"}><KnowledgeView state={state} /></If>
+        <If when={state.nav() === "fabric"}><FabricView state={state} /></If>
+        <If when={state.nav() === "graph"}><GraphView state={state} /></If>
+        <If when={state.nav() === "evolution"}><EvolutionView state={state} /></If>
+        <If when={state.nav() === "lab"}><LabView state={state} /></If>
         <If when={state.inspectorOpen()}><Inspector state={state} /></If>
       </View>
       <SettingsDialog state={state} />

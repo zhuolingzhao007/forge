@@ -1,0 +1,21 @@
+[fixture]
+id = "symbol-exploration"
+version = "1.0.0"
+category = "codegraph"
+description = "Locate definition, consumers and tests for OrdersSheet"
+timeout_seconds = 30
+
+[repository]
+source = "source"
+baseline = "pinned"
+
+[request]
+file = "request.md"
+
+[budget]
+max_duration_seconds = 30
+max_model_requests = 20
+
+[evaluation]
+independent = true
+required_checks = ["behavior"]

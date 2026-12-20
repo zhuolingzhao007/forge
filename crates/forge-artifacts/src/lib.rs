@@ -12,6 +12,9 @@ use std::io::{BufWriter, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub mod cas;
+pub use cas::{diff_leaf_maps, CaptureOptions, CasGcReport, ObjectStore, SnapshotIntegrity, DEFAULT_OBJECT_MAX_BYTES};
+
 pub const DEFAULT_MAX_ARTIFACT_BYTES: u64 = 50 * 1024 * 1024;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 
@@ -157,6 +160,7 @@ impl ArtifactStore {
         if let Some(existing) = self.storage.find_artifact_by_content(&content_id, kind)? {
             // Repair a missing object file from the staged bytes, then drop staging.
             self.publish(&staged, &content_id)?;
+            self.register_cas_object(&content_id, existing.size_bytes)?;
             return Ok(existing);
         }
         self.publish(&staged, &content_id)?;
@@ -169,16 +173,31 @@ impl ArtifactStore {
             metadata,
             created_at: now_millis(),
         };
+        let content_id_for_cas = artifact.content_id.clone();
+        let size_for_cas = artifact.size_bytes;
         match self.storage.insert_artifact(&artifact) {
-            Ok(()) => Ok(artifact),
+            Ok(()) => {
+                self.register_cas_object(&content_id_for_cas, size_for_cas)?;
+                Ok(artifact)
+            }
             Err(err) => {
                 // Another process may have inserted the same content+kind concurrently.
-                if let Some(existing) = self.storage.find_artifact_by_content(&artifact.content_id, kind)? {
+                if let Some(existing) = self.storage.find_artifact_by_content(&content_id_for_cas, kind)? {
+                    self.register_cas_object(&existing.content_id, existing.size_bytes)?;
                     return Ok(existing);
                 }
                 Err(err.into())
             }
         }
+    }
+
+    /// Keep the shared CAS index (`cas_objects`) in sync so Fabric snapshots
+    /// and artifacts share one physical object namespace.
+    fn register_cas_object(&self, content_id: &str, size_bytes: u64) -> Result<(), ForgeError> {
+        if let Some(id) = forge_domain::ContentId::parse_hex(content_id) {
+            self.storage.ensure_cas_object(&id, "blob", size_bytes, "uncompressed")?;
+        }
+        Ok(())
     }
 
     pub fn metadata(&self, id: &ArtifactId) -> Result<Artifact, ForgeError> {

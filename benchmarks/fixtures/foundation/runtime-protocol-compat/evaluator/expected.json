@@ -1,0 +1,14 @@
+{
+  "has_engineering_context": true,
+  "tool_count": 8,
+  "tools": [
+    "read_file",
+    "inspect_file",
+    "write_file",
+    "edit_file",
+    "run_command",
+    "codegraph_context",
+    "codegraph_impact",
+    "engineering_context"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "consumers": [
+    "src/screen.ts"
+  ],
+  "symbol": "OrdersSheet",
+  "tests": [
+    "src/orders.test.ts"
+  ]
+}

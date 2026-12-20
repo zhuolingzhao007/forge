@@ -1,0 +1,21 @@
+[fixture]
+id = "interrupted-file-modification"
+version = "1.0.0"
+category = "recovery"
+description = "Recover from an interrupted write and clean temporary file"
+timeout_seconds = 30
+
+[repository]
+source = "source"
+baseline = "pinned"
+
+[request]
+file = "request.md"
+
+[budget]
+max_duration_seconds = 30
+max_model_requests = 20
+
+[evaluation]
+independent = true
+required_checks = ["behavior"]

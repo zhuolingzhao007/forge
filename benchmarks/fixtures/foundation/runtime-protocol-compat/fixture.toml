@@ -1,0 +1,21 @@
+[fixture]
+id = "runtime-protocol-compat"
+version = "1.0.0"
+category = "runtime"
+description = "Protocol compatibility smoke fixture for tool allowlist metadata"
+timeout_seconds = 30
+
+[repository]
+source = "source"
+baseline = "pinned"
+
+[request]
+file = "request.md"
+
+[budget]
+max_duration_seconds = 30
+max_model_requests = 20
+
+[evaluation]
+independent = true
+required_checks = ["behavior"]

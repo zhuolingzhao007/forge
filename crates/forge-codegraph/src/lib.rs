@@ -11,6 +11,14 @@ use forge_domain::ForgeError;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+mod edit;
+mod overlay;
+pub use edit::{replace_symbol_body_text, symbol_body_range};
+pub use overlay::{
+    ApiChange, GraphFileSnapshot, GraphFragment, GraphOverlay, InvalidatedConsumer,
+};
 
 const MAX_FILES: usize = 5000;
 const MAX_FILE_BYTES: u64 = 512 * 1024;
@@ -55,6 +63,125 @@ pub struct SymbolInfo {
     pub line: u32,
     pub end_line: u32,
     pub signature: String,
+    /// Line-independent identity (`path::kind::name`); survives insertions at the
+    /// top of a file. File renames still change it (rename mapping deferred).
+    #[serde(default)]
+    pub stable_key: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GraphFreshness {
+    Current,
+    Updating,
+    PartiallyStale,
+    Stale,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct QueryMetadata {
+    #[serde(default)]
+    pub source_snapshot: Option<String>,
+    #[serde(default)]
+    pub graph_revision: u64,
+    #[serde(default)]
+    pub providers: Vec<String>,
+    pub freshness: GraphFreshness,
+    #[serde(default)]
+    pub incomplete_reasons: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct EngineeringContextResult {
+    pub metadata: QueryMetadata,
+    #[serde(default)]
+    pub results: Vec<GraphContext>,
+    #[serde(default)]
+    pub symbols_not_found: Vec<String>,
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum EngineeringQuery {
+    FindSymbol {
+        query: String,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    Definition {
+        symbol: String,
+    },
+    References {
+        symbol: String,
+    },
+    Impact {
+        symbol: String,
+        #[serde(default)]
+        depth: Option<usize>,
+    },
+    RelatedTests {
+        symbol: String,
+    },
+    Context {
+        symbols: Vec<String>,
+        #[serde(default)]
+        include: Vec<String>,
+        #[serde(default)]
+        depth: Option<usize>,
+        #[serde(default)]
+        max_tokens: Option<usize>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum EngineeringQueryResult {
+    Symbols {
+        metadata: QueryMetadata,
+        symbols: Vec<SymbolInfo>,
+        truncated: bool,
+    },
+    Context {
+        metadata: QueryMetadata,
+        contexts: Vec<GraphContext>,
+        missing: Vec<String>,
+        truncated: bool,
+    },
+    References {
+        metadata: QueryMetadata,
+        symbol: SymbolInfo,
+        consumers: Vec<ReferenceInfo>,
+        truncated: bool,
+    },
+    Tests {
+        metadata: QueryMetadata,
+        symbol: SymbolInfo,
+        tests: Vec<ReferenceInfo>,
+        truncated: bool,
+    },
+    Impact {
+        metadata: QueryMetadata,
+        report: ImpactReport,
+        truncated: bool,
+    },
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ExploreRequest {
+    pub symbols: Vec<String>,
+    pub files: Vec<String>,
+    pub include: Vec<String>,
+    pub depth: usize,
+    pub max_tokens: Option<usize>,
+}
+
+impl ExploreRequest {
+    pub fn depth_or_default(&self) -> usize {
+        if self.depth == 0 { 2 } else { self.depth }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -131,6 +258,11 @@ pub trait CodeGraphProvider: Send + Sync {
     fn search(&self, root: &Path, query: &str, limit: usize) -> Result<Vec<SymbolInfo>, ForgeError>;
     fn context(&self, root: &Path, request: &GraphContextRequest) -> Result<GraphContext, ForgeError>;
     fn impact(&self, root: &Path, symbol: &str, depth: usize) -> Result<ImpactReport, ForgeError>;
+    /// Symbols defined in a single file (optional provider capability; default
+    /// returns an empty list so older/external providers remain compatible).
+    fn symbols_in_file(&self, _root: &Path, _path: &str) -> Result<Vec<SymbolInfo>, ForgeError> {
+        Ok(Vec::new())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -381,6 +513,7 @@ fn extract_symbols(file: &SourceFile) -> Vec<SymbolInfo> {
             "python" => python_block_end(&file.lines, idx),
             _ => brace_block_end(&file.lines, idx),
         };
+        let stable_key = format!("{}::{}::{}", file.path, kind, name);
         symbols.push(SymbolInfo {
             name,
             kind,
@@ -388,6 +521,7 @@ fn extract_symbols(file: &SourceFile) -> Vec<SymbolInfo> {
             line: (idx + 1) as u32,
             end_line: (end + 1) as u32,
             signature: trimmed.chars().take(240).collect(),
+            stable_key,
         });
     }
     symbols
@@ -755,6 +889,184 @@ impl CodeGraphProvider for LocalCodeGraphProvider {
             freshness: "current".into(),
         })
     }
+
+    fn symbols_in_file(&self, root: &Path, path: &str) -> Result<Vec<SymbolInfo>, ForgeError> {
+        let files = load_files(root)?;
+        let wanted = path.replace('\\', "/");
+        let file = files
+            .iter()
+            .find(|f| f.path == wanted)
+            .ok_or_else(|| ForgeError::InvalidInput(format!("file not found: {path}")))?;
+        Ok(extract_symbols(file))
+    }
+}
+
+/// High-level engineering graph queries built on a `CodeGraphProvider`.
+pub struct EngineeringGraphService {
+    provider: Arc<dyn CodeGraphProvider>,
+}
+
+impl EngineeringGraphService {
+    pub fn new(provider: Arc<dyn CodeGraphProvider>) -> Self {
+        Self { provider }
+    }
+
+    pub fn local() -> Self {
+        Self::new(Arc::new(LocalCodeGraphProvider::new()))
+    }
+
+    pub fn provider(&self) -> &Arc<dyn CodeGraphProvider> {
+        &self.provider
+    }
+
+    pub fn metadata(&self) -> QueryMetadata {
+        let descriptor = self.provider.descriptor();
+        let mut incomplete_reasons = Vec::new();
+        if descriptor.id == "local" {
+            incomplete_reasons.push(
+                "local provider: syntax-level symbols and identifier references only; no compiler/LSP call resolution".to_string(),
+            );
+        }
+        QueryMetadata {
+            source_snapshot: None,
+            graph_revision: 0,
+            providers: vec![descriptor.id],
+            freshness: GraphFreshness::Current,
+            incomplete_reasons,
+        }
+    }
+
+    /// Assemble bounded context for multiple symbols in one call. Unknown
+    /// symbols are reported in `symbols_not_found` instead of failing the whole
+    /// request.
+    pub fn context(
+        &self,
+        root: &Path,
+        symbols: &[String],
+        depth: usize,
+        max_tokens: Option<usize>,
+    ) -> Result<EngineeringContextResult, ForgeError> {
+        let wanted: Vec<String> = symbols
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if wanted.is_empty() {
+            return Err(ForgeError::InvalidInput("engineering.context requires at least one symbol or file".into()));
+        }
+        let per_symbol_budget = max_tokens.map(|tokens| (tokens / wanted.len().max(1)).max(200));
+        let mut results = Vec::new();
+        let mut symbols_not_found = Vec::new();
+        let mut truncated = false;
+        for symbol in &wanted {
+            let request = GraphContextRequest {
+                symbol: symbol.clone(),
+                include: Vec::new(),
+                depth: depth.clamp(1, 4),
+                max_tokens: per_symbol_budget,
+            };
+            match self.provider.context(root, &request) {
+                Ok(ctx) => {
+                    truncated |= ctx.truncated;
+                    results.push(ctx);
+                }
+                Err(err) if err.to_string().contains("symbol not found") => {
+                    symbols_not_found.push(symbol.clone());
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(EngineeringContextResult {
+            metadata: self.metadata(),
+            results,
+            symbols_not_found,
+            truncated,
+        })
+    }
+
+    pub fn explore(&self, root: &Path, request: &ExploreRequest) -> Result<EngineeringContextResult, ForgeError> {
+        let mut symbols: Vec<String> = Vec::new();
+        for symbol in &request.symbols {
+            let symbol = symbol.trim();
+            if !symbol.is_empty() && !symbols.iter().any(|s| s == symbol) {
+                symbols.push(symbol.to_string());
+            }
+        }
+        for file in &request.files {
+            let found = self.provider.symbols_in_file(root, file.trim())?;
+            for symbol in found.into_iter().take(3) {
+                if !symbols.iter().any(|s| s == &symbol.name) {
+                    symbols.push(symbol.name);
+                }
+            }
+        }
+        self.context(root, &symbols, request.depth_or_default(), request.max_tokens)
+    }
+
+    pub fn query(&self, root: &Path, query: &EngineeringQuery) -> Result<EngineeringQueryResult, ForgeError> {
+        match query {
+            EngineeringQuery::FindSymbol { query, limit } => {
+                let limit = limit.unwrap_or(20).clamp(1, 100);
+                let symbols = self.provider.search(root, query, limit + 1)?;
+                let truncated = symbols.len() > limit;
+                let symbols = symbols.into_iter().take(limit).collect();
+                Ok(EngineeringQueryResult::Symbols { metadata: self.metadata(), symbols, truncated })
+            }
+            EngineeringQuery::Definition { symbol } => {
+                let ctx = self.provider.context(
+                    root,
+                    &GraphContextRequest { symbol: symbol.clone(), include: vec![], depth: 1, max_tokens: None },
+                )?;
+                let truncated = ctx.truncated;
+                Ok(EngineeringQueryResult::Context {
+                    metadata: self.metadata(),
+                    contexts: vec![ctx],
+                    missing: vec![],
+                    truncated,
+                })
+            }
+            EngineeringQuery::References { symbol } => {
+                let ctx = self.provider.context(
+                    root,
+                    &GraphContextRequest { symbol: symbol.clone(), include: vec![], depth: 1, max_tokens: None },
+                )?;
+                let truncated = ctx.truncated;
+                Ok(EngineeringQueryResult::References {
+                    metadata: self.metadata(),
+                    symbol: ctx.symbol,
+                    consumers: ctx.consumers,
+                    truncated,
+                })
+            }
+            EngineeringQuery::RelatedTests { symbol } => {
+                let ctx = self.provider.context(
+                    root,
+                    &GraphContextRequest { symbol: symbol.clone(), include: vec![], depth: 1, max_tokens: None },
+                )?;
+                let truncated = ctx.truncated;
+                Ok(EngineeringQueryResult::Tests {
+                    metadata: self.metadata(),
+                    symbol: ctx.symbol,
+                    tests: ctx.tests,
+                    truncated,
+                })
+            }
+            EngineeringQuery::Impact { symbol, depth } => {
+                let report = self.provider.impact(root, symbol, depth.unwrap_or(2).clamp(1, 4))?;
+                let truncated = report.truncated;
+                Ok(EngineeringQueryResult::Impact { metadata: self.metadata(), report, truncated })
+            }
+            EngineeringQuery::Context { symbols, depth, max_tokens, .. } => {
+                let result = self.context(root, symbols, depth.unwrap_or(2), *max_tokens)?;
+                Ok(EngineeringQueryResult::Context {
+                    metadata: result.metadata,
+                    contexts: result.results,
+                    missing: result.symbols_not_found,
+                    truncated: result.truncated,
+                })
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -859,5 +1171,78 @@ mod tests {
         let caps = provider.capabilities();
         assert!(caps.symbols && caps.references && caps.impact && caps.tests);
         assert!(!caps.incremental, "local provider must not claim incremental indexing");
+    }
+}
+
+#[cfg(test)]
+mod service_tests {
+    use super::*;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "forge-codegraph-svc-{tag}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write(root: &Path, rel: &str, content: &str) {
+        let path = root.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, content).unwrap();
+    }
+
+    #[test]
+    fn engineering_context_aggregates_symbols_and_reports_missing_and_metadata() {
+        let root = temp_root("ctx");
+        write(&root, "src/orders.ts", "export function OrdersSheet() {\n  return 1;\n}\n");
+        write(&root, "src/screen.ts", "import { OrdersSheet } from './orders';\nexport function Screen() {\n  return OrdersSheet();\n}\n");
+        let service = EngineeringGraphService::local();
+        let result = service
+            .context(&root, &["OrdersSheet".into(), "MissingThing".into()], 2, Some(400))
+            .unwrap();
+        assert_eq!(result.results.len(), 1);
+        assert_eq!(result.results[0].symbol.name, "OrdersSheet");
+        assert_eq!(result.symbols_not_found, vec!["MissingThing".to_string()]);
+        assert_eq!(result.metadata.providers, vec!["local".to_string()]);
+        assert_eq!(result.metadata.freshness, GraphFreshness::Current);
+        assert!(!result.metadata.incomplete_reasons.is_empty());
+        // stable_key is line-independent
+        assert_eq!(result.results[0].symbol.stable_key, "src/orders.ts::function::OrdersSheet");
+
+        let queries = [
+            EngineeringQuery::FindSymbol { query: "Orders".into(), limit: Some(10) },
+            EngineeringQuery::Definition { symbol: "OrdersSheet".into() },
+            EngineeringQuery::References { symbol: "OrdersSheet".into() },
+            EngineeringQuery::RelatedTests { symbol: "OrdersSheet".into() },
+            EngineeringQuery::Impact { symbol: "OrdersSheet".into(), depth: Some(1) },
+            EngineeringQuery::Context { symbols: vec!["OrdersSheet".into()], include: vec![], depth: Some(1), max_tokens: Some(600) },
+        ];
+        for query in queries {
+            let result = service.query(&root, &query).unwrap();
+            let json = serde_json::to_string(&result).unwrap();
+            assert!(json.contains("\"freshness\":\"current\""), "{json}");
+            assert!(json.contains("\"providers\":[\"local\"]"), "{json}");
+        }
+        let refs = service.query(&root, &EngineeringQuery::References { symbol: "OrdersSheet".into() }).unwrap();
+        match refs {
+            EngineeringQueryResult::References { consumers, .. } => {
+                assert!(consumers.iter().any(|r| r.path == "src/screen.ts"));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+
+        let explore = service
+            .explore(
+                &root,
+                &ExploreRequest { files: vec!["src/orders.ts".into()], symbols: vec![], include: vec![], depth: 1, max_tokens: Some(500) },
+            )
+            .unwrap();
+        assert!(explore.results.iter().any(|c| c.symbol.name == "OrdersSheet"));
+        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -2,6 +2,7 @@ import { api } from "./api";
 import { createAttachments } from "./state/attachments";
 import { createChat } from "./state/chat";
 import { createCore, type NavPage } from "./state/core";
+import { createEngineering } from "./state/engineering";
 import { createSettings } from "./state/settings";
 import { createTeam } from "./state/team";
 import type { LiveRun, TeamRunState, VerificationItem } from "./types";
@@ -29,6 +30,7 @@ export function createAppState() {
     requestPoll,
     refreshRunLists: settings.refreshRunLists,
   });
+  const engineering = createEngineering(core);
 
   let polling = false;
   async function pollLive() {
@@ -116,6 +118,9 @@ export function createAppState() {
   const selectNav = (id: NavPage) => {
     core.nav.set(id);
     if (id === "knowledge") void loadKnowledge();
+    if (id === "fabric") void engineering.loadFabric();
+    if (id === "evolution") void engineering.loadEvolution();
+    if (id === "lab") void engineering.loadLab();
   };
 
   const runVerify = async (level: string) => {
@@ -180,6 +185,23 @@ export function createAppState() {
     // attachments
     pickFiles: attachments.pickFiles, pickImages: attachments.pickImages, pasteImage: attachments.pasteImage,
     removeAttachment: attachments.removeAttachment,
+    // engineering / evolution / lab
+    snapshots: engineering.snapshots, layers: engineering.layers, selectedLayerId: engineering.selectedLayerId,
+    layerDiff: engineering.layerDiff, fabricBusy: engineering.fabricBusy,
+    graphSymbols: engineering.graphSymbols, graphDepth: engineering.graphDepth,
+    graphContext: engineering.graphContext, graphBusy: engineering.graphBusy,
+    opportunities: engineering.opportunities, proposals: engineering.proposals,
+    experiments: engineering.experiments, activeRevisions: engineering.activeRevisions,
+    promotions: engineering.promotions, evolutionBusy: engineering.evolutionBusy,
+    labOpportunities: engineering.labOpportunities, labProposals: engineering.labProposals,
+    labCandidates: engineering.labCandidates, labBundles: engineering.labBundles,
+    labActive: engineering.labActive, labBusy: engineering.labBusy,
+    loadFabric: engineering.loadFabric, selectLayer: engineering.selectLayer,
+    materializeLayer: engineering.materializeLayer, runGraphContext: engineering.runGraphContext,
+    loadEvolution: engineering.loadEvolution, scanOpportunities: engineering.scanOpportunities,
+    promoteProposal: engineering.promoteProposal, rejectProposal: engineering.rejectProposal,
+    rollbackTarget: engineering.rollbackTarget, loadLab: engineering.loadLab,
+    promoteBundle: engineering.promoteBundle, rollbackBundle: engineering.rollbackBundle,
     // approvals, navigation, knowledge, verification
     approve, selectNav, loadKnowledge, addKnowledge, runVerify,
   };

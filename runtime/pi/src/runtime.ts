@@ -153,6 +153,28 @@ const TOOL_SCHEMAS: Record<string, { description: string; parameters: TSchema }>
       depth: Type.Optional(Type.Number({ description: "Traversal depth (1-4, default 2)" })),
     }),
   },
+  engineering_context: {
+    description:
+      "High-level Engineering Graph context tool: resolve one or more symbols (or files) and return bounded definitions, signatures, consumers, imports, tests and related symbols plus query metadata (freshness, providers, limitations) in one call. Prefer over repeated search_code + read_file loops.",
+    parameters: Type.Object({
+      symbols: Type.Optional(Type.Array(Type.String(), { description: "Symbol names to resolve" })),
+      files: Type.Optional(Type.Array(Type.String(), { description: "Optional file paths; their top symbols are resolved" })),
+      include: Type.Optional(Type.Array(Type.String(), { description: "Requested sections (informational for the local provider)" })),
+      objective: Type.Optional(Type.String({ description: "Short task objective echoed in the result" })),
+      depth: Type.Optional(Type.Number({ description: "Neighborhood depth (1-4, default 2)" })),
+      max_tokens: Type.Optional(Type.Number({ description: "Total token budget split across requested symbols" })),
+    }),
+  },
+  replace_symbol_body: {
+    description:
+      "Replace the brace-delimited body of a named function/class/struct/etc in a source file, keeping its signature. Requires the file's current BLAKE3 sha256 from read_file as expected_hash; the new body must have balanced braces. Prefer over large whole-file rewrites for focused edits.",
+    parameters: Type.Object({
+      path: Type.String({ description: "File path relative to workspace root" }),
+      symbol: Type.String({ description: "Symbol name or stable_key (e.g. src/orders.ts::function::OrdersSheet)" }),
+      body: Type.String({ description: "New body text (the content between the outer braces)" }),
+      expected_hash: Type.String({ description: "Current whole-file BLAKE3 sha256 from read_file metadata" }),
+    }),
+  },
   list_files: {
     description: "List workspace source files (skips .git, node_modules, target, dist, .build, .swiftpm, caches and binary/media assets).",
     parameters: Type.Object({

@@ -3,7 +3,12 @@ pub mod agents;
 pub mod attachments;
 pub mod collaboration;
 pub mod conversations;
+pub mod evolution;
+pub mod execution_manifest;
+pub mod lab;
+pub mod lab_harness;
 pub mod mission;
+pub mod observations;
 pub mod storage_admin;
 pub mod recovery;
 pub mod team_selection;
@@ -13,6 +18,20 @@ pub use agents::{resolve_agent_tools, tool_aliases, AgentRegistry, ToolResolutio
 pub use attachments::{base64_encode, AttachmentService};
 pub use collaboration::{AskOptions, AskOutcome, TeamCollaborationService};
 pub use conversations::ConversationService;
+pub use evolution::EvolutionService;
+pub use lab::{BuildSpec, LabService};
+pub use lab_harness::{
+    CandidateForgeSubject, CommandSubject, InstalledForgeSubject, LabHarness, MockSubject,
+    ReplaySubject, SubjectEvaluation, SubjectExecution, SubjectKind, SubjectRequest,
+    SubjectRuntime,
+};
+pub use execution_manifest::{policy_fingerprint, ExecutionManifestService};
+pub use observations::{
+    default_detectors, normalize_subject_key, observation_fingerprint, ContextWasteDetector,
+    ExcessiveModelRequestsDetector, ExecutionAnalysisInput, ObservationDetector, ObservationPolicy,
+    ObservationService, RepeatedCommandDetector, RepeatedDiagnosticDetector, RepeatedFileReadDetector,
+    ResourceContentionDetector,
+};
 pub use mission::*;
 pub use storage_admin::*;
 pub use recovery::*;

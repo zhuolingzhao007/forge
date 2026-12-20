@@ -1,8 +1,12 @@
 use forge_domain::ForgeError;
 pub mod backends;
 pub mod changeset;
+pub mod materialize;
+pub mod virtual_ws;
 pub use backends::*;
 pub use changeset::*;
+pub use materialize::*;
+pub use virtual_ws::*;
 use std::path::{Component, Path, PathBuf};
 use tokio::process::Command;
 

@@ -1,0 +1,21 @@
+[fixture]
+id = "concurrent-edits"
+version = "1.0.0"
+category = "workspace"
+description = "Apply two independent file edits and merge both"
+timeout_seconds = 30
+
+[repository]
+source = "source"
+baseline = "pinned"
+
+[request]
+file = "request.md"
+
+[budget]
+max_duration_seconds = 30
+max_model_requests = 20
+
+[evaluation]
+independent = true
+required_checks = ["behavior"]

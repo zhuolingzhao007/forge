@@ -1,0 +1,4 @@
+[[commands]]
+id = "behavior"
+program = "python3"
+args = ["{evaluator}/check.py", "{workspace}", "{evaluator}/expected.json"]

@@ -238,7 +238,8 @@ PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" pnpm --filter @forge/pi-runtime t
 ```
 
 Observed results for this refactor: `cargo test --workspace` — 123 tests passed at the time of
-this round (170 after the Forge 2.0 incremental work, see `docs/FORGE_2_0.md`);
+this round (170 after the Forge 2.0 incremental work, 211 after the Advanced Architecture
+completion rounds — see `docs/FORGE_2_0.md`, `docs/FORGE_ADVANCED.md` and `docs/ADVANCED_COMPLETION_PLAN.md`);
 `pnpm --filter @forge/pi-runtime test` — 5 tests passed; `nsh check` — no type errors.
 `forge doctor --workspace .` reported database/node/pi runtime ok and the expected
 missing-`.agent/project.toml` preflight warning. See `benchmarks/README.md` for benchmark

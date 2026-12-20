@@ -454,15 +454,21 @@ dependencies = [
 name = "forge-application"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "blake3",
  "forge-artifacts",
  "forge-domain",
+ "forge-environment",
+ "forge-evaluation",
  "forge-knowledge",
+ "forge-observability",
  "forge-store",
  "forge-verification",
+ "forge-workspace",
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
  "toml",
  "uuid",
 ]
@@ -484,9 +490,11 @@ dependencies = [
 name = "forge-codegraph"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "forge-domain",
  "serde",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -521,6 +529,21 @@ dependencies = [
  "thiserror",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "forge-evaluation"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "blake3",
+ "forge-domain",
+ "forge-store",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "uuid",
 ]
 
 [[package]]
@@ -652,6 +675,7 @@ name = "forge-verification"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "forge-codegraph",
  "forge-domain",
  "forge-environment",
  "forge-intelligence",
@@ -670,7 +694,9 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "blake3",
+ "forge-artifacts",
  "forge-domain",
+ "forge-store",
  "serde",
  "serde_json",
  "tokio",
@@ -1946,6 +1972,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "forge-application",
+ "forge-codegraph",
  "forge-context",
  "forge-domain",
  "forge-execution",

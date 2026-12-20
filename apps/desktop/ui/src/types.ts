@@ -303,3 +303,144 @@ export type ExperienceItem = {
   confidence: number;
   createdAt: number;
 };
+
+export type FabricSnapshot = {
+  id: string;
+  project_id: string;
+  root_tree: string;
+  parent?: string | null;
+  source: string;
+  metadata?: any;
+  created_at: number;
+};
+
+export type WorkspaceLayer = {
+  id: string;
+  project_id: string;
+  base_snapshot: string;
+  root_tree?: string | null;
+  overlay: Record<string, any>;
+  owner?: string | null;
+  status: string;
+  revision: number;
+  created_at: number;
+  updated_at: number;
+};
+
+export type SnapshotChangeItem = {
+  path: string;
+  kind: string;
+  before?: string | null;
+  after?: string | null;
+  before_size?: number | null;
+  after_size?: number | null;
+};
+
+export type LayerDiffResponse = {
+  layer: WorkspaceLayer;
+  diff: { from: string; to: string; changes: SnapshotChangeItem[]; fingerprint: string };
+};
+
+export type GraphContextItem = {
+  symbol: { name: string; path: string; line: number; kind?: string };
+  signature: string;
+  definition?: string;
+  consumers?: { path: string; line: number; snippet?: string; relation?: string }[];
+  tests?: { path: string; line: number; snippet?: string; relation?: string }[];
+  freshness: string;
+};
+
+export type GraphContextResponse = {
+  context: {
+    metadata: { providers: string[]; freshness: string; incomplete_reasons: string[] };
+    results: GraphContextItem[];
+    symbols_not_found: string[];
+    truncated: boolean;
+  };
+};
+
+export type EvolutionOpportunity = {
+  id: string;
+  category: string;
+  observation_kind: string;
+  occurrence_count: number;
+  distinct_runs: number;
+  confidence: number;
+  estimated_benefit?: any;
+  status: string;
+  updated_at: number;
+};
+
+export type EvolutionProposal = {
+  id: string;
+  opportunity_id?: string | null;
+  target_kind: string;
+  target_id?: string | null;
+  baseline_revision?: number | null;
+  candidate_revision?: number | null;
+  hypothesis: string;
+  proposed_change?: any;
+  risk: string;
+  status: string;
+  created_at: number;
+  updated_at: number;
+};
+
+export type EvolutionExperiment = {
+  id: string;
+  proposal_id: string;
+  status: string;
+  baseline_fingerprint: string;
+  evaluator_fingerprint: string;
+  created_at: number;
+  updated_at: number;
+};
+
+export type ActiveRevision = {
+  target_kind: string;
+  target_id: string;
+  scope_kind: string;
+  scope_id: string;
+  active_revision: number;
+  previous_revision?: number | null;
+  generation: number;
+  updated_at: number;
+};
+
+export type PromotionRecord = {
+  id: string;
+  target_kind: string;
+  target_id: string;
+  old_revision?: number | null;
+  new_revision?: number | null;
+  decision: string;
+  approved_by?: string | null;
+  created_at: number;
+  rolled_back_at?: number | null;
+};
+
+export type LabCandidate = {
+  id: string;
+  project_id?: string | null;
+  base_snapshot_id: string;
+  layer_id?: string | null;
+  slot_path: string;
+  status: string;
+  manifest?: any;
+  created_at: number;
+  updated_at: number;
+};
+
+export type RuntimeBundle = {
+  id: string;
+  candidate_id?: string | null;
+  target_id: string;
+  revision: number;
+  label: string;
+  version: string;
+  manifest?: any;
+  manifest_hash: string;
+  status: string;
+  created_at: number;
+  updated_at: number;
+};

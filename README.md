@@ -37,6 +37,11 @@ forge agent list|create --manifest FILE|inspect <id>|update <id> --manifest FILE
 forge conversation create|list|show|send ...   # persistent messages + CAS attachments
 forge attachment import <path>
 forge codegraph context|impact|search|index ...  # local CodeGraph provider + project index
+forge fabric capture|snapshots|show|diff|read|verify|staging-clean|gc ...   # CAS trees/snapshots/change sets
+forge fabric layer fork|list|show|stat|read|write|replace-symbol-body|delete|diff|checkpoint|discard|materialize|context ...
+forge manifest show <run-id>|list              # frozen execution manifest (agent/model/skills/tools/snapshot/policy)
+forge observations collect <run-id>|analyze <run-id>|list   # deterministic execution observations
+forge evaluate fixture <fixture-dir> --workspace DIR | prepare <fixture-dir> <dir> | compare <samples.json> ...
 forge team list|create|inspect|update|instantiate|temporary|instances|add-member|remove-member|replace-member|save-template|recommend ...
 forge team post|board|ask|answer|inbox|consume|handoff ...   # blackboard, durable mailbox, question resolver, handoffs
 forge team --plan plan.json [--team TEAM_ID|--team-instance ID] [--max-agents N] [--resource KEY=CAP] [--verify L2] [--read-only|--ask]
@@ -73,7 +78,7 @@ Tasks default to the shared workspace. Set `"isolation": "worktree"` for indepen
 
 ### Tools (all through Rust ToolGateway)
 
-`read_file` (500-line default chunks with `nextOffset`, capped at 16000 chars per chunk, duplicate-read dedup notice with `force` override), `inspect_file`, `read_files`, `read_ranges`, `query_json`, `get_file_outline`, `read_symbols`, `get_public_api`, `read_reference`, `codegraph_context` (symbol definition, signature, consumers, dependencies, tests and related symbols in one call), `codegraph_impact` (transitive affected files + tests), `list_files`, `search_code`, `write_file`, `edit_file` (blake3 `expected_hash` conflict guard + unified diff), `run_command` (program+args, no shell string, timeout 1–600s, output truncated, env filtered, denied in read-only mode, deterministic argument constraints, shared-cache mutation guard, resource leases, supervised process group + journal), `get_project_info`.
+`read_file` (500-line default chunks with `nextOffset`, capped at 16000 chars per chunk, duplicate-read dedup notice with `force` override), `inspect_file`, `read_files`, `read_ranges`, `query_json`, `get_file_outline`, `read_symbols`, `get_public_api`, `read_reference`, `codegraph_context` (symbol definition, signature, consumers, dependencies, tests and related symbols in one call), `codegraph_impact` (transitive affected files + tests), `engineering_context` (multi-symbol or file-based Engineering Graph context with shared token budget, metadata/freshness/limitations and missing-symbol reporting), `replace_symbol_body` (semantic body replacement with hash guard/scope/approval/journal), `list_files`, `search_code`, `write_file`, `edit_file` (blake3 `expected_hash` conflict guard + unified diff), `run_command` (program+args, no shell string, timeout 1–600s, output truncated, env filtered, denied in read-only mode, deterministic argument constraints, shared-cache mutation guard, resource leases, supervised process group + journal), `get_project_info`.
 
 Team workers for `implement` tasks fail if they finish without any successful `write_file`/`edit_file` call, so a worker cannot claim success by only summarizing a plan. A worker's `submit_result` with `status: "blocked"` or `"failed"` also overrides a clean exit and marks the task `blocked`/`failed`. Identical failing commands are blocked after 3 failures until an edit resets the probe ledger; workers with no source edit after a configurable number of model requests are aborted.
 
@@ -95,6 +100,21 @@ See `docs/FORGE_2_0.md` for the chapter/batch implementation map, CLI reference,
 - Team templates/instances/agent instances + dynamic membership/replacement/handoff (`forge team ...`), deterministic capability-based team selection (`forge team recommend`, incremental set-cover + bounded exhaustive search), durable mailbox/blackboard/question resolver (`forge team ask|answer|inbox|post|board`).
 - Local CodeGraph provider + `codegraph_context` / `codegraph_impact` tools and `forge codegraph` CLI.
 - Pluggable workspace backends (`Shared`, `NativeClone` APFS CoW with copy fallback, `GitWorktree`) with manifest snapshots and contract tests in `forge-workspace`.
+
+### Forge Advanced Architecture (Round 1 foundation)
+
+See `docs/FORGE_ADVANCED.md` for the full mapping. Implemented this round:
+
+- **Fabric storage**: `forge-artifacts::ObjectStore` — deterministic tree objects, project snapshots captured from the effective working tree (dirty + untracked preserved), incremental capture, snapshot diff, integrity verification, staging cleanup, CAS references and mark-and-sweep GC. Migration `0017`.
+- **Engineering Graph**: `EngineeringGraphService` over the local CodeGraph provider (stable symbol keys, freshness/providers/limitations metadata, multi-symbol context with shared budget) and the `engineering_context` tool.
+- **Execution manifest & observations**: frozen `ExecutionManifest` persisted per `forge run`/`forge team` (agent revision, model, skills, tools, providers, project snapshot, policy fingerprint, Pi SDK version — unavailable fields explicitly listed); deterministic observation detectors + idempotent observation store.
+- **Independent evaluation**: isolated fixture source/evaluator (`benchmarks/fixtures/foundation/` six deterministic fixtures), execution success separate from acceptance, paired comparison and promotion gate; CLI `forge evaluate ...`.
+- **workspace layers, materialization & overlay**: `VirtualWorkspace` copy-on-write layers with revision CAS and atomic transactions, incremental `Materializer`/slot pool, `GraphOverlay` with public API fingerprints and consumer invalidation, semantic `replace_symbol_body` tool; Sanguo snapshot/layer/materialization experiment recorded in `docs/ADVANCED_COMPLETION_PLAN.md`.
+- `forge run` / `forge team` now capture a start snapshot, record the manifest, emit a `run.change_set` event with the end snapshot diff, and collect observations automatically.
+- **Evolution Engine**: migrations `0019` (opportunities, proposals, experiments, samples, active revision pointers, promotions); `forge evolution scan|propose-agent|propose-team|propose-knowledge|experiment|promote|rollback|active|promotions`. Agent/Team candidates reuse inactive `AgentRevision`/`TeamRevision` rows; Knowledge candidates activate as experiences; promotion requires independent evaluation gate + explicit approver; rollback restores the previous active pointer (knowledge experiences become deprecated).
+- **Action Graph / test impact (B08)**: `forge actions plan|impact` maps changed paths to declared test targets (explicit mapping → compiler/build manifest → codegraph references → naming conventions; unknown mapping expands to all targets), fingerprints actions by snapshot + env + args, and invalidates evidence on snapshot/API/key changes.
+- **Forge Lab**: migrations `0020` (lab candidates, runtime bundles); `forge lab candidate create|write|materialize|build|show`, `forge lab bundle create`, `forge lab promote|rollback|active` (explicit approval, pointer switch), and `forge lab harness` with `SubjectRuntime` implementations (`CommandSubject`, `InstalledForgeSubject`, `CandidateForgeSubject`, `MockSubject`, `ReplaySubject`) scored by the independent evaluator.
+- **NSH workspaces**: `ui-native` routes `/fabric/*`, `/graph/context`, `/evolution/*`, `/lab/*` and sidebar sections 工程 / 进化 / 实验室 with read-mostly Workspaces, Graph, Evolution Center (scan, approve/reject, rollback) and Lab (candidates, approval-gated releases) screens.
 
 ### Verification
 

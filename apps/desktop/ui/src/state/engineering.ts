@@ -1,0 +1,250 @@
+import { signal } from "nsh";
+import { api } from "../api";
+import type { StoreCore } from "./core";
+import type {
+  ActiveRevision,
+  EvolutionExperiment,
+  EvolutionOpportunity,
+  EvolutionProposal,
+  FabricSnapshot,
+  GraphContextResponse,
+  LabCandidate,
+  LayerDiffResponse,
+  PromotionRecord,
+  RuntimeBundle,
+  WorkspaceLayer,
+} from "../types";
+
+/** State and actions for Fabric workspace, Graph, Evolution Center and Lab. */
+export function createEngineering(core: StoreCore) {
+  const snapshots = signal<FabricSnapshot[]>([]);
+  const layers = signal<WorkspaceLayer[]>([]);
+  const selectedLayerId = signal<string | null>(null);
+  const layerDiff = signal<LayerDiffResponse | null>(null);
+  const fabricBusy = signal(false);
+
+  const graphSymbols = signal("");
+  const graphDepth = signal("2");
+  const graphContext = signal<GraphContextResponse | null>(null);
+  const graphBusy = signal(false);
+
+  const opportunities = signal<EvolutionOpportunity[]>([]);
+  const proposals = signal<EvolutionProposal[]>([]);
+  const experiments = signal<EvolutionExperiment[]>([]);
+  const activeRevisions = signal<ActiveRevision[]>([]);
+  const promotions = signal<PromotionRecord[]>([]);
+  const evolutionBusy = signal(false);
+
+  const labOpportunities = signal<EvolutionOpportunity[]>([]);
+  const labProposals = signal<EvolutionProposal[]>([]);
+  const labCandidates = signal<LabCandidate[]>([]);
+  const labBundles = signal<RuntimeBundle[]>([]);
+  const labActive = signal<ActiveRevision[]>([]);
+  const labBusy = signal(false);
+
+  const projectId = () => (core.project() ? core.project()!.id : undefined);
+
+  const loadFabric = async () => {
+    try {
+      const [snapRes, layerRes] = await Promise.all([
+        api("/fabric/snapshots", { project_id: projectId(), limit: 100 }),
+        api("/fabric/layers", { limit: 100 }),
+      ]);
+      snapshots.set(snapRes.snapshots || []);
+      layers.set(layerRes.layers || []);
+      const selected = selectedLayerId();
+      if (selected && !(layerRes.layers || []).some((l: WorkspaceLayer) => l.id === selected)) {
+        selectedLayerId.set(null);
+        layerDiff.set(null);
+      }
+    } catch (err) {
+      core.setNotice("读取 Fabric 失败: " + String(err));
+    }
+  };
+
+  const selectLayer = async (layerId: string) => {
+    selectedLayerId.set(layerId);
+    try {
+      const res = await api("/fabric/layer/diff", { layer_id: layerId });
+      layerDiff.set(res as LayerDiffResponse);
+    } catch (err) {
+      layerDiff.set(null);
+      core.setNotice("读取层差异失败: " + String(err));
+    }
+  };
+
+  const materializeLayer = async (layerId: string) => {
+    if (fabricBusy()) return;
+    fabricBusy.set(true);
+    try {
+      const res = await api("/fabric/materialize", { layer_id: layerId });
+      const root = res.materialized ? res.materialized.root : "";
+      core.setNotice("已物化到 " + root);
+      await loadFabric();
+    } catch (err) {
+      core.setNotice("物化失败: " + String(err));
+    } finally {
+      fabricBusy.set(false);
+    }
+  };
+
+  const runGraphContext = async () => {
+    const symbols = graphSymbols()
+      .split(/[\s,]+/)
+      .map((x) => x.trim())
+      .filter((x) => x !== "");
+    if (symbols.length === 0 || graphBusy()) return;
+    graphBusy.set(true);
+    try {
+      const p = core.project();
+      const res = await api("/graph/context", {
+        workspace: p ? p.root : undefined,
+        project_id: projectId(),
+        symbols,
+        depth: Number(graphDepth()) || 2,
+        max_tokens: 6000,
+      });
+      graphContext.set(res as GraphContextResponse);
+    } catch (err) {
+      core.setNotice("查询代码图失败: " + String(err));
+    } finally {
+      graphBusy.set(false);
+    }
+  };
+
+  const loadEvolution = async () => {
+    try {
+      const [opps, props, exps, active, promos] = await Promise.all([
+        api("/evolution/opportunities", { limit: 100 }),
+        api("/evolution/proposals", { limit: 100 }),
+        api("/evolution/experiments", { limit: 100 }),
+        api("/evolution/active", {}),
+        api("/evolution/promotions", { limit: 100 }),
+      ]);
+      opportunities.set(opps.opportunities || []);
+      proposals.set(props.proposals || []);
+      experiments.set(exps.experiments || []);
+      activeRevisions.set(active.active || []);
+      promotions.set(promos.promotions || []);
+    } catch (err) {
+      core.setNotice("读取进化中心失败: " + String(err));
+    }
+  };
+
+  const scanOpportunities = async () => {
+    if (evolutionBusy()) return;
+    evolutionBusy.set(true);
+    try {
+      const res = await api("/evolution/scan", {});
+      opportunities.set(res.opportunities || []);
+      core.setNotice("已扫描 " + String((res.opportunities || []).length) + " 个改进机会");
+    } catch (err) {
+      core.setNotice("扫描失败: " + String(err));
+    } finally {
+      evolutionBusy.set(false);
+    }
+  };
+
+  const promoteProposal = async (proposalId: string, approvedBy: string) => {
+    if (evolutionBusy()) return;
+    evolutionBusy.set(true);
+    try {
+      await api("/evolution/promote", { proposal_id: proposalId, approved_by: approvedBy });
+      core.setNotice("已提升 proposal " + proposalId.slice(0, 8));
+      await loadEvolution();
+    } catch (err) {
+      core.setNotice("提升失败: " + String(err));
+    } finally {
+      evolutionBusy.set(false);
+    }
+  };
+
+  const rejectProposal = async (proposalId: string) => {
+    if (evolutionBusy()) return;
+    evolutionBusy.set(true);
+    try {
+      await api("/evolution/reject", { proposal_id: proposalId });
+      core.setNotice("已拒绝 proposal " + proposalId.slice(0, 8));
+      await loadEvolution();
+    } catch (err) {
+      core.setNotice("拒绝失败: " + String(err));
+    } finally {
+      evolutionBusy.set(false);
+    }
+  };
+
+  const rollbackTarget = async (targetKind: string, targetId: string, approvedBy: string) => {
+    if (evolutionBusy()) return;
+    evolutionBusy.set(true);
+    try {
+      await api("/evolution/rollback", {
+        target_kind: targetKind,
+        target_id: targetId,
+        approved_by: approvedBy,
+      });
+      core.setNotice("已回滚 " + targetKind + ":" + targetId);
+      await loadEvolution();
+    } catch (err) {
+      core.setNotice("回滚失败: " + String(err));
+    } finally {
+      evolutionBusy.set(false);
+    }
+  };
+
+  const loadLab = async () => {
+    try {
+      const [improvements, candidates, releases] = await Promise.all([
+        api("/lab/improvements", { limit: 100 }),
+        api("/lab/candidates", { limit: 100 }),
+        api("/lab/releases", { limit: 100 }),
+      ]);
+      labOpportunities.set(improvements.opportunities || []);
+      labProposals.set(improvements.proposals || []);
+      labCandidates.set(candidates.candidates || []);
+      labBundles.set(releases.bundles || []);
+      labActive.set(releases.active || []);
+    } catch (err) {
+      core.setNotice("读取实验室失败: " + String(err));
+    }
+  };
+
+  const promoteBundle = async (bundleId: string, approvedBy: string) => {
+    if (labBusy()) return;
+    labBusy.set(true);
+    try {
+      await api("/lab/promote", { bundle_id: bundleId, approved_by: approvedBy });
+      core.setNotice("已批准发布 " + bundleId.slice(0, 8));
+      await loadLab();
+    } catch (err) {
+      core.setNotice("发布失败: " + String(err));
+    } finally {
+      labBusy.set(false);
+    }
+  };
+
+  const rollbackBundle = async (target: string, approvedBy: string) => {
+    if (labBusy()) return;
+    labBusy.set(true);
+    try {
+      await api("/lab/rollback", { target, approved_by: approvedBy });
+      core.setNotice("已回滚发布 " + target);
+      await loadLab();
+    } catch (err) {
+      core.setNotice("回滚发布失败: " + String(err));
+    } finally {
+      labBusy.set(false);
+    }
+  };
+
+  return {
+    snapshots, layers, selectedLayerId, layerDiff, fabricBusy,
+    graphSymbols, graphDepth, graphContext, graphBusy,
+    opportunities, proposals, experiments, activeRevisions, promotions, evolutionBusy,
+    labOpportunities, labProposals, labCandidates, labBundles, labActive, labBusy,
+    loadFabric, selectLayer, materializeLayer, runGraphContext,
+    loadEvolution, scanOpportunities, promoteProposal, rejectProposal, rollbackTarget,
+    loadLab, promoteBundle, rollbackBundle,
+  };
+}
+
+export type EngineeringState = ReturnType<typeof createEngineering>;

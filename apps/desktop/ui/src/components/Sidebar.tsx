@@ -4,12 +4,32 @@ import type { AppState, NavPage } from "../store";
 import { relativeTime, statusLabel, strategyLabel } from "../ui/format";
 import { Btn, StatusDot } from "../ui/primitives";
 
-const NAV_ITEMS: { id: NavPage; label: string; icon: string }[] = [
-  { id: "chat", label: "对话", icon: "message-square" },
-  { id: "runs", label: "运行", icon: "play" },
-  { id: "team", label: "团队", icon: "git-branch" },
-  { id: "verify", label: "验证", icon: "circle-check" },
-  { id: "knowledge", label: "知识", icon: "book-open" },
+type NavItem = { id: NavPage; label: string; icon: string };
+const NAV_GROUPS: { label?: string; items: NavItem[] }[] = [
+  {
+    items: [
+      { id: "chat", label: "对话", icon: "message-square" },
+      { id: "runs", label: "运行", icon: "play" },
+      { id: "team", label: "团队", icon: "git-branch" },
+      { id: "verify", label: "验证", icon: "circle-check" },
+      { id: "knowledge", label: "知识", icon: "book-open" },
+    ],
+  },
+  {
+    label: "工程",
+    items: [
+      { id: "fabric", label: "工作区", icon: "folder-open" },
+      { id: "graph", label: "代码图", icon: "search" },
+    ],
+  },
+  {
+    label: "进化",
+    items: [{ id: "evolution", label: "进化中心", icon: "refresh-cw" }],
+  },
+  {
+    label: "实验室",
+    items: [{ id: "lab", label: "实验发布", icon: "shield-check" }],
+  },
 ];
 
 export function Sidebar(props: { state: AppState }) {
@@ -28,20 +48,31 @@ export function Sidebar(props: { state: AppState }) {
       }}
     >
       <View class="flex-col gap-[1px]">
-        <Each of={NAV_ITEMS} key={(item) => item.id}>
-          {(item) => (
-            <Btn
-              variant="nav"
-              active={s.nav() === item().id}
-              onPress={() => s.selectNav(item().id)}
-              class="w-full justify-start"
-              testID={"nav-" + item().id}
-            >
-              <Icon name={item().icon} size={15} />
-              <Text class="text-[13px]" style={{ fontWeight: s.nav() === item().id ? 550 : 400 }}>
-                {item().label}
-              </Text>
-            </Btn>
+        <Each of={NAV_GROUPS} key={(group) => group.label || "primary"}>
+          {(group) => (
+            <View class="flex-col gap-[1px]">
+              <If when={!!group().label}>
+                <Text class="text-faint uppercase tracking-[0.05em] px-[9px] pt-2 pb-0.5" style={{ fontSize: 10.5, fontWeight: 650 }}>
+                  {group().label || ""}
+                </Text>
+              </If>
+              <Each of={group().items} key={(item) => item.id}>
+                {(item) => (
+                  <Btn
+                    variant="nav"
+                    active={s.nav() === item().id}
+                    onPress={() => s.selectNav(item().id)}
+                    class="w-full justify-start"
+                    testID={"nav-" + item().id}
+                  >
+                    <Icon name={item().icon} size={15} />
+                    <Text class="text-[13px]" style={{ fontWeight: s.nav() === item().id ? 550 : 400 }}>
+                      {item().label}
+                    </Text>
+                  </Btn>
+                )}
+              </Each>
+            </View>
           )}
         </Each>
       </View>

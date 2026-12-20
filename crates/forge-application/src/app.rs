@@ -1,6 +1,10 @@
 use crate::agents::AgentRegistry;
 use crate::collaboration::TeamCollaborationService;
 use crate::conversations::ConversationService;
+use crate::evolution::EvolutionService;
+use crate::lab::LabService;
+use crate::execution_manifest::ExecutionManifestService;
+use crate::observations::ObservationService;
 use crate::teams::TeamService;
 use forge_knowledge::KnowledgeService;
 use forge_verification::VerificationEngine;
@@ -29,6 +33,22 @@ impl Forge {
 
     pub fn collaboration(&self) -> TeamCollaborationService {
         TeamCollaborationService::new(self.storage.clone())
+    }
+
+    pub fn manifests(&self) -> ExecutionManifestService {
+        ExecutionManifestService::new(self.storage.clone())
+    }
+
+    pub fn observations(&self) -> ObservationService {
+        ObservationService::new(self.storage.clone())
+    }
+
+    pub fn evolution(&self) -> EvolutionService {
+        EvolutionService::new(self.storage.clone())
+    }
+
+    pub fn lab(&self) -> LabService {
+        LabService::new(self.storage.clone(), &self.data_dir)
     }
 
     pub fn data_dir(&self) -> &Path {

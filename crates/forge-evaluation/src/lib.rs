@@ -6,6 +6,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::process::Command;
 
+pub mod independent;
+pub use independent::*;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct FixtureMeta {
     pub id: String,
@@ -25,7 +28,7 @@ fn default_timeout() -> u64 {
     120
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvalCommand {
     #[serde(default)]
     pub id: String,
@@ -76,7 +79,7 @@ pub struct VariantOutcome {
     pub output_tail: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CheckOutcome {
     pub id: String,
     pub success: bool,

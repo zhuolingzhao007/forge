@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod attachments;
+mod engineering;
 mod team;
 
 #[native_module("ui-native")]
@@ -895,6 +896,9 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                 }
             })
             .to_string())
+        }
+        other if other.starts_with("/fabric/") || other.starts_with("/graph/") || other.starts_with("/evolution/") || other.starts_with("/lab/") => {
+            engineering::handle(other, &params, &data_dir)
         }
         other => Err(format!("unknown route: {other}")),
     }

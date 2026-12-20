@@ -27,6 +27,8 @@ pub const TOOL_NAMES: &[&str] = &[
     "read_reference",
     "codegraph_context",
     "codegraph_impact",
+    "engineering_context",
+    "replace_symbol_body",
     "list_files",
     "search_code",
     "write_file",
@@ -312,6 +314,28 @@ struct CodegraphImpactArgs {
     depth: Option<usize>,
 }
 #[derive(Deserialize)]
+struct ReplaceSymbolBodyArgs {
+    path: String,
+    symbol: String,
+    body: String,
+    expected_hash: String,
+}
+#[derive(Deserialize)]
+struct EngineeringContextArgs {
+    #[serde(default)]
+    symbols: Vec<String>,
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    include: Vec<String>,
+    #[serde(default)]
+    objective: Option<String>,
+    #[serde(default)]
+    depth: Option<usize>,
+    #[serde(default)]
+    max_tokens: Option<usize>,
+}
+#[derive(Deserialize)]
 struct EditArgs {
     path: String,
     expected_hash: String,
@@ -389,10 +413,12 @@ impl ToolGateway {
             "read_reference" => self.read_reference(args, session_id),
             "codegraph_context" => self.codegraph_context(args),
             "codegraph_impact" => self.codegraph_impact(args),
+            "engineering_context" => self.engineering_context(args),
             "list_files" => self.list_files(args),
             "search_code" => self.search_code(args),
             "write_file" => self.write_file(args, session_id).await,
             "edit_file" => self.edit_file(args, session_id).await,
+            "replace_symbol_body" => self.replace_symbol_body(args, session_id).await,
             "run_command" => self.run_command(args, session_id).await,
             "get_project_info" => Ok(self.project_info()),
             "submit_plan" => Ok(self.submit_plan(args)),
@@ -964,6 +990,41 @@ impl ToolGateway {
         ))
     }
 
+    fn engineering_context(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
+        let args: EngineeringContextArgs = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("engineering_context: {e}")))?;
+        let service = forge_codegraph::EngineeringGraphService::new(self.codegraph.clone());
+        let request = forge_codegraph::ExploreRequest {
+            symbols: args.symbols,
+            files: args.files,
+            include: args.include,
+            depth: args.depth.unwrap_or(2).clamp(1, 4),
+            max_tokens: args.max_tokens,
+        };
+        let result = service
+            .explore(&self.root, &request)
+            .map_err(|e| graph_failure("engineering_context", e))?;
+        let mut value = serde_json::to_value(&result)
+            .map_err(|e| ToolFailure::new("CODEGRAPH_ERROR", e.to_string()))?;
+        if let Some(objective) = args.objective.filter(|s| !s.trim().is_empty()) {
+            if let Some(map) = value.as_object_mut() {
+                map.insert("objective".into(), json!(objective));
+            }
+        }
+        let text = serde_json::to_string_pretty(&value)
+            .map_err(|e| ToolFailure::new("CODEGRAPH_ERROR", e.to_string()))?;
+        Ok(ToolExecuteResult::text(
+            text,
+            json!({
+                "provider": self.codegraph.descriptor().id,
+                "contexts": result.results.len(),
+                "symbolsNotFound": result.symbols_not_found.len(),
+                "truncated": result.truncated,
+                "freshness": result.metadata.freshness,
+            }),
+        ))
+    }
+
     fn read_reference(&self, args: Value, session_id: &str) -> Result<ToolExecuteResult, ToolFailure> {
         let args: ReadReferenceArgs = serde_json::from_value(args)
             .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("read_reference: {e}")))?;
@@ -1180,6 +1241,57 @@ impl ToolGateway {
         Ok(ToolExecuteResult::text(
             format!("edited {rel} ({} edits)", args.edits.len()),
             json!({"path": rel, "bytes": updated.len(), "sha256": hash_text(&updated), "diff": diff}),
+        ))
+    }
+
+    async fn replace_symbol_body(&self, args: Value, session_id: &str) -> Result<ToolExecuteResult, ToolFailure> {
+        let args: ReplaceSymbolBodyArgs = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("replace_symbol_body: {e}")))?;
+        let resolved = self.resolve_existing(&args.path)?;
+        self.ensure_not_reference(&resolved)?;
+        let rel = self.relative(&resolved);
+        self.ensure_write_scope(&rel)?;
+        let original = read_text(&resolved)?;
+        if hash_text(&original) != args.expected_hash {
+            return Err(ToolFailure::new(
+                "EDIT_CONFLICT",
+                format!("{rel} changed since it was read (hash mismatch); re-read the file and use its sha256 metadata value (BLAKE3) as expected_hash"),
+            ));
+        }
+        let (updated, symbol) = forge_codegraph::replace_symbol_body_text(&rel, &original, &args.symbol, &args.body)
+            .map_err(|e| {
+                let message = e.to_string();
+                let code = if message.contains("symbol not found") {
+                    "SYMBOL_NOT_FOUND"
+                } else {
+                    "INVALID_ARGS"
+                };
+                ToolFailure::new(code, format!("replace_symbol_body: {message}"))
+            })?;
+        self.approve_write(
+            "replace_symbol_body",
+            &rel,
+            &format!("replace {} body of {} ({})", rel, symbol.name, symbol.stable_key),
+        )
+        .await?;
+        let after_hash = hash_text(&updated);
+        let intent = self.begin_edit_intent("replace_symbol_body", &rel, Some(&original), &after_hash, session_id);
+        std::fs::write(&resolved, &updated).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
+        self.finish_edit(intent, &rel, &after_hash);
+        if let Ok(mut probes) = self.probes.lock() {
+            probes.note_edit();
+        }
+        let diff = unified_diff(&rel, &original, &updated);
+        Ok(ToolExecuteResult::text(
+            format!("replaced body of {} in {rel}", symbol.name),
+            json!({
+                "path": rel,
+                "symbol": symbol.name,
+                "stableKey": symbol.stable_key,
+                "signature": symbol.signature,
+                "sha256": after_hash,
+                "diff": diff,
+            }),
         ))
     }
 
@@ -2580,6 +2692,109 @@ mod codegraph_tool_tests {
             .await;
         assert!(!missing.success);
         assert_eq!(missing.error.unwrap().code, "NOT_FOUND");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[cfg(test)]
+mod engineering_context_tool_tests {
+    use super::*;
+
+    fn params(args: Value) -> forge_protocol::tools::ToolExecuteParams {
+        forge_protocol::tools::ToolExecuteParams {
+            session_id: "s".into(),
+            invocation_id: "i".into(),
+            tool_call_id: "c".into(),
+            name: "engineering_context".into(),
+            arguments: args,
+        }
+    }
+
+    #[tokio::test]
+    async fn engineering_context_returns_aggregated_graph_context_with_metadata() {
+        let root = std::env::temp_dir().join(format!(
+            "forge-tools-engctx-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/orders.ts"), "export function OrdersSheet() {\n  return 1;\n}\n").unwrap();
+        std::fs::write(root.join("src/screen.ts"), "import { OrdersSheet } from './orders';\nexport function Screen() { return OrdersSheet(); }\n").unwrap();
+        let gateway = ToolGateway::new(&root, WritePolicy::Allow).unwrap();
+        let result = gateway
+            .execute(params(json!({"symbols": ["OrdersSheet", "MissingSymbol"], "objective": "wire orders", "max_tokens": 800})))
+            .await;
+        assert!(result.success, "error: {:?}", result.error);
+        let text = &result.content[0].text;
+        assert!(text.contains("\"freshness\": \"current\""));
+        assert!(text.contains("src/screen.ts"));
+        assert!(text.contains("MissingSymbol"));
+        assert!(text.contains("\"objective\": \"wire orders\""));
+        assert!(result.metadata["symbolsNotFound"] == 1);
+        assert!(result.metadata["freshness"] == "current");
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[cfg(test)]
+mod semantic_edit_tool_tests {
+    use super::*;
+
+    fn params(name: &str, args: Value) -> forge_protocol::tools::ToolExecuteParams {
+        forge_protocol::tools::ToolExecuteParams {
+            session_id: "s".into(),
+            invocation_id: "i".into(),
+            tool_call_id: "c".into(),
+            name: name.into(),
+            arguments: args,
+        }
+    }
+
+    #[tokio::test]
+    async fn replace_symbol_body_enforces_hash_and_updates_only_the_body() {
+        let root = std::env::temp_dir().join(format!(
+            "forge-tools-symedit-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("src/orders.ts"),
+            "export function OrdersSheet(props: Props) {\n  return 1;\n}\n\nexport function Other() { return 2; }\n",
+        )
+        .unwrap();
+        let gateway = ToolGateway::new(&root, WritePolicy::Allow).unwrap();
+        let read = gateway.execute(params("read_file", json!({"path": "src/orders.ts"}))).await;
+        assert!(read.success);
+        let hash = read.metadata["sha256"].as_str().unwrap().to_string();
+        let edited = gateway
+            .execute(params(
+                "replace_symbol_body",
+                json!({"path": "src/orders.ts", "symbol": "OrdersSheet", "body": "\n  return props ? 3 : 4;\n", "expected_hash": hash}),
+            ))
+            .await;
+        assert!(edited.success, "error: {:?}", edited.error);
+        assert_eq!(edited.metadata["symbol"], "OrdersSheet");
+        let text = std::fs::read_to_string(root.join("src/orders.ts")).unwrap();
+        assert!(text.contains("export function OrdersSheet(props: Props) {\n  return props ? 3 : 4;\n}"));
+        assert!(text.contains("export function Other() { return 2; }"));
+        // stale hash is rejected
+        let stale = gateway
+            .execute(params(
+                "replace_symbol_body",
+                json!({"path": "src/orders.ts", "symbol": "OrdersSheet", "body": "return 9;", "expected_hash": hash}),
+            ))
+            .await;
+        assert!(!stale.success);
+        assert_eq!(stale.error.unwrap().code, "EDIT_CONFLICT");
+        let missing = gateway
+            .execute(params(
+                "replace_symbol_body",
+                json!({"path": "src/orders.ts", "symbol": "Nope", "body": "return 9;", "expected_hash": edited.metadata["sha256"]}),
+            ))
+            .await;
+        assert!(!missing.success);
+        assert_eq!(missing.error.unwrap().code, "SYMBOL_NOT_FOUND");
         let _ = std::fs::remove_dir_all(root);
     }
 }

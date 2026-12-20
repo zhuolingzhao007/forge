@@ -19,6 +19,7 @@ pub fn tool_aliases(name: &str) -> &'static [&'static str] {
         "source.outline" => &["get_file_outline"],
         "source.query_data" => &["query_json"],
         "source.edit" | "source.apply_edits" => &["edit_file"],
+        "source.replace_symbol_body" | "source.edit_symbol" => &["replace_symbol_body"],
         "source.write" => &["write_file"],
         "source.search" => &["search_code"],
         "source.list" => &["list_files"],
@@ -29,6 +30,8 @@ pub fn tool_aliases(name: &str) -> &'static [&'static str] {
         "verification.request" => &["run_command"],
         "codegraph.context" => &["codegraph_context"],
         "codegraph.impact" => &["codegraph_impact"],
+        "engineering.context" | "engineering.explore" => &["engineering_context"],
+        "engineering.impact" => &["codegraph_impact"],
         _ => &[],
     }
 }

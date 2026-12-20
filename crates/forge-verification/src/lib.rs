@@ -8,7 +8,10 @@ use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::watch;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+pub mod action_graph;
+pub use action_graph::*;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct VerificationCheck {
     pub id: String,
     pub kind: String,

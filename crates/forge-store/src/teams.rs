@@ -195,6 +195,28 @@ impl Storage {
         Ok(max.unwrap_or(0) as u64)
     }
 
+    /// Insert an immutable team revision without activating it (evolution
+    /// candidate).
+    pub fn insert_team_revision_only(
+        &self,
+        revision: &TeamRevision,
+        definition_json: &str,
+    ) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO team_revisions(team_id, revision, definition_json, content_hash, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                revision.team_id.as_str(),
+                revision.revision as i64,
+                definition_json,
+                revision.content_hash,
+                revision.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn insert_team_revision_and_activate(
         &self,
         revision: &TeamRevision,

@@ -23,7 +23,7 @@ import type {
   VerificationItem,
 } from "../types";
 
-export type NavPage = "chat" | "runs" | "team" | "verify" | "knowledge";
+export type NavPage = "chat" | "runs" | "team" | "verify" | "knowledge" | "fabric" | "graph" | "evolution" | "lab";
 
 export const DEFAULT_SETTINGS: UiSettings = {
   model: "auto",

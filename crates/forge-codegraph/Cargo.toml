@@ -5,8 +5,7 @@ edition.workspace = true
 
 [dependencies]
 forge-domain = { path = "../forge-domain" }
+blake3.workspace = true
+uuid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-
-[dev-dependencies]
-uuid.workspace = true

@@ -9,6 +9,7 @@ forge-store = { path = "../forge-store" }
 forge-provider-sdk = { path = "../forge-provider-sdk" }
 forge-environment = { path = "../forge-environment" }
 forge-intelligence = { path = "../forge-intelligence" }
+forge-codegraph = { path = "../forge-codegraph" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

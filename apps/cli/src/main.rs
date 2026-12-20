@@ -21,9 +21,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+mod actions_cli;
 mod agent_cli;
 mod codegraph_cli;
 mod conversation_cli;
+mod evolution_cli;
+mod fabric_cli;
+mod foundation_cli;
+mod lab_cli;
 mod team_cli;
 
 const USAGE: &str = "usage:
@@ -33,6 +38,13 @@ const USAGE: &str = "usage:
   forge attachment import <path>
   forge team list|create|inspect|instantiate|temporary|instances|add-member|remove-member|replace-member|save-template|recommend ...
   forge codegraph context|impact|search|index ...
+  forge fabric capture|snapshots|show|diff|read|verify|staging-clean|gc ...
+  forge manifest show <run-id>|list
+  forge observations collect <run-id>|analyze <run-id>|list
+  forge evaluate fixture <fixture-dir> --workspace DIR | prepare <fixture-dir> <dir> | compare <samples.json> ...
+  forge evolution scan|opportunities|proposal|propose-agent|propose-team|proposals|experiment|experiments|promote|rollback|active|promotions ...
+  forge actions plan --workspace DIR | impact --workspace DIR --changed a,b
+  forge lab candidate create|write|materialize|build|show | bundle create | promote | rollback | active | harness ...
   forge team --plan plan.json [options]
   forge verify [options]
   forge runs [--workspace DIR] [--limit N]
@@ -372,6 +384,13 @@ async fn main() {
         Some("conversation") | Some("conv") => conversation_cli::cmd_conversation(args[1..].to_vec()),
         Some("attachment") | Some("attachments") => conversation_cli::cmd_attachment(args[1..].to_vec()),
         Some("codegraph") => codegraph_cli::cmd_codegraph(args[1..].to_vec()),
+        Some("fabric") => fabric_cli::cmd_fabric(args[1..].to_vec()),
+        Some("manifest") => foundation_cli::cmd_manifest(args[1..].to_vec()),
+        Some("observations") => foundation_cli::cmd_observations(args[1..].to_vec()),
+        Some("evaluate") => foundation_cli::cmd_evaluate(args[1..].to_vec()).await,
+        Some("evolution") => evolution_cli::cmd_evolution(args[1..].to_vec()),
+        Some("actions") => actions_cli::cmd_actions(args[1..].to_vec()),
+        Some("lab") => lab_cli::cmd_lab(args[1..].to_vec()).await,
         Some("team") => {
             let rest = args[1..].to_vec();
             if team_cli::is_builder_invocation(&rest) {
@@ -627,6 +646,26 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     let project = forge.projects.open_project(&project_root).map_err(|e| e.to_string())?;
     let environment = prepare_execution_environment(&project_root, &args.data_dir)?;
     let base_revision = WorkspaceManager::head(&project_root).await.ok().flatten();
+    let object_store = forge_artifacts::ObjectStore::new(&args.data_dir, forge.storage.clone());
+    let start_snapshot = match object_store.capture_snapshot(
+        &project.id,
+        &project_root,
+        &forge_artifacts::CaptureOptions::default(),
+    ) {
+        Ok(snapshot) => {
+            eprintln!(
+                "[forge] snapshot start={} files={} source={}",
+                snapshot.id,
+                snapshot.metadata.get("file_count").and_then(|v| v.as_u64()).unwrap_or(0),
+                snapshot.source.as_str()
+            );
+            Some(snapshot)
+        }
+        Err(err) => {
+            eprintln!("[forge] snapshot capture unavailable: {err}");
+            None
+        }
+    };
 
     let mut run = forge
         .runs
@@ -673,7 +712,7 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
                 Some(environment.resources),
             ),
     );
-    let runtime = start_runtime(args.runtime_dir.clone(), Arc::new(SharedGateway(gateway))).await?;
+    let (runtime, pi_sdk_version) = start_runtime(args.runtime_dir.clone(), Arc::new(SharedGateway(gateway))).await?;
 
     let session_id = args
         .resume
@@ -741,13 +780,15 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         base_prompt.clone()
     });
     let session_dir = args.data_dir.join("sessions").join(&session_id);
+    let manifest_skills = session_skills.clone();
+    let manifest_tools = session_tools.clone();
     let created = runtime
         .create_session(SessionCreateParams {
             session_id: session_id.clone(),
             workspace_id: "workspace-local".into(),
             cwd: workspace_root.to_string_lossy().into_owned(),
             system_prompt: assembled_system_prompt,
-            model,
+            model: model.clone(),
             skills: session_skills,
             tools: session_tools,
             persistence: Some(SessionPersistence {
@@ -776,6 +817,40 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         created_at: now,
         updated_at: now,
     });
+    let agent_refs: Vec<AgentRevisionRef> = agent_revision
+        .iter()
+        .map(|rev| AgentRevisionRef {
+            agent_id: rev.agent_id.clone(),
+            revision: rev.revision,
+            content_hash: rev.content_hash.clone(),
+        })
+        .collect();
+    let manifest_policy = json!({
+        "read_only": args.read_only,
+        "ask": args.ask,
+        "worktree": args.worktree,
+        "verify": args.verify.map(|v| v.as_str()),
+        "resume": args.resume.is_some(),
+    });
+    if let Err(err) = record_execution_manifest(
+        &forge,
+        &run.id,
+        agent_refs,
+        created.model.as_ref().or(model.as_ref()),
+        &manifest_skills,
+        &manifest_tools,
+        &project.id,
+        &project_root,
+        &workspace_root,
+        &args.runtime_dir,
+        start_snapshot.as_ref(),
+        manifest_policy,
+        Some(pi_sdk_version.as_str()),
+        None,
+        Vec::new(),
+    ) {
+        eprintln!("[forge] execution manifest unavailable: {err}");
+    }
 
     install_ctrl_c(&runtime, &session_id);
 
@@ -960,12 +1035,185 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             eprintln!("[forge] mission handoff failed: {err}");
         }
     }
+    let _ = capture_run_change_set(
+        &forge.storage,
+        &object_store,
+        &project,
+        run.id.as_str(),
+        start_snapshot.as_ref(),
+        &workspace_root,
+    )
+    .await;
     run_evolution(&forge, run.id.as_str());
+    collect_run_observations(&forge, run.id.as_str());
     eprintln!("[forge] run {} finished with status {}", run.id, run.status.as_str());
     Ok(exit_code)
 }
 
-async fn start_runtime(runtime_dir: PathBuf, handler: Arc<dyn ToolHandler>) -> Result<Arc<PiRuntime>, String> {
+#[allow(clippy::too_many_arguments)]
+fn record_execution_manifest(
+    forge: &Forge,
+    run_id: &RunId,
+    agent_refs: Vec<AgentRevisionRef>,
+    model: Option<&forge_protocol::runtime::ModelRef>,
+    skill_ids: &[String],
+    tools: &[String],
+    project_id: &ProjectId,
+    project_root: &Path,
+    workspace_root: &Path,
+    runtime_dir: &Path,
+    snapshot: Option<&ProjectSnapshot>,
+    policy: Value,
+    pi_sdk_version: Option<&str>,
+    context_manifest: Option<String>,
+    mut unavailable: Vec<String>,
+) -> Result<ExecutionManifest, String> {
+    let mut manifest = ExecutionManifest::new(run_id.clone(), env!("CARGO_PKG_VERSION"));
+    manifest.agent = agent_refs.first().cloned();
+    manifest.agents = agent_refs;
+    manifest.model = model.map(|m| ModelIdentity {
+        provider: m.provider.clone(),
+        id: m.id.clone(),
+    });
+    let skill_registry = SkillRegistry::load_dir(&default_resources_dir().join("skills")).unwrap_or_default();
+    for id in skill_ids {
+        match skill_registry.get(id) {
+            Some(skill) => manifest.skills.push(SkillRevisionRef {
+                skill_id: skill.id.clone(),
+                version: skill.version.clone(),
+            }),
+            None => unavailable.push(format!("skill '{id}' not found in resources; version unavailable")),
+        }
+    }
+    if let Ok(items) = forge.knowledge().list_knowledge(Some(project_id.as_str()), 8) {
+        for item in items {
+            manifest.knowledge.push(KnowledgeRevisionRef { knowledge_id: item.id, revision: 0 });
+        }
+        if !manifest.knowledge.is_empty() {
+            unavailable.push("knowledge revisions are not versioned yet; ids recorded with revision 0".into());
+        }
+    } else {
+        unavailable.push("knowledge context unavailable".into());
+    }
+    for tool in tools {
+        manifest.tools.push(ToolRevisionRef {
+            name: tool.clone(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+        });
+    }
+    let providers = forge_provider_sdk::ProviderRegistry::load_for_project(project_root);
+    for (kind, id) in providers.list() {
+        manifest.providers.push(ProviderRevision {
+            provider_id: id.to_string(),
+            kind: kind.to_string(),
+            version: "builtin".into(),
+        });
+    }
+    manifest.project_snapshot = snapshot.map(|s| s.id.clone());
+    if snapshot.is_none() {
+        unavailable.push("project snapshot could not be captured".into());
+    }
+    manifest.policy_fingerprint = forge_application::policy_fingerprint(&policy);
+    manifest.pi_sdk_version = pi_sdk_version.map(|s| s.to_string());
+    if manifest.pi_sdk_version.is_none() {
+        unavailable.push("pi sdk version unavailable".into());
+    }
+    manifest.context_manifest = context_manifest;
+    if manifest.context_manifest.is_none() {
+        unavailable.push("context manifest artifact is not persisted per invocation".into());
+    }
+    manifest.environment = json!({
+        "project_root": project_root.to_string_lossy(),
+        "workspace_root": workspace_root.to_string_lossy(),
+        "runtime_dir": runtime_dir.to_string_lossy(),
+        "policy": policy,
+    });
+    manifest.unavailable = unavailable;
+    let stored = forge.manifests().record(manifest).map_err(|e| e.to_string())?;
+    eprintln!(
+        "[forge] manifest run={} fingerprint={} snapshot={}",
+        stored.run_id,
+        stored.fingerprint,
+        stored.project_snapshot.as_ref().map(|s| s.as_str()).unwrap_or("-")
+    );
+    Ok(stored)
+}
+
+async fn capture_run_change_set(
+    storage: &Arc<forge_store::Storage>,
+    object_store: &forge_artifacts::ObjectStore,
+    project: &Project,
+    run_id: &str,
+    start_snapshot: Option<&ProjectSnapshot>,
+    end_root: &Path,
+) -> Option<SnapshotDiff> {
+    let start = start_snapshot?;
+    let end = match object_store.capture_snapshot(
+        &project.id,
+        end_root,
+        &forge_artifacts::CaptureOptions {
+            mode: SnapshotCaptureMode::Incremental,
+            include_ignored: false,
+            parent: Some(start.id.clone()),
+        },
+    ) {
+        Ok(snapshot) => snapshot,
+        Err(err) => {
+            eprintln!("[forge] final snapshot unavailable: {err}");
+            return None;
+        }
+    };
+    let diff = match object_store.diff_snapshots(start.id.as_str(), end.id.as_str()) {
+        Ok(diff) => diff,
+        Err(err) => {
+            eprintln!("[forge] snapshot diff unavailable: {err}");
+            return None;
+        }
+    };
+    let payload = json!({
+        "start_snapshot": start.id,
+        "end_snapshot": end.id,
+        "fingerprint": diff.fingerprint,
+        "changes": diff.changes,
+    });
+    if let Err(err) = storage.append_event(forge_store::NewEvent {
+        project_id: Some(project.id.to_string()),
+        run_id: Some(run_id.to_string()),
+        task_id: None,
+        attempt_id: None,
+        event_type: "run.change_set".into(),
+        payload_json: payload.to_string(),
+    }) {
+        eprintln!("[forge] failed to record change set event: {err}");
+    }
+    let created = diff.changes.iter().filter(|c| c.kind == SnapshotChangeKind::Created).count();
+    let modified = diff.changes.iter().filter(|c| c.kind == SnapshotChangeKind::Modified).count();
+    let deleted = diff.changes.iter().filter(|c| c.kind == SnapshotChangeKind::Deleted).count();
+    eprintln!(
+        "[forge] change_set start={} end={} files={} created={} modified={} deleted={} fingerprint={}",
+        start.id,
+        end.id,
+        diff.changes.len(),
+        created,
+        modified,
+        deleted,
+        diff.fingerprint
+    );
+    Some(diff)
+}
+
+fn collect_run_observations(forge: &Forge, run_id: &str) {
+    match forge.observations().collect_run(run_id) {
+        Ok(list) => {
+            if !list.is_empty() {
+                eprintln!("[forge] observations run={run_id} count={}", list.len());
+            }
+        }
+        Err(err) => eprintln!("[forge] observation collection unavailable: {err}"),
+    }
+}
+
+async fn start_runtime(runtime_dir: PathBuf, handler: Arc<dyn ToolHandler>) -> Result<(Arc<PiRuntime>, String), String> {
     let runtime = Arc::new(
         PiRuntime::new(RuntimeOptions {
             runtime_dir,
@@ -976,7 +1224,7 @@ async fn start_runtime(runtime_dir: PathBuf, handler: Arc<dyn ToolHandler>) -> R
     );
     let info = runtime.initialize(env!("CARGO_PKG_VERSION")).await.map_err(|e| e.to_string())?;
     eprintln!("[forge] runtime={} sdk={} protocol={}", info.runtime, info.sdk_version, info.protocol_version);
-    Ok(runtime)
+    Ok((runtime, info.sdk_version))
 }
 
 fn install_ctrl_c(runtime: &Arc<PiRuntime>, session_id: &str) {
@@ -1657,6 +1905,7 @@ fn task_kind(raw: Option<&str>) -> TaskKind {
 struct AgentRunContext {
     agent_id: String,
     agent_revision: u64,
+    content_hash: String,
     instance_id: Option<String>,
     display_name: String,
     instructions: String,
@@ -1679,6 +1928,7 @@ fn agent_run_context(revision: &AgentRevision, instance_id: Option<String>) -> A
     AgentRunContext {
         agent_id: revision.agent_id.to_string(),
         agent_revision: revision.revision,
+        content_hash: revision.content_hash.clone(),
         instance_id,
         display_name: revision.identity.name.clone(),
         instructions: revision.instructions.clone(),
@@ -1783,6 +2033,26 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     }
     let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
     let base_revision = WorkspaceManager::head(&root).await.ok().flatten();
+    let object_store = forge_artifacts::ObjectStore::new(&args.data_dir, forge.storage.clone());
+    let start_snapshot = match object_store.capture_snapshot(
+        &project.id,
+        &root,
+        &forge_artifacts::CaptureOptions::default(),
+    ) {
+        Ok(snapshot) => {
+            eprintln!(
+                "[team] snapshot start={} files={} source={}",
+                snapshot.id,
+                snapshot.metadata.get("file_count").and_then(|v| v.as_u64()).unwrap_or(0),
+                snapshot.source.as_str()
+            );
+            Some(snapshot)
+        }
+        Err(err) => {
+            eprintln!("[team] snapshot capture unavailable: {err}");
+            None
+        }
+    };
     let registry = forge.agents();
     let team_service = forge.teams();
     if args.team.is_some() && args.team_instance.is_some() {
@@ -1961,7 +2231,7 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     }
 
     let router = Arc::new(SessionToolRouter::new());
-    let runtime = start_runtime(args.runtime_dir.clone(), router.clone()).await?;
+    let (runtime, pi_sdk_version) = start_runtime(args.runtime_dir.clone(), router.clone()).await?;
     let policy = policy_from_flags(args.read_only, args.ask);
     let model = resolve_run_model(args.provider.as_deref(), args.model.as_deref(), &args.data_dir)?;
 
@@ -1991,6 +2261,58 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     let knowledge_fragment = forge_knowledge::KnowledgeService::new(forge.storage.clone())
         .context_fragment(Some(project.id.as_str()), 4)
         .unwrap_or_default();
+    {
+        let mut team_agents: std::collections::BTreeMap<String, AgentRevisionRef> = std::collections::BTreeMap::new();
+        for ctx in task_assignments.values().chain(member_contexts.values()) {
+            team_agents.entry(ctx.agent_id.clone()).or_insert_with(|| AgentRevisionRef {
+                agent_id: AgentId::from(ctx.agent_id.as_str()),
+                revision: ctx.agent_revision,
+                content_hash: ctx.content_hash.clone(),
+            });
+        }
+        let team_agent_refs: Vec<AgentRevisionRef> = team_agents.into_values().collect();
+        let mut team_tools: Vec<String> = if task_assignments.is_empty() {
+            TOOL_NAMES.iter().map(|s| s.to_string()).collect()
+        } else {
+            task_assignments
+                .values()
+                .flat_map(|ctx| ctx.tools.iter().cloned())
+                .collect()
+        };
+        team_tools.sort();
+        team_tools.dedup();
+        let team_skill_ids: Vec<String> = stable_skills.iter().map(|(id, _)| id.clone()).collect();
+        let team_policy = json!({
+            "kind": "team",
+            "max_agents": args.max_agents,
+            "resources": args.resources,
+            "read_only": args.read_only,
+            "ask": args.ask,
+            "verify": args.verify.map(|v| v.as_str()),
+            "verify_nodes": args.verify_nodes.map(|v| v.as_str()),
+            "team": args.team,
+            "team_instance": args.team_instance,
+        });
+        if let Err(err) = record_execution_manifest(
+            &forge,
+            &run.id,
+            team_agent_refs,
+            model.as_ref(),
+            &team_skill_ids,
+            &team_tools,
+            &project.id,
+            &root,
+            &root,
+            &args.runtime_dir,
+            start_snapshot.as_ref(),
+            team_policy,
+            Some(pi_sdk_version.as_str()),
+            None,
+            Vec::new(),
+        ) {
+            eprintln!("[team] execution manifest unavailable: {err}");
+        }
+    }
     let stable_rules = vec![
         "Use edit_file/write_file for all source changes; never modify source through run_command.".to_string(),
         "Read before editing; prefer inspect_file, query_json, read_files, read_ranges, get_file_outline and read_symbols over pulling large files into context.".to_string(),
@@ -2644,7 +2966,17 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             eprintln!("[team] failed to update team instance {instance_id}: {err}");
         }
     }
+    let _ = capture_run_change_set(
+        &forge.storage,
+        &object_store,
+        &project,
+        run.id.as_str(),
+        start_snapshot.as_ref(),
+        &root,
+    )
+    .await;
     run_evolution(&forge, run.id.as_str());
+    collect_run_observations(&forge, run.id.as_str());
     if let Some(mission_id) = &args.mission {
         let service = forge_application::MissionService::new(forge.storage.clone());
         if let Err(err) = service.add_handoff(
@@ -3377,6 +3709,7 @@ mod tests {
             AgentRunContext {
                 agent_id: "builtin:rust-engineer".into(),
                 agent_revision: 1,
+                content_hash: "test-hash-rust".into(),
                 instance_id: Some("ai-rust".into()),
                 display_name: "Rust Engineer".into(),
                 instructions: "rust".into(),
@@ -3392,6 +3725,7 @@ mod tests {
             AgentRunContext {
                 agent_id: "builtin:nsh-engineer".into(),
                 agent_revision: 1,
+                content_hash: "test-hash-nsh".into(),
                 instance_id: Some("ai-nsh".into()),
                 display_name: "NSH Engineer".into(),
                 instructions: "nsh".into(),
@@ -3427,5 +3761,315 @@ mod tests {
         loaded.insert("builtin:rust-engineer".to_string(), 2usize);
         let chosen = choose_member_for_task(&generic_task, &order, &contexts, &loaded).unwrap();
         assert_eq!(chosen.agent_id, "builtin:nsh-engineer");
+    }
+
+    #[tokio::test]
+    async fn advanced_foundation_vertical_slice() {
+        use forge_evaluation::{
+            compare_evaluations, load_independent_fixture, CommandIndependentEvaluator,
+            EvaluationRequest, EvaluationSample, IndependentEvaluator, PromotionPolicy,
+        };
+        let dir = temp_data_dir("adv-vertical");
+        let data_dir = dir.join("data");
+        let fixture_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../benchmarks/fixtures/foundation/symbol-exploration");
+        let fixture = load_independent_fixture(&fixture_dir).unwrap();
+        let project_root = dir.join("project");
+        forge_evaluation::prepare_fixture_workspace(&fixture, &project_root).unwrap();
+        std::fs::create_dir_all(project_root.join(".agent")).unwrap();
+        std::fs::write(
+            project_root.join(".agent/project.toml"),
+            "[[commands]]\nid=\"check\"\ncapability=\"type-check\"\nprogram=\"sh\"\nargs=[\"-c\", \"grep -q OrdersSheet src/orders.ts\"]\n",
+        )
+        .unwrap();
+        let forge = Forge::open(&data_dir).unwrap();
+        let project = forge.projects.open_project(&project_root).unwrap();
+
+        // 2. Capture the current effective source snapshot (including dirty/untracked files).
+        let object_store = forge_artifacts::ObjectStore::new(&data_dir, forge.storage.clone());
+        let start = object_store
+            .capture_snapshot(&project.id, &project_root, &forge_artifacts::CaptureOptions::default())
+            .unwrap();
+        assert!(object_store.verify_snapshot(start.id.as_str()).unwrap().ok);
+
+        // 3. Query relevant code through Engineering Graph context.
+        let graph = forge_codegraph::EngineeringGraphService::local();
+        let context = graph
+            .context(&project_root, &["OrdersSheet".to_string()], 2, Some(1200))
+            .unwrap();
+        assert_eq!(context.results[0].symbol.name, "OrdersSheet");
+        assert!(context.results[0].consumers.iter().any(|r| r.path == "src/screen.ts"));
+        assert_eq!(context.metadata.freshness, forge_codegraph::GraphFreshness::Current);
+
+        // 4. Start an agent run with a frozen execution manifest.
+        let run = forge
+            .runs
+            .create_run(&project.id, "wire OrdersSheet usage", ExecutionStrategy::Focused, RiskLevel::Low, None)
+            .unwrap();
+        let mut manifest = ExecutionManifest::new(run.id.clone(), "0.1.0");
+        manifest.agent = Some(AgentRevisionRef {
+            agent_id: AgentId::from("builtin:general"),
+            revision: 1,
+            content_hash: "test-agent-hash".into(),
+        });
+        manifest.agents = manifest.agent.clone().into_iter().collect();
+        manifest.model = Some(ModelIdentity { provider: "test".into(), id: "mock".into() });
+        manifest.skills = vec![SkillRevisionRef { skill_id: "implement-feature".into(), version: "1.0.0".into() }];
+        manifest.tools = vec![ToolRevisionRef { name: "read_file".into(), version: "0.1.0".into() }];
+        manifest.project_snapshot = Some(start.id.clone());
+        manifest.policy_fingerprint = forge_application::policy_fingerprint(&json!({"read_only": false}));
+        manifest.pi_sdk_version = Some("0.73.1".into());
+        manifest.context_manifest = None;
+        manifest.unavailable = vec!["context manifest artifact not persisted".into()];
+        let stored_manifest = forge.manifests().record(manifest.seal()).unwrap();
+        let loaded = forge.manifests().get(run.id.as_str()).unwrap().unwrap();
+        assert_eq!(loaded.fingerprint, stored_manifest.fingerprint);
+        assert_eq!(loaded.project_snapshot.as_ref(), Some(&start.id));
+
+        // Baseline independent evaluation fails before the agent changes anything.
+        let baseline = CommandIndependentEvaluator
+            .evaluate(&EvaluationRequest {
+                fixture: fixture.clone(),
+                workspace: project_root.clone(),
+                variant_id: "baseline".into(),
+                prompt: String::new(),
+                execution_success: true,
+            })
+            .await
+            .unwrap();
+        assert!(baseline.execution_success && !baseline.checks_passed && !baseline.task_success);
+
+        // 5. Authorized source change through ToolGateway (hash guard + write scope).
+        let gateway = ToolGateway::new(&project_root, WritePolicy::Allow)
+            .unwrap()
+            .with_storage(forge.storage.clone(), Some(run.id.clone()));
+        let read = |id: &str| forge_protocol::tools::ToolExecuteParams {
+            session_id: "s".into(),
+            invocation_id: "i".into(),
+            tool_call_id: id.into(),
+            name: "read_file".into(),
+            arguments: json!({"path": "src/orders.ts"}),
+        };
+        let first = gateway.execute(read("r1")).await;
+        let second = gateway.execute(read("r2")).await;
+        assert!(first.success && second.success);
+        let write = gateway
+            .execute(forge_protocol::tools::ToolExecuteParams {
+                session_id: "s".into(),
+                invocation_id: "i".into(),
+                tool_call_id: "w1".into(),
+                name: "write_file".into(),
+                arguments: json!({
+                    "path": "src/usage.ts",
+                    "content": "import { OrdersSheet } from './orders';\nexport function renderUsage() { return OrdersSheet({}); }\n"
+                }),
+            })
+            .await;
+        assert!(write.success, "write failed: {:?}", write.error);
+        let context_json = json!({
+            "symbol": context.results[0].symbol.name,
+            "consumers": ["src/screen.ts"],
+            "tests": ["src/orders.test.ts"],
+        });
+        let context_write = gateway
+            .execute(forge_protocol::tools::ToolExecuteParams {
+                session_id: "s".into(),
+                invocation_id: "i".into(),
+                tool_call_id: "w2".into(),
+                name: "write_file".into(),
+                arguments: json!({"path": "context.json", "content": context_json.to_string()}),
+            })
+            .await;
+        assert!(context_write.success, "context write failed: {:?}", context_write.error);
+
+        // 6. Capture the new snapshot and compute the ChangeSet.
+        let end = object_store
+            .capture_snapshot(
+                &project.id,
+                &project_root,
+                &forge_artifacts::CaptureOptions {
+                    mode: SnapshotCaptureMode::Incremental,
+                    include_ignored: false,
+                    parent: Some(start.id.clone()),
+                },
+            )
+            .unwrap();
+        let diff = object_store.diff_snapshots(start.id.as_str(), end.id.as_str()).unwrap();
+        assert!(diff.changes.iter().any(|c| c.path == "src/usage.ts" && c.kind == SnapshotChangeKind::Created));
+        assert!(diff.changes.iter().any(|c| c.path == "context.json" && c.kind == SnapshotChangeKind::Created));
+        assert!(object_store.verify_snapshot(end.id.as_str()).unwrap().missing.is_empty());
+
+        // 7. Execute targeted verification.
+        let plan = forge.verification.plan(&project_root, VerificationLevel::L1, &[]).unwrap();
+        let verified = forge
+            .verification
+            .execute(&project_root, &plan, Some(project.id.as_str()), Some(run.id.as_str()))
+            .await
+            .unwrap();
+        assert_eq!(verified.outcome, VerificationOutcome::Passed);
+
+        // 8. Persist structured execution observations (duplicate read -> observation).
+        let observations = forge.observations().collect_run(run.id.as_str()).unwrap();
+        assert!(
+            observations.iter().any(|o| o.kind == ObservationKind::RepeatedFileRead),
+            "expected repeated read observation, got {:?}",
+            observations.iter().map(|o| o.kind).collect::<Vec<_>>()
+        );
+        assert!(forge.storage.list_observations(Some(run.id.as_str()), None, 50).unwrap().len() >= 1);
+
+        // 9. Compare baseline vs candidate with the independent evaluator.
+        let candidate = CommandIndependentEvaluator
+            .evaluate(&EvaluationRequest {
+                fixture: fixture.clone(),
+                workspace: project_root.clone(),
+                variant_id: "candidate".into(),
+                prompt: String::new(),
+                execution_success: true,
+            })
+            .await
+            .unwrap();
+        assert!(candidate.task_success, "candidate checks failed: {:?}", candidate.checks);
+        let samples = vec![EvaluationSample::from(&baseline), EvaluationSample::from(&candidate)];
+        let comparison = compare_evaluations(
+            "baseline",
+            "candidate",
+            &samples,
+            &PromotionPolicy { min_paired_samples: 1, requires_approval: false, ..Default::default() },
+        );
+        assert_eq!(comparison.quality.improvements, 1);
+        assert_eq!(comparison.quality.regressions, 0);
+        assert!(comparison.quality.quality_noninferiority_confirmed);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn evolution_cli_smoke_gate_promote_and_rollback() {
+        let dir = temp_data_dir("evo-cli");
+        let data_dir = dir.join("data");
+        let data = data_dir.to_string_lossy().to_string();
+        let forge = Forge::open(&data_dir).unwrap();
+        let proposal = forge
+            .evolution()
+            .create_agent_candidate(
+                None,
+                "builtin:general",
+                "enable review skill to reduce missed checks",
+                &json!({"kind": "enable_skill", "skill": "review-changes"}),
+            )
+            .unwrap();
+        let experiment = forge
+            .evolution()
+            .create_experiment(proposal.id.as_str(), json!({"paired": true}))
+            .unwrap();
+        for (variant, duration) in [("baseline", "1000"), ("candidate", "700")] {
+            let code = evolution_cli::cmd_evolution(vec![
+                "experiment".into(),
+                "sample".into(),
+                experiment.id.to_string(),
+                "--fixture".into(),
+                "f1".into(),
+                "--variant".into(),
+                variant.into(),
+                "--duration-ms".into(),
+                duration.into(),
+                "--data-dir".into(),
+                data.clone(),
+            ])
+            .unwrap();
+            assert_eq!(code, 0);
+        }
+        evolution_cli::cmd_evolution(vec![
+            "experiment".into(),
+            "compare".into(),
+            experiment.id.to_string(),
+            "--baseline".into(),
+            "baseline".into(),
+            "--candidate".into(),
+            "candidate".into(),
+            "--min-samples".into(),
+            "1".into(),
+            "--no-approval".into(),
+            "--json".into(),
+            "--data-dir".into(),
+            data.clone(),
+        ])
+        .unwrap();
+        assert_eq!(forge.evolution().get_proposal(proposal.id.as_str()).unwrap().status, "eligible");
+        evolution_cli::cmd_evolution(vec![
+            "promote".into(),
+            proposal.id.to_string(),
+            "--approved-by".into(),
+            "tester".into(),
+            "--data-dir".into(),
+            data.clone(),
+        ])
+        .unwrap();
+        assert_eq!(forge.agents().active_revision("builtin:general").unwrap().revision, 2);
+        evolution_cli::cmd_evolution(vec![
+            "rollback".into(),
+            "--target-kind".into(),
+            "agent".into(),
+            "--target-id".into(),
+            "builtin:general".into(),
+            "--approved-by".into(),
+            "tester".into(),
+            "--data-dir".into(),
+            data.clone(),
+        ])
+        .unwrap();
+        assert_eq!(forge.agents().active_revision("builtin:general").unwrap().revision, 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn lab_harness_cli_mock_and_command_subjects() {
+        let dir = temp_data_dir("lab-cli");
+        let fixture_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../benchmarks/fixtures/foundation/symbol-exploration");
+        let fixture = forge_evaluation::load_independent_fixture(&fixture_dir).unwrap();
+        let ws_mock = dir.join("ws-mock");
+        let ws_candidate = dir.join("ws-candidate");
+        forge_evaluation::prepare_fixture_workspace(&fixture, &ws_mock).unwrap();
+        forge_evaluation::prepare_fixture_workspace(&fixture, &ws_candidate).unwrap();
+
+        let mock_code = lab_cli::cmd_lab(vec![
+            "harness".into(),
+            "--fixture".into(),
+            fixture_dir.to_string_lossy().into_owned(),
+            "--workspace".into(),
+            ws_mock.to_string_lossy().into_owned(),
+            "--subject-kind".into(),
+            "mock".into(),
+            "--id".into(),
+            "mock-1".into(),
+            "--json".into(),
+        ])
+        .await
+        .unwrap();
+        assert_eq!(mock_code, 1, "execution success without workspace fix must not pass acceptance");
+
+        let script = r#"printf '%s' '{"symbol":"OrdersSheet","consumers":["src/screen.ts"],"tests":["src/orders.test.ts"]}' > "{workspace}/context.json""#;
+        let candidate_code = lab_cli::cmd_lab(vec![
+            "harness".into(),
+            "--fixture".into(),
+            fixture_dir.to_string_lossy().into_owned(),
+            "--workspace".into(),
+            ws_candidate.to_string_lossy().into_owned(),
+            "--subject-kind".into(),
+            "candidate".into(),
+            "--program".into(),
+            "sh".into(),
+            "--arg".into(),
+            "-c".into(),
+            "--arg".into(),
+            script.into(),
+            "--id".into(),
+            "candidate-1".into(),
+            "--json".into(),
+        ])
+        .await
+        .unwrap();
+        assert_eq!(candidate_code, 0);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

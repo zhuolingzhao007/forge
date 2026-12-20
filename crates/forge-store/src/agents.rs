@@ -136,6 +136,30 @@ impl Storage {
         Ok(max.unwrap_or(0) as u64)
     }
 
+    /// Insert an immutable revision without activating it (used for evolution
+    /// candidates that must be evaluated before promotion).
+    pub fn insert_agent_revision_only(
+        &self,
+        revision: &AgentRevision,
+        manifest_json: &str,
+    ) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO agent_revisions(agent_id, revision, manifest_json, content_hash, parent_revision, source, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                revision.agent_id.as_str(),
+                revision.revision as i64,
+                manifest_json,
+                revision.content_hash,
+                revision.parent_revision.map(|r| r as i64),
+                revision.source,
+                revision.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
     /// Append a new immutable revision and point the definition at it.
     pub fn insert_agent_revision_and_activate(
         &self,
