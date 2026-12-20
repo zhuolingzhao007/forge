@@ -263,7 +263,7 @@ enabled = true
 
 ## Verification performed in this environment
 
-- `cargo test --workspace`: **170 passed, 0 failed** at the Forge 2.0 round (211 after the
+- `cargo test --workspace`: **170 passed, 0 failed** at the Forge 2.0 round (219 after the
   Advanced Architecture completion rounds — see `docs/FORGE_ADVANCED.md` and
   `docs/ADVANCED_COMPLETION_PLAN.md`) across 43 test binaries/suites (includes new tests
   for agents, artifacts/CAS, conversations/attachments, teams, selection, collaboration,

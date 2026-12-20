@@ -64,7 +64,7 @@ pub struct CargoProvider;
 impl DiscoveryProvider for CargoProvider {
     fn id(&self) -> &'static str { "cargo" }
     fn detect(&self, root: &Path) -> bool { root.join("Cargo.toml").exists() }
-    fn discover(&self, root: &Path) -> DiscoveryResult {
+    fn discover(&self, _root: &Path) -> DiscoveryResult {
         DiscoveryResult {
             provider: DiscoveryProvider::id(self).into(),
             markers: vec!["Cargo.toml".into()],
@@ -88,7 +88,7 @@ pub struct NpmProvider;
 impl DiscoveryProvider for NpmProvider {
     fn id(&self) -> &'static str { "npm" }
     fn detect(&self, root: &Path) -> bool { root.join("package.json").exists() }
-    fn discover(&self, root: &Path) -> DiscoveryResult {
+    fn discover(&self, _root: &Path) -> DiscoveryResult {
         DiscoveryResult { provider: DiscoveryProvider::id(self).into(), markers: vec!["package.json".into()], test_targets: vec![TestTarget { id: "npm-test".into(), component: None, program: "npm".into(), args: vec!["run".into(), "test".into()], cwd: ".".into() }] }
     }
 }
@@ -115,7 +115,7 @@ pub struct SwiftProvider;
 impl DiscoveryProvider for SwiftProvider {
     fn id(&self) -> &'static str { "swift" }
     fn detect(&self, root: &Path) -> bool { root.join("Package.swift").exists() }
-    fn discover(&self, root: &Path) -> DiscoveryResult {
+    fn discover(&self, _root: &Path) -> DiscoveryResult {
         DiscoveryResult {
             provider: DiscoveryProvider::id(self).into(),
             markers: vec!["Package.swift".into()],

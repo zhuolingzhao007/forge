@@ -1,0 +1,272 @@
+use super::*;
+use rusqlite::{params, OptionalExtension};
+
+impl Storage {
+    pub fn insert_run(&self, run: &Run) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO runs(id, project_id, request, strategy, status, risk, base_revision, plan_revision, created_at, updated_at)\n             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                run.id.as_str(),
+                run.project_id.as_str(),
+                run.request,
+                run.strategy.as_str(),
+                run.status.as_str(),
+                run.risk.as_str(),
+                run.base_revision,
+                run.plan_revision as i64,
+                run.created_at,
+                run.updated_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// State transition + durable event in one SQLite transaction.
+    pub fn transition_run_with_event(
+        &self,
+        run: &Run,
+        event_type: &str,
+        payload_json: &str,
+    ) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "UPDATE runs SET status=?2, updated_at=?3 WHERE id=?1",
+            params![run.id.as_str(), run.status.as_str(), run.updated_at],
+        )?;
+        tx.execute(
+            "INSERT INTO events(event_id, project_id, run_id, event_type, payload_json, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![
+                uuid::Uuid::new_v4().to_string(),
+                run.project_id.to_string(),
+                run.id.to_string(),
+                event_type,
+                payload_json,
+                now_millis()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn insert_run_with_event(&self, run: &Run, payload_json: &str) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO runs(id, project_id, request, strategy, status, risk, base_revision, plan_revision, created_at, updated_at)\n             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                run.id.as_str(), run.project_id.as_str(), run.request, run.strategy.as_str(),
+                run.status.as_str(), run.risk.as_str(), run.base_revision,
+                run.plan_revision as i64, run.created_at, run.updated_at
+            ],
+        )?;
+        tx.execute(
+            "INSERT INTO events(event_id, project_id, run_id, event_type, payload_json, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![
+                uuid::Uuid::new_v4().to_string(), run.project_id.to_string(), run.id.to_string(),
+                "run.created", payload_json, now_millis()
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn update_run(&self, run: &Run) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE runs SET request=?2, strategy=?3, status=?4, risk=?5, base_revision=?6, plan_revision=?7, updated_at=?8 WHERE id=?1",
+            params![
+                run.id.as_str(),
+                run.request,
+                run.strategy.as_str(),
+                run.status.as_str(),
+                run.risk.as_str(),
+                run.base_revision,
+                run.plan_revision as i64,
+                run.updated_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_run(&self, id: &str) -> Result<Option<Run>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, project_id, request, strategy, status, risk, base_revision, plan_revision, created_at, updated_at FROM runs WHERE id=?1",
+            params![id],
+            map_run,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn list_runs(&self, project_id: Option<&str>, limit: usize) -> Result<Vec<Run>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut rows = Vec::new();
+        let sql = if project_id.is_some() {
+            "SELECT id, project_id, request, strategy, status, risk, base_revision, plan_revision, created_at, updated_at FROM runs WHERE project_id=?1 ORDER BY created_at DESC LIMIT ?2"
+        } else {
+            "SELECT id, project_id, request, strategy, status, risk, base_revision, plan_revision, created_at, updated_at FROM runs ORDER BY created_at DESC LIMIT ?1"
+        };
+        if let Some(pid) = project_id {
+            let mut stmt = conn.prepare(sql)?;
+            let mapped = stmt.query_map(params![pid, limit as i64], map_run)?;
+            for r in mapped {
+                rows.push(r?);
+            }
+        } else {
+            let mut stmt = conn.prepare(sql)?;
+            let mapped = stmt.query_map(params![limit as i64], map_run)?;
+            for r in mapped {
+                rows.push(r?);
+            }
+        }
+        Ok(rows)
+    }
+
+    pub fn save_task(&self, task: &Task) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let config = serde_json::json!({
+            "scope": task.scope,
+            "skills": task.skills,
+            "isolation": task.isolation,
+            "risk": task.risk,
+            "acceptance": task.acceptance,
+        });
+        conn.execute(
+            "INSERT INTO tasks(id, run_id, objective, kind, status, profile, config_json, revision, created_at, updated_at)\n             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)\n             ON CONFLICT(id) DO UPDATE SET objective=excluded.objective, kind=excluded.kind, status=excluded.status, profile=excluded.profile, config_json=excluded.config_json, revision=excluded.revision, updated_at=excluded.updated_at",
+            params![
+                task.id.as_str(),
+                task.run_id.as_str(),
+                task.objective,
+                task.kind.as_str(),
+                task.status.as_str(),
+                task.profile,
+                config.to_string(),
+                task.revision as i64,
+                now_millis()
+            ],
+        )?;
+        conn.execute("DELETE FROM task_dependencies WHERE task_id=?1", params![task.id.as_str()])?;
+        for dep in &task.dependencies {
+            conn.execute(
+                "INSERT INTO task_dependencies(task_id, dependency_id) VALUES (?1, ?2)",
+                params![task.id.as_str(), dep.as_str()],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn list_task_ids_by_status(&self, run_id: &str) -> Result<Vec<(String, String)>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT id, status FROM tasks WHERE run_id=?1 ORDER BY rowid")?;
+        let rows = stmt.query_map(params![run_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Persisted task dependency edges for a run (`(task_id, dependency_id)`), used by
+    /// critical-path analysis.
+    pub fn list_task_dependencies(&self, run_id: &str) -> Result<Vec<(String, String)>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT d.task_id, d.dependency_id FROM task_dependencies d JOIN tasks t ON t.id=d.task_id WHERE t.run_id=?1 ORDER BY d.task_id, d.dependency_id",
+        )?;
+        let rows = stmt.query_map(params![run_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn insert_attempt(&self, attempt: &Attempt) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO attempts(id, task_id, attempt_number, session_id, workspace_id, status, input_revision, result_json, started_at, finished_at)\n             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![
+                attempt.id.as_str(),
+                attempt.task_id.as_str(),
+                attempt.number as i64,
+                attempt.session_id.as_ref().map(|s| s.as_str()),
+                attempt.workspace_id.as_ref().map(|s| s.as_str()),
+                attempt.status.as_str(),
+                attempt.input_revision,
+                attempt.result_json,
+                attempt.started_at,
+                attempt.finished_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn append_event(&self, event: NewEvent) -> Result<i64, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO events(event_id, project_id, run_id, task_id, attempt_id, event_type, payload_json, created_at)\n             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![
+                uuid::Uuid::new_v4().to_string(),
+                event.project_id,
+                event.run_id,
+                event.task_id,
+                event.attempt_id,
+                event.event_type,
+                event.payload_json,
+                now_millis()
+            ],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn list_events(&self, run_id: Option<&str>, after_seq: i64, limit: usize) -> Result<Vec<EventRecord>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut rows = Vec::new();
+        if let Some(run_id) = run_id {
+            let mut stmt = conn.prepare(
+                "SELECT seq, event_id, project_id, run_id, task_id, attempt_id, event_type, payload_json, created_at\n                 FROM events WHERE run_id=?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
+            )?;
+            let mapped = stmt.query_map(params![run_id, after_seq, limit as i64], map_event)?;
+            for r in mapped {
+                rows.push(r?);
+            }
+        } else {
+            let mut stmt = conn.prepare(
+                "SELECT seq, event_id, project_id, run_id, task_id, attempt_id, event_type, payload_json, created_at\n                 FROM events WHERE seq > ?1 ORDER BY seq LIMIT ?2",
+            )?;
+            let mapped = stmt.query_map(params![after_seq, limit as i64], map_event)?;
+            for r in mapped {
+                rows.push(r?);
+            }
+        }
+        Ok(rows)
+    }
+
+    /// Read cursor + projects + runs inside one transaction so UI snapshots are consistent.
+    pub fn read_snapshot(&self, run_limit: usize) -> Result<(i64, Vec<Project>, Vec<Run>), StorageError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let cursor: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) FROM events", [], |row| row.get(0))?;
+        let mut projects = Vec::new();
+        {
+            let mut stmt = tx.prepare("SELECT id, name, root, created_at, updated_at FROM projects ORDER BY updated_at DESC")?;
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                projects.push(map_project(row)?);
+            }
+        }
+        let mut runs = Vec::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT id, project_id, request, strategy, status, risk, base_revision, plan_revision, created_at, updated_at\n                 FROM runs ORDER BY created_at DESC LIMIT ?1",
+            )?;
+            let mut rows = stmt.query(params![run_limit as i64])?;
+            while let Some(row) = rows.next()? {
+                runs.push(map_run(row)?);
+            }
+        }
+        tx.commit()?;
+        Ok((cursor, projects, runs))
+    }
+
+    pub fn latest_event_seq(&self) -> Result<i64, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let seq: Option<i64> = conn.query_row("SELECT MAX(seq) FROM events", [], |row| row.get(0))?;
+        Ok(seq.unwrap_or(0))
+    }
+}

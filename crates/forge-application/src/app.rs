@@ -44,7 +44,7 @@ impl Forge {
     }
 
     pub fn evolution(&self) -> EvolutionService {
-        EvolutionService::new(self.storage.clone())
+        EvolutionService::new(self.storage.clone(), &self.data_dir)
     }
 
     pub fn lab(&self) -> LabService {

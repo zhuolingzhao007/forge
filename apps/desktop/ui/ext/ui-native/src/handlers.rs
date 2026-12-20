@@ -1,0 +1,523 @@
+use super::*;
+
+pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, String> {
+    let workspace = params.get("workspace").and_then(|v| v.as_str()).ok_or("missing workspace")?.to_string();
+    let raw_prompt = params.get("prompt").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let incoming = attachments::parse_attachments(params.get("attachments"))?;
+    if raw_prompt.is_empty() && incoming.is_empty() {
+        return Err("prompt is empty".into());
+    }
+    let prompt = if raw_prompt.is_empty() { "请查看并处理我上传的附件。".to_string() } else { raw_prompt };
+    let model = params.get("model").and_then(|m| {
+        let provider = m.get("provider")?.as_str()?.to_string();
+        let id = m.get("id")?.as_str()?.to_string();
+        Some((provider, id))
+    });
+    let forge = forge_for(data_dir)?;
+    let project = forge.projects.open_project(&workspace).map_err(|e| e.to_string())?;
+    let mut run = forge
+        .runs
+        .create_run(&project.id, &prompt, ExecutionStrategy::Focused, RiskLevel::Low, None)
+        .map_err(|e| e.to_string())?;
+    forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
+    let run_id = run.id.to_string();
+    let staged = match attachments::stage_attachments(data_dir, &run_id, &incoming) {
+        Ok(staged) => staged,
+        Err(err) => {
+            let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+            return Err(err);
+        }
+    };
+    let model_prompt = format!("{prompt}{}", staged.suffix);
+    let thread_id = params
+        .get("threadId")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| run_id.clone());
+    let session_id = format!("session-{thread_id}");
+    let session_dir = data_dir.join("sessions").join(&session_id);
+    let restore = has_session_files(&session_dir);
+    {
+        let mut map = live_map().lock().map_err(|e| e.to_string())?;
+        if map.len() > 120 {
+            let mut finished: Vec<(String, i64)> = map
+                .iter()
+                .filter(|(_, l)| !l.running)
+                .map(|(id, l)| (id.clone(), l.started_at))
+                .collect();
+            finished.sort_by_key(|(_, started)| *started);
+            for (id, _) in finished.into_iter().take(map.len().saturating_sub(100)) {
+                map.remove(&id);
+            }
+        }
+        map.insert(run_id.clone(), LiveRun::new(session_id.clone(), thread_id.clone()));
+    }
+    let data_dir_c = data_dir.to_path_buf();
+    let workspace_c = PathBuf::from(workspace);
+    let prompt_c = prompt;
+    let model_prompt_c = model_prompt;
+    let images_c = staged.images;
+    let attachment_meta_c = staged.meta;
+    let run_id_c = run_id.clone();
+    let project_id_c = project.id.to_string();
+    let thread_id_c = thread_id.clone();
+    let session_id_c = session_id.clone();
+    tokio_rt().spawn(async move {
+        run_agent_background(
+            data_dir_c,
+            project_id_c,
+            run_id_c,
+            thread_id_c,
+            session_id_c,
+            workspace_c,
+            prompt_c,
+            model_prompt_c,
+            model,
+            restore,
+            images_c,
+            attachment_meta_c,
+        )
+        .await;
+    });
+    Ok(json!({"runId": run_id, "threadId": thread_id, "sessionId": session_id}).to_string())
+}
+
+pub(crate) async fn run_agent_background(
+    data_dir: PathBuf,
+    project_id: String,
+    run_id: String,
+    thread_id: String,
+    session_id: String,
+    workspace: PathBuf,
+    prompt: String,
+    model_prompt: String,
+    model: Option<(String, String)>,
+    restore: bool,
+    images: Vec<PromptImage>,
+    attachment_meta: Vec<Value>,
+) {
+    let result: Result<RunStatus, String> = async {
+        let forge = forge_for(&data_dir)?;
+        let policy = match load_ui_settings(&data_dir).approval_policy.as_deref() {
+            Some("readonly") => WritePolicy::Deny,
+            Some("ask") => WritePolicy::Ask(Arc::new(UiApprovalGate { run_id: run_id.clone(), task_id: None })),
+            _ => WritePolicy::Allow,
+        };
+        let gateway = Arc::new(
+            ToolGateway::new(&workspace, policy)
+                .map_err(|e| e.to_string())?
+                .with_storage(forge.storage.clone(), Some(forge_domain::RunId::from(run_id.as_str()))),
+        );
+        tool_router().register(&session_id, gateway);
+        let runtime = shared_runtime().await?;
+        let invocation_id = format!("invocation-{run_id}");
+        let registry = SkillRegistry::load_dir(&resources_dir().join("skills")).unwrap_or_default();
+        let mut items = vec![
+            ContextItem::new(
+                "base-instructions",
+                "instruction",
+                "You are Forge's coding agent. Read files before editing; read_file returns a `[metadata]` JSON line whose `sha256` field (BLAKE3, whole file) must be passed verbatim as expected_hash to edit_file/write_file. Never compute hashes externally. Never modify source files through run_command (no python/sed heredocs, redirection or tee): always use edit_file/write_file so write scope, conflict checks and the edit journal apply. Stay inside the workspace. Be efficient: search first and read only relevant line ranges with read_file offset/limit; implement the change and run tests instead of reading unrelated files. Do not stop until the requested task is complete. Keep answers concise.",
+                100, 1.0, true,
+            ),
+            ContextItem::new("objective", "objective", prompt.clone(), 90, 1.0, true),
+        ];
+        for skill in registry.select_for_phase("implement").into_iter().take(2) {
+            items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 70, 0.9, false));
+        }
+        let knowledge = forge.knowledge();
+        if let Ok((fragment, ids)) = knowledge.context_fragment_with_ids(Some(project_id.as_str()), 6) {
+            if !fragment.trim().is_empty() {
+                items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 55, 0.75, false));
+            }
+            if let Err(err) = knowledge.record_applied_experiences(&run_id, Some(&project_id), &ids) {
+                eprintln!("[evolve] failed to record applied experiences: {err}");
+            }
+        }
+        let system_prompt = assemble_context(items, 6000).map(|a| a.text).unwrap_or_else(|_| "You are Forge's coding agent.".into());
+        let session_dir = data_dir.join("sessions").join(&session_id);
+        let created = runtime
+            .create_session(SessionCreateParams {
+                session_id: session_id.clone(),
+                workspace_id: "workspace-local".into(),
+                cwd: workspace.to_string_lossy().into_owned(),
+                system_prompt,
+                model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
+                skills: vec![],
+                tools: TOOL_NAMES.iter().map(|s| s.to_string()).collect(),
+                persistence: Some(SessionPersistence {
+                    mode: "persistent".into(),
+                    directory: Some(session_dir.to_string_lossy().into_owned()),
+                    restore,
+                }),
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        let model_label = created.model.as_ref().map(|m| format!("{}/{}", m.provider, m.id)).unwrap_or_default();
+        update_live(&run_id, |l| {
+            l.model = model_label.clone();
+            l.status = if model_label.is_empty() { "正在调用模型".into() } else { format!("正在调用模型 {model_label}") };
+        });
+
+        let mut rx = runtime.subscribe();
+        let accepted = runtime
+            .prompt_with_images(&session_id, &invocation_id, &model_prompt, images)
+            .await
+            .map_err(|e| e.to_string())?;
+        if !accepted.accepted {
+            return Err("runtime rejected prompt".into());
+        }
+        let mut outcome = RunStatus::Completed;
+        let mut error_msg: Option<String> = None;
+        loop {
+            if is_cancelled(&run_id) {
+                let _ = runtime.abort(&session_id).await;
+                outcome = RunStatus::Cancelled;
+                break;
+            }
+            let event = match tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
+                Err(_) => continue,
+                Ok(Ok(e)) => e,
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
+                    error_msg = Some("runtime event stream closed".into());
+                    outcome = RunStatus::Failed;
+                    break;
+                }
+            };
+            let params = &event.params;
+            if event_field(params, "sessionId") != session_id || event_field(params, "invocationId") != invocation_id {
+                continue;
+            }
+            match event.method.as_str() {
+                "agent.textDelta" => {
+                    let text = event_field(params, "text").to_string();
+                    update_live(&run_id, |l| l.text.push_str(&text));
+                }
+                "agent.toolStarted" => {
+                    let id = event_field(params, "toolCallId").to_string();
+                    let name = event_field(params, "name").to_string();
+                    let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+                    let arg = summarize_args(&name, &args);
+                    update_live(&run_id, |l| {
+                        l.tools.push(LiveTool {
+                            id,
+                            name: name.clone(),
+                            arg,
+                            state: "running".into(),
+                            duration_ms: 0,
+                            started_at_ms: now_ms(),
+                        });
+                        l.status = format!("正在执行工具 {name}");
+                    });
+                }
+                "agent.toolFinished" => {
+                    let id = event_field(params, "toolCallId").to_string();
+                    let name = event_field(params, "name").to_string();
+                    let ok = !params.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let now = now_ms();
+                    update_live(&run_id, |l| {
+                        let idx = l
+                            .tools
+                            .iter()
+                            .rposition(|t| t.state == "running" && (t.id == id || t.name == name))
+                            .or_else(|| l.tools.iter().rposition(|t| t.state == "running"));
+                        if let Some(idx) = idx {
+                            let started = l.tools[idx].started_at_ms;
+                            l.tools[idx].state = if ok { "done" } else { "failed" }.into();
+                            l.tools[idx].duration_ms = (now - started).max(0) as u64;
+                        }
+                        l.status = "模型正在处理…".into();
+                    });
+                }
+                "agent.usage" => {
+                    update_live(&run_id, |l| accumulate_usage(&mut l.usage, params));
+                }
+                "agent.completed" => break,
+                "agent.aborted" => {
+                    outcome = RunStatus::Cancelled;
+                    break;
+                }
+                "agent.failed" => {
+                    error_msg = Some(event_field(params, "error").to_string());
+                    outcome = RunStatus::Failed;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let _ = runtime.close_session(&session_id).await;
+        if let Some(err) = &error_msg {
+            update_live(&run_id, |l| l.error = Some(err.clone()));
+        }
+        Ok(outcome)
+    }
+    .await;
+
+    tool_router().unregister(&session_id);
+    release_approvals_for_run(&run_id);
+    if let Ok(mut set) = cancel_set().lock() {
+        set.remove(&run_id);
+    }
+
+    let status_label = match &result {
+        Ok(RunStatus::Completed) => "已完成".to_string(),
+        Ok(RunStatus::Cancelled) => "已取消".to_string(),
+        Ok(other) => other.as_str().to_string(),
+        Err(err) => format!("失败: {err}"),
+    };
+    let (snapshot_text, snapshot_usage, snapshot_model, snapshot_error) = live_map()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&run_id).cloned())
+        .map(|l| (l.text, l.usage, l.model, l.error.or_else(|| result.as_ref().err().cloned())))
+        .unwrap_or_else(|| (String::new(), TokenUsage::default(), String::new(), result.as_ref().err().cloned()));
+    let duration_ms = live_map()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&run_id).map(|l| (now_ms() - l.started_at).max(0)))
+        .unwrap_or(0);
+
+    update_live(&run_id, |l| {
+        l.running = false;
+        l.status = status_label.clone();
+        l.finished_at = Some(now_ms());
+        l.pending_approval = None;
+        if let Err(err) = &result {
+            l.error = Some(err.clone());
+            l.text.push_str(&format!("\n错误: {err}"));
+        }
+    });
+
+    if let Ok(forge) = forge_for(&data_dir) {
+        let payload = json!({
+            "text": snapshot_text,
+            "sessionId": session_id,
+            "threadId": thread_id,
+            "model": snapshot_model,
+            "usage": snapshot_usage.json(),
+            "durationMs": duration_ms,
+            "error": snapshot_error,
+            "attachments": attachment_meta,
+        });
+        let _ = forge.storage.append_event(NewEvent {
+            project_id: Some(project_id.clone()),
+            run_id: Some(run_id.clone()),
+            task_id: None,
+            attempt_id: None,
+            event_type: "agent.transcript".into(),
+            payload_json: payload.to_string(),
+        });
+        if let Ok(Some(mut run)) = forge.storage.get_run(&run_id) {
+            let final_status = match &result {
+                Ok(status) => *status,
+                Err(_) => RunStatus::Failed,
+            };
+            let _ = forge.runs.transition(&mut run, final_status);
+        }
+        let _ = forge.knowledge().complete_evolution(&run_id);
+    }
+}
+
+pub(crate) fn list_runs_json(forge: &Forge) -> Result<Vec<Value>, String> {
+    let projects = forge.projects.list().map_err(|e| e.to_string())?;
+    let mut runs = Vec::new();
+    for project in projects {
+        for run in forge.runs.list_runs(Some(project.id.as_str()), 100).map_err(|e| e.to_string())? {
+            runs.push(json!({
+                "id": run.id, "projectId": project.id, "project": project.name, "status": run.status.as_str(),
+                "strategy": run.strategy.as_str(), "request": run.request,
+                "createdAt": run.created_at,
+            }));
+        }
+    }
+    runs.sort_by(|a, b| b["createdAt"].as_i64().unwrap_or(0).cmp(&a["createdAt"].as_i64().unwrap_or(0)));
+    runs.truncate(100);
+    Ok(runs)
+}
+
+pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String> {
+    let events = forge.runs.events(run_id, 0, 500).map_err(|e| e.to_string())?;
+    let report = build_run_report(&forge.storage, run_id).ok();
+    let calls = forge.storage.list_tool_calls(run_id).map_err(|e| e.to_string())?;
+    let run = forge.storage.get_run(run_id).map_err(|e| e.to_string())?;
+    let verification_raw = forge.storage.list_verification_results(run_id).map_err(|e| e.to_string())?;
+    let plan_raw = forge.storage.latest_plan_revision(run_id).ok().flatten();
+
+    let mut transcript = String::new();
+    let mut transcript_error: Option<String> = None;
+    let mut usage: Option<Value> = None;
+    let mut model = String::new();
+    let mut thread_id: Option<String> = None;
+    let mut attachments: Vec<Value> = Vec::new();
+    for event in &events {
+        if event.event_type == "agent.transcript" {
+            if let Ok(v) = serde_json::from_str::<Value>(&event.payload_json) {
+                if let Some(t) = v.get("text").and_then(|x| x.as_str()) {
+                    transcript = t.to_string();
+                }
+                if let Some(s) = v.get("sessionId").and_then(|x| x.as_str()) {
+                    if let Some(rest) = s.strip_prefix("session-") {
+                        thread_id = Some(rest.to_string());
+                    }
+                }
+                if let Some(u) = v.get("usage") {
+                    usage = Some(u.clone());
+                }
+                if let Some(m) = v.get("model").and_then(|x| x.as_str()) {
+                    model = m.to_string();
+                }
+                if let Some(arr) = v.get("attachments").and_then(|x| x.as_array()) {
+                    attachments = arr.clone();
+                }
+                transcript_error = v.get("error").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+            }
+        }
+    }
+
+    let mut files: Vec<Value> = Vec::new();
+    let mut seen_files: HashSet<String> = HashSet::new();
+    let mut tool_calls: Vec<Value> = Vec::new();
+    for call in &calls {
+        let args: Value = serde_json::from_str(&call.arguments_json).unwrap_or(Value::Null);
+        let result: Value = serde_json::from_str(&call.result_json).unwrap_or(Value::Null);
+        let output = result
+            .get("content")
+            .and_then(|c| c.as_array())
+            .and_then(|a| a.first())
+            .and_then(|x| x.get("text"))
+            .and_then(|t| t.as_str())
+            .unwrap_or("")
+            .to_string();
+        let diff = result
+            .get("metadata")
+            .and_then(|m| m.get("diff"))
+            .and_then(|d| d.as_str())
+            .unwrap_or("")
+            .to_string();
+        let meta_path = result
+            .get("metadata")
+            .and_then(|m| m.get("path"))
+            .and_then(|p| p.as_str())
+            .map(str::to_string);
+        let arg_path = args.get("path").and_then(|p| p.as_str()).map(str::to_string);
+        let path = meta_path.clone().or(arg_path);
+        let error = result
+            .get("error")
+            .and_then(|e| e.get("message"))
+            .and_then(|m| m.as_str())
+            .unwrap_or("")
+            .to_string();
+        if call.success && matches!(call.name.as_str(), "write_file" | "edit_file") {
+            if let Some(path) = &path {
+                if seen_files.insert(path.clone()) {
+                    files.push(json!({"path": path, "tool": call.name}));
+                }
+            }
+        }
+        tool_calls.push(json!({
+            "id": call.id,
+            "name": call.name,
+            "argSummary": summarize_args(&call.name, &args),
+            "args": args,
+            "success": call.success,
+            "durationMs": call.duration_ms,
+            "createdAt": call.created_at,
+            "output": truncate_chars(&output, 1500),
+            "diff": truncate_chars(&diff, 4000),
+            "path": path,
+            "error": error,
+        }));
+    }
+
+    let verification: Vec<Value> = verification_raw
+        .iter()
+        .map(|(outcome, level, result_json)| {
+            let parsed: Value = serde_json::from_str(result_json).unwrap_or(Value::Null);
+            json!({"outcome": outcome, "level": level, "result": parsed})
+        })
+        .collect();
+
+    let plan = plan_raw.map(|(rev, json_text)| {
+        let parsed: Value = serde_json::from_str(&json_text).unwrap_or(Value::Null);
+        json!({"revision": rev, "plan": parsed})
+    });
+
+    let run_json = match run {
+        Some(r) => json!({
+            "id": r.id, "projectId": r.project_id, "request": r.request,
+            "status": r.status.as_str(), "strategy": r.strategy.as_str(),
+            "createdAt": r.created_at, "updatedAt": r.updated_at,
+            "transcript": transcript,
+            "transcriptError": transcript_error,
+            "usage": usage,
+            "model": model,
+            "threadId": thread_id.clone(),
+        }),
+        None => Value::Null,
+    };
+    let team_value = team::team_detail_json(forge, run_id, &events, &verification);
+    let event_list: Vec<Value> = events
+        .iter()
+        .map(|e| json!({"seq": e.seq, "type": e.event_type, "createdAt": e.created_at}))
+        .collect();
+    Ok(json!({
+        "run": run_json,
+        "events": event_list,
+        "report": report,
+        "toolCalls": tool_calls,
+        "files": files,
+        "verification": verification,
+        "plan": plan,
+        "team": team_value,
+        "attachments": attachments,
+        "transcript": transcript,
+        "threadId": thread_id,
+        "usage": usage,
+        "model": model,
+    })
+    .to_string())
+}
+
+pub(crate) fn verify(data_dir: &Path, params: &Value) -> Result<String, String> {
+    let workspace = params.get("workspace").and_then(|v| v.as_str()).ok_or("missing workspace")?.to_string();
+    let level_raw = params.get("level").and_then(|v| v.as_str()).unwrap_or("L2");
+    let level = VerificationLevel::parse(level_raw).ok_or(format!("invalid level: {level_raw}"))?;
+    let run_id = params.get("run_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let forge = forge_for(data_dir)?;
+    let root = PathBuf::from(&workspace);
+    let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
+    let mut changed: Vec<String> = Vec::new();
+    if !run_id.is_empty() {
+        if let Ok(calls) = forge.storage.list_tool_calls(&run_id) {
+            for call in calls {
+                if call.success && matches!(call.name.as_str(), "write_file" | "edit_file") {
+                    if let Ok(v) = serde_json::from_str::<Value>(&call.arguments_json) {
+                        if let Some(p) = v.get("path").and_then(|p| p.as_str()) {
+                            if !changed.iter().any(|c| c == p) {
+                                changed.push(p.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let plan = forge.verification.plan(&root, level, &changed).map_err(|e| e.to_string())?;
+    let forge_c = forge.clone();
+    let root_c = root.clone();
+    let pid = project.id.to_string();
+    let rid = run_id.clone();
+    let level_label = plan.level.as_str().to_string();
+    let (tx, rx) = std::sync::mpsc::channel::<Result<Value, String>>();
+    tokio_rt().spawn(async move {
+        let outcome = forge_c.verification.execute(&root_c, &plan, Some(&pid), Some(&rid)).await;
+        let msg = match outcome {
+            Ok(result) => serde_json::to_value(&result).map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        let _ = tx.send(msg);
+    });
+    let result = rx.recv().map_err(|e| e.to_string())??;
+    Ok(json!({"ok": true, "level": level_label, "result": result}).to_string())
+}

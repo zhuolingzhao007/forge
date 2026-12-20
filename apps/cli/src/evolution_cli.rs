@@ -11,6 +11,9 @@ const EVOLUTION_USAGE: &str = "usage:
   forge evolution propose-agent <agent-id> --hypothesis TEXT --mutation JSON [--opportunity ID] [--data-dir DIR] [--json]
   forge evolution propose-team <team-id> --hypothesis TEXT --mutation JSON [--opportunity ID] [--data-dir DIR] [--json]
   forge evolution propose-knowledge --title T --rule R --hypothesis H [--scope JSON] [--opportunity ID] [--data-dir DIR] [--json]
+  forge evolution propose-skill <skill-id> (--content T | --content-file FILE) [--manifest FILE] --hypothesis H [--opportunity ID] [--data-dir DIR] [--json]
+  forge evolution propose-config <target-kind> <target-id> --config JSON --hypothesis H [--risk LEVEL] [--opportunity ID] [--data-dir DIR] [--json]
+  forge evolution active-config --target-kind KIND --target-id ID [--scope-kind global] [--scope-id *] [--data-dir DIR] [--json]
   forge evolution proposals [--limit N] [--data-dir DIR] [--json]
   forge evolution experiment create <proposal-id> [--spec JSON] [--data-dir DIR] [--json]
   forge evolution experiment sample <experiment-id> --fixture ID --variant ID [--repetition N] [--execution-failed] [--checks-failed] [--task-failed] [--duration-ms N] [--metrics JSON] [--env-fp S] [--runtime-fp S] [--data-dir DIR] [--json]
@@ -47,6 +50,9 @@ pub fn cmd_evolution(args: Vec<String>) -> Result<i32, String> {
         "propose-agent" => evolution_propose_candidate(rest, true),
         "propose-team" => evolution_propose_candidate(rest, false),
         "propose-knowledge" => evolution_propose_knowledge(rest),
+        "propose-skill" => evolution_propose_skill(rest),
+        "propose-config" => evolution_propose_config(rest),
+        "active-config" => evolution_active_config(rest),
         "proposals" => evolution_proposals(rest),
         "experiment" => evolution_experiment(rest),
         "experiments" => evolution_experiments(rest),
@@ -236,6 +242,128 @@ fn evolution_propose_knowledge(args: Vec<String>) -> Result<i32, String> {
         print_json(&proposal)?;
     } else {
         println!("proposal {} status={} target=knowledge", proposal.id, proposal.status);
+    }
+    Ok(0)
+}
+
+fn evolution_propose_skill(args: Vec<String>) -> Result<i32, String> {
+    let mut data_dir = default_data_dir();
+    let mut as_json = false;
+    let mut opportunity: Option<String> = None;
+    let mut content: Option<String> = None;
+    let mut content_file: Option<PathBuf> = None;
+    let mut manifest_file: Option<PathBuf> = None;
+    let mut hypothesis: Option<String> = None;
+    let mut positional = Vec::new();
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
+            "--json" => as_json = true,
+            "--opportunity" => opportunity = Some(iter.next().ok_or("missing value for --opportunity")?),
+            "--content" => content = Some(iter.next().ok_or("missing value for --content")?),
+            "--content-file" => content_file = Some(PathBuf::from(iter.next().ok_or("missing value for --content-file")?)),
+            "--manifest" => manifest_file = Some(PathBuf::from(iter.next().ok_or("missing value for --manifest")?)),
+            "--hypothesis" => hypothesis = Some(iter.next().ok_or("missing value for --hypothesis")?),
+            other if other.starts_with('-') => return Err(format!("unknown option: {other}")),
+            other => positional.push(other.to_string()),
+        }
+    }
+    let skill_id = positional.first().ok_or("propose-skill requires <skill-id>")?;
+    let content = match (content, content_file) {
+        (Some(text), None) => text,
+        (None, Some(path)) => std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+        _ => return Err("propose-skill requires exactly one of --content or --content-file".into()),
+    };
+    let manifest = match manifest_file {
+        Some(path) => Some(std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?),
+        None => None,
+    };
+    let hypothesis = hypothesis.ok_or("propose-skill requires --hypothesis H")?;
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let proposal = forge
+        .evolution()
+        .create_skill_candidate(opportunity.as_deref(), skill_id, &content, manifest.as_deref(), &hypothesis)
+        .map_err(|e| e.to_string())?;
+    if as_json {
+        print_json(&proposal)?;
+    } else {
+        println!("proposal {} status={} target=skill:{} candidate={:?}", proposal.id, proposal.status, skill_id, proposal.candidate_revision);
+    }
+    Ok(0)
+}
+
+fn evolution_propose_config(args: Vec<String>) -> Result<i32, String> {
+    let mut data_dir = default_data_dir();
+    let mut as_json = false;
+    let mut opportunity: Option<String> = None;
+    let mut config: Option<Value> = None;
+    let mut hypothesis: Option<String> = None;
+    let mut risk: Option<String> = None;
+    let mut positional = Vec::new();
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
+            "--json" => as_json = true,
+            "--opportunity" => opportunity = Some(iter.next().ok_or("missing value for --opportunity")?),
+            "--config" => config = Some(parse_json_arg(&iter.next().ok_or("missing value for --config")?, "--config")?),
+            "--hypothesis" => hypothesis = Some(iter.next().ok_or("missing value for --hypothesis")?),
+            "--risk" => risk = Some(iter.next().ok_or("missing value for --risk")?),
+            other if other.starts_with('-') => return Err(format!("unknown option: {other}")),
+            other => positional.push(other.to_string()),
+        }
+    }
+    if positional.len() < 2 {
+        return Err("propose-config requires <target-kind> <target-id>".into());
+    }
+    let config = config.ok_or("propose-config requires --config JSON")?;
+    let hypothesis = hypothesis.ok_or("propose-config requires --hypothesis H")?;
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let proposal = forge
+        .evolution()
+        .create_config_candidate(opportunity.as_deref(), &positional[0], &positional[1], config, &hypothesis, risk.as_deref())
+        .map_err(|e| e.to_string())?;
+    if as_json {
+        print_json(&proposal)?;
+    } else {
+        println!("proposal {} status={} target={}:{} candidate={:?}", proposal.id, proposal.status, proposal.target_kind.as_str(), positional[1], proposal.candidate_revision);
+    }
+    Ok(0)
+}
+
+fn evolution_active_config(args: Vec<String>) -> Result<i32, String> {
+    let mut data_dir = default_data_dir();
+    let mut as_json = false;
+    let mut target_kind: Option<String> = None;
+    let mut target_id: Option<String> = None;
+    let mut scope_kind = "global".to_string();
+    let mut scope_id = forge_domain::GLOBAL_SCOPE_ID.to_string();
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
+            "--json" => as_json = true,
+            "--target-kind" => target_kind = Some(iter.next().ok_or("missing value for --target-kind")?),
+            "--target-id" => target_id = Some(iter.next().ok_or("missing value for --target-id")?),
+            "--scope-kind" => scope_kind = iter.next().ok_or("missing value for --scope-kind")?,
+            "--scope-id" => scope_id = iter.next().ok_or("missing value for --scope-id")?,
+            other => return Err(format!("unknown evolution active-config option: {other}")),
+        }
+    }
+    let target_kind = target_kind.ok_or("active-config requires --target-kind KIND")?;
+    let target_id = target_id.ok_or("active-config requires --target-id ID")?;
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let active = forge
+        .evolution()
+        .active_config(&target_kind, &target_id, &scope_kind, &scope_id)
+        .map_err(|e| e.to_string())?;
+    if as_json {
+        print_json(&active)?;
+    } else if let Some(value) = active {
+        println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+    } else {
+        println!("no active config for {target_kind}:{target_id}");
     }
     Ok(0)
 }

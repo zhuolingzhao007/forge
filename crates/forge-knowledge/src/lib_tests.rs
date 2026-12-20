@@ -1,0 +1,175 @@
+    use super::*;
+    use forge_store::ToolCallRecord;
+
+    #[tokio::test]
+    async fn retro_creates_and_dedups_experiences() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let project = Project {
+            id: ProjectId::new(),
+            name: "p".into(),
+            root: "/tmp/p".into(),
+            created_at: now_millis(),
+            updated_at: now_millis(),
+        };
+        storage.upsert_project(&project).unwrap();
+        let run = Run {
+            id: RunId::new(),
+            project_id: project.id.clone(),
+            request: "edit".into(),
+            strategy: ExecutionStrategy::Focused,
+            status: RunStatus::Completed,
+            risk: RiskLevel::Low,
+            base_revision: None,
+            plan_revision: 0,
+            created_at: now_millis(),
+            updated_at: now_millis(),
+        };
+        storage.insert_run(&run).unwrap();
+        storage
+            .insert_tool_call(&ToolCallRecord {
+                id: "t1".into(),
+                session_id: "s".into(),
+                run_id: Some(run.id.to_string()),
+                invocation_id: Some("i".into()),
+                tool_call_id: Some("c".into()),
+                name: "edit_file".into(),
+                arguments_json: "{}".into(),
+                result_json: "{\"error\":{\"code\":\"EDIT_CONFLICT\"},\"success\":false}".into(),
+                success: false,
+                duration_ms: 1,
+                created_at: now_millis(),
+            })
+            .unwrap();
+        let knowledge = KnowledgeService::new(storage.clone());
+        let report = knowledge.retro(run.id.as_str()).unwrap();
+        assert_eq!(report.edit_conflicts, 1);
+        assert!(!report.candidates.is_empty());
+        let first = knowledge.list_experiences(None, 10).unwrap();
+        assert_eq!(first.len(), 2);
+        // second retro dedups by title and bumps occurrences
+        let calls_before = first[0].occurrences;
+        knowledge.retro(run.id.as_str()).unwrap();
+        let after = knowledge.list_experiences(None, 10).unwrap();
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[0].occurrences, calls_before + 1);
+        assert_eq!(after[0].status, ExperienceStatus::Candidate);
+    }
+
+    #[tokio::test]
+    async fn evolution_loop_promotes_repeated_candidates_and_tracks_outcome_feedback() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let project = Project {
+            id: ProjectId::new(),
+            name: "p".into(),
+            root: "/tmp/p".into(),
+            created_at: now_millis(),
+            updated_at: now_millis(),
+        };
+        storage.upsert_project(&project).unwrap();
+        let insert_run = |status: RunStatus| {
+            let run = Run {
+                id: RunId::new(),
+                project_id: project.id.clone(),
+                request: "evolve".into(),
+                strategy: ExecutionStrategy::Focused,
+                status,
+                risk: RiskLevel::Low,
+                base_revision: None,
+                plan_revision: 0,
+                created_at: now_millis(),
+                updated_at: now_millis(),
+            };
+            storage.insert_run(&run).unwrap();
+            run.id.to_string()
+        };
+        let completed = insert_run(RunStatus::Completed);
+        let knowledge = KnowledgeService::new(storage.clone());
+
+        for _ in 0..5 {
+            knowledge
+                .add_experience_candidate("Read before edit", "Always re-read before editing.", json!({}), json!({}))
+                .unwrap();
+        }
+        knowledge.complete_evolution(&completed).unwrap();
+        let after_first = knowledge.list_experiences(None, 10).unwrap();
+        let exp = after_first.iter().find(|e| e.title == "Read before edit").unwrap();
+        assert_eq!(exp.status, ExperienceStatus::Validated, "3+ occurrences auto-validate a candidate");
+        knowledge.complete_evolution(&completed).unwrap();
+        let after_second = knowledge.list_experiences(None, 10).unwrap();
+        let exp = after_second.iter().find(|e| e.title == "Read before edit").unwrap();
+        assert_eq!(exp.status, ExperienceStatus::Active, "5+ occurrences auto-activate a validated experience");
+
+        let (fragment, ids) = knowledge.context_fragment_with_ids(Some(project.id.as_str()), 5).unwrap();
+        assert!(fragment.contains("Always re-read before editing."));
+        assert_eq!(ids.len(), 1, "active experience id is reported for application tracking");
+        let confidence_active = knowledge
+            .list_experiences(None, 10)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.id == ids[0])
+            .unwrap()
+            .confidence;
+
+        knowledge.record_applied_experiences(&completed, Some(project.id.as_str()), &ids).unwrap();
+        let report = knowledge.complete_evolution(&completed).unwrap();
+        assert_eq!(report.applied, vec!["Read before edit".to_string()]);
+        let after_success = knowledge.list_experiences(None, 10).unwrap();
+        let exp = after_success.iter().find(|e| e.title == "Read before edit").unwrap();
+        assert!(exp.confidence > confidence_active, "successful application raises confidence");
+        assert_eq!(exp.occurrences, 5, "repeated complete_evolution for one run is idempotent");
+        assert!(exp.last_applied_at.is_some());
+        let confidence_after_success = exp.confidence;
+        knowledge.complete_evolution(&completed).unwrap();
+        let after_repeat = knowledge.list_experiences(None, 10).unwrap();
+        let exp = after_repeat.iter().find(|e| e.title == "Read before edit").unwrap();
+        assert_eq!(exp.confidence, confidence_after_success, "outcome feedback is applied once per run");
+
+        let mut deprecated_seen = false;
+        for _ in 0..5 {
+            let failed = insert_run(RunStatus::Failed);
+            knowledge.record_applied_experiences(&failed, Some(project.id.as_str()), &ids).unwrap();
+            let report = knowledge.complete_evolution(&failed).unwrap();
+            if !report.deprecated.is_empty() {
+                deprecated_seen = true;
+                break;
+            }
+        }
+        assert!(deprecated_seen);
+        let final_exp = knowledge.list_experiences(None, 10).unwrap().into_iter().find(|e| e.title == "Read before edit").unwrap();
+        assert_eq!(final_exp.status, ExperienceStatus::Deprecated, "repeated failed applications deprecate an experience");
+        let (fragment_empty, ids_empty) = knowledge.context_fragment_with_ids(Some(project.id.as_str()), 5).unwrap();
+        assert!(!ids_empty.contains(&final_exp.id));
+        assert!(!fragment_empty.contains("Always re-read before editing."));
+    }
+
+    #[test]
+    fn knowledge_roundtrip_and_context() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let service = KnowledgeService::new(storage);
+        service
+            .add_knowledge(Some("p1"), "fact", "API entry", "All requests go through src/api", None)
+            .unwrap();
+        let (exp, created) = service
+            .add_experience_candidate("Read before edit", "Always read first.", json!({}), json!({}))
+            .unwrap();
+        assert!(created);
+        service.set_experience_status(&exp.id, ExperienceStatus::Active).unwrap();
+        let fragment = service.context_fragment(Some("p1"), 5).unwrap();
+        assert!(fragment.contains("API entry"));
+        assert!(fragment.contains("Always read first"));
+    }
+
+    #[tokio::test]
+    async fn readiness_writes_report_and_measurements() {
+        let base = std::env::temp_dir().join(format!("forge-ready-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(base.join(".agent")).unwrap();
+        std::fs::write(base.join("README.md"), "# demo").unwrap();
+        std::fs::write(base.join("Cargo.toml"), "[package]\nname=\"demo\"").unwrap();
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let service = KnowledgeService::new(storage.clone());
+        let report = service.readiness_audit(&base, None, false).unwrap();
+        assert!(report.scores.contains_key("documentation"));
+        assert!(Path::new(&report.report_path).exists());
+        assert!(!storage.list_measurements(None, 20).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(base);
+    }

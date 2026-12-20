@@ -71,6 +71,7 @@ pub struct CommandSubject {
     args: Vec<String>,
     env: BTreeMap<String, String>,
     timeout_secs: u64,
+    sandboxed: bool,
 }
 
 impl CommandSubject {
@@ -87,6 +88,7 @@ impl CommandSubject {
             args,
             env: BTreeMap::new(),
             timeout_secs: 300,
+            sandboxed: false,
         }
     }
 
@@ -97,6 +99,13 @@ impl CommandSubject {
 
     pub fn with_timeout(mut self, secs: u64) -> Self {
         self.timeout_secs = secs.max(1);
+        self
+    }
+
+    /// Run the subject under the OS sandbox (writes limited to the fixture
+    /// workspace, network denied).
+    pub fn with_sandbox(mut self, sandboxed: bool) -> Self {
+        self.sandboxed = sandboxed;
         self
     }
 }
@@ -111,7 +120,14 @@ impl SubjectRuntime for CommandSubject {
     }
     async fn run(&self, request: &SubjectRequest) -> Result<SubjectExecution, ForgeError> {
         let args: Vec<String> = self.args.iter().map(|a| expand_arg(a, request)).collect();
-        let mut process = ProcessSpec::new(self.program.clone(), args, request.workspace.clone(), self.timeout_secs);
+        let (program, args) = if self.sandboxed {
+            let spec = forge_environment::SandboxSpec::new(vec![request.workspace.clone()]);
+            forge_environment::wrap_command(&self.program, &args, &spec)
+                .map_err(|e| ForgeError::InvalidInput(e.to_string()))?
+        } else {
+            (self.program.clone(), args)
+        };
+        let mut process = ProcessSpec::new(program, args, request.workspace.clone(), self.timeout_secs);
         process.env = self.env.clone();
         let supervisor = ProcessSupervisor::in_memory();
         let started = Instant::now();
@@ -335,83 +351,5 @@ impl LabHarness {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use forge_evaluation::{load_independent_fixture, prepare_fixture_workspace};
-
-    fn temp_dir(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "forge-harness-{label}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn fixture() -> IndependentFixture {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../benchmarks/fixtures/foundation/symbol-exploration");
-        load_independent_fixture(&dir).unwrap()
-    }
-
-    #[tokio::test]
-    async fn mock_execution_success_is_distinct_from_independent_acceptance() {
-        let dir = temp_dir("mock");
-        let fixture = fixture();
-        let workspace = dir.join("ws");
-        prepare_fixture_workspace(&fixture, &workspace).unwrap();
-        let harness = LabHarness;
-        let evaluation = harness
-            .evaluate(&MockSubject::new("mock-ok", true), &fixture, &workspace, "find OrdersSheet")
-            .await
-            .unwrap();
-        assert!(evaluation.outcome.execution_success);
-        assert!(!evaluation.outcome.checks_passed);
-        assert!(!evaluation.outcome.task_success);
-        assert_eq!(evaluation.subject_kind, SubjectKind::Mock);
-        // workspace inside fixture dir is refused
-        let unsafe_result = harness.evaluate(&MockSubject::new("bad", true), &fixture, &fixture.dir, "").await;
-        assert!(unsafe_result.is_err());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[tokio::test]
-    async fn command_candidate_passes_and_replay_reproduces_failure() {
-        let dir = temp_dir("command");
-        let fixture = fixture();
-        let workspace = dir.join("ws");
-        prepare_fixture_workspace(&fixture, &workspace).unwrap();
-        let harness = LabHarness;
-        let script = r#"printf '%s' '{"symbol":"OrdersSheet","consumers":["src/screen.ts"],"tests":["src/orders.test.ts"]}' > "{workspace}/context.json""#;
-        let subject = CandidateForgeSubject::new("sh", vec!["-c".into(), script.into()])
-            .with_id("candidate-v1");
-        let evaluation = harness
-            .evaluate(&subject, &fixture, &workspace, "find OrdersSheet")
-            .await
-            .unwrap();
-        assert!(evaluation.outcome.execution_success);
-        assert!(evaluation.outcome.checks_passed, "checks: {:?}", evaluation.outcome.checks);
-        assert!(evaluation.outcome.task_success);
-        assert_eq!(evaluation.subject_kind, SubjectKind::Candidate);
-        assert!(evaluation.wall_duration_ms < 10_000);
-
-        // replay of a recorded failed execution leaves the workspace failing acceptance
-        let ws2 = dir.join("ws2");
-        prepare_fixture_workspace(&fixture, &ws2).unwrap();
-        let recorded = SubjectExecution {
-            success: true,
-            exit_code: Some(0),
-            duration_ms: 12,
-            stdout_tail: "recorded".into(),
-            stderr_tail: String::new(),
-            self_reported: BTreeMap::from([("model_requests".to_string(), 3.0)]),
-        };
-        let replay = ReplaySubject::from_json("replay-1", &serde_json::to_string(&recorded).unwrap()).unwrap();
-        let replayed = harness.evaluate(&replay, &fixture, &ws2, "").await.unwrap();
-        assert!(replayed.execution.success);
-        assert!(!replayed.outcome.task_success);
-        assert_eq!(replay.kind(), SubjectKind::Replay);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-}
+#[path = "lab_harness_tests.rs"]
+mod tests;

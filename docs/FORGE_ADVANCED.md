@@ -77,16 +77,16 @@ Legend: implemented / partial / deferred.
 | A03 CAS & Snapshot | **implemented** | `ObjectStore` (blobs, deterministic tree objects, snapshots, persistent tree update/remove, flatten, snapshot read, diff, integrity verify, references, staging cleanup, mark-and-sweep GC with creation grace), git-aware capture preserving dirty tracked + untracked files, incremental capture with content/tree dedup, CLI `forge fabric capture|snapshots|show|diff|read|verify|staging-clean|gc`; snapshot capture wired into `forge run`/`forge team`; `run.change_set` durable event. | Capture scans every working-tree file (no mtime cache or file watcher yet); non-UTF-8 paths skipped (reported); files > 50 MB skipped (reported in metadata); no snapshot deletion/restore-to-working-tree UI; GC does not manage legacy artifact objects that never got a cas_objects row (they are still kept as roots via `artifacts`). |
 | B01 CodeGraph Gateway | **partial** | Generic provider boundary (local provider + injectable via `ToolGateway::with_codegraph`), stable symbol key (`path::kind::name`), `symbols_in_file`, `EngineeringGraphService` query/explore, `QueryMetadata` with freshness/providers/limitations, `engineering_context` tool + alias `engineering.context`/`engineering.explore`, CLI `forge codegraph ...`. | Syntax-level local provider only; no tree-sitter/LSP/SCIP/external MCP adapter; symbol keys do not survive file renames; no incremental indexing/watcher; `include` sections are informational only; freshness is always `current` for indexed results with explicit limitation text. |
 | B02 Context Pack | **partial** | Existing layered `ContextPack` + stable prompt prefix; high-level graph context with shared token budget across multiple symbols; a compact `engineering_context` payload suited for prompt assembly. | Graph results are not yet auto-merged into the CLI team ContextPack; no persisted ContextManifest artifact per invocation; no graph-based context selection ranking. |
-| B03 Virtual workspace | **implemented core** | `workspace_layers` (`0018`), `VirtualWorkspace` fork/open/read/write/delete/atomic transaction with revision CAS, expected-content checks, `changes`/`diff_against_base`/`checkpoint_snapshot`/`discard`, CLI `forge fabric layer ...`; Sanguo dirty snapshot experiment; NSH 工作区 page shows snapshots, layers, layer diff and safe materialize into the data dir. | Directory entries/deletes, layer merge/retention/GC policy, editing from the NSH page (read-mostly). |
+| B03 Virtual workspace | **implemented core** | `workspace_layers` (`0018`), `VirtualWorkspace` fork/open/read/write/delete/atomic transaction with revision CAS, expected-content checks, `changes`/`diff_against_base`/`checkpoint_snapshot`/`discard`, CLI `forge fabric layer ...`; Sanguo dirty snapshot experiment; NSH 工作区 page lists snapshots/layers/diffs, creates a layer from the latest snapshot (`/fabric/layer/fork`), writes files into a layer (`/fabric/layer/write`) and materializes into the data dir. | Directory entries/deletes, layer merge/retention/GC policy, visual diff editor. |
 | B04 Materialization | **implemented core** | `Materializer` incremental snapshot sync into a slot (sidecar manifest outside slot, file/symlink/mode handling, removed-file cleanup, integrity validation, untracked build outputs preserved), `MaterializationPool` LRU reuse, CLI `fabric layer materialize`, Lab candidate slots use the same overlap-safe sync. | Declared generated-source capture (`ProcessWritePolicy`), slot affinity/toolchain cost model, crash recovery, parallel compile slots benchmark. |
 | B05 Native Clone & LayerFS | **partial (previous round)** | Shared / NativeClone (APFS CoW + copy fallback) / GitWorktree backends with manifest snapshots and contract tests; CAS virtual layer backend. | LayerFS/OverlayFS/reflink backends and backend benchmark matrix deferred (external LayerFS unavailable). |
 | B06 Graph Overlay | **implemented core** | `GraphFileSnapshot`/`GraphFragment`/`GraphOverlay`: merged source queries, public API fingerprint, added/removed/signature-changed detection, invalidated consumers, freshness/limitations, CLI `fabric layer context`, NSH 代码图 page for symbol context queries; Sanguo signature-change experiment. | Per-symbol freshness (currently overlay-wide), in-memory provider (temp merged dir used), persistent fragment cache, semantic (non-identifier) dependency invalidation. |
 | B07 Semantic Editing | **partial** | `replace_symbol_body` ToolGateway tool (hash guard, write scope, approval, edit journal, diff) + `forge fabric layer replace-symbol-body`; brace languages, strings/comments/lifetimes handling; tests. | Signature edit, add import, rename symbol, Python body editing, AST-level syntax validation (brace-balance only). |
-| B08 Action Graph / test impact | **implemented core** | `forge-verification/src/action_graph.rs`: `plan_test_impact` (explicit project mapping → compiler/build manifest → codegraph references → naming conventions; unknown mapping expands to all declared targets), `plan_action_graph` (Generate/Compile/Check/Test nodes with dependencies, `BuildFingerprint` keyed by snapshot + env + args), `EvidenceStamp`/`invalidation_reasons` (snapshot, public API, action keys), CLI `forge actions plan|impact`; Sanguo materialized-copy experiment. | Action execution scheduler/cache-store integration beyond fingerprints and verification cache, compiler-derived dependency graph (uses manifest directory heuristics), per-target evidence persistence table. |
+| B08 Action Graph / test impact | **implemented core** | `forge-verification/src/action_graph.rs`: `plan_test_impact` (explicit → compiler/build manifest → codegraph references → naming conventions; unknown expands to all), `plan_action_graph` (Generate/Compile/Check/Test nodes with dependencies, snapshot/env/args `BuildFingerprint`), `execute_action_graph` (dependency-order execution, failed-dependency skipping, persistent cache in `verification_cache` under `action:<fingerprint>`, cached rerun after input change), `EvidenceStamp`/`invalidation_reasons`, CLI `forge actions plan|impact|run`; Sanguo materialized-copy experiment (2 tests cached 2/2 on repeat). | No compiler-derived dependency graph (manifest-directory heuristics), no action-level resource leasing inside the action runner (verification engine retains leases for its own runs). |
 | C01 Agent Genome | **implemented core** | Agent genome reuses existing `AgentRevision`; `forge evolution propose-agent` clones the active revision, applies enable/disable skill, context policy, model policy or instruction mutations, stores revision `N+1` inactive (`insert_agent_revision_only`), records baseline/candidate in the proposal; promotion activates revision, rollback restores baseline. | Additional mutation kinds (tools/knowledge refs) and automatic genome mutation search. |
-| C02–C07 Evolution | **implemented core** | Opportunity aggregation by `(kind, fingerprint)` with confidence/benefit; proposals for Agent/Team/Knowledge plus generic target kinds; experiments + samples + `compare_evaluations`/`PromotionDecision`; explicit approval required for `awaiting_approval`; `promote`/`rollback` with active revision pointer + promotion records; Team candidate (`insert_team_revision_only`, coordination/concurrency mutations); Knowledge candidate activates an experience on promotion and deprecates on rollback; CLI + NSH 进化中心 (scan, approve/promote, reject, rollback). | Skill/Workflow/Tool/Provider/Runtime candidate activation (promotion returns explicit "not implemented yet" for those kinds); automatic opportunity→candidate generation and model-driven experiment runners; no policy ranking beyond confidence×occurrence. |
-| D01–D07 Forge Lab | **implemented core** | Migration `0020`; `LabService` forks a `VirtualWorkspace` from a snapshot, stages files, materializes to an isolated slot under `data_dir/lab/slots`, builds via `ProcessSupervisor` (log in CAS, artifact metadata), creates versioned `RuntimeBundle` manifests (binary/pi runtime/protocol/source snapshot), explicit-approval `promote_bundle`/`rollback_bundle`; `LabHarness` + `SubjectRuntime` (`CommandSubject`, `InstalledForgeSubject`, `CandidateForgeSubject`, `MockSubject`, `ReplaySubject`) scoring workspace with `CommandIndependentEvaluator`; CLI `forge lab ...`; NSH 实验室 page with approval gate. | Full `cargo build -p forge-cli` candidate build remains an opt-in documented command (not run in this environment); OS-level sandbox for untrusted candidates; automatic first-improvement orchestration; Provider Lab / Tool Evolution policy engines. |
-| NSH Fabric/Evolution/Lab workspaces (§56–§61) | **implemented core** | `ui-native` routes `/fabric/snapshots|layers|layer/diff|materialize`, `/graph/context`, `/evolution/opportunities|scan|proposals|experiments|active|promotions|propose_agent|promote|reject|rollback`, `/lab/improvements|candidates|releases|active|promote|rollback`; sidebar sections 工程 / 进化 / 实验室; read-mostly FabricView (layers + diff + materialize), GraphView, EvolutionView (approval/reject/rollback actions), LabView (approval-gated releases + rollback). | No layer editing/creation or multi-hop graph visualization beyond returned context; no pagination/virtualized lists for large collections yet. |
+| C02–C07 Evolution | **implemented core** | Opportunity aggregation; proposals for Agent/Team/Knowledge/Skill and generic config targets; experiments/samples via `compare_evaluations` + `PromotionDecision`; explicit approval for `awaiting_approval`; `promote`/`rollback` with active revision pointers + promotion records for **every** target kind: Agent/Team activate revision rows, Knowledge activates/deprecates experiences, Skill writes an overlay under `<data_dir>/skills/<id>/` with history/rollback to builtin baseline (CLI `load_skill_registry` overlays it), Workflow/Tool/Provider/ContextPolicy/RuntimeComponent persist immutable revision files under `<data_dir>/evolution/configs/<kind>/<id>/r<N>.json` and expose `active_config`; CLI `propose-skill|propose-config|active-config`; NSH 进化中心 (scan, approve/reject, rollback). | Generic config targets are approved configuration artifacts for consumers to read via `active_config`; there is no automatic mutation of tool allowlists (ADR-020 forbids auto-expanding permissions) or external provider credentials. |
+| D01–D07 Forge Lab | **implemented core** | Migration `0020`; `LabService` forks layers, materializes isolated slots, builds via `ProcessSupervisor` with optional OS sandbox (`forge-environment::sandbox`: macOS `sandbox-exec`, Linux `bwrap`), stores logs in CAS/artifact metadata, creates versioned `RuntimeBundle` manifests (binary/Pi runtime dist/protocol/snapshot; copies host Pi runtime dist into slot when the snapshot omits gitignored `dist/`), explicit-approval `promote_bundle`/`rollback_bundle`; `LabHarness` + `SubjectRuntime` implementations with optional sandboxed command subjects; CLI + NSH 实验室 approval UI; real self-build `cargo build -p forge-cli --offline` inside a sandboxed Lab slot succeeded and candidate `doctor` reported 19 migrations/node/pi runtime ok. | Linux `bwrap` path is implemented but untested on this macOS host; sandbox is opt-in (`--sandbox`) and relies on the platform tool; no automatic first-improvement orchestration. |
+| NSH Fabric/Evolution/Lab workspaces (§56–§61) | **implemented core** | `ui-native/src/engineering.rs` routes `/fabric/snapshots|layers|layer/fork|layer/write|layer/diff|materialize`, `/graph/context`, `/evolution/*`, `/lab/*`; sidebar 工程 / 进化 / 实验室; `FabricView`, `GraphView`, `EvolutionView`, `LabView`; store slice `state/engineering.ts`; `nsh check` clean; route test; `nsh run .` built, connected to dev server (visual screenshot blocked by macOS screen-recording/accessibility permissions on this host). | No visual canvas for graph neighborhoods (context list), no pagination/virtualization for huge lists, UI editing is single-file text staging only. |
 
 ## CLI additions
 
@@ -240,7 +240,7 @@ and `evaluator.toml` (never copied into the workspace; commands receive
 
 ## Verification performed in this environment
 
-- `cargo test --workspace`: **211 passed, 0 failed** across 45 test binaries/suites.
+- `cargo test --workspace`: **219 passed, 0 failed** across 45 test binaries/suites; `cargo check --workspace --all-targets` emits **0 warnings**.
   New tests cover CAS tree/snapshot/dirty capture/diff/verify/GC/staging, graph
   service and `engineering_context`, observations/detectors, independent
   evaluator/fixtures/comparison/promotion gate, the Step 4 vertical slice,
@@ -290,6 +290,11 @@ and `evaluator.toml` (never copied into the workspace; commands receive
   reported execution success but independent acceptance failed (`task_success =
   false`, exit 1).
 
+- **Self-project Lab build (real build)**: captured the refactored thunder workspace (378 files) as snapshot `a6125f94…`, forked/materalized candidate `3b810b99…`, built `cargo build -p forge-cli --offline` inside the slot under the macOS sandbox (exit 0, 7.6 s, binary 41,077,368 B, BLAKE3 `390e27a1…`); the slot binary ran `doctor` with `database: 19 migrations applied`, node and copied Pi runtime ok; two runtime bundles created (`forge#1` promoted, `forge#2` with host-fallback Pi runtime promoted to generation 2 after allowing re-bundling a promoted candidate); rollback returned to `forge#1` at generation 3. Lab harness with the candidate binary (sandboxed) on `symbol-exploration`: `execution_success=true, checks_passed=true, task_success=true` (wall 389 ms).
+- **Action Graph cache (real run)**: `forge actions run` on the materialized Sanguo copy with `--changed app/src/screens/orders.tsx` executed 2 test actions (passed), and the second identical run reported `cached=2/2` from the persistent cache.
+- **Evolution all targets (CLI)**: `propose-skill` → experiment → promote wrote `skills/review-changes/SKILL.md` and `forge skills list` showed the overlay; rollback removed the overlay back to the builtin baseline; `propose-config context_policy global` promoted and `active-config` returned `{"max_items":4}`.
+- **Real-model benchmark (opt-in)**: `forge run --provider magpie --model mistral/mistral-5-flash` on a prepared `symbol-exploration` workspace wrote valid `context.json`; independent evaluator returned `execution_success=true, checks_passed=true, task_success=true` (run usage in=405 out=118, cache_read=5120, latency 2170 ms). Credentials came from the local Pi auth store; no secrets are stored in the repo.
+
 ## Known limitations and deviations
 
 - No SQLx migration; storage remains `rusqlite` with the existing single writer.
@@ -301,39 +306,38 @@ and `evaluator.toml` (never copied into the workspace; commands receive
 - `ObjectStore` and `ArtifactStore` share `objects/b3/` and `cas_objects`; existing
   artifacts created before migration `0017` get a `cas_objects` row only when imported
   again. GC treats all `artifacts` rows as roots, so old artifacts are not deleted.
-- Independent evaluator executes fixture commands as local processes; OS-level
-  sandboxing and separate execution identities for untrusted candidates are not yet
-  implemented (only directory separation).
+- Independent evaluator executes fixture commands as local processes; Lab subjects and
+  builds support opt-in OS sandboxing (macOS Seatbelt / Linux bubblewrap) but there is
+  no container/VM isolation or separate OS identity for untrusted code. The Linux
+  bubblewrap path is implemented but was not exercised on this macOS host.
 - Promotion gate is deterministic/paired; statistical confidence intervals and
   multi-iteration randomization are deferred.
-- Evolution promotion is implemented for Agent, Team and Knowledge targets; Skill,
-  Workflow, Tool, Provider, ContextPolicy and RuntimeComponent proposals can be
-  stored but promotion rejects them with an explicit "not implemented yet" error.
-  Knowledge rollback deprecates the experience (no hard delete).
-- Lab candidate builds are executed through `ProcessSupervisor` but there is no OS
-  sandbox; candidates are trusted local source changes separated by directories
-  only. The real `cargo build -p forge-cli` candidate build is an opt-in documented
-  command and was not run here (the Sanguo candidate build used a deterministic
-  stub build command to exercise the release lifecycle).
-- Lab harness does not call real model providers; deterministic command/mock/replay
-  subjects and the independent evaluator are used (real-provider runs require
-  credentials/budget approval).
-- Action Graph fingerprints actions and plans dependencies, but there is no
-  persistent action-result cache table yet (verification cache remains the executor
-  cache); test-target mapping is declared in `.agent/project.toml`; codegraph
-  test-impact scanning checks up to 64 symbols per changed file with one context
-  query each (bounded heuristic, no persistent graph cache yet).
-- VirtualWorkspace supports file-level overlay/rename/delete, not explicit
-  directory entries; GraphOverlay freshness is overlay-wide rather than
-  per-symbol; semantic edit handles brace bodies only (no signature/import/rename);
-  Materializer does not yet capture generated source changes from build processes.
-- NSH pages are read-mostly: they list snapshots/layers/diffs, query graph context
-  and approve/reject/promote/rollback through routes, but do not create layers or
-  edit files from the UI; large collections are not virtualized yet.
+- Evolution rollback toggles between current and previous revision for Agent/Team/Skill/
+  config targets (the pointer records `previous = old active`); Knowledge rollback
+  deprecates the experience without deleting rows. Skill overlays live in
+  `<data_dir>/skills` and are merged by the CLI skill loader; the NSH runtime path
+  currently uses the same CLI-built context for runs.
+- Generic Workflow/Tool/Provider/ContextPolicy/RuntimeComponent evolution targets store
+  approved revision artifacts and expose `active_config`; they do not automatically
+  rewrite tool allowlists, provider credentials or runtime bundles (runtime bundles
+  are owned by Lab; ADR-020 forbids permission expansion).
+- Action Graph fingerprints and caches actions in the existing `verification_cache`
+  table (`action:` prefix); there is no compiler-derived dependency graph or action
+  scheduler with resource leases (the verification engine owns leases for its runs).
+- Lab candidate builds use a sandbox when `--sandbox` is passed; generated Pi runtime
+  dist fallback copies from the host when the snapshot omitted gitignored build outputs.
+- VirtualWorkspace supports file-level overlay/rename/delete, not explicit directory
+  entries; GraphOverlay freshness is overlay-wide rather than per-symbol; semantic edit
+  handles brace bodies only (no signature/import/rename).
+- NSH pages are read-mostly with layer creation and single-file text staging; there is
+  no graph neighborhood canvas or list virtualization yet. `nsh run .` connected to the
+  dev server, but screenshots could not be captured on this host because macOS screen
+  recording/accessibility permissions are denied to the terminal.
 
 ## Suggested next round
 
-- Opt-in real-model paired benchmarks on Sanguo fixtures (credentials/budget
-  required), and an opt-in full candidate `forge-cli` build in a Lab slot.
-- Skill/Workflow/Tool/Provider evolution activation policies, per-symbol graph
-  freshness, and a persistent Action Graph result cache.
+- Run real-model paired benchmarks on the full Sanguo headless fixtures where the
+  iOS/NSH test environment and credentials are available (the foundation fixture
+  real-model run is recorded above).
+- Exercise the Linux bubblewrap sandbox and add per-symbol graph freshness plus a
+  compiler-derived action dependency graph if needed.

@@ -12,11 +12,16 @@ use forge_evaluation::{
 use forge_store::Storage;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
+
+mod lifecycle;
+mod release;
 
 #[derive(Clone)]
 pub struct EvolutionService {
     storage: Arc<Storage>,
+    data_dir: PathBuf,
 }
 
 fn parse_target_kind(raw: &str) -> Result<EvolutionTargetKind, ForgeError> {
@@ -121,9 +126,20 @@ fn sample_metrics_to_map(value: &Value) -> BTreeMap<String, f64> {
     out
 }
 
+fn config_kind_supported(kind: EvolutionTargetKind) -> bool {
+    matches!(
+        kind,
+        EvolutionTargetKind::Workflow
+            | EvolutionTargetKind::Tool
+            | EvolutionTargetKind::Provider
+            | EvolutionTargetKind::ContextPolicy
+            | EvolutionTargetKind::RuntimeComponent
+    )
+}
+
 impl EvolutionService {
-    pub fn new(storage: Arc<Storage>) -> Self {
-        Self { storage }
+    pub fn new(storage: Arc<Storage>, data_dir: impl Into<PathBuf>) -> Self {
+        Self { storage, data_dir: data_dir.into() }
     }
 
     pub fn storage(&self) -> &Arc<Storage> {
@@ -341,6 +357,133 @@ impl EvolutionService {
         Ok(proposal)
     }
 
+    /// Create a skill content candidate. Nothing is written to the skill overlay
+    /// directory until promotion is approved.
+    pub fn create_skill_candidate(
+        &self,
+        opportunity_id: Option<&str>,
+        skill_id: &str,
+        content: &str,
+        manifest: Option<&str>,
+        hypothesis: &str,
+    ) -> Result<EvolutionProposal, ForgeError> {
+        let skill_id = skill_id.trim();
+        if skill_id.is_empty()
+            || !skill_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(ForgeError::InvalidInput(format!("invalid skill id: {skill_id}")));
+        }
+        if content.trim().is_empty() || hypothesis.trim().is_empty() {
+            return Err(ForgeError::InvalidInput("content and hypothesis are required".into()));
+        }
+        if let Some(opp_id) = opportunity_id {
+            self.get_opportunity(opp_id)?;
+        }
+        let now = now_millis();
+        let candidate_revision = release::next_skill_revision(&self.data_dir, skill_id)?;
+        let baseline_revision = self
+            .storage
+            .get_active_revision(EvolutionTargetKind::Skill.as_str(), skill_id, GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)?
+            .map(|p| p.active_revision)
+            .unwrap_or(0);
+        let proposal = EvolutionProposal {
+            id: EvolutionProposalId::new(),
+            opportunity_id: opportunity_id.map(OpportunityId::from),
+            target_kind: EvolutionTargetKind::Skill,
+            target_id: Some(skill_id.to_string()),
+            baseline_revision: Some(baseline_revision),
+            candidate_revision: Some(candidate_revision),
+            hypothesis: hypothesis.trim().to_string(),
+            proposed_change: json!({
+                "kind": "skill",
+                "skill_id": skill_id,
+                "content": content,
+                "manifest": manifest,
+            }),
+            risk: "medium".into(),
+            status: "candidate".into(),
+            revision: 1,
+            created_at: now,
+            updated_at: now,
+        };
+        self.storage.insert_evolution_proposal(&proposal)?;
+        Ok(proposal)
+    }
+
+    /// Create a generic approved-configuration candidate for workflow/tool/
+    /// provider/context-policy/runtime-component targets. The active pointer
+    /// selects the revision file under `<data_dir>/evolution/configs/`.
+    pub fn create_config_candidate(
+        &self,
+        opportunity_id: Option<&str>,
+        target_kind: &str,
+        target_id: &str,
+        config: Value,
+        hypothesis: &str,
+        risk: Option<&str>,
+    ) -> Result<EvolutionProposal, ForgeError> {
+        let kind = parse_target_kind(target_kind)?;
+        if !config_kind_supported(kind) {
+            return Err(ForgeError::InvalidInput(format!(
+                "target kind '{}' requires a dedicated candidate method",
+                kind.as_str()
+            )));
+        }
+        let target_id = target_id.trim();
+        if target_id.is_empty() || hypothesis.trim().is_empty() {
+            return Err(ForgeError::InvalidInput("target_id and hypothesis are required".into()));
+        }
+        if let Some(opp_id) = opportunity_id {
+            self.get_opportunity(opp_id)?;
+        }
+        let now = now_millis();
+        let candidate_revision = release::next_config_revision(&self.data_dir, kind.as_str(), target_id)?;
+        let baseline_revision = self
+            .storage
+            .get_active_revision(kind.as_str(), target_id, GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)?
+            .map(|p| p.active_revision)
+            .unwrap_or(0);
+        let proposal = EvolutionProposal {
+            id: EvolutionProposalId::new(),
+            opportunity_id: opportunity_id.map(OpportunityId::from),
+            target_kind: kind,
+            target_id: Some(target_id.to_string()),
+            baseline_revision: Some(baseline_revision),
+            candidate_revision: Some(candidate_revision),
+            hypothesis: hypothesis.trim().to_string(),
+            proposed_change: json!({"kind": "config", "config": config}),
+            risk: risk.unwrap_or("medium").to_string(),
+            status: "candidate".into(),
+            revision: 1,
+            created_at: now,
+            updated_at: now,
+        };
+        self.storage.insert_evolution_proposal(&proposal)?;
+        Ok(proposal)
+    }
+
+    pub fn active_config(
+        &self,
+        target_kind: &str,
+        target_id: &str,
+        scope_kind: &str,
+        scope_id: &str,
+    ) -> Result<Option<Value>, ForgeError> {
+        let kind = parse_target_kind(target_kind)?;
+        let Some(pointer) = self
+            .storage
+            .get_active_revision(kind.as_str(), target_id, scope_kind, scope_id)?
+        else {
+            return Ok(None);
+        };
+        if pointer.active_revision == 0 {
+            return Ok(None);
+        }
+        release::read_config_revision(&self.data_dir, kind.as_str(), target_id, pointer.active_revision)
+    }
+
     pub fn list_proposals(&self, limit: usize) -> Result<Vec<EvolutionProposal>, ForgeError> {
         Ok(self.storage.list_evolution_proposals(limit)?)
     }
@@ -530,221 +673,6 @@ impl EvolutionService {
         Ok(comparison)
     }
 
-    /// Promote an eligible/awaiting-approval proposal. Only Agent and Team
-    /// revisions have implemented activation; other targets return a clear error.
-    pub fn promote(
-        &self,
-        proposal_id: &str,
-        approved_by: Option<&str>,
-        scope_kind: &str,
-        scope_id: &str,
-    ) -> Result<(PromotionRecord, ActiveRevisionPointer), ForgeError> {
-        let proposal = self.get_proposal(proposal_id)?;
-        if !matches!(proposal.status.as_str(), "eligible" | "awaiting_approval") {
-            return Err(ForgeError::InvalidInput(format!(
-                "proposal {} is not eligible for promotion (status={})",
-                proposal.id, proposal.status
-            )));
-        }
-        if proposal.status == "awaiting_approval" && approved_by.map(|s| s.trim().is_empty()).unwrap_or(true) {
-            return Err(ForgeError::InvalidInput(
-                "promotion requires explicit approval (--approved-by NAME)".into(),
-            ));
-        }
-        let now = now_millis();
-        if proposal.target_kind == EvolutionTargetKind::Knowledge {
-            let approver = approved_by
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .unwrap_or("approved");
-            let change = &proposal.proposed_change;
-            let title = change.get("title").and_then(|v| v.as_str()).ok_or_else(|| ForgeError::InvalidInput("knowledge proposal missing title".into()))?;
-            let rule = change.get("rule").and_then(|v| v.as_str()).ok_or_else(|| ForgeError::InvalidInput("knowledge proposal missing rule".into()))?;
-            let scope = change.get("scope").cloned().unwrap_or_else(|| json!({}));
-            let knowledge = KnowledgeService::new(self.storage.clone());
-            let (experience, _) = knowledge
-                .add_experience_candidate(title, rule, scope, json!({"proposal_id": proposal.id.as_str(), "approved_by": approver}))?;
-            knowledge.set_experience_status(&experience.id, ExperienceStatus::Active)?;
-            let pointer = ActiveRevisionPointer {
-                target_kind: EvolutionTargetKind::Knowledge.as_str().to_string(),
-                target_id: experience.id.clone(),
-                scope_kind: scope_kind.to_string(),
-                scope_id: scope_id.to_string(),
-                active_revision: 1,
-                previous_revision: None,
-                generation: 1,
-                updated_at: now,
-            };
-            self.storage.set_active_revision(&pointer)?;
-            let promotion = PromotionRecord {
-                id: PromotionId::new(),
-                target_kind: EvolutionTargetKind::Knowledge.as_str().to_string(),
-                target_id: experience.id,
-                old_revision: None,
-                new_revision: Some(1),
-                decision: "promoted".into(),
-                approved_by: Some(approver.to_string()),
-                created_at: now,
-                rolled_back_at: None,
-            };
-            self.storage.insert_promotion(&promotion)?;
-            self.storage.set_evolution_proposal_status(proposal.id.as_str(), "promoted", now)?;
-            if let Some(opp_id) = &proposal.opportunity_id {
-                let _ = self.storage.set_opportunity_status(opp_id.as_str(), OpportunityStatus::Promoted, now);
-            }
-            return Ok((promotion, pointer));
-        }
-        let target_id = proposal
-            .target_id
-            .clone()
-            .ok_or_else(|| ForgeError::InvalidInput("promotion proposal has no target_id".into()))?;
-        let candidate_revision = proposal
-            .candidate_revision
-            .ok_or_else(|| ForgeError::InvalidInput("promotion proposal has no candidate_revision".into()))?;
-        let baseline_revision = proposal
-            .baseline_revision
-            .ok_or_else(|| ForgeError::InvalidInput("promotion proposal has no baseline_revision".into()))?;
-        let existing_pointer = self
-            .storage
-            .get_active_revision(proposal.target_kind.as_str(), &target_id, scope_kind, scope_id)?;
-        let generation = existing_pointer.map(|p| p.generation + 1).unwrap_or(1);
-        match proposal.target_kind {
-            EvolutionTargetKind::Agent => {
-                AgentRegistry::new(self.storage.clone()).activate_revision(&target_id, candidate_revision)?;
-            }
-            EvolutionTargetKind::Team => {
-                TeamService::new(self.storage.clone()).activate_revision(&target_id, candidate_revision)?;
-            }
-            other => {
-                return Err(ForgeError::InvalidInput(format!(
-                    "promotion for target kind '{}' is not implemented yet",
-                    other.as_str()
-                )))
-            }
-        }
-        let pointer = ActiveRevisionPointer {
-            target_kind: proposal.target_kind.as_str().to_string(),
-            target_id: target_id.clone(),
-            scope_kind: scope_kind.to_string(),
-            scope_id: scope_id.to_string(),
-            active_revision: candidate_revision,
-            previous_revision: Some(baseline_revision),
-            generation,
-            updated_at: now,
-        };
-        self.storage.set_active_revision(&pointer)?;
-        let promotion = PromotionRecord {
-            id: PromotionId::new(),
-            target_kind: proposal.target_kind.as_str().to_string(),
-            target_id: target_id.clone(),
-            old_revision: Some(baseline_revision),
-            new_revision: Some(candidate_revision),
-            decision: "promoted".into(),
-            approved_by: approved_by.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-            created_at: now,
-            rolled_back_at: None,
-        };
-        self.storage.insert_promotion(&promotion)?;
-        self.storage
-            .set_evolution_proposal_status(proposal.id.as_str(), "promoted", now)?;
-        if let Some(opp_id) = &proposal.opportunity_id {
-            let _ = self
-                .storage
-                .set_opportunity_status(opp_id.as_str(), OpportunityStatus::Promoted, now);
-        }
-        Ok((promotion, pointer))
-    }
-
-    /// Restore the previous active revision pointer. Does not undo completed
-    /// user file changes.
-    pub fn rollback(
-        &self,
-        target_kind: &str,
-        target_id: &str,
-        scope_kind: &str,
-        scope_id: &str,
-        approved_by: Option<&str>,
-    ) -> Result<(PromotionRecord, ActiveRevisionPointer), ForgeError> {
-        let kind = parse_target_kind(target_kind)?;
-        let pointer = self
-            .storage
-            .get_active_revision(kind.as_str(), target_id, scope_kind, scope_id)?
-            .ok_or_else(|| ForgeError::InvalidInput("no active revision pointer for target".into()))?;
-        let now = now_millis();
-        if kind == EvolutionTargetKind::Knowledge {
-            let knowledge = KnowledgeService::new(self.storage.clone());
-            knowledge.set_experience_status(target_id, ExperienceStatus::Deprecated)?;
-            self.storage.mark_latest_promotion_rolled_back(kind.as_str(), target_id, now)?;
-            let new_pointer = ActiveRevisionPointer {
-                target_kind: kind.as_str().to_string(),
-                target_id: target_id.to_string(),
-                scope_kind: scope_kind.to_string(),
-                scope_id: scope_id.to_string(),
-                active_revision: 0,
-                previous_revision: Some(pointer.active_revision),
-                generation: pointer.generation + 1,
-                updated_at: now,
-            };
-            self.storage.set_active_revision(&new_pointer)?;
-            let record = PromotionRecord {
-                id: PromotionId::new(),
-                target_kind: kind.as_str().to_string(),
-                target_id: target_id.to_string(),
-                old_revision: Some(pointer.active_revision),
-                new_revision: Some(0),
-                decision: "rolled_back".into(),
-                approved_by: approved_by.map(|s| s.to_string()),
-                created_at: now,
-                rolled_back_at: None,
-            };
-            self.storage.insert_promotion(&record)?;
-            return Ok((record, new_pointer));
-        }
-        let previous = pointer
-            .previous_revision
-            .ok_or_else(|| ForgeError::InvalidInput("active revision has no previous revision to roll back to".into()))?;
-        match kind {
-            EvolutionTargetKind::Agent => {
-                AgentRegistry::new(self.storage.clone()).activate_revision(target_id, previous)?;
-            }
-            EvolutionTargetKind::Team => {
-                TeamService::new(self.storage.clone()).activate_revision(target_id, previous)?;
-            }
-            other => {
-                return Err(ForgeError::InvalidInput(format!(
-                    "rollback for target kind '{}' is not implemented yet",
-                    other.as_str()
-                )))
-            }
-        }
-        self.storage
-            .mark_latest_promotion_rolled_back(kind.as_str(), target_id, now)?;
-        let new_pointer = ActiveRevisionPointer {
-            target_kind: kind.as_str().to_string(),
-            target_id: target_id.to_string(),
-            scope_kind: scope_kind.to_string(),
-            scope_id: scope_id.to_string(),
-            active_revision: previous,
-            previous_revision: Some(pointer.active_revision),
-            generation: pointer.generation + 1,
-            updated_at: now,
-        };
-        self.storage.set_active_revision(&new_pointer)?;
-        let record = PromotionRecord {
-            id: PromotionId::new(),
-            target_kind: kind.as_str().to_string(),
-            target_id: target_id.to_string(),
-            old_revision: Some(pointer.active_revision),
-            new_revision: Some(previous),
-            decision: "rolled_back".into(),
-            approved_by: approved_by.map(|s| s.to_string()),
-            created_at: now,
-            rolled_back_at: None,
-        };
-        self.storage.insert_promotion(&record)?;
-        Ok((record, new_pointer))
-    }
-
     pub fn list_active_revisions(&self) -> Result<Vec<ActiveRevisionPointer>, ForgeError> {
         Ok(self.storage.list_active_revisions()?)
     }
@@ -755,228 +683,5 @@ impl EvolutionService {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn setup() -> (Arc<Storage>, AgentRegistry, EvolutionService) {
-        let storage = Arc::new(Storage::open_in_memory().unwrap());
-        let registry = AgentRegistry::new(storage.clone());
-        registry.ensure_builtins().unwrap();
-        let service = EvolutionService::new(storage.clone());
-        (storage, registry, service)
-    }
-
-    #[test]
-    fn agent_candidate_stays_inactive_until_promotion_and_rolls_back() {
-        let (_storage, registry, service) = setup();
-        let before = registry.active_revision("builtin:general").unwrap();
-        let proposal = service
-            .create_agent_candidate(
-                None,
-                "builtin:general",
-                "add review skill to reduce missed checks",
-                &json!({"kind": "enable_skill", "skill": "review-changes"}),
-            )
-            .unwrap();
-        assert_eq!(proposal.baseline_revision, Some(before.revision));
-        let candidate_rev = proposal.candidate_revision.unwrap();
-        assert_eq!(candidate_rev, before.revision + 1);
-        // candidate revision exists but active revision is unchanged
-        let candidate = registry.revision("builtin:general", candidate_rev).unwrap();
-        assert!(candidate.skills.required.contains(&"review-changes".to_string()));
-        assert_eq!(candidate.source, "evolution-candidate");
-        assert_eq!(candidate.parent_revision, Some(before.revision));
-        assert_eq!(registry.active_revision("builtin:general").unwrap().revision, before.revision);
-
-        let experiment = service
-            .create_experiment(proposal.id.as_str(), json!({"paired": true}))
-            .unwrap();
-        assert_eq!(experiment.status, "planned");
-        for (variant, passed, duration) in [("baseline", true, 1000u64), ("candidate", true, 800)] {
-            service
-                .record_sample(
-                    experiment.id.as_str(),
-                    "fixture-a",
-                    variant,
-                    0,
-                    true,
-                    passed,
-                    passed,
-                    duration,
-                    json!({"model_requests": 4}),
-                    None,
-                    None,
-                )
-                .unwrap();
-        }
-        let policy = PromotionPolicy {
-            min_paired_samples: 1,
-            requires_approval: false,
-            ..Default::default()
-        };
-        let comparison = service
-            .compare_experiment(experiment.id.as_str(), "baseline", "candidate", &policy)
-            .unwrap();
-        assert_eq!(comparison.decision, PromotionDecision::Promote);
-        assert_eq!(service.get_proposal(proposal.id.as_str()).unwrap().status, "eligible");
-
-        let (promotion, pointer) = service
-            .promote(proposal.id.as_str(), Some("tester"), GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)
-            .unwrap();
-        assert_eq!(promotion.decision, "promoted");
-        assert_eq!(pointer.active_revision, candidate_rev);
-        assert_eq!(registry.active_revision("builtin:general").unwrap().revision, candidate_rev);
-        assert_eq!(service.get_proposal(proposal.id.as_str()).unwrap().status, "promoted");
-
-        let (rollback, pointer2) = service
-            .rollback("agent", "builtin:general", GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID, Some("tester"))
-            .unwrap();
-        assert_eq!(rollback.decision, "rolled_back");
-        assert_eq!(pointer2.active_revision, before.revision);
-        assert_eq!(registry.active_revision("builtin:general").unwrap().revision, before.revision);
-        assert_eq!(service.list_promotions(10).unwrap().len(), 2);
-        assert_eq!(service.list_active_revisions().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn experiment_with_regression_is_rejected_and_unapproved_needs_approval() {
-        let (_storage, registry, service) = setup();
-        let proposal = service
-            .create_agent_candidate(
-                None,
-                "builtin:general",
-                "context budget tweak",
-                &json!({"kind": "set_context_policy", "max_initial_tokens": 8000}),
-            )
-            .unwrap();
-        let experiment = service
-            .create_experiment(proposal.id.as_str(), json!({}))
-            .unwrap();
-        service
-            .record_sample(experiment.id.as_str(), "f1", "baseline", 0, true, true, true, 1000, json!({}), None, None)
-            .unwrap();
-        service
-            .record_sample(experiment.id.as_str(), "f1", "candidate", 0, true, false, false, 500, json!({}), None, None)
-            .unwrap();
-        let policy = PromotionPolicy { min_paired_samples: 1, requires_approval: false, ..Default::default() };
-        let comparison = service
-            .compare_experiment(experiment.id.as_str(), "baseline", "candidate", &policy)
-            .unwrap();
-        assert_eq!(comparison.decision, PromotionDecision::Reject);
-        assert_eq!(service.get_proposal(proposal.id.as_str()).unwrap().status, "rejected");
-        assert!(service
-            .promote(proposal.id.as_str(), Some("tester"), GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)
-            .is_err());
-
-        // candidate that needs approval cannot be promoted without approved_by
-        let proposal2 = service
-            .create_agent_candidate(
-                None,
-                "builtin:general",
-                "skill disable",
-                &json!({"kind": "disable_skill", "skill": "implement-feature"}),
-            )
-            .unwrap();
-        let experiment2 = service.create_experiment(proposal2.id.as_str(), json!({})).unwrap();
-        for (variant, duration) in [("baseline", 1000u64), ("candidate", 700)] {
-            service
-                .record_sample(experiment2.id.as_str(), "f1", variant, 0, true, true, true, duration, json!({}), None, None)
-                .unwrap();
-        }
-        let approval_policy = PromotionPolicy { min_paired_samples: 1, requires_approval: true, ..Default::default() };
-        let comparison2 = service
-            .compare_experiment(experiment2.id.as_str(), "baseline", "candidate", &approval_policy)
-            .unwrap();
-        assert_eq!(comparison2.decision, PromotionDecision::RequireHumanReview);
-        assert_eq!(service.get_proposal(proposal2.id.as_str()).unwrap().status, "awaiting_approval");
-        assert!(service
-            .promote(proposal2.id.as_str(), None, GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)
-            .is_err());
-        let (_, pointer) = service
-            .promote(proposal2.id.as_str(), Some("reviewer"), GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)
-            .unwrap();
-        assert!(pointer.active_revision > 1);
-        assert_eq!(registry.get_exact("builtin:general").unwrap().active_revision, pointer.active_revision);
-    }
-
-    #[test]
-    fn team_candidate_and_promotion_rollback_work() {
-        let (_storage, _registry, service) = setup();
-        let teams = TeamService::new(service.storage().clone());
-        let members = vec![TeamMemberDefinition {
-            agent_id: AgentId::from("builtin:general"),
-            revision: None,
-            responsibility: None,
-            required: true,
-        }];
-        teams
-            .create_inline("evo-team", "Evolution Team", None, members, Some(CoordinationMode::Adaptive))
-            .unwrap();
-        let proposal = service
-            .create_team_candidate(
-                None,
-                "evo-team",
-                "increase active agents",
-                &json!({"kind": "set_max_concurrency", "max_active_agents": 6}),
-            )
-            .unwrap();
-        let experiment = service.create_experiment(proposal.id.as_str(), json!({})).unwrap();
-        for (variant, duration) in [("baseline", 1000u64), ("candidate", 600)] {
-            service
-                .record_sample(experiment.id.as_str(), "f1", variant, 0, true, true, true, duration, json!({}), None, None)
-                .unwrap();
-        }
-        let policy = PromotionPolicy { min_paired_samples: 1, requires_approval: false, ..Default::default() };
-        service
-            .compare_experiment(experiment.id.as_str(), "baseline", "candidate", &policy)
-            .unwrap();
-        assert_eq!(teams.active_revision("evo-team").unwrap().revision, 1);
-        let (_, pointer) = service
-            .promote(proposal.id.as_str(), Some("tester"), GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)
-            .unwrap();
-        assert_eq!(pointer.active_revision, 2);
-        assert_eq!(teams.active_revision("evo-team").unwrap().membership_policy.max_active_agents, 6);
-        service
-            .rollback("team", "evo-team", GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID, Some("tester"))
-            .unwrap();
-        assert_eq!(teams.active_revision("evo-team").unwrap().membership_policy.max_active_agents, 4);
-    }
-
-    #[test]
-    fn knowledge_candidate_activates_only_on_promotion_and_rolls_back_to_deprecated() {
-        let (_storage, _registry, service) = setup();
-        let proposal = service
-            .create_knowledge_candidate(
-                None,
-                "nsh test single file",
-                "Use scripts/nsh test <file>; never run the full headless suite (it hangs).",
-                json!({"project_id": "sanguo", "scope": "project"}),
-                "record verified nsh test constraint to avoid hangs",
-            )
-            .unwrap();
-        let experiment = service.create_experiment(proposal.id.as_str(), json!({})).unwrap();
-        for (variant, duration) in [("baseline", 1000u64), ("candidate", 900)] {
-            service
-                .record_sample(experiment.id.as_str(), "f1", variant, 0, true, true, true, duration, json!({}), None, None)
-                .unwrap();
-        }
-        let policy = PromotionPolicy { min_paired_samples: 1, requires_approval: false, ..Default::default() };
-        service
-            .compare_experiment(experiment.id.as_str(), "baseline", "candidate", &policy)
-            .unwrap();
-        let knowledge = KnowledgeService::new(service.storage().clone());
-        assert!(knowledge.list_experiences(None, 10).unwrap().is_empty());
-        let (promotion, pointer) = service
-            .promote(proposal.id.as_str(), Some("tester"), GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)
-            .unwrap();
-        assert_eq!(promotion.target_kind, "knowledge");
-        let active = knowledge.list_experiences(Some(ExperienceStatus::Active), 10).unwrap();
-        assert_eq!(active.len(), 1);
-        assert_eq!(active[0].id, pointer.target_id);
-        service
-            .rollback("knowledge", &pointer.target_id, GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID, Some("tester"))
-            .unwrap();
-        assert!(knowledge.list_experiences(Some(ExperienceStatus::Active), 10).unwrap().is_empty());
-        assert_eq!(knowledge.list_experiences(Some(ExperienceStatus::Deprecated), 10).unwrap().len(), 1);
-    }
-}
+#[path = "evolution_tests.rs"]
+mod tests;

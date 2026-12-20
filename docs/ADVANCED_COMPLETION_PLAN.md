@@ -55,17 +55,18 @@ Principles:
 
 Migration total at Loop A was `0001`–`0018` (17 applied), 198 tests. After the
 completion round below: migrations `0001`–`0020` (19 applied), `cargo test --workspace`:
-**211 passed** (+ 11 `ui-native` tests), runtime 5 passed, `nsh check` clean, tool
-allowlist / runtime schema 21/21.
+**219 passed** (+ 11 `ui-native` tests), runtime 5 passed, `nsh check` clean, zero
+compiler warnings (`cargo check --workspace --all-targets`), tool allowlist / runtime
+schema 21/21.
 
 ## Completion round status (Loops B / C / D / E)
 
 | Slice | Status | Delivered | Remaining |
 |---|---|---|---|
-| **B Evolution** (B1–B5) | **implemented core** | Migration `0019`; `EvolutionService` + store + CLI `forge evolution ...`; opportunity aggregation; inactive Agent (`insert_agent_revision_only`) and Team (`insert_team_revision_only`) candidates; Knowledge candidates via experience activation; experiments/samples using `compare_evaluations` + `PromotionDecision`; approval gate (`awaiting_approval` requires `--approved-by`); `promote`/`rollback` with active revision pointers + promotion records; NSH 进化中心 with scan/promote/reject/rollback. | Skill/Workflow/Tool/Provider candidates are storable but promotion returns explicit "not implemented yet"; automatic candidate generation and model-driven experiment runners; real-model Sanguo benchmarks remain opt-in. |
-| **C Forge Lab** (C1–C4) | **implemented core** | Migration `0020`; `LabService` (fork layer from snapshot → stage → materialize isolated slot → build via supervisor → runtime bundle manifest → explicit-approval promote/rollback); `LabHarness` + `SubjectRuntime` (`CommandSubject`, `InstalledForgeSubject`, `CandidateForgeSubject`, `MockSubject`, `ReplaySubject`); CLI `forge lab ...`; NSH 实验室 approval UI. | Full `cargo build -p forge-cli` candidate build is documented/opt-in and was not run; OS sandbox absent (directory/process separation only); Provider Lab / Tool Evolution engines not built. |
-| **E Action Graph** (B08) | **implemented core** | `forge-verification/src/action_graph.rs`: test-impact mapping priority (explicit → compiler/build manifest → codegraph references → naming conventions; unknown expands all), `plan_action_graph` with Generate/Compile/Check/Test nodes and `BuildFingerprint` keyed by snapshot + env + args, `EvidenceStamp` + `invalidation_reasons`; CLI `forge actions plan|impact`; Sanguo materialized-copy experiment. | No persistent action-result cache table/scheduler beyond verification cache; compiler dependency mapping uses manifest directory heuristics. |
-| **D NSH workspaces** (§56–§61) | **implemented core** | `ui-native/src/engineering.rs` routes `/fabric/*`, `/graph/context`, `/evolution/*`, `/lab/*`; sidebar sections 工程 / 进化 / 实验室; `FabricView`, `GraphView`, `EvolutionView`, `LabView`; store slice `state/engineering.ts`; `nsh check` clean; route test. | UI is read-mostly (no layer editing/creation from the page); no pagination/virtualization; graph viewer is a context list rather than a 1–2 hop visual canvas. |
+| **B Evolution** (B1–B5) | **implemented** | Migration `0019`; `EvolutionService` + store + CLI `forge evolution ...`; opportunity aggregation; inactive Agent/Team candidates; Knowledge experience activation; Skill overlay in `<data_dir>/skills` with history + CLI skill loader merge; generic config target revision files (`active_config`) for Workflow/Tool/Provider/ContextPolicy/RuntimeComponent; experiments/samples via `compare_evaluations` + `PromotionDecision`; approval gate; `promote`/`rollback` for **all** target kinds; NSH 进化中心 with scan/promote/reject/rollback. | Generic config artifacts are consumed via `active_config` (components choose when to read); tool allowlist never auto-expands. Sanguo real-model benchmarks remain opt-in (foundation fixture real-model run passed). |
+| **C Forge Lab** (C1–C4) | **implemented** | Migration `0020`; isolated fork/materialize/build slots; optional OS sandbox (macOS `sandbox-exec`, Linux `bwrap`); CAS build log + artifact metadata; versioned runtime bundles with Pi runtime host fallback copy; explicit-approval promote/rollback; `LabHarness` + all subject runtimes (sandboxed command subjects included); CLI + NSH 实验室 approval UI. Real self-build `cargo build -p forge-cli --offline` succeeded inside a sandboxed Lab slot; slot binary `doctor` passed with copied Pi runtime; candidate harness passed. | Linux bubblewrap path untested on this host; sandbox is opt-in (`--sandbox`); no VM/container isolation. |
+| **E Action Graph** (B08) | **implemented** | `forge-verification/src/action_graph.rs`: test-impact priority + unknown expansion; `plan_action_graph`; `execute_action_graph` (dependency order, failed-dep skip, persistent cache in `verification_cache` keyed `action:<fingerprint>`, input-change invalidation); `EvidenceStamp` invalidation; CLI `actions plan|impact|run`; Sanguo cache experiment (`cached=2/2` on repeat). | No compiler-derived dependency graph; resource leases stay in verification engine. |
+| **D NSH workspaces** (§56–§61) | **implemented** | `ui-native/src/engineering.rs` routes for Fabric (snapshots/layers/fork/write/diff/materialize), Graph context, Evolution, Lab; sidebar 工程/进化/实验室; `FabricView` (layer create, diff, file staging, materialize), `GraphView`, `EvolutionView` (approve/reject/rollback), `LabView` (approval gate/rollback); `state/engineering.ts`; `nsh check` clean; `nsh run .` connected to dev server. | Visual screenshot verification blocked by macOS screen-recording/accessibility permissions on this host; no graph canvas or list virtualization. |
 
 Sanguo real experiments for the completion round (details and exact commands in
 `FORGE_ADVANCED.md`):
@@ -120,6 +121,18 @@ All commands used `/tmp/forge-sanguo-adv/data`; Sanguo was **read-only** (hashes
    and signature change; probe file exists. Not run on the materialized copy:
    Sanguo tests (the snapshot intentionally excludes gitignored `node_modules`/
    `.ref`, so dependency installation/build would be needed first).
+
+### Code-size refactor (this round)
+
+Large Rust files were split along natural boundaries and inline test modules moved
+to sibling `*_tests.rs` files (e.g. `apps/cli/src/main.rs` 4,075 → 175 lines with
+`cli_support.rs`/`run_cmd.rs`/`team_run.rs`/`misc_cli.rs`; `forge-tools/src/lib.rs`
+2,800 → 545 lines with `tools_read.rs`/`tools_write.rs`/`tools_run.rs`/
+`tools_codegraph.rs`/`helpers.rs`; ui-native `team.rs`/`lib.rs` → `team/{plan,live,run}.rs`
+and `ui_settings.rs`/`ui_live.rs`/`handlers.rs`; store/codegraph/artifact/application
+modules split similarly). Dead code and unused dependencies were removed; the
+workspace compiles with zero warnings. The largest production Rust file is now ~1,060
+lines (`apps/cli/src/team_run.rs`) instead of 4,075.
 
 ## Slice B — Evolution Engine completion
 
@@ -280,8 +293,10 @@ Add routes and minimal read-only screens after Loop B/C APIs stabilize:
 3. ~~**E** Action Graph/test impact~~ — done core.
 4. ~~**D** NSH routes/screens for Layers, Evolution Center, Lab; then smoke on
    Sanguo snapshots~~ — done core (read-mostly screens).
-5. **Remaining / opt-in**: real-model Sanguo benchmarks once credentials/budget
-   are available; full `cargo build -p forge-cli` candidate build in a Lab slot;
-   Skill/Workflow/Tool/Provider evolution activation; OS sandbox for Lab;
-   persistent Action Graph cache. Record paired results in
-   `benchmarks/README.md` without replacing deterministic fixtures.
+5. **Completed after initial report**: full `cargo build -p forge-cli` candidate
+   build in a sandboxed Lab slot (real self-build experiment); Skill and generic
+   config evolution targets; OS sandbox via Seatbelt/bubblewrap (opt-in);
+   persistent Action Graph cache + `actions run`; NSH layer creation/file staging;
+   real-model benchmark on the `symbol-exploration` fixture (passed, recorded in
+   `FORGE_ADVANCED.md`). Remaining external/untested: Linux `bwrap` path and full
+   Sanguo headless real-model benchmarks requiring the iOS/NSH test environment.

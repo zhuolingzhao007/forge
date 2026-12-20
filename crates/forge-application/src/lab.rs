@@ -27,6 +27,10 @@ pub struct BuildSpec {
     /// Additional artifact paths relative to the slot to record.
     #[serde(default)]
     pub artifact_paths: Vec<String>,
+    /// Wrap the build command in the OS sandbox (no network, writes limited to
+    /// the slot, data dir, cargo home and temp dir).
+    #[serde(default)]
+    pub sandbox: bool,
 }
 
 fn default_build_timeout() -> u64 {
@@ -42,6 +46,7 @@ impl Default for BuildSpec {
             timeout_secs: default_build_timeout(),
             binary_rel: Some("target/debug/forge".into()),
             artifact_paths: Vec::new(),
+            sandbox: false,
         }
     }
 }
@@ -203,7 +208,26 @@ impl LabService {
             )));
         }
         let spec = spec;
-        let mut process = ProcessSpec::new(spec.program.clone(), spec.args.clone(), slot.clone(), spec.timeout_secs.max(1));
+        let (program, args) = if spec.sandbox {
+            let mut roots = vec![slot.clone(), self.data_dir.clone(), std::env::temp_dir()];
+            if let Some(home) = std::env::var_os("HOME") {
+                roots.push(PathBuf::from(home).join(".cargo"));
+            }
+            let allow_network = spec
+                .env
+                .get("FORGE_SANDBOX_NETWORK")
+                .map(|v| v == "1")
+                .unwrap_or(false);
+            forge_environment::wrap_command(
+                &spec.program,
+                &spec.args,
+                &forge_environment::SandboxSpec { writable_roots: roots, allow_network },
+            )
+            .map_err(|e| ForgeError::InvalidInput(e.to_string()))?
+        } else {
+            (spec.program.clone(), spec.args.clone())
+        };
+        let mut process = ProcessSpec::new(program, args, slot.clone(), spec.timeout_secs.max(1));
         process.env = spec.env.clone();
         let supervisor = ProcessSupervisor::new(Some(self.data_dir.clone()));
         let started = std::time::Instant::now();
@@ -252,6 +276,7 @@ impl LabService {
             "stderr_tail": tail(&stderr, 4000),
             "log_blob": log_blob.to_hex(),
             "artifacts": manifests,
+            "sandboxed": spec.sandbox,
             "built_at": now_millis(),
         });
         self.storage.update_lab_candidate(&candidate)?;
@@ -266,7 +291,7 @@ impl LabService {
         version: &str,
     ) -> Result<RuntimeBundle, ForgeError> {
         let candidate = self.get_candidate(candidate_id)?;
-        if candidate.status != "built" {
+        if !matches!(candidate.status.as_str(), "built" | "promoted") {
             return Err(ForgeError::InvalidInput(format!(
                 "lab candidate {} must be built before creating a runtime bundle (status={})",
                 candidate.id, candidate.status
@@ -287,7 +312,32 @@ impl LabService {
             )));
         }
         let binary_meta = artifact_metadata(&slot, &binary_rel)?.unwrap_or(Value::Null);
-        let pi_runtime = slot.join("runtime/pi/dist/main.js");
+        let mut pi_runtime = slot.join("runtime/pi/dist/main.js");
+        let mut pi_runtime_source = "candidate-slot";
+        if !pi_runtime.is_file() {
+            let mut candidates: Vec<PathBuf> = Vec::new();
+            if let Some(raw) = std::env::var_os("FORGE_PI_RUNTIME_DIST") {
+                candidates.push(PathBuf::from(raw));
+            }
+            if let Ok(exe) = std::env::current_exe() {
+                let mut dir = exe.parent().map(PathBuf::from);
+                for _ in 0..4 {
+                    let Some(current) = dir else { break };
+                    candidates.push(current.join("runtime/pi/dist/main.js"));
+                    dir = current.parent().map(PathBuf::from);
+                }
+            }
+            candidates.push(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/pi/dist/main.js"),
+            );
+            if let Some(host_dist) = candidates.into_iter().find(|path| path.is_file()) {
+                let dist_dir = host_dist.parent().unwrap_or(Path::new("."));
+                let target_dir = slot.join("runtime/pi/dist");
+                copy_dir_files(dist_dir, &target_dir)?;
+                pi_runtime = target_dir.join("main.js");
+                pi_runtime_source = "host-fallback";
+            }
+        }
         let resources = slot.join("resources");
         let now = now_millis();
         let manifest = json!({
@@ -308,6 +358,7 @@ impl LabService {
             "pi_runtime_dist": {
                 "path": pi_runtime.to_string_lossy(),
                 "exists": pi_runtime.is_file(),
+                "source": pi_runtime_source,
             },
             "resources_dir": {
                 "path": resources.to_string_lossy(),
@@ -488,6 +539,24 @@ impl LabService {
     }
 }
 
+fn copy_dir_files(src: &Path, dst: &Path) -> Result<(), ForgeError> {
+    if !src.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let path = entry.path();
+        let target = dst.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir_files(&path, &target)?;
+        } else if path.is_file() {
+            std::fs::copy(&path, &target)?;
+        }
+    }
+    Ok(())
+}
+
 fn tail(text: &str, max_chars: usize) -> String {
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= max_chars {
@@ -498,115 +567,5 @@ fn tail(text: &str, max_chars: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp_dir(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "forge-lab-{label}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn seed_snapshot(storage: Arc<Storage>, data_dir: &Path) -> ProjectSnapshot {
-        let project_root = data_dir.join("project");
-        std::fs::create_dir_all(project_root.join("src")).unwrap();
-        std::fs::write(project_root.join("src/lib.rs"), "pub fn a() {}\n").unwrap();
-        let objects = ObjectStore::new(data_dir, storage);
-        objects
-            .capture_snapshot(&ProjectId::from("p1"), &project_root, &forge_artifacts::CaptureOptions::default())
-            .unwrap()
-    }
-
-    #[tokio::test]
-    async fn candidate_layer_materialize_build_bundle_and_promotion_rollback() {
-        let dir = temp_dir("lifecycle");
-        let data_dir = dir.join("data");
-        std::fs::create_dir_all(&data_dir).unwrap();
-        let storage = Arc::new(Storage::open(data_dir.join("forge.db")).unwrap());
-        let snapshot = seed_snapshot(storage.clone(), &data_dir);
-        let service = LabService::new(storage.clone(), &data_dir);
-
-        let candidate = service.create_candidate(Some("p1"), snapshot.id.as_str(), None).unwrap();
-        assert_eq!(candidate.status, "created");
-        service
-            .write_candidate_file(candidate.id.as_str(), "src/candidate.txt", b"candidate source\n")
-            .unwrap();
-        let materialized = service.materialize_candidate(candidate.id.as_str()).unwrap();
-        assert_eq!(materialized.file_count, 2);
-        let slot = PathBuf::from(&service.get_candidate(candidate.id.as_str()).unwrap().slot_path);
-        assert_eq!(std::fs::read_to_string(slot.join("src/candidate.txt")).unwrap(), "candidate source\n");
-        assert_eq!(std::fs::read_to_string(slot.join("src/lib.rs")).unwrap(), "pub fn a() {}\n");
-        // original project directory is untouched
-        assert!(!data_dir.join("project/src/candidate.txt").exists());
-
-        let built = service
-            .build_candidate(
-                candidate.id.as_str(),
-                BuildSpec {
-                    program: "sh".into(),
-                    args: vec![
-                        "-c".into(),
-                        "mkdir -p target/debug && printf '#!/bin/sh\\necho candidate-ok\\n' > target/debug/forge && chmod +x target/debug/forge".into(),
-                    ],
-                    binary_rel: Some("target/debug/forge".into()),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-        assert_eq!(built.status, "built", "manifest: {}", built.manifest);
-        assert!(built.manifest["build"]["artifacts"].as_array().unwrap().len() == 1);
-        assert!(built.build_log_blob.is_some());
-
-        let bundle1 = service
-            .create_runtime_bundle(candidate.id.as_str(), "forge", "candidate-1", "0.1.1")
-            .unwrap();
-        assert_eq!(bundle1.revision, 1);
-        assert_eq!(bundle1.manifest["binary"]["exists"], true);
-        // approve required
-        assert!(service.promote_bundle(bundle1.id.as_str(), None, GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID).is_err());
-        let (promotion, pointer) = service
-            .promote_bundle(bundle1.id.as_str(), Some("tester"), GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)
-            .unwrap();
-        assert_eq!(promotion.new_revision, Some(1));
-        assert_eq!(pointer.active_revision, 1);
-        assert_eq!(service.active_bundle("forge", GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID).unwrap().unwrap().id, bundle1.id);
-
-        // second candidate bundle -> promote -> rollback
-        let candidate2 = service.create_candidate(Some("p1"), snapshot.id.as_str(), None).unwrap();
-        service.write_candidate_file(candidate2.id.as_str(), "src/candidate.txt", b"v2\n").unwrap();
-        service.materialize_candidate(candidate2.id.as_str()).unwrap();
-        service
-            .build_candidate(
-                candidate2.id.as_str(),
-                BuildSpec {
-                    program: "sh".into(),
-                    args: vec!["-c".into(), "mkdir -p target/debug && printf '#!/bin/sh\\necho v2\\n' > target/debug/forge".into()],
-                    binary_rel: Some("target/debug/forge".into()),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-        let bundle2 = service
-            .create_runtime_bundle(candidate2.id.as_str(), "forge", "candidate-2", "0.1.2")
-            .unwrap();
-        assert_eq!(bundle2.revision, 2);
-        service
-            .promote_bundle(bundle2.id.as_str(), Some("tester"), GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)
-            .unwrap();
-        assert_eq!(service.active_bundle("forge", GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID).unwrap().unwrap().revision, 2);
-        assert_eq!(service.get_bundle(bundle1.id.as_str()).unwrap().status, "retired");
-        let (rollback, pointer2) = service
-            .rollback_bundle("forge", GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID, Some("tester"))
-            .unwrap();
-        assert_eq!(rollback.decision, "rolled_back");
-        assert_eq!(pointer2.active_revision, 1);
-        assert_eq!(service.active_bundle("forge", GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID).unwrap().unwrap().id, bundle1.id);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-}
+#[path = "lab_tests.rs"]
+mod tests;

@@ -502,7 +502,6 @@ name = "forge-context"
 version = "0.1.0"
 dependencies = [
  "serde",
- "serde_json",
  "toml",
  "uuid",
 ]
@@ -551,7 +550,6 @@ name = "forge-execution"
 version = "0.1.0"
 dependencies = [
  "forge-domain",
- "forge-tools",
  "serde",
  "serde_json",
  "tokio",
@@ -618,7 +616,6 @@ dependencies = [
 name = "forge-provider-sdk"
 version = "0.1.0"
 dependencies = [
- "forge-domain",
  "serde",
  "serde_json",
  "toml",

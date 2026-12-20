@@ -73,6 +73,28 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                 .map_err(|e| e.to_string())?;
             Ok(json!({"layers": layers}).to_string())
         }
+        "/fabric/layer/fork" => {
+            let snapshot_id = str_param(params, "snapshot_id").ok_or("missing snapshot_id")?;
+            let owner = str_param(params, "owner").unwrap_or("ui");
+            let workspace = VirtualWorkspace::fork(forge.storage.clone(), data_dir, snapshot_id, Some(owner))
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"layer": workspace.layer()}).to_string())
+        }
+        "/fabric/layer/write" => {
+            let layer_id = str_param(params, "layer_id").ok_or("missing layer_id")?;
+            let path = str_param(params, "path").ok_or("missing path")?;
+            let content = params.get("content").and_then(|v| v.as_str()).ok_or("missing content")?;
+            let mut workspace = VirtualWorkspace::open(forge.storage.clone(), data_dir, layer_id)
+                .map_err(|e| e.to_string())?;
+            let expected = match workspace.effective_leaves().get(path) {
+                Some(forge_domain::TreeEntry::File { content, .. }) => Some(*content),
+                _ => None,
+            };
+            let written = workspace
+                .write_file(path, content.as_bytes(), expected, None)
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"write": written, "layer": workspace.layer()}).to_string())
+        }
         "/fabric/layer/diff" => {
             let layer_id = str_param(params, "layer_id").ok_or("missing layer_id")?;
             let workspace = VirtualWorkspace::open(forge.storage.clone(), data_dir, layer_id)

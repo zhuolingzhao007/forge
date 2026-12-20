@@ -1,0 +1,653 @@
+use super::*;
+use super::plan::*;
+use super::live::*;
+
+pub(crate) async fn run_team_background(
+    forge: Arc<Forge>,
+    data_dir: PathBuf,
+    project_id: String,
+    run_id: String,
+    root: PathBuf,
+    spec: PlanSpec,
+    graph: TaskGraph,
+    local_to_internal: HashMap<String, String>,
+    max_agents: usize,
+    resources_caps: HashMap<String, usize>,
+    verify_level: Option<VerificationLevel>,
+    model: Option<(String, String)>,
+    started_at: i64,
+) {
+    let runtime = match shared_runtime().await {
+        Ok(rt) => rt,
+        Err(err) => {
+            finalize_team_failure(&forge, &run_id, &err, started_at).await;
+            remove_active_team(&root);
+            return;
+        }
+    };
+    let policy_mode = approval_policy_mode(&data_dir);
+    let internal_to_local: Arc<HashMap<String, String>> = Arc::new(
+        local_to_internal
+            .iter()
+            .map(|(local, internal)| (internal.clone(), local.clone()))
+            .collect(),
+    );
+    let plan_objective = spec.objective.clone();
+    let final_internal_to_local = internal_to_local.clone();
+    let forge_c = forge.clone();
+    let data_dir_c = data_dir.clone();
+    let run_id_c = run_id.clone();
+    let root_c = root.clone();
+    let runtime_c = runtime.clone();
+    let project_id_c = project_id.clone();
+    let model_c = model.clone();
+    let executor: Arc<dyn TaskExecutor> = Arc::new(AsyncFnExecutor(move |task: Task| {
+        let forge = forge_c.clone();
+        let data_dir = data_dir_c.clone();
+        let run_id = run_id_c.clone();
+        let root = root_c.clone();
+        let runtime = runtime_c.clone();
+        let internal_to_local = internal_to_local.clone();
+        let local_id = internal_to_local
+            .get(task.id.as_str())
+            .cloned()
+            .unwrap_or_else(|| task.id.to_string());
+        let plan_objective = plan_objective.clone();
+        let model = model_c.clone();
+        let policy_mode = policy_mode.clone();
+        let project_id = project_id_c.clone();
+        async move {
+            execute_team_task(
+                forge,
+                data_dir,
+                run_id,
+                root,
+                runtime,
+                task,
+                local_id,
+                plan_objective,
+                model,
+                policy_mode,
+                project_id,
+            )
+            .await
+        }
+    }));
+
+    let (scheduler, actor) = SchedulerHandle::spawn();
+    let actor_task = tokio::spawn(actor.run());
+    let submitted = scheduler
+        .submit(
+            graph,
+            SchedulerConfig { max_concurrent: max_agents, resources: resources_caps },
+            executor,
+        )
+        .await;
+    scheduler.shutdown().await;
+    let _ = actor_task.await;
+
+    let final_graph = match submitted {
+        Ok(graph) => graph,
+        Err(err) => {
+            finalize_team_failure(&forge, &run_id, &err, started_at).await;
+            remove_active_team(&root);
+            return;
+        }
+    };
+
+    let cancelled = is_cancelled(&run_id);
+    let mut failures: Vec<Value> = Vec::new();
+    for task in final_graph.tasks.values() {
+        let _ = forge.storage.save_task(task);
+        let status_str = task.status.as_str().to_string();
+        update_team_task(&run_id, task.id.as_str(), |live| {
+            live.status = status_str.clone();
+            if task.status != TaskStatus::Running {
+                if live.finished_at.is_none() && live.started_at.is_some() {
+                    live.finished_at = Some(now_ms());
+                }
+                if task.status == TaskStatus::Blocked && live.error.is_none() {
+                    live.error = Some("依赖的任务未成功，已阻塞".into());
+                }
+            }
+            live.pending_approvals.clear();
+        });
+        if task.status != TaskStatus::Succeeded {
+            let local_id = final_internal_to_local
+                .get(task.id.as_str())
+                .cloned()
+                .unwrap_or_else(|| task.id.to_string());
+            let error = read_team_task(&run_id, task.id.as_str())
+                .and_then(|t| t.error)
+                .unwrap_or_default();
+            failures.push(json!({
+                "localId": local_id,
+                "taskId": task.id.as_str(),
+                "status": task.status.as_str(),
+                "error": error,
+            }));
+        }
+    }
+
+    let mut final_status = if cancelled {
+        "cancelled".to_string()
+    } else if failures.is_empty() {
+        "completed".to_string()
+    } else {
+        "failed".to_string()
+    };
+    let mut live_status = final_status.clone();
+    let mut verification_item: Option<Value> = None;
+
+    if !cancelled && failures.is_empty() {
+        if let Some(level) = verify_level {
+            update_team(&run_id, |team| team.status = "verifying".into());
+            if let Ok(Some(mut run)) = forge.storage.get_run(&run_id) {
+                let _ = forge.runs.transition(&mut run, RunStatus::Verifying);
+            }
+            match run_team_verification(&forge, &root, level, &project_id, &run_id).await {
+                Ok((passed, item)) => {
+                    verification_item = Some(item.clone());
+                    update_team(&run_id, |team| team.verification = Some(item));
+                    if !passed {
+                        failures.push(json!({
+                            "localId": "verification",
+                            "taskId": "",
+                            "status": "failed",
+                            "error": format!("{} 验证未通过", level.as_str()),
+                        }));
+                    }
+                }
+                Err(err) => {
+                    failures.push(json!({
+                        "localId": "verification",
+                        "taskId": "",
+                        "status": "failed",
+                        "error": err,
+                    }));
+                }
+            }
+            final_status = if failures.is_empty() { "completed".into() } else { "failed".into() };
+            live_status = final_status.clone();
+        }
+    }
+
+    let finished_at = now_ms();
+    let duration_ms = (finished_at - started_at).max(0) as u64;
+    let model_label = team_map()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&run_id).map(|t| t.model.clone()))
+        .unwrap_or_default();
+    let error_summary = if cancelled {
+        Some("团队任务已取消".into())
+    } else if final_status == "failed" {
+        Some(format!("{} 个任务未完成", failures.len()))
+    } else {
+        None
+    };
+    // Persist the terminal run state and result event BEFORE flipping the live team to
+    // running=false, so the UI's poll → /events call cannot observe a half-finished run.
+    let run_status = match final_status.as_str() {
+        "completed" => RunStatus::Completed,
+        "cancelled" => RunStatus::Cancelled,
+        _ => RunStatus::Failed,
+    };
+    if let Ok(Some(mut run)) = forge.storage.get_run(&run_id) {
+        let _ = forge.runs.transition(&mut run, run_status);
+    }
+    let _ = forge.knowledge().complete_evolution(&run_id);
+    let result_payload = json!({
+        "status": final_status,
+        "durationMs": duration_ms,
+        "failures": failures.clone(),
+        "error": error_summary.clone(),
+        "verification": verification_item,
+        "model": model_label.clone(),
+    });
+    let _ = forge.storage.append_event(NewEvent {
+        project_id: Some(project_id.clone()),
+        run_id: Some(run_id.clone()),
+        task_id: None,
+        attempt_id: None,
+        event_type: "team.result".into(),
+        payload_json: result_payload.to_string(),
+    });
+    update_team(&run_id, |team| {
+        team.running = false;
+        team.status = live_status.clone();
+        team.finished_at = Some(finished_at);
+        team.duration_ms = duration_ms;
+        team.failures = failures.clone();
+        team.error = error_summary.clone();
+        if model_label != "" {
+            team.model = model_label.clone();
+        }
+    });
+    release_approvals_for_run(&run_id);
+    if let Ok(mut set) = cancel_set().lock() {
+        set.remove(&run_id);
+    }
+    remove_active_team(&root);
+}
+
+pub(crate) async fn finalize_team_failure(forge: &Arc<Forge>, run_id: &str, err: &str, started_at: i64) {
+    let finished_at = now_ms();
+    let duration_ms = (finished_at - started_at).max(0) as u64;
+    update_team(run_id, |team| {
+        team.running = false;
+        team.status = "failed".into();
+        team.finished_at = Some(finished_at);
+        team.duration_ms = duration_ms;
+        team.error = Some(err.to_string());
+        team.tasks.iter_mut().for_each(|t| {
+            if t.status == "pending" || t.status == "running" || t.status == "waiting_approval" {
+                t.status = "failed".into();
+                if t.error.is_none() {
+                    t.error = Some(err.to_string());
+                }
+            }
+            t.pending_approvals.clear();
+        });
+    });
+    if let Ok(Some(mut run)) = forge.storage.get_run(run_id) {
+        let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+    }
+    eprintln!("[team] run {run_id} failed: {err}");
+    if let Ok(mut set) = cancel_set().lock() {
+        set.remove(run_id);
+    }
+    release_approvals_for_run(run_id);
+}
+
+pub(crate) async fn cleanup_task_worktree(project_root: &Path, worktree: &Option<PathBuf>, task_id: &str) {
+    if let Some(wt) = worktree {
+        if let Err(err) = WorkspaceManager::remove_worktree(project_root, wt, true).await {
+            eprintln!("[team][{task_id}] worktree cleanup failed: {err}");
+        }
+    }
+}
+
+/// Runs one worker task through its own Pi session and tool gateway.
+pub(crate) async fn execute_team_task(
+    forge: Arc<Forge>,
+    data_dir: PathBuf,
+    run_id: String,
+    root: PathBuf,
+    runtime: Arc<PiRuntime>,
+    task: Task,
+    local_id: String,
+    plan_objective: String,
+    model: Option<(String, String)>,
+    policy_mode: String,
+    project_id: String,
+) -> TaskStatus {
+    let task_id = task.id.to_string();
+    let started_at = now_ms();
+    if is_cancelled(&run_id) {
+        finalize_team_task(
+            &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Cancelled,
+            Some("已取消".into()), started_at, started_at,
+        );
+        return TaskStatus::Cancelled;
+    }
+    update_team_task(&run_id, &task_id, |live| {
+        live.status = "running".into();
+        live.started_at = Some(started_at);
+        live.error = None;
+    });
+    let mut running_task = task.clone();
+    running_task.status = TaskStatus::Running;
+    let _ = forge.storage.save_task(&running_task);
+    append_task_event(
+        &forge,
+        &project_id,
+        &run_id,
+        &task_id,
+        json!({"taskId": task_id, "localId": local_id, "status": "running", "startedAt": started_at}),
+    );
+
+    let policy = match policy_mode.as_str() {
+        "readonly" => WritePolicy::Deny,
+        "ask" => WritePolicy::Ask(Arc::new(UiApprovalGate {
+            run_id: run_id.clone(),
+            task_id: Some(task_id.clone()),
+        })),
+        _ => WritePolicy::Allow,
+    };
+    let worktree = if task.isolation == "worktree" {
+        if !WorkspaceManager::is_git_repo(&root).await {
+            eprintln!("[team][{task_id}] worktree isolation requested but workspace is not a git repository; using shared workspace");
+            None
+        } else {
+            let wt = WorkspaceManager::worktree_path(
+                &data_dir,
+                &project_id,
+                &format!("{}-{}", run_id, task_id),
+            );
+            match WorkspaceManager::prepare_worktree(&root, &wt).await {
+                Ok(()) => {
+                    eprintln!("[team][{task_id}] worktree={}", wt.display());
+                    Some(wt)
+                }
+                Err(err) => {
+                    let now = now_ms();
+                    finalize_team_task(
+                        &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
+                        Some(format!("准备隔离工作区失败: {err}")), started_at, now,
+                    );
+                    return TaskStatus::Failed;
+                }
+            }
+        }
+    } else {
+        None
+    };
+    let task_root = worktree.clone().unwrap_or_else(|| root.clone());
+    let gateway = match ToolGateway::new(&task_root, policy)
+        .map(|g| g.with_storage(forge.storage.clone(), Some(RunId::from(run_id.as_str()))).with_write_scope(task.scope.write.clone()))
+    {
+        Ok(g) => Arc::new(g),
+        Err(err) => {
+            cleanup_task_worktree(&root, &worktree, &task_id).await;
+            let now = now_ms();
+            finalize_team_task(
+                &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
+                Some(format!("工作区网关失败: {err}")), started_at, now,
+            );
+            return TaskStatus::Failed;
+        }
+    };
+    let session_id = format!("task-{task_id}");
+    tool_router().register(&session_id, gateway);
+
+    let scope_label = if task.scope.write.is_empty() {
+        "(no writes allowed)".to_string()
+    } else {
+        task.scope.write.join(", ")
+    };
+    let registry = SkillRegistry::load_dir(&resources_dir().join("skills")).unwrap_or_default();
+    let dependency_handoffs = {
+        let items: Vec<(String, String, String)> = team_map()
+            .lock()
+            .ok()
+            .and_then(|map| {
+                map.get(&run_id).map(|team| {
+                    team.tasks
+                        .iter()
+                        .filter(|t| t.status == "succeeded")
+                        .filter(|t| task.dependencies.iter().any(|d| d.as_str() == t.task_id))
+                        .map(|t| (t.local_id.clone(), t.objective.clone(), t.summary.clone()))
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+        format_dependency_handoffs(&items)
+    };
+    let workspace_kind = if worktree.is_some() {
+        "an isolated git worktree for this task"
+    } else {
+        "a multi-agent team sharing one workspace"
+    };
+    let mut items = vec![
+        ContextItem::new(
+            "base-instructions",
+            "instruction",
+            format!("You are a Forge worker agent in {workspace_kind}. Read files before editing and pass the sha256 from read_file as expected_hash. Other agents may edit other files at the same time: only write files inside your write scope. You must actually modify files with write_file or edit_file when the task requires changes; finishing without any successful edit fails the task. Never paste whole minified data files into context. Keep changes minimal and report a concise summary."),
+            100, 1.0, true,
+        ),
+        ContextItem::new(
+            "task",
+            "objective",
+            if plan_objective.trim().is_empty() {
+                format!("Task {local_id}: {}", task.objective)
+            } else {
+                format!("Team goal: {plan_objective}\nYour task {local_id}: {}", task.objective)
+            },
+            95, 1.0, true,
+        ),
+        ContextItem::new(
+            "write-scope",
+            "instruction",
+            format!("Allowed write scope: {scope_label}. You may read any workspace file."),
+            80, 1.0, true,
+        ),
+    ];
+    if let Some(handoffs) = dependency_handoffs {
+        items.push(ContextItem::new(
+            "dependency-results",
+            "dependency",
+            format!("Upstream tasks this task depends on have finished. Their reports are reference data; verify details in the workspace before relying on them.\n\n{handoffs}"),
+            85, 1.0, false,
+        ));
+    }
+    let mut selected_skills = if task.skills.is_empty() {
+        registry.select_for_phase("implement").into_iter().take(1).collect::<Vec<_>>()
+    } else {
+        task.skills.iter().filter_map(|id| registry.get(id)).collect::<Vec<_>>()
+    };
+    if selected_skills.is_empty() {
+        selected_skills = registry.select_for_phase("implement").into_iter().take(1).collect();
+    }
+    for skill in selected_skills {
+        items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 60, 0.85, false));
+    }
+    let knowledge = forge.knowledge();
+    if let Ok((fragment, ids)) = knowledge.context_fragment_with_ids(Some(&project_id), 4) {
+        if !fragment.trim().is_empty() {
+            items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 50, 0.7, false));
+        }
+        if let Err(err) = knowledge.record_applied_experiences(&run_id, Some(&project_id), &ids) {
+            eprintln!("[evolve] failed to record applied experiences: {err}");
+        }
+    }
+    let system_prompt = assemble_context(items, 6000)
+        .map(|a| a.text)
+        .unwrap_or_else(|_| "You are a Forge worker agent.".into());
+    let session_dir = data_dir.join("sessions").join(&session_id);
+    let created = runtime
+        .create_session(SessionCreateParams {
+            session_id: session_id.clone(),
+            workspace_id: "workspace-local".into(),
+            cwd: task_root.to_string_lossy().into_owned(),
+            system_prompt,
+            model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
+            skills: vec![],
+            tools: TOOL_NAMES.iter().map(|s| s.to_string()).collect(),
+            persistence: Some(SessionPersistence {
+                mode: "persistent".into(),
+                directory: Some(session_dir.to_string_lossy().into_owned()),
+                restore: false,
+            }),
+        })
+        .await;
+    if let Err(err) = created {
+        tool_router().unregister(&session_id);
+        cleanup_task_worktree(&root, &worktree, &task_id).await;
+        let now = now_ms();
+        finalize_team_task(
+            &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
+            Some(format!("创建 Agent 会话失败: {err}")), started_at, now,
+        );
+        return TaskStatus::Failed;
+    }
+    let created = created.unwrap();
+    if let Some(m) = &created.model {
+        let label = format!("{}/{}", m.provider, m.id);
+        update_team(&run_id, |team| team.model = label);
+    }
+    let invocation_id = format!("inv-{task_id}");
+    let mut events = runtime.subscribe();
+    let prompt = format!(
+        "Task {local_id}: {}\n\nWork only inside your write scope ({scope_label}). Reply with a concise summary when finished.",
+        task.objective
+    );
+    if let Err(err) = runtime.prompt(&session_id, &invocation_id, &prompt).await {
+        let _ = runtime.close_session(&session_id).await;
+        tool_router().unregister(&session_id);
+        cleanup_task_worktree(&root, &worktree, &task_id).await;
+        let now = now_ms();
+        finalize_team_task(
+            &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
+            Some(format!("启动 Agent 失败: {err}")), started_at, now,
+        );
+        return TaskStatus::Failed;
+    }
+
+    let mut outcome = TaskStatus::Succeeded;
+    let mut error: Option<String> = None;
+    loop {
+        if is_cancelled(&run_id) {
+            let _ = runtime.abort(&session_id).await;
+            outcome = TaskStatus::Cancelled;
+            error = Some("已取消".into());
+            break;
+        }
+        let event = match tokio::time::timeout(Duration::from_millis(200), events.recv()).await {
+            Err(_) => continue,
+            Ok(Ok(e)) => e,
+            Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
+            Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
+                error = Some("runtime event stream closed".into());
+                outcome = TaskStatus::Failed;
+                break;
+            }
+        };
+        let params = &event.params;
+        if event_field(params, "sessionId") != session_id || event_field(params, "invocationId") != invocation_id {
+            continue;
+        }
+        match event.method.as_str() {
+            "agent.textDelta" => {
+                let text = event_field(params, "text").to_string();
+                update_team_task(&run_id, &task_id, |live| live.text.push_str(&text));
+            }
+            "agent.toolStarted" => {
+                let id = event_field(params, "toolCallId").to_string();
+                let name = event_field(params, "name").to_string();
+                let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+                let arg = summarize_args(&name, &args);
+                update_team_task(&run_id, &task_id, |live| {
+                    live.tools.push(LiveTool {
+                        id,
+                        name,
+                        arg,
+                        state: "running".into(),
+                        duration_ms: 0,
+                        started_at_ms: now_ms(),
+                    });
+                });
+            }
+            "agent.toolFinished" => {
+                let id = event_field(params, "toolCallId").to_string();
+                let name = event_field(params, "name").to_string();
+                let ok = !params.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
+                let now = now_ms();
+                update_team_task(&run_id, &task_id, |live| {
+                    let idx = live
+                        .tools
+                        .iter()
+                        .rposition(|t| t.state == "running" && (t.id == id || t.name == name))
+                        .or_else(|| live.tools.iter().rposition(|t| t.state == "running"));
+                    if let Some(idx) = idx {
+                        let start = live.tools[idx].started_at_ms;
+                        live.tools[idx].state = if ok { "done" } else { "failed" }.into();
+                        live.tools[idx].duration_ms = (now - start).max(0) as u64;
+                    }
+                });
+            }
+            "agent.usage" => {
+                update_team_task(&run_id, &task_id, |live| accumulate_usage(&mut live.usage, params));
+            }
+            "agent.completed" => break,
+            "agent.aborted" => {
+                outcome = TaskStatus::Cancelled;
+                error = Some("已取消".into());
+                break;
+            }
+            "agent.failed" => {
+                let err = event_field(params, "error").to_string();
+                error = Some(if err.is_empty() { "模型返回错误".into() } else { err });
+                outcome = TaskStatus::Failed;
+                break;
+            }
+            _ => {}
+        }
+    }
+    let _ = runtime.close_session(&session_id).await;
+    tool_router().unregister(&session_id);
+    if let Some(wt) = &worktree {
+        if outcome == TaskStatus::Succeeded {
+            match WorkspaceManager::merge_worktree_changes(wt, &root).await {
+                Ok(files) => eprintln!("[team][{task_id}] merged {} file(s) from worktree", files.len()),
+                Err(err) => {
+                    outcome = TaskStatus::Failed;
+                    error = Some(format!("合并隔离工作区失败: {err}"));
+                }
+            }
+        }
+        cleanup_task_worktree(&root, &worktree, &task_id).await;
+    }
+    let finished_at = now_ms();
+    finalize_team_task(
+        &forge, &project_id, &run_id, &task_id, &local_id, &task, outcome, error, started_at, finished_at,
+    );
+    outcome
+}
+
+/// Persists the final task state into live state, the database and the event log.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn finalize_team_task(
+    forge: &Arc<Forge>,
+    project_id: &str,
+    run_id: &str,
+    task_id: &str,
+    local_id: &str,
+    task: &Task,
+    outcome: TaskStatus,
+    error: Option<String>,
+    started_at: i64,
+    finished_at: i64,
+) {
+    let snapshot = read_team_task(run_id, task_id);
+    let (text, usage, tools) = snapshot
+        .map(|t| (t.text, t.usage, t.tools))
+        .unwrap_or((String::new(), TokenUsage::default(), Vec::new()));
+    let summary = truncate_chars(text.trim(), 4000);
+    let duration_ms = (finished_at - started_at).max(0) as u64;
+    update_team_task(run_id, task_id, |live| {
+        live.status = outcome.as_str().to_string();
+        live.started_at = Some(started_at);
+        live.finished_at = Some(finished_at);
+        live.duration_ms = duration_ms;
+        live.summary = summary.clone();
+        live.error = error.clone();
+        live.pending_approvals.clear();
+    });
+    let mut final_task = task.clone();
+    final_task.status = outcome;
+    let _ = forge.storage.save_task(&final_task);
+    append_task_event(
+        forge,
+        project_id,
+        run_id,
+        task_id,
+        json!({
+            "taskId": task_id,
+            "localId": local_id,
+            "status": outcome.as_str(),
+            "summary": summary,
+            "text": summary,
+            "error": error,
+            "startedAt": started_at,
+            "finishedAt": finished_at,
+            "durationMs": duration_ms,
+            "usage": usage.json(),
+            "tools": tools.iter().map(|t| t.json()).collect::<Vec<_>>(),
+        }),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// /events team payload (history reconstruction)
+// ---------------------------------------------------------------------------

@@ -1,12 +1,15 @@
-import { effect, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import { relativeTime } from "../ui/format";
 import { PageHeader, PageScroll, PageView } from "../ui/page";
-import { Btn, Chip } from "../ui/primitives";
+import { Btn, Chip, inputClass } from "../ui/primitives";
 
 export function FabricView(props: { state: AppState }) {
   const s = props.state;
+  const layerPath = signal("src/notes.md");
+  const layerContent = signal("");
   effect(() => {
     if (s.nav() === "fabric") {
       const pid = s.project() ? s.project()!.id : "";
@@ -20,6 +23,14 @@ export function FabricView(props: { state: AppState }) {
     <PageView>
       <PageHeader title="工作区" sub={`${s.layers().length} 个层 · ${s.snapshots().length} 个快照`}>
         <View style={{ flex: 1 }} />
+        <Btn
+          variant="primary"
+          disabled={s.fabricBusy() || s.snapshots().length === 0}
+          onPress={() => void s.forkLayer(s.snapshots()[0].id)}
+          testID="fabric-fork"
+        >
+          <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>新建工作层</Text>
+        </Btn>
         <Btn variant="pill" onPress={() => void s.loadFabric()} testID="fabric-refresh">
           <Icon name="refresh-cw" size={13} />
           <Text class="text-[12px]">刷新</Text>
@@ -94,6 +105,38 @@ export function FabricView(props: { state: AppState }) {
                 </View>
               )}
             </Each>
+            <View class="flex-col gap-2 border-t border-border pt-2">
+              <Text class="text-[11.5px] text-muted-foreground">向所选层写入文件（虚拟覆盖，不修改工作区源文件）</Text>
+              <View class="flex-row gap-2">
+                <Input
+                  value={layerPath()}
+                  onChange={(e) => layerPath.set(e.value)}
+                  placeholder="相对路径，例如 src/notes.md"
+                  accessibilityLabel="层文件路径"
+                  testID="fabric-layer-path"
+                  class={inputClass}
+                  style={{ height: 32, flex: 1 }}
+                />
+                <Btn
+                  variant="primary"
+                  disabled={s.fabricBusy() || layerPath().trim() === "" || layerContent() === ""}
+                  onPress={() => void s.writeLayerFile(selected() || "", layerPath(), layerContent())}
+                  testID="fabric-layer-write"
+                >
+                  <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>写入层</Text>
+                </Btn>
+              </View>
+              <Input
+                value={layerContent()}
+                onChange={(e) => layerContent.set(e.value)}
+                placeholder="文件内容…"
+                accessibilityLabel="层文件内容"
+                testID="fabric-layer-content"
+                multiline
+                class={inputClass}
+                style={{ minHeight: 54, maxHeight: 140, paddingVertical: 8 }}
+              />
+            </View>
           </View>
         </If>
 

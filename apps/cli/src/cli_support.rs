@@ -1,0 +1,297 @@
+use crate::USAGE;
+use async_trait::async_trait;
+use forge_application::default_data_dir;
+use forge_context::SkillRegistry;
+use forge_domain::*;
+use forge_tools::{ApprovalGate, ApprovalRequest, ToolGateway, WritePolicy};
+use forge_protocol::tools::*;
+use forge_runtime::{model_ref, ToolHandler};
+use forge_workspace::WorkspaceManager;
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+pub(crate) struct RunArgs {
+    pub(crate) workspace: PathBuf,
+    pub(crate) workspace_explicit: bool,
+    pub(crate) runtime_dir: PathBuf,
+    pub(crate) data_dir: PathBuf,
+    pub(crate) provider: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) system_prompt: String,
+    pub(crate) read_only: bool,
+    pub(crate) ask: bool,
+    pub(crate) worktree: bool,
+    pub(crate) verify: Option<VerificationLevel>,
+    pub(crate) resume: Option<String>,
+    pub(crate) mission: Option<String>,
+    pub(crate) agent: Option<String>,
+    pub(crate) conversation: Option<String>,
+    pub(crate) prompt: String,
+}
+
+pub(crate) fn default_runtime_dir() -> PathBuf {
+    std::env::var_os("FORGE_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../runtime/pi")
+                .canonicalize()
+                .unwrap_or_else(|_| PathBuf::from("runtime/pi"))
+        })
+}
+
+pub(crate) fn remembered_model(data_dir: &Path) -> Option<(String, String)> {
+    let text = std::fs::read_to_string(data_dir.join("ui-settings.json")).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let raw = value.get("model")?.as_str()?;
+    if raw.is_empty() || raw == "auto" {
+        return None;
+    }
+    let (provider, id) = raw.split_once("::")?;
+    if provider.is_empty() || id.is_empty() {
+        return None;
+    }
+    Some((provider.to_string(), id.to_string()))
+}
+
+pub(crate) async fn remove_task_worktree(project_root: &Path, worktree: &Option<PathBuf>, task_id: &str) {
+    if let Some(wt) = worktree {
+        if let Err(err) = WorkspaceManager::remove_worktree(project_root, wt, true).await {
+            eprintln!("[team][{task_id}] worktree cleanup failed: {err}");
+        }
+    }
+}
+
+pub(crate) fn pick_worker_summary<'a>(last: &'a str, all: &'a str, fallback: &'a str) -> &'a str {
+    if !last.trim().is_empty() {
+        last.trim()
+    } else if !all.trim().is_empty() {
+        all.trim()
+    } else {
+        fallback
+    }
+}
+
+pub(crate) fn completed_without_edits(task: &Task, edit_calls: u32) -> bool {
+    task.kind == TaskKind::Implement && !task.scope.write.is_empty() && edit_calls == 0
+}
+
+pub(crate) fn apply_submitted_status(status: TaskStatus, submitted: Option<&str>) -> TaskStatus {
+    if status != TaskStatus::Succeeded {
+        return status;
+    }
+    match submitted {
+        Some("blocked") => TaskStatus::Blocked,
+        Some("failed") => TaskStatus::Failed,
+        _ => status,
+    }
+}
+
+pub(crate) struct ExecutionEnvironment {
+    pub(crate) config: forge_environment::ProjectConfig,
+    pub(crate) references: Option<forge_environment::ReferenceRegistry>,
+    pub(crate) supervisor: forge_environment::ProcessSupervisor,
+    pub(crate) resources: Arc<forge_environment::ResourceCoordinator>,
+}
+
+/// Preflight the workspace and assemble deterministic execution services. Any
+/// required reference or invalid declared command fails before a run is created.
+pub(crate) fn prepare_execution_environment(root: &Path, data_dir: &Path) -> Result<ExecutionEnvironment, String> {
+    let report = forge_environment::preflight(root);
+    for warning in &report.warnings {
+        eprintln!("[forge] preflight warning: {warning}");
+    }
+    if !report.ok {
+        return Err(format!("preflight failed: {}", report.errors.join("; ")));
+    }
+    let config = forge_environment::load_config(root)?;
+    let references = if config.references.is_empty() {
+        None
+    } else {
+        Some(forge_environment::ReferenceRegistry::from_config(root, &config)?)
+    };
+    let supervisor = forge_environment::ProcessSupervisor::new(Some(data_dir.to_path_buf()));
+    let reconciled = supervisor.reconcile();
+    if reconciled.checked > 0 {
+        eprintln!(
+            "[forge] process reconcile: checked={} terminated={} exited={} unknown={}",
+            reconciled.checked, reconciled.terminated, reconciled.exited, reconciled.unknown
+        );
+        for entry in &reconciled.entries {
+            eprintln!("[forge]   {} pid={} {} ({})", entry.action, entry.pid, entry.id, entry.detail);
+        }
+    }
+    let resources = Arc::new(forge_environment::ResourceCoordinator::from_config(root.to_path_buf(), &config));
+    Ok(ExecutionEnvironment { config, references, supervisor, resources })
+}
+
+pub(crate) fn resolve_run_model(
+    provider: Option<&str>,
+    model: Option<&str>,
+    data_dir: &Path,
+) -> Result<Option<forge_protocol::runtime::ModelRef>, String> {
+    resolve_run_model_with_agent(provider, model, data_dir, None)
+}
+
+/// Explicit CLI `--provider/--model` wins; otherwise an agent revision's explicit
+/// model binding (when present) wins over the remembered UI model.
+pub(crate) fn resolve_run_model_with_agent(
+    provider: Option<&str>,
+    model: Option<&str>,
+    data_dir: &Path,
+    agent_model: Option<(&str, &str)>,
+) -> Result<Option<forge_protocol::runtime::ModelRef>, String> {
+    match (provider, model) {
+        (Some(p), Some(m)) => Ok(model_ref(p, m)),
+        (Some(_), None) | (None, Some(_)) => Err("--provider and --model must be given together".into()),
+        (None, None) => {
+            if let Some((p, m)) = agent_model {
+                if let Some(resolved) = model_ref(p, m) {
+                    return Ok(Some(resolved));
+                }
+            }
+            Ok(remembered_model(data_dir).and_then(|(p, m)| model_ref(&p, &m)))
+        }
+    }
+}
+
+pub(crate) fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
+    let mut workspace = std::env::current_dir().map_err(|e| e.to_string())?;
+    let mut workspace_explicit = false;
+    let mut runtime_dir = default_runtime_dir();
+    let mut data_dir = default_data_dir();
+    let mut provider = None;
+    let mut model = None;
+    let mut read_only = false;
+    let mut ask = false;
+    let mut worktree = false;
+    let mut verify = None;
+    let mut resume = None;
+    let mut mission = None;
+    let mut agent = None;
+    let mut conversation = None;
+    let mut system_prompt =
+        "You are Forge's coding agent. Work on the user's project using only the provided tools. Read files before editing; read_file returns a `[metadata]` JSON line whose `sha256` field (BLAKE3, whole file) must be passed verbatim as expected_hash to edit_file/write_file. Never compute hashes externally. Never modify source files through run_command (no python/sed heredocs, redirection or tee): always use edit_file/write_file so write scope, conflict checks and the edit journal apply. Be efficient: search first and read only relevant line ranges with read_file offset/limit; implement the change and run tests instead of reading unrelated files. Do not stop until the requested task is complete. Keep answers concise."
+            .to_string();
+    let mut words = Vec::new();
+    let mut iter = raw.into_iter();
+    while let Some(arg) = iter.next() {
+        let mut next = |name: &str| iter.next().ok_or(format!("missing value for {name}"));
+        match arg.as_str() {
+            "--workspace" | "--cwd" => {
+                workspace = PathBuf::from(next("--workspace")?);
+                workspace_explicit = true;
+            }
+            "--runtime-dir" => runtime_dir = PathBuf::from(next("--runtime-dir")?),
+            "--data-dir" => data_dir = PathBuf::from(next("--data-dir")?),
+            "--provider" => provider = Some(next("--provider")?),
+            "--model" => model = Some(next("--model")?),
+            "--system-prompt" => system_prompt = next("--system-prompt")?,
+            "--resume" => resume = Some(next("--resume")?),
+            "--mission" => mission = Some(next("--mission")?),
+            "--agent" => agent = Some(next("--agent")?),
+            "--conversation" => conversation = Some(next("--conversation")?),
+            "--read-only" => read_only = true,
+            "--ask" => ask = true,
+            "--worktree" => worktree = true,
+            "--verify" => {
+                let value = next("--verify")?;
+                verify = Some(VerificationLevel::parse(&value).ok_or(format!("invalid level: {value}"))?);
+            }
+            "-h" | "--help" => return Err(USAGE.into()),
+            other if other.starts_with('-') => return Err(format!("unknown option: {other}")),
+            other => words.push(other.to_string()),
+        }
+    }
+    if read_only && ask {
+        return Err("--read-only and --ask are mutually exclusive".into());
+    }
+    if words.is_empty() {
+        return Err("missing prompt".into());
+    }
+    Ok(RunArgs {
+        workspace,
+        workspace_explicit,
+        runtime_dir,
+        data_dir,
+        provider,
+        model,
+        system_prompt,
+        read_only,
+        ask,
+        worktree,
+        verify,
+        resume,
+        mission,
+        agent,
+        conversation,
+        prompt: words.join(" "),
+    })
+}
+
+pub(crate) struct CliApprovalGate;
+
+#[async_trait]
+impl ApprovalGate for CliApprovalGate {
+    async fn approve(&self, request: &ApprovalRequest) -> bool {
+        let summary = request.summary.clone();
+        let tool = request.tool.clone();
+        eprintln!("\n[approval] {tool}: {summary}\n[approval] allow? [y/N]");
+        tokio::task::spawn_blocking(|| {
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line).map(|_| ()).unwrap_or(());
+            matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+        })
+        .await
+        .unwrap_or(false)
+    }
+}
+
+pub(crate) struct SharedGateway(pub(crate) Arc<ToolGateway>);
+
+#[async_trait]
+impl ToolHandler for SharedGateway {
+    async fn execute(&self, params: ToolExecuteParams) -> ToolExecuteResult {
+        self.0.execute(params).await
+    }
+}
+
+pub(crate) fn event_field<'a>(params: &'a Value, key: &str) -> &'a str {
+    params.get(key).and_then(|v| v.as_str()).unwrap_or("")
+}
+
+pub(crate) fn policy_from_flags(read_only: bool, ask: bool) -> WritePolicy {
+    if read_only {
+        WritePolicy::Deny
+    } else if ask {
+        WritePolicy::Ask(Arc::new(CliApprovalGate))
+    } else {
+        WritePolicy::Allow
+    }
+}
+
+pub(crate) fn default_resources_dir() -> PathBuf {
+    std::env::var_os("FORGE_RESOURCES_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../resources")
+                .canonicalize()
+                .unwrap_or_else(|_| PathBuf::from("resources"))
+        })
+}
+
+pub(crate) fn load_skill_registry(data_dir: &Path) -> Result<SkillRegistry, String> {
+    let mut registry = SkillRegistry::load_dir(&default_resources_dir().join("skills"))?;
+    let overlay = SkillRegistry::load_dir(&data_dir.join("skills")).unwrap_or_default();
+    for skill in overlay.skills {
+        if let Some(existing) = registry.skills.iter_mut().find(|s| s.id == skill.id) {
+            *existing = skill;
+        } else {
+            registry.skills.push(skill);
+        }
+    }
+    Ok(registry)
+}
+

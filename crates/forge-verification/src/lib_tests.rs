@@ -1,0 +1,288 @@
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn temp_project(tag: &str, config: &str) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!("forge-verify-{tag}-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(dir.join(".agent")).unwrap();
+        std::fs::write(dir.join(".agent/project.toml"), config).unwrap();
+        dir.canonicalize().unwrap()
+    }
+
+    #[tokio::test]
+    async fn executes_configured_checks_and_reports_pass() {
+        let root = temp_project(
+            "pass",
+            r#"
+[[commands]]
+id = "check"
+capability = "type-check"
+program = "sh"
+args = ["-c", "echo ok"]
+
+[[commands]]
+id = "unit"
+capability = "test"
+program = "sh"
+args = ["-c", "echo tests-pass"]
+"#,
+        );
+        let engine = VerificationEngine::new(None);
+        let plan = engine.plan(&root, VerificationLevel::L2, &[]).unwrap();
+        assert_eq!(plan.checks.len(), 2);
+        let result = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert_eq!(result.outcome, VerificationOutcome::Passed);
+        assert_eq!(result.checks.len(), 2);
+        let l1 = engine.plan(&root, VerificationLevel::L1, &[]).unwrap();
+        assert_eq!(l1.checks.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn failing_check_makes_result_failed() {
+        let root = temp_project(
+            "fail",
+            r#"
+[[commands]]
+id = "unit"
+capability = "test"
+program = "sh"
+args = ["-c", "echo boom >&2; exit 3"]
+"#,
+        );
+        let engine = VerificationEngine::new(None);
+        let plan = engine.plan(&root, VerificationLevel::L2, &["src/lib.rs".into()]).unwrap();
+        let result = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert_eq!(result.outcome, VerificationOutcome::Failed);
+        assert_eq!(result.checks[0].exit_code, Some(3));
+        assert!(result.checks[0].stderr_tail.contains("boom"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn no_commands_is_blocked_not_passed() {
+        let root = temp_project("empty", "");
+        let engine = VerificationEngine::new(None);
+        let plan = engine.plan(&root, VerificationLevel::L2, &[]).unwrap();
+        assert!(plan.checks.is_empty());
+        let result = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert_eq!(result.outcome, VerificationOutcome::Blocked);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn git_init(root: &Path) {
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git").args(args).current_dir(root).output().unwrap();
+            assert!(out.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&["-c", "user.name=Forge", "-c", "user.email=forge@example.com", "commit", "-q", "-m", "init"]);
+    }
+
+    #[tokio::test]
+    async fn caches_repeat_results_for_unchanged_project_state() {
+        let root = temp_project(
+            "cache",
+            r#"
+[[commands]]
+id = "unit"
+capability = "test"
+program = "sh"
+args = ["-c", "echo run >> count.txt; echo ok"]
+"#,
+        );
+        std::fs::write(root.join(".gitignore"), "count.txt\n").unwrap();
+        git_init(&root);
+        let storage = std::sync::Arc::new(forge_store::Storage::open_in_memory().unwrap());
+        let engine = VerificationEngine::new(Some(storage));
+        let plan = engine.plan(&root, VerificationLevel::L2, &[]).unwrap();
+        let first = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert_eq!(first.outcome, VerificationOutcome::Passed);
+        assert!(!first.cached);
+        let second = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert_eq!(second.outcome, VerificationOutcome::Passed);
+        assert!(second.cached);
+        let lines = std::fs::read_to_string(root.join("count.txt")).unwrap().lines().count();
+        assert_eq!(lines, 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn invalidates_cache_when_untracked_file_content_changes() {
+        let root = temp_project(
+            "untracked",
+            r#"
+[[commands]]
+id = "unit"
+capability = "test"
+program = "sh"
+args = ["-c", "true"]
+"#,
+        );
+        git_init(&root);
+        let engine = VerificationEngine::new(Some(std::sync::Arc::new(forge_store::Storage::open_in_memory().unwrap())));
+        let plan = engine.plan(&root, VerificationLevel::L2, &[]).unwrap();
+        std::fs::write(root.join("new-file.txt"), "v1").unwrap();
+        let first = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert!(!first.cached);
+        let repeat = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert!(repeat.cached);
+        std::fs::write(root.join("new-file.txt"), "v2").unwrap();
+        let changed = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert!(!changed.cached);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn invalidates_cache_when_non_git_workspace_changes() {
+        let root = temp_project(
+            "nongit",
+            r#"
+[[commands]]
+id = "unit"
+capability = "test"
+program = "sh"
+args = ["-c", "true"]
+"#,
+        );
+        std::fs::write(root.join("source.txt"), "v1").unwrap();
+        let engine = VerificationEngine::new(Some(std::sync::Arc::new(forge_store::Storage::open_in_memory().unwrap())));
+        let plan = engine.plan(&root, VerificationLevel::L2, &[]).unwrap();
+        let first = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert!(!first.cached);
+        std::fs::write(root.join("source.txt"), "v2").unwrap();
+        let changed = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert!(!changed.cached);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn verification_rules_escalate_level_for_contract_paths() {
+        let root = temp_project(
+            "rules",
+            r#"
+[[commands]]
+id = "unit"
+capability = "test"
+program = "sh"
+args = ["-c", "true"]
+
+[[verification.rules]]
+name = "docs"
+paths = ["docs/**", "**/*.md"]
+minimum_level = 1
+
+[[verification.rules]]
+name = "public-contract"
+paths = ["contracts/**"]
+minimum_level = 4
+"#,
+        );
+        let engine = VerificationEngine::new(None);
+        let docs = engine.plan(&root, VerificationLevel::L2, &["docs/readme.md".into()]).unwrap();
+        assert_eq!(docs.level, VerificationLevel::L2);
+        let contract = engine.plan(&root, VerificationLevel::L2, &["contracts/api.proto".into()]).unwrap();
+        assert_eq!(contract.level, VerificationLevel::L4);
+        assert!(contract.rationale.iter().any(|r| r.contains("public-contract")));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn concurrent_identical_verifications_share_one_job() {
+        let root = temp_project(
+            "inflight",
+            r#"
+[[commands]]
+id = "slow"
+capability = "test"
+program = "sh"
+args = ["-c", "sleep 0.2; echo run >> count.txt; echo ok"]
+"#,
+        );
+        let engine = std::sync::Arc::new(VerificationEngine::new(None));
+        let plan = engine.plan(&root, VerificationLevel::L2, &[]).unwrap();
+        let (a, b) = tokio::join!(
+            engine.execute(&root, &plan, None, None),
+            engine.execute(&root, &plan, None, None),
+        );
+        let a = a.unwrap();
+        let b = b.unwrap();
+        assert_eq!(a.outcome, VerificationOutcome::Passed);
+        assert_eq!(b.outcome, VerificationOutcome::Passed);
+        assert!(a.deduplicated ^ b.deduplicated);
+        let lines = std::fs::read_to_string(root.join("count.txt")).unwrap().lines().count();
+        assert_eq!(lines, 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn reuses_passed_check_results_when_plan_changes_without_workspace_changes() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let a_count = std::env::temp_dir().join(format!("forge-verify-a-{}-{nanos}.txt", std::process::id()));
+        let b_count = std::env::temp_dir().join(format!("forge-verify-b-{}-{nanos}.txt", std::process::id()));
+        let config = format!(
+            r#"
+[[commands]]
+id = "a"
+capability = "test"
+program = "sh"
+args = ["-c", "echo a >> {}; echo ok"]
+
+[[commands]]
+id = "b"
+capability = "test"
+program = "sh"
+args = ["-c", "echo b >> {}; echo ok"]
+"#,
+            a_count.display(),
+            b_count.display()
+        );
+        let root = temp_project("check-cache", &config);
+        let storage = std::sync::Arc::new(forge_store::Storage::open_in_memory().unwrap());
+        let engine = VerificationEngine::new(Some(storage));
+        let plan = engine.plan(&root, VerificationLevel::L2, &[]).unwrap();
+        assert_eq!(plan.checks.len(), 2);
+        let first = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert_eq!(first.outcome, VerificationOutcome::Passed);
+        assert!(!first.cached);
+        assert!(first.feedback.as_ref().unwrap().diagnostics.is_empty());
+
+        let mut subset = plan.clone();
+        subset.id = "subset".into();
+        subset.checks.retain(|c| c.id == "a");
+        subset.revision = "subset-revision".into();
+        let second = engine.execute(&root, &subset, None, None).await.unwrap();
+        assert_eq!(second.outcome, VerificationOutcome::Passed);
+        assert!(second.cached, "the single remaining check comes from the check cache");
+        assert!(second.checks[0].cached);
+        assert_eq!(std::fs::read_to_string(&a_count).unwrap().lines().count(), 1);
+        assert_eq!(std::fs::read_to_string(&b_count).unwrap().lines().count(), 1);
+        let _ = std::fs::remove_file(&a_count);
+        let _ = std::fs::remove_file(&b_count);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn failed_verification_includes_aggregated_feedback() {
+        let root = temp_project(
+            "feedback",
+            r#"
+[[commands]]
+id = "unit"
+capability = "test"
+program = "sh"
+args = ["-c", "echo 'error: boom at src/main.rs:7' >&2; exit 1"]
+"#,
+        );
+        let engine = VerificationEngine::new(None);
+        let plan = engine.plan(&root, VerificationLevel::L2, &[]).unwrap();
+        let result = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert_eq!(result.outcome, VerificationOutcome::Failed);
+        let feedback = result.feedback.unwrap();
+        assert_eq!(feedback.failed_checks, vec!["unit"]);
+        assert!(feedback.diagnostics.iter().any(|d| d.message.contains("boom")));
+        assert!(feedback.format_for_prompt().contains("unit"));
+        let _ = std::fs::remove_dir_all(root);
+    }

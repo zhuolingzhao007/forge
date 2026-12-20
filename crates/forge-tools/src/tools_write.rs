@@ -1,0 +1,194 @@
+use super::*;
+use crate::helpers::*;
+
+impl ToolGateway {
+    pub(crate) async fn approve_write(&self, tool: &str, path: &str, summary: &str) -> Result<(), ToolFailure> {
+        match &self.policy {
+            WritePolicy::Allow => Ok(()),
+            WritePolicy::Deny => Err(ToolFailure::new(
+                "PERMISSION_DENIED",
+                format!("{tool} is disabled by the current policy (read-only mode)"),
+            )),
+            WritePolicy::Ask(gate) => {
+                let request = ApprovalRequest {
+                    tool: tool.to_string(),
+                    path: Some(path.to_string()),
+                    summary: summary.to_string(),
+                    run_id: self.run_id.as_ref().map(|r| r.to_string()),
+                };
+                if gate.approve(&request).await {
+                    Ok(())
+                } else {
+                    Err(ToolFailure::new("APPROVAL_DENIED", format!("user rejected {tool} on {path}")))
+                }
+            }
+        }
+    }
+
+    pub(crate) async fn write_file(&self, args: Value, session_id: &str) -> Result<ToolExecuteResult, ToolFailure> {
+        let args: WriteArgs = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("write_file: {e}")))?;
+        let resolved = self.resolve_for_write(&args.path)?;
+        self.ensure_not_reference(&resolved)?;
+        let rel = self.relative(&resolved);
+        self.ensure_write_scope(&rel)?;
+        let current = if resolved.exists() {
+            let text = read_text(&resolved)?;
+            let current_hash = hash_text(&text);
+            match args.expected_hash.as_deref() {
+                Some(expected) if expected == current_hash => {}
+                Some(_) => {
+                    return Err(ToolFailure::new(
+                        "EDIT_CONFLICT",
+                        format!("{rel} changed since it was read (hash mismatch); re-read the file and use its sha256 metadata value (BLAKE3) as expected_hash"),
+                    ))
+                }
+                None => {
+                    return Err(ToolFailure::new(
+                        "EDIT_CONFLICT",
+                        format!("{rel} already exists; write_file requires expected_hash from read_file"),
+                    ))
+                }
+            }
+            Some(text)
+        } else {
+            None
+        };
+        self.approve_write("write_file", &rel, &format!("write {} ({} bytes)", rel, args.content.len())).await?;
+        if let Some(parent) = resolved.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
+        }
+        let after_hash = hash_text(&args.content);
+        let intent = self.begin_edit_intent("write_file", &rel, current.as_deref(), &after_hash, session_id);
+        std::fs::write(&resolved, &args.content).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
+        self.finish_edit(intent, &rel, &after_hash);
+        if let Ok(mut probes) = self.probes.lock() {
+            probes.note_edit();
+        }
+        let diff = unified_diff(&rel, current.as_deref().unwrap_or(""), &args.content);
+        Ok(ToolExecuteResult::text(
+            format!("wrote {rel} ({} bytes)", args.content.len()),
+            json!({"path": rel, "bytes": args.content.len(), "sha256": hash_text(&args.content), "diff": diff}),
+        ))
+    }
+
+    pub(crate) async fn edit_file(&self, args: Value, session_id: &str) -> Result<ToolExecuteResult, ToolFailure> {
+        let args: EditArgs = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("edit_file: {e}")))?;
+        if args.edits.is_empty() {
+            return Err(ToolFailure::new("INVALID_ARGS", "edit_file requires at least one edit"));
+        }
+        let resolved = self.resolve_existing(&args.path)?;
+        self.ensure_not_reference(&resolved)?;
+        let rel = self.relative(&resolved);
+        self.ensure_write_scope(&rel)?;
+        let original = read_text(&resolved)?;
+        if hash_text(&original) != args.expected_hash {
+            return Err(ToolFailure::new(
+                "EDIT_CONFLICT",
+                format!("{rel} changed since it was read (hash mismatch); re-read the file and use its sha256 metadata value (BLAKE3) as expected_hash"),
+            ));
+        }
+        let mut updated = original.clone();
+        for (index, edit) in args.edits.iter().enumerate() {
+            if edit.old_text.is_empty() {
+                return Err(ToolFailure::new("INVALID_ARGS", format!("edit {index} has empty old_text")));
+            }
+            let Some(pos) = updated.find(&edit.old_text) else {
+                return Err(ToolFailure::new(
+                    "EDIT_NOT_FOUND",
+                    format!("edit {index} did not match any text in {rel}; no edits were applied"),
+                ));
+            };
+            updated.replace_range(pos..pos + edit.old_text.len(), &edit.new_text);
+        }
+        self.approve_write("edit_file", &rel, &format!("edit {rel} ({} edits)", args.edits.len())).await?;
+        let after_hash = hash_text(&updated);
+        let intent = self.begin_edit_intent("edit_file", &rel, Some(&original), &after_hash, session_id);
+        std::fs::write(&resolved, &updated).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
+        self.finish_edit(intent, &rel, &after_hash);
+        if let Ok(mut probes) = self.probes.lock() {
+            probes.note_edit();
+        }
+        let diff = unified_diff(&rel, &original, &updated);
+        Ok(ToolExecuteResult::text(
+            format!("edited {rel} ({} edits)", args.edits.len()),
+            json!({"path": rel, "bytes": updated.len(), "sha256": hash_text(&updated), "diff": diff}),
+        ))
+    }
+
+    pub(crate) async fn replace_symbol_body(&self, args: Value, session_id: &str) -> Result<ToolExecuteResult, ToolFailure> {
+        let args: ReplaceSymbolBodyArgs = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("replace_symbol_body: {e}")))?;
+        let resolved = self.resolve_existing(&args.path)?;
+        self.ensure_not_reference(&resolved)?;
+        let rel = self.relative(&resolved);
+        self.ensure_write_scope(&rel)?;
+        let original = read_text(&resolved)?;
+        if hash_text(&original) != args.expected_hash {
+            return Err(ToolFailure::new(
+                "EDIT_CONFLICT",
+                format!("{rel} changed since it was read (hash mismatch); re-read the file and use its sha256 metadata value (BLAKE3) as expected_hash"),
+            ));
+        }
+        let (updated, symbol) = forge_codegraph::replace_symbol_body_text(&rel, &original, &args.symbol, &args.body)
+            .map_err(|e| {
+                let message = e.to_string();
+                let code = if message.contains("symbol not found") {
+                    "SYMBOL_NOT_FOUND"
+                } else {
+                    "INVALID_ARGS"
+                };
+                ToolFailure::new(code, format!("replace_symbol_body: {message}"))
+            })?;
+        self.approve_write(
+            "replace_symbol_body",
+            &rel,
+            &format!("replace {} body of {} ({})", rel, symbol.name, symbol.stable_key),
+        )
+        .await?;
+        let after_hash = hash_text(&updated);
+        let intent = self.begin_edit_intent("replace_symbol_body", &rel, Some(&original), &after_hash, session_id);
+        std::fs::write(&resolved, &updated).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
+        self.finish_edit(intent, &rel, &after_hash);
+        if let Ok(mut probes) = self.probes.lock() {
+            probes.note_edit();
+        }
+        let diff = unified_diff(&rel, &original, &updated);
+        Ok(ToolExecuteResult::text(
+            format!("replaced body of {} in {rel}", symbol.name),
+            json!({
+                "path": rel,
+                "symbol": symbol.name,
+                "stableKey": symbol.stable_key,
+                "signature": symbol.signature,
+                "sha256": after_hash,
+                "diff": diff,
+            }),
+        ))
+    }
+
+    pub(crate) fn ensure_not_reference(&self, resolved: &Path) -> Result<(), ToolFailure> {
+        if let Some(refs) = &self.references {
+            if refs.protects(resolved) {
+                return Err(ToolFailure::new(
+                    "PERMISSION_DENIED",
+                    "reference sources are read-only; use read_reference to inspect them",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn ensure_write_scope(&self, rel: &str) -> Result<(), ToolFailure> {
+        if let Some(patterns) = &self.write_scope {
+            if patterns.is_empty() || !patterns.iter().any(|p| forge_domain::paths::path_matches(p, rel)) {
+                return Err(ToolFailure::new(
+                    "SCOPE_DENIED",
+                    format!("{rel} is outside this task's write scope"),
+                ));
+            }
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,232 @@
+use super::*;
+
+use std::time::Duration;
+
+// ---------------------------------------------------------------------------
+// Plan model
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub(crate) struct PlanTaskSpec {
+    pub(crate) local_id: String,
+    pub(crate) objective: String,
+    pub(crate) depends_on: Vec<String>,
+    pub(crate) skills: Vec<String>,
+    pub(crate) kind: String,
+    pub(crate) write_scope: Vec<String>,
+    pub(crate) resources: Vec<String>,
+    pub(crate) isolation: String,
+    pub(crate) acceptance_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PlanSpec {
+    pub(crate) objective: String,
+    pub(crate) acceptance_criteria: Vec<(String, String)>,
+    pub(crate) tasks: Vec<PlanTaskSpec>,
+}
+
+pub(crate) fn string_list(item: &Value, keys: &[&str]) -> Vec<String> {
+    for key in keys {
+        if let Some(arr) = item.get(*key).and_then(|v| v.as_array()) {
+            return arr
+                .iter()
+                .filter_map(|x| x.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
+pub(crate) fn parse_plan(value: &Value) -> Result<PlanSpec, String> {
+    if !value.is_object() {
+        return Err("计划必须是 JSON 对象".into());
+    }
+    let objective = value.get("objective").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let mut acceptance_criteria = Vec::new();
+    if let Some(arr) = value
+        .get("acceptanceCriteria")
+        .or_else(|| value.get("acceptance_criteria"))
+        .and_then(|v| v.as_array())
+    {
+        for item in arr {
+            let id = item.get("id").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let desc = item.get("description").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if !id.is_empty() && !desc.is_empty() {
+                acceptance_criteria.push((id, desc));
+            }
+        }
+    }
+    let tasks_raw = value
+        .get("tasks")
+        .and_then(|v| v.as_array())
+        .ok_or("计划缺少 tasks 数组")?;
+    if tasks_raw.is_empty() {
+        return Err("计划至少需要一个任务".into());
+    }
+    let mut tasks: Vec<PlanTaskSpec> = Vec::new();
+    let mut ids: HashSet<String> = HashSet::new();
+    for (idx, item) in tasks_raw.iter().enumerate() {
+        let local_id = item
+            .get("id")
+            .or_else(|| item.get("localId"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if local_id.is_empty() {
+            return Err(format!("第 {} 个任务缺少 id", idx + 1));
+        }
+        if !ids.insert(local_id.clone()) {
+            return Err(format!("任务 id 重复: {local_id}"));
+        }
+        let objective = item.get("objective").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+        if objective.is_empty() {
+            return Err(format!("任务 {local_id} 缺少 objective"));
+        }
+        let depends_on = string_list(item, &["dependsOn", "depends_on"]);
+        let skills = string_list(item, &["skills"]);
+        let kind = item
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "implement".into());
+        let write_scope = string_list(item, &["writeScope", "write_scope"]);
+        for scope in &write_scope {
+            if scope.starts_with('/') || scope.split('/').any(|s| s == "..") {
+                return Err(format!("任务 {local_id} 的写入范围不安全: {scope}"));
+            }
+        }
+        let resources = string_list(item, &["resources"]);
+        let isolation = item
+            .get("isolation")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "shared".into());
+        if isolation != "shared" && isolation != "worktree" {
+            return Err(format!("任务 {local_id} 的 isolation 不支持: {isolation}"));
+        }
+        let acceptance_ids = string_list(item, &["acceptanceIds", "acceptance_ids"]);
+        tasks.push(PlanTaskSpec {
+            local_id,
+            objective,
+            depends_on,
+            skills,
+            kind,
+            write_scope,
+            resources,
+            isolation,
+            acceptance_ids,
+        });
+    }
+    for task in &tasks {
+        for dep in &task.depends_on {
+            if dep == &task.local_id {
+                return Err(format!("任务 {} 不能依赖自己", task.local_id));
+            }
+            if !ids.contains(dep) {
+                return Err(format!("任务 {} 依赖了不存在的任务 {dep}", task.local_id));
+            }
+        }
+    }
+    // Kahn's algorithm over local ids.
+    let mut indegree: HashMap<&str, usize> =
+        tasks.iter().map(|t| (t.local_id.as_str(), t.depends_on.len())).collect();
+    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+    for task in &tasks {
+        for dep in &task.depends_on {
+            children.entry(dep.as_str()).or_default().push(task.local_id.as_str());
+        }
+    }
+    let mut queue: Vec<&str> = indegree.iter().filter(|(_, d)| **d == 0).map(|(k, _)| *k).collect();
+    let mut visited = 0usize;
+    while let Some(id) = queue.pop() {
+        visited += 1;
+        if let Some(kids) = children.get(id) {
+            for kid in kids {
+                if let Some(deg) = indegree.get_mut(kid) {
+                    *deg -= 1;
+                    if *deg == 0 {
+                        queue.push(kid);
+                    }
+                }
+            }
+        }
+    }
+    if visited != tasks.len() {
+        return Err("任务依赖存在循环".into());
+    }
+    Ok(PlanSpec { objective, acceptance_criteria, tasks })
+}
+
+pub(crate) fn plan_to_value(spec: &PlanSpec) -> Value {
+    json!({
+        "objective": spec.objective,
+        "acceptanceCriteria": spec.acceptance_criteria.iter().map(|(id, d)| json!({"id": id, "description": d})).collect::<Vec<_>>(),
+        "tasks": spec.tasks.iter().map(|t| json!({
+            "id": t.local_id,
+            "objective": t.objective,
+            "dependsOn": t.depends_on,
+            "skills": t.skills,
+            "kind": t.kind,
+            "writeScope": t.write_scope,
+            "resources": t.resources,
+            "isolation": t.isolation,
+            "acceptanceIds": t.acceptance_ids,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+pub(crate) fn parse_task_kind(raw: &str) -> TaskKind {
+    match raw.to_ascii_lowercase().as_str() {
+        "explore" => TaskKind::Explore,
+        "analyze" => TaskKind::Analyze,
+        "specify" => TaskKind::Specify,
+        "design" => TaskKind::Design,
+        "implement" => TaskKind::Implement,
+        "test" => TaskKind::Test,
+        "verify" => TaskKind::Verify,
+        "review" => TaskKind::Review,
+        "integrate" => TaskKind::Integrate,
+        "audit" => TaskKind::Audit,
+        _ => TaskKind::Custom,
+    }
+}
+
+pub(crate) fn sanitize_local_id(raw: &str) -> String {
+    raw.chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string()
+}
+
+pub(crate) fn internal_task_id(run_id: &str, local_id: &str, index: usize, used: &mut HashSet<String>) -> String {
+    let prefix: String = run_id.chars().take(8).collect();
+    let base = sanitize_local_id(local_id);
+    let base = if base.is_empty() { format!("task{index}") } else { base };
+    let mut candidate = format!("team-{prefix}-{base}");
+    let mut n = 1usize;
+    while !used.insert(candidate.clone()) {
+        candidate = format!("team-{prefix}-{base}-{n}");
+        n += 1;
+    }
+    candidate
+}
+
+pub(crate) fn parse_model_param(params: &Value) -> Option<(String, String)> {
+    params.get("model").and_then(|m| {
+        let provider = m.get("provider")?.as_str()?.to_string();
+        let id = m.get("id")?.as_str()?.to_string();
+        Some((provider, id))
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Live team state
+// ---------------------------------------------------------------------------
+

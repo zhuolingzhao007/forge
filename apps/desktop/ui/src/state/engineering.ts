@@ -73,6 +73,39 @@ export function createEngineering(core: StoreCore) {
     }
   };
 
+  const forkLayer = async (snapshotId: string) => {
+    if (fabricBusy()) return;
+    fabricBusy.set(true);
+    try {
+      const res = await api("/fabric/layer/fork", { snapshot_id: snapshotId, owner: "ui" });
+      if (res.layer && res.layer.id) {
+        selectedLayerId.set(res.layer.id);
+        await loadFabric();
+        await selectLayer(res.layer.id);
+        core.setNotice("已创建工作层 " + String(res.layer.id).slice(0, 8));
+      }
+    } catch (err) {
+      core.setNotice("创建工作层失败: " + String(err));
+    } finally {
+      fabricBusy.set(false);
+    }
+  };
+
+  const writeLayerFile = async (layerId: string, path: string, content: string) => {
+    if (fabricBusy()) return;
+    fabricBusy.set(true);
+    try {
+      await api("/fabric/layer/write", { layer_id: layerId, path, content });
+      await loadFabric();
+      await selectLayer(layerId);
+      core.setNotice("已写入层文件 " + path);
+    } catch (err) {
+      core.setNotice("写入层文件失败: " + String(err));
+    } finally {
+      fabricBusy.set(false);
+    }
+  };
+
   const materializeLayer = async (layerId: string) => {
     if (fabricBusy()) return;
     fabricBusy.set(true);
@@ -241,7 +274,7 @@ export function createEngineering(core: StoreCore) {
     graphSymbols, graphDepth, graphContext, graphBusy,
     opportunities, proposals, experiments, activeRevisions, promotions, evolutionBusy,
     labOpportunities, labProposals, labCandidates, labBundles, labActive, labBusy,
-    loadFabric, selectLayer, materializeLayer, runGraphContext,
+    loadFabric, forkLayer, selectLayer, writeLayerFile, materializeLayer, runGraphContext,
     loadEvolution, scanOpportunities, promoteProposal, rejectProposal, rollbackTarget,
     loadLab, promoteBundle, rollbackBundle,
   };

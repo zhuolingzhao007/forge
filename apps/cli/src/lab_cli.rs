@@ -11,7 +11,7 @@ const LAB_USAGE: &str = "usage:
   forge lab candidate create --snapshot SNAP [--project-id ID] [--slot DIR] [--data-dir DIR] [--json]
   forge lab candidate write <candidate-id> <path> (--content TEXT | --content-file FILE) [--data-dir DIR] [--json]
   forge lab candidate materialize <candidate-id> [--data-dir DIR] [--json]
-  forge lab candidate build <candidate-id> [--program PROG] [--arg ARG]... [--env K=V]... [--timeout SECS] [--binary-rel PATH] [--artifact PATH]... [--data-dir DIR] [--json]
+  forge lab candidate build <candidate-id> [--program PROG] [--arg ARG]... [--env K=V]... [--timeout SECS] [--binary-rel PATH] [--artifact PATH]... [--sandbox] [--data-dir DIR] [--json]
   forge lab candidate show <candidate-id> [--data-dir DIR] [--json]
   forge lab candidates [--limit N] [--data-dir DIR] [--json]
   forge lab bundle create <candidate-id> --target ID --label LABEL --version VERSION [--data-dir DIR] [--json]
@@ -19,7 +19,7 @@ const LAB_USAGE: &str = "usage:
   forge lab promote <bundle-id> --approved-by NAME [--scope-kind global] [--scope-id *] [--data-dir DIR] [--json]
   forge lab rollback --target ID --approved-by NAME [--scope-kind global] [--scope-id *] [--data-dir DIR] [--json]
   forge lab active --target ID [--scope-kind global] [--scope-id *] [--data-dir DIR] [--json]
-  forge lab harness --fixture DIR --workspace DIR --subject-kind command|candidate|installed|mock|replay [--program PROG] [--arg ARG]... [--env K=V]... [--id ID] [--prompt TEXT] [--replay-file FILE] [--mock-failure] [--prepare] [--json]";
+  forge lab harness --fixture DIR --workspace DIR --subject-kind command|candidate|installed|mock|replay [--program PROG] [--arg ARG]... [--env K=V]... [--id ID] [--prompt TEXT] [--replay-file FILE] [--mock-failure] [--prepare] [--sandbox] [--json]";
 
 fn print_json<T: serde::Serialize>(value: &T) -> Result<(), String> {
     println!("{}", serde_json::to_string_pretty(value).map_err(|e| e.to_string())?);
@@ -167,6 +167,7 @@ async fn lab_candidate(args: Vec<String>) -> Result<i32, String> {
             let mut timeout_secs: Option<u64> = None;
             let mut binary_rel: Option<String> = None;
             let mut artifacts: Vec<String> = Vec::new();
+            let mut sandbox = false;
             let mut positional = Vec::new();
             let mut iter = rest.into_iter();
             while let Some(arg) = iter.next() {
@@ -183,6 +184,7 @@ async fn lab_candidate(args: Vec<String>) -> Result<i32, String> {
                     "--timeout" => timeout_secs = Some(iter.next().ok_or("missing value for --timeout")?.parse().map_err(|_| "invalid --timeout".to_string())?),
                     "--binary-rel" => binary_rel = Some(iter.next().ok_or("missing value for --binary-rel")?),
                     "--artifact" => artifacts.push(iter.next().ok_or("missing value for --artifact")?),
+                    "--sandbox" => sandbox = true,
                     other if other.starts_with('-') => return Err(format!("unknown option: {other}")),
                     other => positional.push(other.to_string()),
                 }
@@ -205,6 +207,7 @@ async fn lab_candidate(args: Vec<String>) -> Result<i32, String> {
                 spec.binary_rel = Some(rel);
             }
             spec.artifact_paths = artifacts;
+            spec.sandbox = sandbox;
             let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
             let candidate = forge.lab().build_candidate(id, spec).await.map_err(|e| e.to_string())?;
             if as_json {
@@ -466,6 +469,7 @@ async fn lab_harness(args: Vec<String>) -> Result<i32, String> {
     let mut replay_file: Option<PathBuf> = None;
     let mut mock_failure = false;
     let mut prepare = false;
+    let mut sandbox = false;
     let mut as_json = false;
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
@@ -485,6 +489,7 @@ async fn lab_harness(args: Vec<String>) -> Result<i32, String> {
             "--replay-file" => replay_file = Some(PathBuf::from(iter.next().ok_or("missing value for --replay-file")?)),
             "--mock-failure" => mock_failure = true,
             "--prepare" => prepare = true,
+            "--sandbox" => sandbox = true,
             "--json" => as_json = true,
             other => return Err(format!("unknown lab harness option: {other}")),
         }
@@ -518,6 +523,7 @@ async fn lab_harness(args: Vec<String>) -> Result<i32, String> {
             for (k, v) in env {
                 inner = inner.with_env(k, v);
             }
+            inner = inner.with_sandbox(sandbox);
             match kind.as_str() {
                 "installed" => Box::new(InstalledForgeSubject(inner)),
                 "candidate" => Box::new(CandidateForgeSubject(inner)),

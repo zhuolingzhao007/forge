@@ -1,0 +1,261 @@
+use super::*;
+
+// ---------------------------------------------------------------------------
+// Live run state
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+pub(crate) struct LiveTool {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) arg: String,
+    pub(crate) state: String,
+    pub(crate) duration_ms: u64,
+    pub(crate) started_at_ms: i64,
+}
+
+impl LiveTool {
+    pub(crate) fn json(&self) -> Value {
+        json!({
+            "id": self.id, "name": self.name, "arg": self.arg,
+            "state": self.state, "durationMs": self.duration_ms,
+        })
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct TokenUsage {
+    pub(crate) input: u64,
+    pub(crate) output: u64,
+    pub(crate) cache_read: u64,
+    pub(crate) cache_write: u64,
+    pub(crate) total: u64,
+    pub(crate) cost_usd: f64,
+}
+
+impl TokenUsage {
+    pub(crate) fn total_tokens(&self) -> u64 {
+        if self.total > 0 {
+            self.total
+        } else {
+            self.input + self.output + self.cache_read + self.cache_write
+        }
+    }
+    pub(crate) fn json(&self) -> Value {
+        json!({
+            "input": self.input, "output": self.output,
+            "cacheRead": self.cache_read, "cacheWrite": self.cache_write,
+            "total": self.total_tokens(), "costUsd": self.cost_usd,
+        })
+    }
+}
+
+pub(crate) fn usage_from_value(v: &Value) -> TokenUsage {
+    TokenUsage {
+        input: read_u64(v, "input"),
+        output: read_u64(v, "output"),
+        cache_read: read_u64(v, "cacheRead"),
+        cache_write: read_u64(v, "cacheWrite"),
+        total: read_u64(v, "total"),
+        cost_usd: v.get("costUsd").and_then(|x| x.as_f64()).unwrap_or(0.0),
+    }
+}
+
+/// Folds one `agent.usage` event payload into a running total.
+pub(crate) fn accumulate_usage(usage: &mut TokenUsage, params: &Value) {
+    let Some(u) = params.get("usage") else { return };
+    let input = read_u64(u, "input");
+    let output = read_u64(u, "output");
+    let cache_read = read_u64(u, "cacheRead");
+    let cache_write = read_u64(u, "cacheWrite");
+    let total = read_u64(u, "totalTokens");
+    let cost = u
+        .get("cost")
+        .map(|c| c.get("total").map(|t| t.as_f64().unwrap_or(0.0)).unwrap_or_else(|| c.as_f64().unwrap_or(0.0)))
+        .unwrap_or(0.0);
+    usage.input += input;
+    usage.output += output;
+    usage.cache_read += cache_read;
+    usage.cache_write += cache_write;
+    usage.total += if total > 0 { total } else { input + output + cache_read + cache_write };
+    usage.cost_usd += cost;
+}
+
+#[derive(Clone)]
+pub(crate) struct PendingApproval {
+    pub(crate) id: String,
+    pub(crate) tool: String,
+    pub(crate) path: String,
+    pub(crate) summary: String,
+}
+
+impl PendingApproval {
+    pub(crate) fn json(&self) -> Value {
+        json!({"id": self.id, "tool": self.tool, "path": self.path, "summary": self.summary})
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct LiveRun {
+    pub(crate) running: bool,
+    pub(crate) status: String,
+    pub(crate) text: String,
+    pub(crate) tools: Vec<LiveTool>,
+    pub(crate) error: Option<String>,
+    pub(crate) usage: TokenUsage,
+    pub(crate) model: String,
+    pub(crate) session_id: String,
+    pub(crate) thread_id: String,
+    pub(crate) started_at: i64,
+    pub(crate) finished_at: Option<i64>,
+    pub(crate) pending_approval: Option<PendingApproval>,
+}
+
+impl LiveRun {
+    pub(crate) fn new(session_id: String, thread_id: String) -> Self {
+        Self {
+            running: true,
+            status: "正在启动 Agent…".into(),
+            text: String::new(),
+            tools: Vec::new(),
+            error: None,
+            usage: TokenUsage::default(),
+            model: String::new(),
+            session_id,
+            thread_id,
+            started_at: now_ms(),
+            finished_at: None,
+            pending_approval: None,
+        }
+    }
+
+    pub(crate) fn json(&self) -> Value {
+        let elapsed = self.finished_at.unwrap_or_else(now_ms) - self.started_at;
+        json!({
+            "running": self.running,
+            "status": self.status,
+            "text": self.text,
+            "tools": self.tools.iter().map(|t| t.json()).collect::<Vec<_>>(),
+            "error": self.error,
+            "usage": self.usage.json(),
+            "model": self.model,
+            "sessionId": self.session_id,
+            "threadId": self.thread_id,
+            "startedAt": self.started_at,
+            "finishedAt": self.finished_at,
+            "elapsedMs": elapsed.max(0),
+            "pendingApproval": self.pending_approval.as_ref().map(|p| p.json()),
+        })
+    }
+}
+
+pub(crate) fn live_map() -> &'static Mutex<HashMap<String, LiveRun>> {
+    static MAP: OnceLock<Mutex<HashMap<String, LiveRun>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(crate) fn update_live(run_id: &str, f: impl FnOnce(&mut LiveRun)) {
+    if let Ok(mut map) = live_map().lock() {
+        if let Some(live) = map.get_mut(run_id) {
+            f(live);
+        }
+    }
+}
+
+pub(crate) fn insert_live_run(run_id: &str, session_id: String, thread_id: String, status: &str) {
+    if let Ok(mut map) = live_map().lock() {
+        let mut live = LiveRun::new(session_id, thread_id);
+        live.status = status.to_string();
+        map.insert(run_id.to_string(), live);
+    }
+}
+
+pub(crate) fn approval_policy_mode(data_dir: &Path) -> String {
+    match load_ui_settings(data_dir).approval_policy.as_deref() {
+        Some("readonly") => "readonly".into(),
+        Some("ask") => "ask".into(),
+        _ => "allow".into(),
+    }
+}
+
+pub(crate) fn live_json() -> Value {
+    let map = live_map().lock().unwrap();
+    let obj: serde_json::Map<String, Value> = map.iter().map(|(id, l)| (id.clone(), l.json())).collect();
+    Value::Object(obj)
+}
+
+pub(crate) fn cancel_set() -> &'static Mutex<HashSet<String>> {
+    static SET: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SET.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub(crate) fn is_cancelled(run_id: &str) -> bool {
+    cancel_set().lock().map(|set| set.contains(run_id)).unwrap_or(false)
+}
+
+// ---------------------------------------------------------------------------
+// UI approval gate (Ask policy): blocks the tool until the user decides.
+// ---------------------------------------------------------------------------
+
+pub(crate) struct PendingEntry {
+    pub(crate) run_id: String,
+    pub(crate) sender: tokio::sync::oneshot::Sender<bool>,
+}
+
+pub(crate) fn pending_approvals() -> &'static Mutex<HashMap<String, PendingEntry>> {
+    static MAP: OnceLock<Mutex<HashMap<String, PendingEntry>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(crate) struct UiApprovalGate {
+    pub(crate) run_id: String,
+    /// Set for team workers: the approval shows on that task instead of the single-run slot.
+    pub(crate) task_id: Option<String>,
+}
+
+#[async_trait]
+impl ApprovalGate for UiApprovalGate {
+    async fn approve(&self, request: &ApprovalRequest) -> bool {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = format!("ap-{}-{}", now_ms(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if let Ok(mut map) = pending_approvals().lock() {
+            map.insert(id.clone(), PendingEntry { run_id: self.run_id.clone(), sender: tx });
+        }
+        let pending = PendingApproval {
+            id: id.clone(),
+            tool: request.tool.clone(),
+            path: request.path.clone().unwrap_or_default(),
+            summary: request.summary.clone(),
+        };
+        if let Some(task_id) = &self.task_id {
+            team::task_add_pending_approval(&self.run_id, task_id, pending);
+        } else {
+            update_live(&self.run_id, |l| l.pending_approval = Some(pending));
+        }
+        let decision = match tokio::time::timeout(Duration::from_secs(600), rx).await {
+            Ok(Ok(v)) => v,
+            _ => false,
+        };
+        if let Ok(mut map) = pending_approvals().lock() {
+            map.remove(&id);
+        }
+        if let Some(task_id) = &self.task_id {
+            team::task_clear_pending_approval(&self.run_id, task_id, &id);
+        } else {
+            update_live(&self.run_id, |l| l.pending_approval = None);
+        }
+        decision
+    }
+}
+
+pub(crate) fn release_approvals_for_run(run_id: &str) {
+    if let Ok(mut map) = pending_approvals().lock() {
+        let ids: Vec<String> = map.iter().filter(|(_, e)| e.run_id == run_id).map(|(k, _)| k.clone()).collect();
+        for id in ids {
+            if let Some(entry) = map.remove(&id) {
+                let _ = entry.sender.send(false);
+            }
+        }
+    }
+}

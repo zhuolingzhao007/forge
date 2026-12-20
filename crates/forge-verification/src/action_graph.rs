@@ -4,11 +4,14 @@
 use crate::{VerificationCheck, VerificationEngine};
 use forge_codegraph::{CodeGraphProvider, GraphContextRequest, LocalCodeGraphProvider};
 use forge_domain::paths::path_matches;
-use forge_domain::{ForgeError, VerificationLevel};
+use forge_domain::{now_millis, ForgeError, VerificationLevel};
+use forge_environment::{ProcessSpec, ProcessSupervisor};
 use forge_intelligence::{build_fingerprint, BuildFingerprint};
+use forge_store::Storage;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -477,176 +480,157 @@ pub fn action_summary(plan: &ActionGraphPlan) -> BTreeMap<String, String> {
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ActionOutcome {
+    pub node_id: String,
+    pub kind: EngineeringActionKind,
+    /// passed | failed | cached | skipped
+    pub status: String,
+    pub cache_key: String,
+    pub success: bool,
+    pub exit_code: Option<i32>,
+    pub duration_ms: u64,
+    pub stdout_tail: String,
+    pub stderr_tail: String,
+    pub error: Option<String>,
+}
 
-    fn temp_dir(label: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "forge-actions-{label}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ActionGraphRun {
+    pub graph_id: String,
+    pub snapshot: Option<String>,
+    pub outcome: String,
+    pub started_at: i64,
+    pub finished_at: i64,
+    pub cached_count: usize,
+    pub results: Vec<ActionOutcome>,
+}
 
-    fn write(root: &Path, rel: &str, content: &str) {
-        let path = root.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        std::fs::write(path, content).unwrap();
-    }
-
-    #[test]
-    fn test_impact_priority_and_unknown_expansion() {
-        let root = temp_dir("impact");
-        write(&root, "app/src/orders.ts", "export function OrdersSheet() { return 1; }\n");
-        write(&root, "app/orders.test.tsx", "import { OrdersSheet } from './src/orders'; OrdersSheet();\n");
-        write(&root, "ext/sanguo-core/src/lib.rs", "pub fn start_game() {}\n");
-        write(&root, "ext/sanguo-core/Cargo.toml", "[package]\nname='sanguo-core'\n");
-        write(&root, "ext/other/src/lib.rs", "pub fn other() {}\n");
-        write(
-            &root,
-            ".agent/project.toml",
-            r#"
-[[test_targets]]
-id = "orders-unit"
-program = "sh"
-args = ["-c", "true"]
-paths = ["app/src/orders.ts"]
-test_paths = ["app/orders.test.tsx"]
-
-[[test_targets]]
-id = "orders-naming"
-program = "sh"
-args = ["-c", "true"]
-test_paths = ["app/src/orders.test.ts"]
-
-[[test_targets]]
-id = "sanguo-core"
-program = "cargo"
-args = ["test", "--manifest-path", "ext/sanguo-core/Cargo.toml"]
-manifest = "ext/sanguo-core/Cargo.toml"
-
-[[test_targets]]
-id = "ui-other"
-program = "sh"
-args = ["-c", "true"]
-test_paths = ["app/ui.test.tsx"]
-"#,
-        );
-        // explicit mapping wins over naming convention for orders-unit
-        let plan = plan_test_impact(&root, &["app/src/orders.ts".into(), "ext/sanguo-core/src/lib.rs".into()]).unwrap();
-        let orders = plan.selected.iter().find(|s| s.target.id == "orders-unit").expect("orders-unit selected");
-        assert_eq!(orders.source, TestImpactSource::ExplicitProjectMapping);
-        let naming = plan.selected.iter().find(|s| s.target.id == "orders-naming").expect("naming target selected");
-        assert_eq!(naming.source, TestImpactSource::NamingConvention);
-        let core = plan.selected.iter().find(|s| s.target.id == "sanguo-core").expect("manifest target selected");
-        assert_eq!(core.source, TestImpactSource::CompilerBuild);
-        assert!(!plan.expand_all);
-
-        // codegraph references map orders.ts symbol to orders.test.tsx even without explicit path glob
-        let root2 = temp_dir("impact-cg");
-        write(&root2, "app/src/orders.ts", "export function OrdersSheet() { return 1; }\n");
-        write(&root2, "app/src/orders.test.ts", "import { OrdersSheet } from './orders'; OrdersSheet();\n");
-        write(
-            &root2,
-            ".agent/project.toml",
-            r#"
-[[test_targets]]
-id = "cg-target"
-program = "sh"
-args = ["-c", "true"]
-test_paths = ["app/src/orders.test.ts"]
-
-[[test_targets]]
-id = "unrelated"
-program = "sh"
-args = ["-c", "true"]
-test_paths = ["app/unrelated.test.ts"]
-"#,
-        );
-        let cg = plan_test_impact(&root2, &["app/src/orders.ts".into()]).unwrap();
-        let hit = cg.selected.iter().find(|s| s.target.id == "cg-target").expect("codegraph target selected");
-        assert_eq!(hit.source, TestImpactSource::CodeGraph);
-        assert!(!cg.selected.iter().any(|s| s.target.id == "unrelated"));
-
-        // unknown changed path expands to all declared targets
-        let expanded = plan_test_impact(&root2, &["docs/readme.md".into()]).unwrap();
-        assert!(expanded.expand_all);
-        assert_eq!(expanded.selected.len(), 2);
-        assert!(expanded.selected.iter().all(|s| s.source == TestImpactSource::ExpandAll));
-        assert!(expanded.unknown_reason.is_some());
-        let _ = std::fs::remove_dir_all(root);
-        let _ = std::fs::remove_dir_all(root2);
-    }
-
-    #[test]
-    fn action_graph_keys_cover_snapshot_env_and_arguments() {
-        let root = temp_dir("graph");
-        write(&root, "src/lib.rs", "pub fn a() {}\n");
-        write(
-            &root,
-            ".agent/project.toml",
-            r#"
-[[commands]]
-id = "check"
-capability = "type-check"
-program = "sh"
-args = ["-c", "echo check"]
-[[commands]]
-id = "unit"
-capability = "test"
-program = "sh"
-args = ["-c", "echo unit"]
-"#,
-        );
-        let engine = VerificationEngine::new(None);
-        let first = plan_action_graph(&engine, &root, VerificationLevel::L2, &[], Some("snap-1")).unwrap();
-        let second = plan_action_graph(&engine, &root, VerificationLevel::L2, &[], Some("snap-1")).unwrap();
-        assert_eq!(first.id, second.id);
-        assert_eq!(first.nodes.len(), 2);
-        let unit = first.nodes.iter().find(|n| n.kind == EngineeringActionKind::Test).unwrap();
-        let check = first.nodes.iter().find(|n| n.kind == EngineeringActionKind::Check).unwrap();
-        assert!(unit.depends_on.contains(&check.id));
-        assert!(unit.fingerprint.inputs_hash != check.fingerprint.inputs_hash || unit.fingerprint.value != check.fingerprint.value);
-
-        // snapshot change produces different action keys and invalidates evidence
-        let new_snapshot = plan_action_graph(&engine, &root, VerificationLevel::L2, &[], Some("snap-2")).unwrap();
-        assert_ne!(new_snapshot.id, first.id);
-        let old_stamp = first.evidence_stamp("api-1");
-        let new_stamp = new_snapshot.evidence_stamp("api-1");
-        let reasons = invalidation_reasons(&old_stamp, &new_stamp);
-        assert!(reasons.contains(&EvidenceInvalidationReason::SnapshotChanged));
-        assert!(reasons.contains(&EvidenceInvalidationReason::ActionKeysChanged));
-        assert!(!reasons.contains(&EvidenceInvalidationReason::PublicApiChanged));
-
-        // same snapshot but public API change invalidates evidence
-        let api_stamp = new_snapshot.evidence_stamp("api-2");
-        let api_reasons = invalidation_reasons(&new_stamp, &api_stamp);
-        assert_eq!(api_reasons, vec![EvidenceInvalidationReason::PublicApiChanged]);
-
-        // argument change changes fingerprint even with same snapshot
-        write(
-            &root,
-            ".agent/project.toml",
-            r#"
-[[commands]]
-id = "check"
-capability = "type-check"
-program = "sh"
-args = ["-c", "echo changed"]
-[[commands]]
-id = "unit"
-capability = "test"
-program = "sh"
-args = ["-c", "true"]
-"#,
-        );
-        let changed_args = plan_action_graph(&engine, &root, VerificationLevel::L2, &[], Some("snap-1")).unwrap();
-        assert_ne!(changed_args.id, first.id);
-        let _ = std::fs::remove_dir_all(root);
+fn action_tail(text: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_chars {
+        text.to_string()
+    } else {
+        chars[chars.len() - max_chars..].iter().collect()
     }
 }
+
+/// Execute an action graph in dependency order. Results are cached under the
+/// node fingerprint in `verification_cache` (prefix `action:`), so identical
+/// snapshots/environment/arguments reuse previous outcomes; any input change
+/// produces a new fingerprint and reruns only affected nodes.
+pub async fn execute_action_graph(
+    storage: Option<Arc<Storage>>,
+    root: &Path,
+    plan: &ActionGraphPlan,
+    data_dir: Option<PathBuf>,
+) -> Result<ActionGraphRun, ForgeError> {
+    let root = root.canonicalize()?;
+    let started_at = now_millis();
+    let supervisor = ProcessSupervisor::new(data_dir);
+    let mut results: Vec<ActionOutcome> = Vec::new();
+    let mut passed: BTreeMap<String, bool> = BTreeMap::new();
+    for node in &plan.nodes {
+        let failed_dep = node
+            .depends_on
+            .iter()
+            .find(|dep| passed.get(*dep).copied() == Some(false));
+        if let Some(dep) = failed_dep {
+            let outcome = ActionOutcome {
+                node_id: node.id.clone(),
+                kind: node.kind,
+                status: "skipped".into(),
+                cache_key: format!("action:{}", node.fingerprint.value),
+                success: false,
+                exit_code: None,
+                duration_ms: 0,
+                stdout_tail: String::new(),
+                stderr_tail: String::new(),
+                error: Some(format!("dependency failed: {dep}")),
+            };
+            passed.insert(node.id.clone(), false);
+            results.push(outcome);
+            continue;
+        }
+        let cache_key = format!("action:{}", node.fingerprint.value);
+        if let Some(store) = &storage {
+            if let Ok(Some((_status, json))) = store.cache_get(&cache_key) {
+                if let Ok(mut cached) = serde_json::from_str::<ActionOutcome>(&json) {
+                    cached.status = "cached".into();
+                    passed.insert(node.id.clone(), cached.success);
+                    results.push(cached);
+                    continue;
+                }
+            }
+        }
+        let cwd = {
+            let candidate = root.join(&node.check.cwd);
+            if candidate.is_dir() { candidate } else { root.clone() }
+        };
+        let spec = ProcessSpec::new(
+            node.check.program.clone(),
+            node.check.args.clone(),
+            cwd,
+            node.check.timeout_seconds.max(1),
+        );
+        let outcome = match supervisor.run(spec).await {
+            Ok(output) => {
+                let success = output.exit_code == Some(0);
+                ActionOutcome {
+                    node_id: node.id.clone(),
+                    kind: node.kind,
+                    status: if success { "passed".into() } else { "failed".into() },
+                    cache_key: cache_key.clone(),
+                    success,
+                    exit_code: output.exit_code,
+                    duration_ms: output.duration_ms,
+                    stdout_tail: action_tail(&output.stdout, 4000),
+                    stderr_tail: action_tail(&output.stderr, 4000),
+                    error: None,
+                }
+            }
+            Err(err) => ActionOutcome {
+                node_id: node.id.clone(),
+                kind: node.kind,
+                status: "failed".into(),
+                cache_key: cache_key.clone(),
+                success: false,
+                exit_code: None,
+                duration_ms: 0,
+                stdout_tail: String::new(),
+                stderr_tail: String::new(),
+                error: Some(err.to_string()),
+            },
+        };
+        if let Some(store) = &storage {
+            let _ = store.cache_put(
+                &cache_key,
+                &outcome.status,
+                &serde_json::to_string(&outcome).unwrap_or_default(),
+            );
+        }
+        passed.insert(node.id.clone(), outcome.success);
+        results.push(outcome);
+    }
+    let outcome = if results.is_empty() {
+        "blocked".to_string()
+    } else if results.iter().all(|r| r.success) {
+        "passed".to_string()
+    } else {
+        "failed".to_string()
+    };
+    let cached_count = results.iter().filter(|r| r.status == "cached").count();
+    Ok(ActionGraphRun {
+        graph_id: plan.id.clone(),
+        snapshot: plan.snapshot.clone(),
+        outcome,
+        started_at,
+        finished_at: now_millis(),
+        cached_count,
+        results,
+    })
+}
+
+#[cfg(test)]
+#[path = "action_graph_tests.rs"]
+mod tests;
