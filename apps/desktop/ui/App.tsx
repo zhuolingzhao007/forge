@@ -6,16 +6,24 @@ import { Sidebar } from "./src/components/Sidebar";
 import { ChatPanel } from "./src/components/ChatPanel";
 import { Inspector } from "./src/components/Inspector";
 import { SettingsDialog } from "./src/components/SettingsDialog";
+import { RunsView } from "./src/components/RunsView";
+import { TeamView } from "./src/components/TeamView";
+import { VerifyView } from "./src/components/VerifyView";
+import { KnowledgeView } from "./src/components/KnowledgeView";
 
 function App() {
   const state = createAppState();
   return (
     <View class="flex-1 flex-col bg-background text-foreground" style={{ height: "100%", minHeight: 0 }}>
       <TopBar state={state} />
-      <View class="flex-1 flex-row gap-2.5 p-2.5" style={{ minHeight: 0 }}>
+      <View class="flex-1 flex-row" style={{ minHeight: 0 }}>
         <Sidebar state={state} />
-        <ChatPanel state={state} />
-        <Inspector state={state} />
+        <If when={state.nav() === "chat"}><ChatPanel state={state} /></If>
+        <If when={state.nav() === "runs"}><RunsView state={state} /></If>
+        <If when={state.nav() === "team"}><TeamView state={state} /></If>
+        <If when={state.nav() === "verify"}><VerifyView state={state} /></If>
+        <If when={state.nav() === "knowledge"}><KnowledgeView state={state} /></If>
+        <If when={state.inspectorOpen()}><Inspector state={state} /></If>
       </View>
       <SettingsDialog state={state} />
     </View>

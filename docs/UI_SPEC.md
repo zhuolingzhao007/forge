@@ -30,8 +30,22 @@ A local AI software engineering workbench: one window to pick a project, describ
 7. Errors show cause + next action (Retry / Open settings / View log); never raw JSON by default; raw events/metrics live under "诊断" disclosure.
 8. Model selector lists configured providers/models from Pi config; choosing one is remembered for the next run.
 
-## Gaps in the current NSH build (to close against this spec)
-- No provider/model settings or selector; model fixed to first available.
-- No message scrolling/overflow containment; input is single-line, not auto-growing.
-- No approval cards, diff viewer, stop button, verification summary view, or settings modal.
-- Raw events/metrics shown as primary content instead of inspector disclosure.
+## Status in the current NSH build
+- Model selector popover (searchable, grouped by provider) with selection persisted across restarts in `$FORGE_DATA_DIR/ui-settings.json`; Settings dialog edits default model, approval policy (`allow` / `ask` / `readonly`), and shows provider credentials status.
+- Auto-growing multiline composer (max 160px); Enter sends, Shift+Enter inserts a newline; Send becomes Stop while running.
+- Conversation continuations reuse the persisted Pi session (`threadId`), so follow-up messages keep prior context.
+- Approval policy `ask` blocks write/run tools and shows an inline approval card; `readonly` denies them.
+- Tool rows expand to output; write/edit diffs show in a 修改摘要 card; verification results show inline and in the 验证 page.
+- Verification page runs L1–L5 verification and records results; 知识 page lists/adds project knowledge and experiences; 运行 page lists history; 团队 page shows submitted plans; 诊断 disclosure hides raw events/spans.
+- The Pi runtime process is shared across runs and the SQLite store is cached per data dir for faster follow-up runs.
+
+## Multi-agent Team mode (macOS desktop)
+- Target: macOS native host only (`nsh run .`); there is no web build for the desktop UI (the native bridge links tokio/SQLite and does not compile to wasm).
+- **Team page** (团队):
+  - Enter a goal → the planner agent (read-only tools + `submit_plan`) produces a task plan with dependencies, write scopes and acceptance criteria.
+  - Review the plan, edit it as JSON, choose max parallel agents (1–4) and optional final verification (L1–L5), then start.
+  - Live run view shows each task's status, duration, tokens, tools, streaming text, dependencies, write scope and inline approval cards (when policy is `ask`).
+  - Cancel stops running workers and marks unfinished tasks cancelled/blocked; historical team runs reopen in the same view.
+- **Chat plan card**: any plan submitted through `submit_plan` renders an execution-plan card with a 以团队执行 action that loads the plan into the Team page.
+- **Backend routes** (`ext/ui-native/src/team.rs` + `lib.rs`): `/team/plan`, `/team/start`, `/live` (`{runs, teams}`), `/cancel`, `/approve`, `/events` (`team` payload reconstructed from `team.plan` / `team.task` / `team.result` events and the `tasks` table).
+- Workers run on the shared Pi runtime through `SessionToolRouter`, each with its own session, write scope, run-scoped task id, tool gateway and approval target; the DAG scheduler enforces dependencies, max concurrency, resource caps and non-overlapping write leases.

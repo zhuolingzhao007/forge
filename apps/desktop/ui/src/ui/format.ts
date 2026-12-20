@@ -1,0 +1,105 @@
+export function relativeTime(ts: number): string {
+  const diff = Math.max(0, Date.now() - ts);
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return "刚刚";
+  if (min < 60) return `${min} 分钟前`;
+  const hours = Math.floor(min / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.floor(hours / 24);
+  return `${days} 天前`;
+}
+
+export function formatDuration(ms: number): string {
+  if (!ms || ms <= 0) return "—";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
+  const min = Math.floor(ms / 60000);
+  const sec = Math.round((ms % 60000) / 1000);
+  return `${min}m ${sec}s`;
+}
+
+export function formatTokens(n: number): string {
+  if (!n || n <= 0) return "—";
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(1)}K`;
+  return `${(n / 1_000_000).toFixed(2)}M`;
+}
+
+export function statusLabel(status: string): string {
+  switch (status) {
+    case "completed": return "已完成";
+    case "failed": return "失败";
+    case "cancelled": return "已取消";
+    case "executing":
+    case "running": return "执行中";
+    case "exploring": return "探索中";
+    case "planning": return "规划中";
+    case "verifying": return "验证中";
+    case "integrating": return "集成中";
+    case "reviewing": return "审查中";
+    case "paused": return "已暂停";
+    case "recovering": return "恢复中";
+    case "waiting_approval": return "待审批";
+    case "created": return "等待";
+    default: return status || "就绪";
+  }
+}
+
+export function statusTone(status: string): "success" | "danger" | "warning" | "accent" | "default" {
+  if (status === "completed") return "success";
+  if (status === "failed") return "danger";
+  if (["executing", "running", "verifying", "exploring", "planning", "integrating", "reviewing"].includes(status)) return "accent";
+  if (["cancelled", "paused", "recovering", "waiting_approval", "created"].includes(status)) return "warning";
+  return "default";
+}
+
+export function outcomeLabel(outcome: string): string {
+  switch (outcome) {
+    case "passed": return "通过";
+    case "failed": return "失败";
+    case "inconclusive": return "不确定";
+    case "blocked": return "阻塞";
+    case "cancelled": return "已取消";
+    case "not_run": return "未运行";
+    default: return outcome;
+  }
+}
+
+export function toolIcon(name: string): string {
+  switch (name) {
+    case "search_code": return "search";
+    case "read_file": return "file";
+    case "list_files": return "list";
+    case "write_file":
+    case "edit_file": return "square-pen";
+    case "run_command": return "terminal";
+    case "submit_plan": return "list";
+    case "submit_result": return "circle-check";
+    case "get_project_info": return "folder";
+    default: return "terminal";
+  }
+}
+
+export function kindLabel(kind: string): string {
+  switch (kind) {
+    case "fact": return "事实";
+    case "convention": return "约定";
+    case "pitfall": return "坑";
+    case "note": return "笔记";
+    default: return kind;
+  }
+}
+
+export function shortPath(root: string): string {
+  const home = "/Users/";
+  if (root.startsWith(home)) {
+    const rest = root.slice(home.length);
+    const slash = rest.indexOf("/");
+    if (slash > 0) return "~" + rest.slice(slash);
+  }
+  return root;
+}
+
+export function isActiveStatus(status: string): boolean {
+  return ["executing", "running", "verifying", "exploring", "planning", "integrating", "reviewing"].includes(status);
+}

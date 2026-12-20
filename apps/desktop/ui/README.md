@@ -1,4 +1,8 @@
-# ui
+# Forge desktop UI (macOS only)
+
+This NSH app targets the macOS native host (`nsh run .`). There is no web target: the native bridge
+(`ext/ui-native`) links Rust crates such as tokio and SQLite that do not compile to wasm, so the
+`--target web` examples below are template documentation and are not used for Forge.
 
 A TSX app extended with Rust. `App.tsx` is the app (split it into modules under `src/` as it grows), and its Rust lives
 in `ext/`: `ext/ui-native` is an [nshm](https://nsh.dev/docs/nshm) of the app's own, listed in `nsh.json` `"dependencies"` by
