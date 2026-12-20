@@ -6,7 +6,7 @@ use forge_application::{default_data_dir, Forge};
 use forge_context::{assemble_context, ContextItem, SkillRegistry};
 use forge_domain::{ExecutionStrategy, RiskLevel, RunStatus, VerificationLevel};
 use forge_observability::build_run_report;
-use forge_protocol::runtime::{SessionCreateParams, SessionPersistence};
+use forge_protocol::runtime::{PromptImage, SessionCreateParams, SessionPersistence};
 use forge_runtime::{PiRuntime, RuntimeOptions};
 use forge_store::NewEvent;
 use forge_tools::{ApprovalGate, ApprovalRequest, SessionToolRouter, ToolGateway, WritePolicy, TOOL_NAMES};
@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod attachments;
 mod team;
 
 #[native_module("ui-native")]
@@ -60,6 +61,13 @@ pub fn Icon(props: IconProps) -> impl IntoElement {
 fn icon_body(name: &str) -> &'static str {
     match name {
         "folder" => r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#,
+        "folder-open" => r#"<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>"#,
+        "paperclip" => r#"<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>"#,
+        "image" => r#"<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>"#,
+        "clipboard" => r#"<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>"#,
+        "sliders-horizontal" => r#"<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>"#,
+        "cpu" => r#"<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>"#,
+        "database" => r#"<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>"#,
         "chevron-down" => r#"<path d="m6 9 6 6 6-6"/>"#,
         "chevron-right" => r#"<path d="m9 18 6-6-6-6"/>"#,
         "message-square" => r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#,
@@ -137,10 +145,16 @@ struct UiSettings {
     project_id: Option<String>,
     approval_policy: Option<String>,
     theme: Option<String>,
+    team_max_agents: Option<u8>,
+    team_verify_level: Option<String>,
 }
 
 fn settings_path(data_dir: &Path) -> PathBuf {
     data_dir.join("ui-settings.json")
+}
+
+fn valid_verify_level(v: &str) -> bool {
+    matches!(v, "none" | "L1" | "L2" | "L3" | "L4" | "L5")
 }
 
 fn load_ui_settings(data_dir: &Path) -> UiSettings {
@@ -151,7 +165,20 @@ fn load_ui_settings(data_dir: &Path) -> UiSettings {
         return UiSettings::default();
     };
     let s = |key: &str| v.get(key).and_then(|x| x.as_str()).filter(|x| !x.is_empty()).map(str::to_string);
-    UiSettings { model: s("model"), project_id: s("projectId"), approval_policy: s("approvalPolicy"), theme: s("theme") }
+    let team_max_agents = v
+        .get("teamMaxAgents")
+        .and_then(|x| x.as_u64())
+        .filter(|n| (1..=8).contains(n))
+        .map(|n| n as u8);
+    let team_verify_level = s("teamVerifyLevel").filter(|v| valid_verify_level(v));
+    UiSettings {
+        model: s("model"),
+        project_id: s("projectId"),
+        approval_policy: s("approvalPolicy"),
+        theme: s("theme"),
+        team_max_agents,
+        team_verify_level,
+    }
 }
 
 fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result<(), String> {
@@ -169,6 +196,12 @@ fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result<(), String
     if let Some(theme) = &settings.theme {
         obj.insert("theme".into(), Value::String(theme.clone()));
     }
+    if let Some(agents) = settings.team_max_agents {
+        obj.insert("teamMaxAgents".into(), json!(agents));
+    }
+    if let Some(level) = &settings.team_verify_level {
+        obj.insert("teamVerifyLevel".into(), Value::String(level.clone()));
+    }
     std::fs::write(settings_path(data_dir), Value::Object(obj).to_string()).map_err(|e| e.to_string())
 }
 
@@ -178,6 +211,8 @@ fn settings_json(settings: &UiSettings) -> Value {
         "projectId": settings.project_id,
         "approvalPolicy": settings.approval_policy.clone().unwrap_or_else(|| "allow".into()),
         "theme": settings.theme,
+        "teamMaxAgents": settings.team_max_agents.unwrap_or(2),
+        "teamVerifyLevel": settings.team_verify_level.clone().filter(|v| valid_verify_level(v)).unwrap_or_else(|| "none".into()),
     })
 }
 
@@ -710,6 +745,8 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             let (models, providers) = load_models();
             let settings = load_ui_settings(&data_dir);
             Ok(json!({
+                "appVersion": env!("CARGO_PKG_VERSION"),
+                "piDir": pi_agent_dir().to_string_lossy(),
                 "dataDir": data_dir,
                 "projects": projects,
                 "runs": runs,
@@ -738,8 +775,41 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                     settings.theme = Some(v.to_string());
                 }
             }
+            if let Some(v) = params.get("teamMaxAgents") {
+                let n = v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()));
+                if let Some(n) = n.filter(|n| (1..=8).contains(n)) {
+                    settings.team_max_agents = Some(n as u8);
+                }
+            }
+            if let Some(v) = params.get("teamVerifyLevel").and_then(|x| x.as_str()) {
+                if valid_verify_level(v) {
+                    settings.team_verify_level = Some(v.to_string());
+                }
+            }
             save_ui_settings(&data_dir, &settings)?;
             Ok(json!({"settings": settings_json(&settings)}).to_string())
+        }
+        "/open_path" => {
+            let path = params.get("path").and_then(|v| v.as_str()).ok_or("missing path")?;
+            let target = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+            let data_root = std::fs::canonicalize(&data_dir).unwrap_or_else(|_| data_dir.clone());
+            let allowed = target == data_root || {
+                let forge = forge_for(&data_dir)?;
+                forge
+                    .projects
+                    .list()
+                    .map_err(|e| e.to_string())?
+                    .iter()
+                    .any(|p| std::fs::canonicalize(&p.root).map(|r| r == target).unwrap_or(false))
+            };
+            if !allowed {
+                return Err("path not allowed".into());
+            }
+            std::process::Command::new("open")
+                .arg(&target)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"ok": true}).to_string())
         }
         "/open_project" => {
             let path = params.get("path").and_then(|v| v.as_str()).ok_or("missing path")?;
@@ -832,10 +902,12 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
 
 fn start_run(data_dir: &Path, params: &Value) -> Result<String, String> {
     let workspace = params.get("workspace").and_then(|v| v.as_str()).ok_or("missing workspace")?.to_string();
-    let prompt = params.get("prompt").and_then(|v| v.as_str()).ok_or("missing prompt")?.to_string();
-    if prompt.trim().is_empty() {
+    let raw_prompt = params.get("prompt").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let incoming = attachments::parse_attachments(params.get("attachments"))?;
+    if raw_prompt.is_empty() && incoming.is_empty() {
         return Err("prompt is empty".into());
     }
+    let prompt = if raw_prompt.is_empty() { "请查看并处理我上传的附件。".to_string() } else { raw_prompt };
     let model = params.get("model").and_then(|m| {
         let provider = m.get("provider")?.as_str()?.to_string();
         let id = m.get("id")?.as_str()?.to_string();
@@ -849,6 +921,14 @@ fn start_run(data_dir: &Path, params: &Value) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
     let run_id = run.id.to_string();
+    let staged = match attachments::stage_attachments(data_dir, &run_id, &incoming) {
+        Ok(staged) => staged,
+        Err(err) => {
+            let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+            return Err(err);
+        }
+    };
+    let model_prompt = format!("{prompt}{}", staged.suffix);
     let thread_id = params
         .get("threadId")
         .and_then(|v| v.as_str())
@@ -876,6 +956,9 @@ fn start_run(data_dir: &Path, params: &Value) -> Result<String, String> {
     let data_dir_c = data_dir.to_path_buf();
     let workspace_c = PathBuf::from(workspace);
     let prompt_c = prompt;
+    let model_prompt_c = model_prompt;
+    let images_c = staged.images;
+    let attachment_meta_c = staged.meta;
     let run_id_c = run_id.clone();
     let project_id_c = project.id.to_string();
     let thread_id_c = thread_id.clone();
@@ -889,8 +972,11 @@ fn start_run(data_dir: &Path, params: &Value) -> Result<String, String> {
             session_id_c,
             workspace_c,
             prompt_c,
+            model_prompt_c,
             model,
             restore,
+            images_c,
+            attachment_meta_c,
         )
         .await;
     });
@@ -905,8 +991,11 @@ async fn run_agent_background(
     session_id: String,
     workspace: PathBuf,
     prompt: String,
+    model_prompt: String,
     model: Option<(String, String)>,
     restore: bool,
+    images: Vec<PromptImage>,
+    attachment_meta: Vec<Value>,
 ) {
     let result: Result<RunStatus, String> = async {
         let forge = forge_for(&data_dir)?;
@@ -967,7 +1056,10 @@ async fn run_agent_background(
         });
 
         let mut rx = runtime.subscribe();
-        let accepted = runtime.prompt(&session_id, &invocation_id, &prompt).await.map_err(|e| e.to_string())?;
+        let accepted = runtime
+            .prompt_with_images(&session_id, &invocation_id, &model_prompt, images)
+            .await
+            .map_err(|e| e.to_string())?;
         if !accepted.accepted {
             return Err("runtime rejected prompt".into());
         }
@@ -1102,6 +1194,7 @@ async fn run_agent_background(
             "usage": snapshot_usage.json(),
             "durationMs": duration_ms,
             "error": snapshot_error,
+            "attachments": attachment_meta,
         });
         let _ = forge.storage.append_event(NewEvent {
             project_id: Some(project_id.clone()),
@@ -1151,6 +1244,7 @@ fn events_json(forge: &Forge, run_id: &str) -> Result<String, String> {
     let mut usage: Option<Value> = None;
     let mut model = String::new();
     let mut thread_id: Option<String> = None;
+    let mut attachments: Vec<Value> = Vec::new();
     for event in &events {
         if event.event_type == "agent.transcript" {
             if let Ok(v) = serde_json::from_str::<Value>(&event.payload_json) {
@@ -1167,6 +1261,9 @@ fn events_json(forge: &Forge, run_id: &str) -> Result<String, String> {
                 }
                 if let Some(m) = v.get("model").and_then(|x| x.as_str()) {
                     model = m.to_string();
+                }
+                if let Some(arr) = v.get("attachments").and_then(|x| x.as_array()) {
+                    attachments = arr.clone();
                 }
                 transcript_error = v.get("error").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
             }
@@ -1268,6 +1365,7 @@ fn events_json(forge: &Forge, run_id: &str) -> Result<String, String> {
         "verification": verification,
         "plan": plan,
         "team": team_value,
+        "attachments": attachments,
         "transcript": transcript,
         "threadId": thread_id,
         "usage": usage,
@@ -1354,6 +1452,8 @@ mod tests {
             project_id: Some("project-1".into()),
             approval_policy: Some("ask".into()),
             theme: Some("dark".into()),
+            team_max_agents: Some(4),
+            team_verify_level: Some("L2".into()),
         };
         save_ui_settings(&dir, &settings).unwrap();
         let loaded = load_ui_settings(&dir);
@@ -1361,9 +1461,13 @@ mod tests {
         assert_eq!(loaded.project_id.as_deref(), Some("project-1"));
         assert_eq!(loaded.approval_policy.as_deref(), Some("ask"));
         assert_eq!(loaded.theme.as_deref(), Some("dark"));
+        assert_eq!(loaded.team_max_agents, Some(4));
+        assert_eq!(loaded.team_verify_level.as_deref(), Some("L2"));
         let json = settings_json(&loaded);
         assert_eq!(json["model"], "magpie::anyrouter/claude-opus-5-5[1M]");
         assert_eq!(json["approvalPolicy"], "ask");
+        assert_eq!(json["teamMaxAgents"], 4);
+        assert_eq!(json["teamVerifyLevel"], "L2");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

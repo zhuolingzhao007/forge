@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Forge — 设置原型</title>
+<style>
+:root{
+  --bg:#f5f6f8; --surface:#ffffff; --surface-2:#fbfbfc; --border:#e4e7ec; --border-strong:#d0d5dd;
+  --text:#101828; --muted:#667085; --faint:#98a2b3; --accent:#4f46e5; --accent-weak:#eef2ff; --accent-fg:#ffffff;
+  --success:#079455; --success-weak:#ecfdf3; --warn:#dc6803; --warn-weak:#fffaeb; --danger:#d92d20; --danger-weak:#fef3f2;
+  --shadow:0 8px 24px rgba(16,24,40,.16),0 2px 6px rgba(16,24,40,.08);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+html[data-theme="dark"]{
+  --bg:#0f1115; --surface:#161920; --surface-2:#12151b; --border:#262b36; --border-strong:#333a48;
+  --text:#f2f4f7; --muted:#98a2b3; --faint:#667085; --accent:#8b86ff; --accent-weak:#232046; --accent-fg:#0b0c10;
+  --success:#47cd89; --success-weak:#0f2a1d; --warn:#fdb022; --warn-weak:#2b1d06; --danger:#f97066; --danger-weak:#2d1210;
+  --shadow:0 10px 30px rgba(0,0,0,.45);
+}
+*{box-sizing:border-box} html,body{height:100%;margin:0}
+body{font:13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",sans-serif;background:var(--bg);color:var(--text);overflow:hidden}
+button,input,textarea,select{font:inherit;color:inherit}
+button{cursor:pointer;border:none;background:none}
+svg{flex:none}
+.app{display:flex;flex-direction:column;height:100%}
+.topbar{height:48px;flex:none;display:flex;align-items:center;gap:10px;padding:0 12px;background:var(--surface);border-bottom:1px solid var(--border)}
+.brand{display:flex;align-items:center;gap:8px;font-weight:650;font-size:15px;letter-spacing:-.01em;padding-right:8px}
+.brand .mark{width:24px;height:24px;border-radius:7px;background:linear-gradient(135deg,var(--accent),#7c6cff);display:grid;place-items:center;color:#fff;font-size:13px}
+.pill{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);white-space:nowrap}
+.pill:hover{background:var(--surface-2);border-color:var(--border-strong)}
+.pill .k{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+.pill .v{font-weight:550;max-width:200px;overflow:hidden;text-overflow:ellipsis}
+.spacer{flex:1}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--success);box-shadow:0 0 0 3px var(--success-weak)}
+.status{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12px;padding:0 6px}
+.iconbtn{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--muted)}
+.iconbtn:hover{background:var(--surface-2);color:var(--text)}
+.main{flex:1;display:flex;min-height:0}
+.sidebar{width:248px;flex:none;background:var(--surface-2);border-right:1px solid var(--border);display:flex;flex-direction:column;padding:10px 8px;gap:8px}
+.nav{display:flex;flex-direction:column;gap:1px}
+.nav-item{display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:7px;color:var(--muted);font-size:13px;text-align:left}
+.nav-item.active{background:var(--accent-weak);color:var(--accent);font-weight:550}
+.nav-item svg{width:15px;height:15px}
+.center{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--bg);align-items:center;justify-content:center}
+.empty{max-width:560px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
+.empty h2{font-size:20px;margin:0;letter-spacing:-.02em}
+.empty p{color:var(--muted);margin:0;line-height:1.6}
+.inspector{width:320px;flex:none;border-left:1px solid var(--border);background:var(--surface)}
+/* settings modal */
+.overlay{position:fixed;inset:0;background:rgba(16,24,40,.35);display:grid;place-items:center;z-index:40}
+.modal{width:min(760px,94vw);height:min(568px,86vh);background:var(--surface);border-radius:14px;box-shadow:var(--shadow);display:flex;flex-direction:column;overflow:hidden}
+.modal-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--border);font-weight:600;flex:none}
+.modal-body{flex:1;display:flex;min-height:0}
+.settings-nav{width:172px;flex:none;background:var(--surface-2);border-right:1px solid var(--border);padding:10px 8px;display:flex;flex-direction:column;gap:2px}
+.settings-nav button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 9px;border-radius:8px;color:var(--muted);font-size:12.5px;transition:background .15s,color .15s}
+.settings-nav button:hover{background:var(--surface);color:var(--text)}
+.settings-nav button.active{background:var(--accent-weak);color:var(--accent);font-weight:550}
+.settings-nav svg{width:15px;height:15px}
+.settings-nav .nav-foot{margin-top:auto;padding:8px 9px;font-size:11px;color:var(--faint);line-height:1.5}
+.settings-content{flex:1;overflow-y:auto;padding:16px 18px;display:flex;flex-direction:column;gap:16px;min-width:0}
+.settings-section{display:flex;flex-direction:column;gap:10px}
+.settings-section + .settings-section{border-top:1px solid var(--border);padding-top:14px}
+.section-title{font-size:12.5px;font-weight:600;color:var(--text);display:flex;align-items:center;gap:7px}
+.section-title svg{width:14px;height:14px;color:var(--muted)}
+.section-desc{font-size:11.5px;color:var(--muted);line-height:1.6;margin-top:-4px}
+.field{display:flex;flex-direction:column;gap:5px}
+.field label{font-size:12px;font-weight:550;color:var(--muted)}
+.field select,.field input{border:1px solid var(--border-strong);border-radius:8px;padding:8px 10px;background:var(--surface);outline:none;font-size:13px}
+.field select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-weak)}
+.theme-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.theme-card{display:flex;align-items:center;gap:9px;border:1px solid var(--border-strong);border-radius:10px;padding:10px 11px;background:var(--surface);text-align:left;transition:border-color .15s,background .15s}
+.theme-card:hover{border-color:var(--accent)}
+.theme-card.active{border-color:var(--accent);background:var(--accent-weak);box-shadow:0 0 0 3px var(--accent-weak)}
+.theme-card .ico{width:30px;height:30px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);display:grid;place-items:center;color:var(--muted)}
+.theme-card.active .ico{color:var(--accent);border-color:transparent;background:var(--surface)}
+.theme-card .t{font-size:12.5px;font-weight:550}
+.theme-card .d{font-size:11px;color:var(--muted)}
+.theme-card .tick{margin-left:auto;color:var(--accent);display:none}
+.theme-card.active .tick{display:block}
+.info-box{display:flex;align-items:flex-start;gap:8px;border:1px solid var(--border);background:var(--surface-2);border-radius:8px;padding:9px 10px;font-size:11.5px;color:var(--muted);line-height:1.55}
+.info-box svg{width:13px;height:13px;margin-top:2px;color:var(--muted)}
+.provider-card{border:1px solid var(--border);border-radius:10px;background:var(--surface-2);padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.provider-top{display:flex;align-items:center;gap:7px}
+.provider-name{font-weight:600;font-size:12.5px}
+.chip{font-size:11px;padding:2px 7px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border);color:var(--muted);white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
+.chip.success{background:var(--success-weak);border-color:transparent;color:var(--success)}
+.chip.accent{background:var(--accent-weak);border-color:transparent;color:var(--accent)}
+.chip.warn{background:var(--warn-weak);border-color:transparent;color:var(--warn)}
+.provider-row{display:flex;justify-content:space-between;gap:12px;font-size:11.5px;color:var(--muted)}
+.provider-row span:first-child{flex:none}
+.provider-row .mono{font-family:var(--mono);color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.path-box{display:flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);padding:8px 10px}
+.path-box .path{font-family:var(--mono);font-size:11.5px;color:var(--text);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.btn{border:1px solid var(--border);background:var(--surface);padding:7px 12px;border-radius:8px;font-weight:550;font-size:12.5px;display:inline-flex;align-items:center;gap:6px;transition:background .15s,border-color .15s,transform .1s}
+.btn:hover{background:var(--surface-2);border-color:var(--border-strong)}
+.btn:active{transform:scale(.98)}
+.btn.primary{background:var(--accent);color:var(--accent-fg);border-color:transparent}
+.btn.primary:hover{filter:brightness(1.06);background:var(--accent)}
+.btn.small{padding:5px 9px;font-size:12px}
+.btn svg{width:13px;height:13px}
+.about-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.about-item{border:1px solid var(--border);border-radius:8px;background:var(--surface-2);padding:9px 10px}
+.about-item .k{font-size:11px;color:var(--muted)}
+.about-item .v{font-size:12.5px;font-weight:550;margin-top:2px}
+.kbd-list{display:flex;flex-direction:column;gap:6px}
+.kbd-row{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--muted)}
+kbd{font:11px var(--mono);border:1px solid var(--border-strong);border-bottom-width:2px;border-radius:5px;padding:2px 6px;background:var(--surface);color:var(--text)}
+.modal-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-top:1px solid var(--border);flex:none}
+.modal-foot .hint{font-size:11px;color:var(--faint)}
+.modal-foot .actions{display:flex;gap:8px}
+.hidden{display:none!important}
+.panel{display:flex;flex-direction:column;gap:16px}
+@media (max-width:1100px){.inspector{display:none}.sidebar{width:210px}}
+@media (max-width:720px){.settings-nav{width:52px}.settings-nav button span,.settings-nav .nav-foot{display:none}.settings-nav button{justify-content:center}.about-grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand"><span class="mark">F</span>Forge</div>
+    <button class="pill"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="v">thunder</span></button>
+    <button class="pill"><span class="k">模型</span><span class="v">mimo-v2.6-flash-free</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg></button>
+    <div class="spacer"></div>
+    <div class="status"><span class="dot"></span><span>Runtime 就绪</span></div>
+    <button class="iconbtn" id="themeBtn" title="切换主题"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9c0-.5-.4-.9-.9-.9H18a2 2 0 0 1-2-2V7.9c0-.5-.4-.9-.9-.9z"/></svg></button>
+    <button class="iconbtn" title="设置"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+  </header>
+  <div class="main">
+    <aside class="sidebar">
+      <nav class="nav">
+        <button class="nav-item active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>对话</button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 20 12 6 20 6 4"/></svg>运行</button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v6a3 3 0 0 0 3 3h6"/></svg>团队</button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>验证</button>
+        <button class="nav-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>知识</button>
+      </nav>
+    </aside>
+    <main class="center">
+      <div class="empty"><h2>今天想让 Forge 做什么？</h2><p>选择项目，描述任务。Forge 会阅读代码、修改文件、运行验证，并把每一步都展示给你。</p></div>
+    </main>
+    <aside class="inspector"></aside>
+  </div>
+</div>
+
+<!-- 设置：四个分区，左侧导航，右侧滚动内容，底部固定保存/取消 -->
+<div class="overlay">
+  <div class="modal" role="dialog" aria-label="设置">
+    <div class="modal-head">
+      <span>设置</span>
+      <button class="iconbtn" id="closeBtn" title="关闭"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <nav class="settings-nav" id="settingsNav">
+        <button data-tab="general" class="active">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
+          <span>通用</span>
+        </button>
+        <button data-tab="models">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></svg>
+          <span>模型与供应商</span>
+        </button>
+        <button data-tab="team">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v6a3 3 0 0 0 3 3h6"/></svg>
+          <span>团队默认</span>
+        </button>
+        <button data-tab="data">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+          <span>数据与关于</span>
+        </button>
+        <div class="nav-foot">设置保存在<br/><code>~/.forge/ui-settings.json</code></div>
+      </nav>
+
+      <div class="settings-content">
+        <!-- 通用 -->
+        <section class="panel" data-panel="general">
+          <div class="settings-section">
+            <div class="section-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>外观</div>
+            <div class="section-desc">保存后立即生效，并记住到下一次启动。</div>
+            <div class="theme-grid" id="themeGrid">
+              <button class="theme-card active" data-theme-value="light">
+                <span class="ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg></span>
+                <span><div class="t">浅色</div><div class="d">明亮清晰</div></span>
+                <svg class="tick" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 6 9 17l-5-5"/></svg>
+              </button>
+              <button class="theme-card" data-theme-value="dark">
+                <span class="ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a9 9 0 1 0 9 9c0-.5-.4-.9-.9-.9H18a2 2 0 0 1-2-2V7.9c0-.5-.4-.9-.9-.9z"/></svg></span>
+                <span><div class="t">深色</div><div class="d">适合长时间专注</div></span>
+                <svg class="tick" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 6 9 17l-5-5"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="settings-section">
+            <div class="section-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>审批策略</div>
+            <div class="field">
+              <label for="approvalSel">Agent 写入文件 / 执行命令前</label>
+              <select id="approvalSel">
+                <option>项目内写入自动允许（当前）</option>
+                <option>每次写入前询问</option>
+                <option>只读模式</option>
+              </select>
+            </div>
+            <div class="info-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
+              <span>「每次写入前询问」会在对话或团队任务里显示审批卡片；「只读模式」禁止 Agent 写入文件与执行命令。会话与团队共用同一策略。</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 模型与供应商 -->
+        <section class="panel hidden" data-panel="models">
+          <div class="settings-section">
+            <div class="section-title">模型供应商 Provider</div>
+            <div class="field">
+              <label for="providerSel">当前供应商</label>
+              <select id="providerSel">
+                <option>magpie（本地网关 127.0.0.1:3425）</option>
+                <option>openrouter</option>
+                <option>opencode-zen</option>
+              </select>
+            </div>
+            <div class="provider-card">
+              <div class="provider-top">
+                <span class="provider-name">magpie</span>
+                <span class="chip success">已检测到凭据</span>
+                <span class="spacer"></span>
+                <span class="chip">42 个模型</span>
+              </div>
+              <div class="provider-row"><span>Base URL</span><span class="mono">http://127.0.0.1:3425/v1</span></div>
+              <div class="provider-row"><span>凭据来源</span><span class="mono">~/.pi/agent/auth.json</span></div>
+            </div>
+            <div class="row-actions">
+              <button class="btn small" id="refreshModels"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>重新读取模型列表</button>
+              <span class="section-desc" style="margin:0">凭据由 Pi 统一管理，Forge 只展示状态，不写入密钥。</span>
+            </div>
+          </div>
+          <div class="settings-section">
+            <div class="section-title">默认模型</div>
+            <div class="section-desc">新对话和新团队任务会默认使用这个模型；也可以在顶部模型选择器临时切换。</div>
+            <div class="field">
+              <label for="modelSel">模型</label>
+              <select id="modelSel">
+                <option>Auto（首个可用）</option>
+                <option selected>opencode-zen/mimo-v2.6-flash-free</option>
+                <option>magpie/anyrouter/claude-opus-5-5[1M]</option>
+                <option>magpie/openrouter/openrouter/free</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <!-- 团队默认 -->
+        <section class="panel hidden" data-panel="team">
+          <div class="settings-section">
+            <div class="section-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v6a3 3 0 0 0 3 3h6"/></svg>团队执行默认值</div>
+            <div class="section-desc">新生成的团队计划会默认带上这些参数；每次启动前仍可在团队页临时修改。</div>
+            <div class="field">
+              <label for="teamAgentsSel">默认并行 Agent 上限</label>
+              <select id="teamAgentsSel">
+                <option>1 个 Agent</option>
+                <option selected>2 个 Agent</option>
+                <option>3 个 Agent</option>
+                <option>4 个 Agent</option>
+                <option>6 个 Agent</option>
+                <option>8 个 Agent</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="teamVerifySel">全部任务完成后自动验证</label>
+              <select id="teamVerifySel">
+                <option selected>不自动验证</option>
+                <option>L1 · 类型与 lint</option>
+                <option>L2 · 定向测试</option>
+                <option>L3 · 全量测试</option>
+                <option>L4 · 集成测试</option>
+                <option>L5 · 完整验证</option>
+              </select>
+            </div>
+          </div>
+          <div class="settings-section">
+            <div class="section-title">当前上下文</div>
+            <div class="row-actions">
+              <span class="chip accent">模型 opencode-zen/mimo-v2.6-flash-free</span>
+              <span class="chip">项目内自动允许写入</span>
+            </div>
+            <div class="info-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
+              <span>相同写入范围的任务会自动串行；验证等级越高耗时越长。团队运行中修改默认值不会影响正在执行的任务。</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 数据与关于 -->
+        <section class="panel hidden" data-panel="data">
+          <div class="settings-section">
+            <div class="section-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>存储位置</div>
+            <div class="field">
+              <label>数据目录（数据库、会话、附件）</label>
+              <div class="path-box">
+                <span class="path">/Users/free/.forge</span>
+                <button class="btn small"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>在访达中打开</button>
+              </div>
+            </div>
+            <div class="field">
+              <label>当前项目</label>
+              <div class="path-box">
+                <span class="path">/Users/free/Desktop/thunder</span>
+                <button class="btn small"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>在访达中打开</button>
+              </div>
+            </div>
+            <div class="field">
+              <label>Pi 配置目录（模型与凭据）</label>
+              <div class="path-box"><span class="path">/Users/free/.pi/agent</span></div>
+            </div>
+          </div>
+          <div class="settings-section">
+            <div class="section-title">关于</div>
+            <div class="about-grid">
+              <div class="about-item"><div class="k">桌面端版本</div><div class="v">Forge Desktop 0.1.0</div></div>
+              <div class="about-item"><div class="k">运行时</div><div class="v">Pi Node 子进程 · 61 个模型</div></div>
+            </div>
+          </div>
+          <div class="settings-section">
+            <div class="section-title">快捷键</div>
+            <div class="kbd-list">
+              <div class="kbd-row"><span>发送消息</span><span><kbd>Enter</kbd></span></div>
+              <div class="kbd-row"><span>换行</span><span><kbd>Shift</kbd> + <kbd>Enter</kbd></span></div>
+              <div class="kbd-row"><span>关闭弹窗</span><span><kbd>Esc</kbd></span></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="hint" id="saveHint">修改不会自动保存</span>
+      <div class="actions">
+        <button class="btn" id="cancelBtn">取消</button>
+        <button class="btn primary" id="saveBtn">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
+$('#settingsNav').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-tab]');
+  if (!btn) return;
+  $$('#settingsNav button[data-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+  $$('.panel').forEach((p) => p.classList.toggle('hidden', p.dataset.panel !== btn.dataset.tab));
+});
+const applyTheme = (value) => {
+  document.documentElement.dataset.theme = value;
+  $$('#themeGrid .theme-card').forEach((c) => c.classList.toggle('active', c.dataset.themeValue === value));
+};
+$$('#themeGrid .theme-card').forEach((card) => card.addEventListener('click', () => applyTheme(card.dataset.themeValue)));
+$('#themeBtn').addEventListener('click', () => {
+  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+});
+$('#closeBtn').addEventListener('click', () => { $('#saveHint').textContent = '已取消'; });
+$('#cancelBtn').addEventListener('click', () => { $('#saveHint').textContent = '已取消'; });
+$('#saveBtn').addEventListener('click', () => { $('#saveHint').textContent = '已保存 · 设置已写入 ~/.forge/ui-settings.json'; });
+$('#refreshModels').addEventListener('click', () => { $('#refreshModels').lastChild.textContent = ' 已刷新（61 个模型）'; });
+</script>
+</body>
+</html>

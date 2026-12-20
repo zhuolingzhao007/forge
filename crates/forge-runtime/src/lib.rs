@@ -7,7 +7,7 @@ pub use process::{PiRuntime, RuntimeOptions, ToolHandler};
 
 use forge_protocol::rpc::PROTOCOL_VERSION;
 use forge_protocol::runtime::{
-    InitializeParams, InitializeResult, ModelInfo, ModelRef, PromptAccepted, PromptParams,
+    InitializeParams, InitializeResult, ModelInfo, ModelRef, PromptAccepted, PromptImage, PromptParams,
     SessionCreateParams, SessionCreateResult, SessionIdParams,
 };
 use serde::de::DeserializeOwned;
@@ -69,10 +69,21 @@ impl PiRuntime {
     }
 
     pub async fn prompt(&self, session_id: &str, invocation_id: &str, message: &str) -> Result<PromptAccepted, RuntimeError> {
+        self.prompt_with_images(session_id, invocation_id, message, Vec::new()).await
+    }
+
+    pub async fn prompt_with_images(
+        &self,
+        session_id: &str,
+        invocation_id: &str,
+        message: &str,
+        images: Vec<PromptImage>,
+    ) -> Result<PromptAccepted, RuntimeError> {
         let params = PromptParams {
             session_id: session_id.into(),
             invocation_id: invocation_id.into(),
             message: message.into(),
+            images,
         };
         self.call("session.prompt", serde_json::to_value(params).unwrap()).await
     }

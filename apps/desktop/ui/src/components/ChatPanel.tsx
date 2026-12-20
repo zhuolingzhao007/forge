@@ -7,6 +7,7 @@ import type { ChatTurn, LiveRun, LiveTool, UiTool, PendingApproval, Verification
 import { formatDuration, statusLabel, statusTone, toolIcon } from "../ui/format";
 import { Btn, Chip, IconBtn } from "../ui/primitives";
 import { DiffCard, VerificationCard } from "../ui/cards";
+import { AttachmentChip, PendingAttachmentTile } from "../ui/attachments";
 
 const SUGGESTIONS = [
   { label: "修复一个 Bug", prompt: "修复一个 Bug：" },
@@ -423,6 +424,13 @@ export function ChatPanel(props: { state: AppState }) {
                       </View>
                       <View class="rounded-[10px] border border-border bg-surface px-3 py-[9px]">
                         <Text class="text-[13px] text-foreground" style={{ lineHeight: 19.5 }}>{turn().prompt}</Text>
+                        <If when={(turn().attachments || []).length > 0}>
+                          <View class="flex-row flex-wrap gap-1.5 pt-2 mt-2 border-t border-border">
+                            <Each of={turn().attachments || []} key={(a, i) => a.name + ":" + i}>
+                              {(att) => <AttachmentChip att={() => att()} />}
+                            </Each>
+                          </View>
+                        </If>
                       </View>
                     </View>
                   </View>
@@ -453,6 +461,13 @@ export function ChatPanel(props: { state: AppState }) {
           class="flex-col gap-1.5 rounded-[12px] border border-border-strong bg-surface pl-3 pr-2 pt-2 pb-1.5 focus-within:border-primary"
           style={{ width: "100%", maxWidth: 820, boxShadow: "0 1px 2px rgba(16,24,40,0.04)" }}
         >
+          <If when={s.attachments().length > 0}>
+            <View class="flex-row flex-wrap gap-1.5 pt-0.5">
+              <Each of={s.attachments()} key={(a) => a.id}>
+                {(att) => <PendingAttachmentTile att={() => att()} onRemove={() => s.removeAttachment(att().id)} />}
+              </Each>
+            </View>
+          </If>
           <Input
             ref={inputRef}
             value={s.draft()}
@@ -469,6 +484,10 @@ export function ChatPanel(props: { state: AppState }) {
             style={{ minHeight: 22, maxHeight: 160, paddingVertical: 2, paddingHorizontal: 0, lineHeight: 21 }}
           />
           <View class="flex-row items-center gap-1.5">
+            <IconBtn name="paperclip" label="添加文件" size={15} onPress={() => void s.pickFiles()} testID="attach-file" />
+            <IconBtn name="image" label="添加图片" size={15} onPress={() => void s.pickImages()} testID="attach-image" />
+            <IconBtn name="clipboard" label="粘贴图片" size={15} onPress={() => void s.pasteImage()} testID="attach-clipboard" />
+            <View class="bg-border" style={{ width: 1, height: 18, marginLeft: 2, marginRight: 2, flexShrink: 0 }} />
             <Chip label={approvalChip()} />
             <Chip label="Enter 发送 · Shift+Enter 换行" />
             <View class="flex-1" />
@@ -477,7 +496,7 @@ export function ChatPanel(props: { state: AppState }) {
               else={
                 <Btn
                   variant="send"
-                  disabled={s.draft().trim() === ""}
+                  disabled={s.draft().trim() === "" && s.attachments().length === 0}
                   onPress={doSend}
                   accessibilityLabel="发送"
                   testID="send-button"

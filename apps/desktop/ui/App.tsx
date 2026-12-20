@@ -7,7 +7,7 @@ import { ChatPanel } from "./src/components/ChatPanel";
 import { Inspector } from "./src/components/Inspector";
 import { SettingsDialog } from "./src/components/SettingsDialog";
 import { RunsView } from "./src/components/RunsView";
-import { TeamView } from "./src/components/TeamView";
+import { TeamView } from "./src/components/team/TeamView";
 import { VerifyView } from "./src/components/VerifyView";
 import { KnowledgeView } from "./src/components/KnowledgeView";
 

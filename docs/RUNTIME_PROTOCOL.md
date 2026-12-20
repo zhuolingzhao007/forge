@@ -11,7 +11,7 @@ Transport: UTF-8 NDJSON, one JSON-RPC 2.0 message per line. stdout is protocol-o
 | `runtime.shutdown` | `{}` | `{ok}` then process exits |
 | `models.list` | `{}` | `[{provider, id}]` |
 | `session.create` | `{sessionId, workspaceId, cwd, systemPrompt, model?, skills?, tools}` | `{sessionId, model}` |
-| `session.prompt` | `{sessionId, invocationId, message}` | `{accepted, invocationId}` (events follow) |
+| `session.prompt` | `{sessionId, invocationId, message, images?: [{data, mimeType}]}` | `{accepted, invocationId}` (events follow; `images` are base64 image inputs) |
 | `session.abort` | `{sessionId}` | `{}` |
 | `session.close` | `{sessionId}` | `{closed}` |
 

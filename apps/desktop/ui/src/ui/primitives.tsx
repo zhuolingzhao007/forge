@@ -172,3 +172,46 @@ export function Field(props: { label: string; children?: JSX.Element }) {
     </View>
   );
 }
+
+export function ChoiceCard(props: {
+  active?: boolean;
+  icon: string;
+  title: string;
+  description?: string;
+  onPress: () => void;
+  testID?: string;
+}) {
+  const active = () => !!props.active;
+  return (
+    <Button
+      class={
+        "flex-1 flex-row items-center gap-2.5 rounded-[10px] border px-2.5 py-2.5 text-left transition duration-150 active:scale-[0.99] " +
+        (active() ? "border-primary bg-accent-weak" : "border-border-strong bg-surface hover:border-primary")
+      }
+      accessibilityLabel={props.title}
+      testID={props.testID}
+      onPress={() => props.onPress()}
+    >
+      <View
+        class={
+          "items-center justify-center rounded-[8px] border " +
+          (active() ? "border-transparent bg-surface text-accent" : "border-border bg-surface-2 text-muted-foreground")
+        }
+        style={{ width: 30, height: 30, flexShrink: 0 }}
+      >
+        <Icon name={props.icon} size={15} />
+      </View>
+      <View class="flex-col flex-1" style={{ minWidth: 0 }}>
+        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>{props.title}</Text>
+        <If when={!!props.description && props.description !== ""}>
+          <Text class="text-[11px] text-muted-foreground">{props.description || ""}</Text>
+        </If>
+      </View>
+      <If when={active()}>
+        <View class="text-accent">
+          <Icon name="check" size={15} />
+        </View>
+      </If>
+    </Button>
+  );
+}

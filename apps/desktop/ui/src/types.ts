@@ -25,6 +25,23 @@ export type UiSettings = {
   projectId: string | null;
   approvalPolicy: string;
   theme: string | null;
+  teamMaxAgents: number;
+  teamVerifyLevel: string;
+};
+
+export type AttachmentKind = "image" | "file";
+
+export type AttachmentMeta = {
+  name: string;
+  kind: AttachmentKind;
+  mimeType: string;
+  size: number;
+};
+
+export type ChatAttachment = AttachmentMeta & {
+  id: string;
+  dataBase64: string;
+  previewUrl?: string;
 };
 
 export type Usage = {
@@ -225,6 +242,7 @@ export type RunDetail = {
   verification: VerificationItem[];
   plan: RunPlan | null;
   team: TeamRunState | null;
+  attachments: AttachmentMeta[];
   transcript: string;
   threadId: string | null;
   usage: Usage | null;
@@ -260,6 +278,7 @@ export type ChatTurn = {
   report: Report | null;
   plan: RunPlan | null;
   pendingApproval: PendingApproval | null;
+  attachments: AttachmentMeta[];
 };
 
 export type KnowledgeItem = {

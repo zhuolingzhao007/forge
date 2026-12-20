@@ -9,9 +9,10 @@ A local AI software engineering workbench: one window to pick a project, describ
 - **Center workbench**:
   - Thread header: task title, run status pill, strategy chip.
   - Scrollable conversation (max content width 820px): user message, agent message stream, collapsible tool-call rows, diff summary card, verification card, approval card, error block.
-  - Composer pinned to bottom: auto-growing multiline input (min 44px, max 160px, internal scroll beyond), send button, hint "Enter 发送 · Shift+Enter 换行", model/strategy context.
+  - Composer pinned to bottom: attachment strip (when files/images are pending), auto-growing multiline input (min 44px, max 160px, internal scroll beyond), attach buttons (file / image / clipboard image), send button, hint "Enter 发送 · Shift+Enter 换行", model/strategy context.
 - **Right inspector (320px, collapsible)**: current run summary, steps/todos, changed files, verification results, metrics (wall time, spans, tokens/cost, tool calls).
-- **Settings dialog**: provider/model management, default model, runtime status, data directory.
+- **Settings dialog (760px, four tabs)**: 通用 (theme, approval policy), 模型与供应商 (provider select, credential/base URL status, default model, refresh models), 团队默认 (max parallel agents, default verification level), 数据与关于 (data dir / project root / Pi config paths with "在访达中打开", app version, shortcuts).
+- **Design prototypes** (`design/`): `prototype.html` (baseline workbench), `prototype-settings.html` (four-tab settings dialog), `prototype-attachments.html` (composer attachment strip, pickers and sent-message chips).
 
 ## Visual system
 - 8px spacing grid, radius 8/12px, 1px hairline borders, subtle elevation only for popovers/modals.
@@ -31,8 +32,10 @@ A local AI software engineering workbench: one window to pick a project, describ
 8. Model selector lists configured providers/models from Pi config; choosing one is remembered for the next run.
 
 ## Status in the current NSH build
-- Model selector popover (searchable, grouped by provider) with selection persisted across restarts in `$FORGE_DATA_DIR/ui-settings.json`; Settings dialog edits default model, approval policy (`allow` / `ask` / `readonly`), and shows provider credentials status.
+- Model selector popover (searchable, grouped by provider) with selection persisted across restarts in `$FORGE_DATA_DIR/ui-settings.json`; Settings dialog edits default model, theme, approval policy (`allow` / `ask` / `readonly`), and team defaults (max parallel agents, final verification level), all persisted in the same file.
+- Settings dialog is split into four tabs (通用 / 模型与供应商 / 团队默认 / 数据与关于); it shows provider credential status (read-only; Pi owns `~/.pi/agent/auth.json`), model count/base URL, data & project paths with Finder reveal, app version and shortcuts.
 - Auto-growing multiline composer (max 160px); Enter sends, Shift+Enter inserts a newline; Send becomes Stop while running.
+- **Chat attachments**: 添加文件 (`Picker.pickFiles`), 添加图片 (`Picker.pickImages`, max 1600px JPEG/PNG) and 粘贴图片 (`Clipboard.readImage`). Up to 5 attachments per message, 4 MB each, 8 MB total. Pending items show a thumbnail (images) or file tile with remove; sent messages show compact attachment chips, and history keeps name/type/size. On send, Rust stages copies under `$FORGE_DATA_DIR/attachments/<runId>/`, inlines UTF-8 text/code files as a `<file>` block (up to 128 KB; longer text is truncated to 128 KB with the full copy saved), and passes images to the Pi runtime as base64 image content (`session.prompt.images`). Binary files (PDF, archives, …) are saved and noted by path only; their bytes are not extracted or inlined.
 - Conversation continuations reuse the persisted Pi session (`threadId`), so follow-up messages keep prior context.
 - Approval policy `ask` blocks write/run tools and shows an inline approval card; `readonly` denies them.
 - Tool rows expand to output; write/edit diffs show in a 修改摘要 card; verification results show inline and in the 验证 page.
@@ -41,9 +44,9 @@ A local AI software engineering workbench: one window to pick a project, describ
 
 ## Multi-agent Team mode (macOS desktop)
 - Target: macOS native host only (`nsh run .`); there is no web build for the desktop UI (the native bridge links tokio/SQLite and does not compile to wasm).
-- **Team page** (团队):
+- **Team page** (团队), composed from `src/components/team/`: `TeamView` (shell/header), `TeamSetup` (goal + execution settings), `TeamPlanPreview` (plan card + JSON edit), `TeamRunView` (run summary, verification, changed files), `TeamTaskCard` (task status/tools/output) and `TeamApprovalCard` (inline approvals). Status formatting lives in `src/ui/format.ts`.
   - Enter a goal → the planner agent (read-only tools + `submit_plan`) produces a task plan with dependencies, write scopes and acceptance criteria.
-  - Review the plan, edit it as JSON, choose max parallel agents (1–4) and optional final verification (L1–L5), then start.
+  - Review the plan, edit it as JSON, choose max parallel agents (1–8, options 1/2/3/4/6/8, default from Settings) and optional final verification (L1–L5, default from Settings), then start.
   - Live run view shows each task's status, duration, tokens, tools, streaming text, dependencies, write scope and inline approval cards (when policy is `ask`).
   - Cancel stops running workers and marks unfinished tasks cancelled/blocked; historical team runs reopen in the same view.
 - **Chat plan card**: any plan submitted through `submit_plan` renders an execution-plan card with a 以团队执行 action that loads the plan into the Team page.

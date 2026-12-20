@@ -306,6 +306,11 @@ export class PiRuntimeAdapter {
     const sessionId = requireString(params, "sessionId");
     const invocationId = requireString(params, "invocationId");
     const message = requireString(params, "message");
+    const images = Array.isArray(params.images)
+      ? params.images
+          .filter((img: any) => img && typeof img.data === "string" && typeof img.mimeType === "string")
+          .map((img: any) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }))
+      : [];
     const record = this.sessions.get(sessionId);
     if (!record) throw new RpcError(-32002, `session not found: ${sessionId}`);
     if (record.streaming) throw new RpcError(-32001, `session is busy: ${sessionId}`);
@@ -319,7 +324,7 @@ export class PiRuntimeAdapter {
     void (async () => {
       let failed: string | undefined;
       try {
-        await record.session.prompt(message);
+        await record.session.prompt(message, images.length > 0 ? { images } : undefined);
       } catch (err) {
         failed = err instanceof Error ? err.message : String(err);
       }
