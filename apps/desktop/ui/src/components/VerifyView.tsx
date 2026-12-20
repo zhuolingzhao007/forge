@@ -1,17 +1,11 @@
-import { Scroll, signal, Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { Icon } from "ui-native";
+import { VERIFY_LEVELS } from "../lib/options";
 import type { AppState } from "../store";
 import type { VerificationItem } from "../types";
 import { formatDuration, outcomeLabel } from "../ui/format";
+import { PageHeader, PageScroll, PageView } from "../ui/page";
 import { Btn, Chip } from "../ui/primitives";
-
-const LEVELS = [
-  { value: "L1", desc: "类型检查与 lint" },
-  { value: "L2", desc: "定向测试与单测" },
-  { value: "L3", desc: "全量测试" },
-  { value: "L4", desc: "集成测试" },
-  { value: "L5", desc: "发布前完整验证" },
-];
 
 function ResultCard(props: { item: () => VerificationItem }) {
   const cls = () => {
@@ -86,22 +80,17 @@ export function VerifyView(props: { state: AppState }) {
   const s = props.state;
   const level = signal("L2");
   const levelDesc = () => {
-    const found = LEVELS.find((l) => l.value === level());
+    const found = VERIFY_LEVELS.find((l) => l.value === level());
     return found ? found.desc : "";
   };
   return (
-    <View class="flex-1 flex-col bg-background" style={{ minWidth: 0, minHeight: 0 }}>
-      <View class="flex-row items-center gap-2 border-b border-border bg-surface px-4" style={{ height: 44, flexShrink: 0 }}>
-        <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>验证</Text>
+    <PageView>
+      <PageHeader title="验证">
         <If when={s.selectedRun() !== null}>
           <Text class="text-[11.5px] text-muted-foreground">Run {s.selectedRun()!.slice(0, 8)}</Text>
         </If>
-      </View>
-      <Scroll class="flex-1" style={{ minHeight: 0 }}>
-        <View
-          class="flex-col gap-3"
-          style={{ width: "100%", maxWidth: 820, alignSelf: "center", paddingLeft: 16, paddingRight: 16, paddingTop: 20, paddingBottom: 24 }}
-        >
+      </PageHeader>
+      <PageScroll gap={12}>
           <If when={s.project() === null}>
             <View class="items-center pt-16">
               <Text class="text-[15px] text-foreground" style={{ fontWeight: 600 }}>还没有打开项目</Text>
@@ -136,7 +125,7 @@ export function VerifyView(props: { state: AppState }) {
                 </Btn>
               </View>
               <View class="flex-row items-center gap-1.5 flex-wrap">
-                <Each of={LEVELS} key={(l) => l.value}>
+                <Each of={VERIFY_LEVELS} key={(l) => l.value}>
                   {(l) => (
                     <Btn
                       variant="pill"
@@ -165,8 +154,7 @@ export function VerifyView(props: { state: AppState }) {
               {(item) => <ResultCard item={() => item()} />}
             </Each>
           </If>
-        </View>
-      </Scroll>
-    </View>
+      </PageScroll>
+    </PageView>
   );
 }

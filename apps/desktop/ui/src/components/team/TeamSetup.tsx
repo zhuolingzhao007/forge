@@ -1,31 +1,19 @@
 import { Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
+import { AGENT_OPTIONS, TEAM_VERIFY_OPTIONS } from "../../lib/options";
 import type { AppState } from "../../store";
-import { Btn, Chip, FormSelect } from "../../ui/primitives";
+import { approvalPolicyLabel, modelLabel } from "../../ui/format";
+import { Btn, Chip, FormSelect, inputClass } from "../../ui/primitives";
 import { TeamPlanPreview } from "./TeamPlanPreview";
-
-const inputClass =
-  "rounded-[8px] border border-border-strong bg-surface px-2.5 text-[13px] text-foreground placeholder:text-faint focus:border-primary";
 
 /** 团队任务设置：目标输入、计划生成/审阅与执行参数。 */
 export function TeamSetup(props: { s: AppState }) {
   const s = props.s;
   const plan = () => s.teamPlan();
   const tasks = () => (plan() ? plan()!.tasks : []);
-
-  const modelDisplay = () => {
-    const mv = s.model();
-    if (!mv || mv === "auto") return "Auto · 首个可用";
-    const found = s.models().find((m) => `${m.provider}::${m.id}` === mv);
-    return found ? `${found.provider} / ${found.id}` : mv.replace("::", " / ");
-  };
-  const approvalLabel = () => {
-    const p = s.settings().approvalPolicy;
-    if (p === "ask") return "每次写入前询问";
-    if (p === "readonly") return "只读模式";
-    return "项目内自动允许写入";
-  };
+  const modelDisplay = () => modelLabel(s.model(), s.models());
+  const approvalLabel = () => approvalPolicyLabel(s.settings().approvalPolicy);
 
   return (
     <View class="flex-col gap-3">
@@ -112,14 +100,7 @@ export function TeamSetup(props: { s: AppState }) {
                 <Text class="text-[11.5px] text-muted-foreground">并行 Agent 上限</Text>
                 <FormSelect
                   value={s.teamMaxAgents()}
-                  items={[
-                    { value: "1", title: "1 个 Agent" },
-                    { value: "2", title: "2 个 Agent" },
-                    { value: "3", title: "3 个 Agent" },
-                    { value: "4", title: "4 个 Agent" },
-                    { value: "6", title: "6 个 Agent" },
-                    { value: "8", title: "8 个 Agent" },
-                  ]}
+                  items={AGENT_OPTIONS}
                   onChange={(v) => s.teamMaxAgents.set(v)}
                   accessibilityLabel="并行 Agent 上限"
                   testID="team-max-agents"
@@ -129,14 +110,7 @@ export function TeamSetup(props: { s: AppState }) {
                 <Text class="text-[11.5px] text-muted-foreground">全部完成后验证</Text>
                 <FormSelect
                   value={s.teamVerifyLevel()}
-                  items={[
-                    { value: "none", title: "不自动验证" },
-                    { value: "L1", title: "L1 · 类型与 lint" },
-                    { value: "L2", title: "L2 · 定向测试" },
-                    { value: "L3", title: "L3 · 全量测试" },
-                    { value: "L4", title: "L4 · 集成测试" },
-                    { value: "L5", title: "L5 · 完整验证" },
-                  ]}
+                  items={TEAM_VERIFY_OPTIONS}
                   onChange={(v) => s.teamVerifyLevel.set(v)}
                   accessibilityLabel="全部完成后验证"
                   testID="team-verify-level"

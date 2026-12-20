@@ -8,13 +8,13 @@ description: 本项目 NSH 桌面 UI（apps/desktop/ui 的 TSX + nsh-shadcn 与 
 
 ## 技术栈与位置
 - 框架 / 版本：NSH 0.10.1（TSX + Rust），`nsh-shadcn ^0.1.3` 组件库，Rust bridge 在 `apps/desktop/ui/ext/ui-native`（`#[native_module("ui-native")]`）
-- 代码位置：入口 `apps/desktop/ui/App.tsx`（`mount(() => <Window id="main"><App/></Window>)`）；状态 `src/store.ts`；后端边界 `src/api.ts`；类型 `src/types.ts`；组件 `src/components/{TopBar,Sidebar,ChatPanel,Inspector,SettingsDialog}.tsx`；主题 `theme.json`
+- 代码位置：入口 `apps/desktop/ui/App.tsx`（`mount(() => <Window id="main"><App/></Window>)`）；状态组合根 `src/store.ts` + 领域切片 `src/state/{core,attachments,chat,team,settings}.ts`；纯逻辑 `src/lib/`；共享 UI `src/ui/{primitives,page,cards,attachments,format}.tsx`；后端边界 `src/api.ts`；类型 `src/types.ts`；页面外壳在 `src/components/`（`TopBar`/`Sidebar`/`RunsView`/`VerifyView`/`KnowledgeView`/`SettingsDialog.tsx`）及功能目录 `src/components/{chat,inspector,settings,team}/`；主题 `theme.json`
 - 测试位置与写法：`apps/desktop/ui/App.test.tsx`（`nsh/test` 的 `test`/`open`/`expect`）；**注意 `nsh test` 无头运行器在当前环境会挂起**，日常用 `nsh check` 做类型检查
 
 ## 本项目的写法（附真实示例）
-- 组件：函数组件，props 收 `{ state: AppState }`，`export function ChatPanel(props: { state: AppState })`（`src/components/ChatPanel.tsx`）；界面用 `nsh`（`View`/`Text`/`Scroll`/`If`/`Each`/`signal`）+ `nsh-shadcn`（`Card`/`Button`/`Badge`/`Dialog`/`Select`/`Input`/`Textarea` 等）
+- 组件：函数组件，props 收 `{ state: AppState }`，`export function ChatPanel(props: { state: AppState })`（`src/components/chat/ChatPanel.tsx`）；页面容器/页头复用 `src/ui/page.tsx`（`PageView`/`PageHeader`/`NoticeBar`/`PageContent`/`PageScroll`）；界面用 `nsh`（`View`/`Text`/`Scroll`/`If`/`Each`/`signal`/`computed`）+ `nsh-shadcn`（`Card`/`Button`/`Badge`/`Dialog`/`Select`/`Input`/`Textarea` 等）
 - 样式：8px 网格、语义 token 类名（`bg-background`/`text-muted-foreground`/`border-border`/`bg-card` 等，见 `theme.json` 与 `docs/UI_SPEC.md`）；动态尺寸/滚动用 `style={{ minHeight: 0, flex: 1 }}` + class
-- 状态管理：全部集中在 `src/store.ts` 的 `createAppState()`，用 `signal(...)`；组件里 `s.xxx()` 读、`s.xxx.set(...)` 写（参照 `store.ts` 的 `createAppState` 与 `SettingsDialog.tsx`）
+- 状态管理：`src/store.ts` 的 `createAppState()` 作组合根，信号与派生选择器在 `src/state/core.ts`，按领域拆 `attachments/chat/team/settings` 切片；组件里 `s.xxx()` 读、`s.xxx.set(...)` 写（新增状态先放 `core.ts` 或对应切片，再在 `store.ts` 显式暴露到 `AppState`）
 - 调用后端：统一 `src/api.ts` 的 `api(route, body= {})` → `ForgeApi.request(route, JSON.stringify(body))`，返回解析后的 JSON；不要直接写 `ForgeApi`
 - 现有路由：`/bootstrap`、`/pick_project`、`/open_project`、`/run`、`/cancel`、`/live`、`/events`（见 `ext/ui-native/src/lib.rs` 的 `handle` match 与 `store.ts`）
 - 长任务/轮询：`store.ts` 的 `refreshBootstrap`/定时刷新 `/live` 与 `/bootstrap`；取消走 `/cancel`（`forge-nsh` 侧取消集合）

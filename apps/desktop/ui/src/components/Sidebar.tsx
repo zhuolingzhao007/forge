@@ -1,7 +1,7 @@
 import { Scroll, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState, NavPage } from "../store";
-import { relativeTime, statusLabel } from "../ui/format";
+import { relativeTime, statusLabel, strategyLabel } from "../ui/format";
 import { Btn, StatusDot } from "../ui/primitives";
 
 const NAV_ITEMS: { id: NavPage; label: string; icon: string }[] = [
@@ -11,11 +11,6 @@ const NAV_ITEMS: { id: NavPage; label: string; icon: string }[] = [
   { id: "verify", label: "验证", icon: "circle-check" },
   { id: "knowledge", label: "知识", icon: "book-open" },
 ];
-
-function strategyLabel(strategy: string): string {
-  if (!strategy) return "";
-  return strategy.charAt(0).toUpperCase() + strategy.slice(1);
-}
 
 export function Sidebar(props: { state: AppState }) {
   const s = props.state;

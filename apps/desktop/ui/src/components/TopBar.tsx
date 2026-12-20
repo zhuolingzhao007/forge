@@ -4,19 +4,15 @@ import { Input, Popover } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import type { ModelInfo, Project } from "../types";
-import { shortPath } from "../ui/format";
+import { modelValue } from "../lib/models";
+import { modelLabel, shortPath } from "../ui/format";
 import { Btn, IconBtn } from "../ui/primitives";
 
 function ModelPopover(props: { state: AppState; open: () => boolean; setOpen: (v: boolean) => void }) {
   const s = props.state;
   const search = signal("");
   const searchRef = signal<InputRef>();
-  const modelLabel = () => {
-    const mv = s.model();
-    if (!mv || mv === "auto") return "Auto · 首个可用";
-    const found = s.models().find((m) => `${m.provider}::${m.id}` === mv);
-    return found ? `${found.provider} / ${found.id}` : mv.replace("::", " / ");
-  };
+  const label = () => modelLabel(s.model(), s.models());
   const groups = () => {
     const q = search().trim().toLowerCase();
     const out: { provider: string; name: string; models: ModelInfo[] }[] = [];
@@ -72,7 +68,7 @@ function ModelPopover(props: { state: AppState; open: () => boolean; setOpen: (v
         >
           <Text class="text-[11px] text-muted-foreground uppercase tracking-[0.04em]">模型</Text>
           <Text class="text-[13px] text-foreground truncate" style={{ fontWeight: 550, maxWidth: 200 }}>
-            {modelLabel()}
+            {label()}
           </Text>
           <View class="text-muted-foreground">
             <Icon name="chevron-down" size={12} />
@@ -110,12 +106,12 @@ function ModelPopover(props: { state: AppState; open: () => boolean; setOpen: (v
                   <Text class="text-faint uppercase tracking-[0.05em] px-2 pt-[5px] pb-[3px]" style={{ fontSize: 11, fontWeight: 600 }}>
                     {group().provider}
                   </Text>
-                  <Each of={group().models} key={(m) => m.provider + "::" + m.id}>
+                  <Each of={group().models} key={(m) => modelValue(m)}>
                     {(m) => (
                       <Btn
                         variant="item"
-                        active={s.model() === m().provider + "::" + m().id}
-                        onPress={() => pick(m().provider + "::" + m().id)}
+                        active={s.model() === modelValue(m())}
+                        onPress={() => pick(modelValue(m()))}
                       >
                         <Text class="flex-1 text-[13px] text-foreground truncate">{m().id}</Text>
                         <Text class="text-[11px] text-muted-foreground truncate" style={{ maxWidth: 120 }}>

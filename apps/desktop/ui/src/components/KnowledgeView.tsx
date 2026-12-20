@@ -1,9 +1,10 @@
-import { effect, Scroll, signal, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import { kindLabel, relativeTime } from "../ui/format";
-import { Btn, Chip, FormSelect } from "../ui/primitives";
+import { PageHeader, PageScroll, PageView } from "../ui/page";
+import { Btn, Chip, FormSelect, inputClass } from "../ui/primitives";
 
 export function KnowledgeView(props: { state: AppState }) {
   const s = props.state;
@@ -28,19 +29,10 @@ export function KnowledgeView(props: { state: AppState }) {
     }
   };
 
-  const inputClass = "rounded-[8px] border border-border-strong bg-surface px-2.5 text-[13px] text-foreground placeholder:text-faint focus:border-primary";
-
   return (
-    <View class="flex-1 flex-col bg-background" style={{ minWidth: 0, minHeight: 0 }}>
-      <View class="flex-row items-center gap-2 border-b border-border bg-surface px-4" style={{ height: 44, flexShrink: 0 }}>
-        <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>知识库</Text>
-        <Text class="text-[11.5px] text-muted-foreground">{s.knowledgeItems().length} 条知识</Text>
-      </View>
-      <Scroll class="flex-1" style={{ minHeight: 0 }}>
-        <View
-          class="flex-col gap-3"
-          style={{ width: "100%", maxWidth: 820, alignSelf: "center", paddingLeft: 16, paddingRight: 16, paddingTop: 20, paddingBottom: 24 }}
-        >
+    <PageView>
+      <PageHeader title="知识库" sub={`${s.knowledgeItems().length} 条知识`} />
+      <PageScroll gap={12}>
           <View class="flex-col gap-2.5 rounded-[10px] border border-border bg-surface px-3.5 py-3">
             <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>添加一条知识</Text>
             <Text class="text-[11.5px] text-muted-foreground">
@@ -125,8 +117,7 @@ export function KnowledgeView(props: { state: AppState }) {
               </View>
             )}
           </Each>
-        </View>
-      </Scroll>
-    </View>
+      </PageScroll>
+    </PageView>
   );
 }

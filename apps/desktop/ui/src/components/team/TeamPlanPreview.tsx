@@ -1,11 +1,8 @@
 import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import { normalizeTeamPlan } from "../../store";
+import { normalizeTeamPlan } from "../../lib/teamPlan";
 import type { AppState } from "../../store";
-import { Btn, Chip } from "../../ui/primitives";
-
-const inputClass =
-  "rounded-[8px] border border-border-strong bg-surface px-2.5 text-[13px] text-foreground placeholder:text-faint focus:border-primary";
+import { Btn, Chip, inputClass } from "../../ui/primitives";
 
 /** 团队计划预览：任务、验收标准、依赖、写入范围，以及 JSON 编辑。 */
 export function TeamPlanPreview(props: { s: AppState }) {

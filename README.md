@@ -162,4 +162,4 @@ Note: storage layer still uses `rusqlite` (not SQLx); the rest of the previous b
 - Start dev host with the cached Cargo fork so builds reuse `~/.cargo/targets`:
   `cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh run .`
 - TSX edits hot-reload in place; do not restart the host for UI changes.
-- Layered components: `src/store.ts`, `src/api.ts`, `src/types.ts`, `src/components/{TopBar,Sidebar,ChatPanel,Inspector,SettingsDialog}.tsx`.
+- Layered components: `src/store.ts` (composition root), `src/state/` (reactive slices), `src/lib/` (pure helpers), `src/ui/` (primitives/page layout/format), `src/api.ts`, `src/types.ts`, page shells in `src/components/` (`TopBar`, `Sidebar`, `RunsView`, `VerifyView`, `KnowledgeView`, `SettingsDialog.tsx`) and feature groups `src/components/{chat,inspector,settings,team}/`.

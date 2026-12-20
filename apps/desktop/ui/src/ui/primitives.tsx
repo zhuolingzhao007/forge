@@ -3,6 +3,9 @@ import { Text, View } from "nsh";
 import { Button, Select } from "nsh/base";
 import { Icon } from "ui-native";
 
+export const inputClass =
+  "rounded-[8px] border border-border-strong bg-surface px-2.5 text-[13px] text-foreground placeholder:text-faint focus:border-primary";
+
 export type BtnVariant =
   | "default"
   | "primary"

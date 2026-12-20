@@ -1,0 +1,124 @@
+import { effect, Scroll, signal, Text, View } from "nsh";
+import type { InputRef, ScrollRef } from "nsh";
+import type { AppState } from "../../store";
+import { statusLabel, statusTone, strategyLabel } from "../../ui/format";
+import { NoticeBar, PageContent, PageHeader, PageView } from "../../ui/page";
+import { Btn, Chip, IconBtn } from "../../ui/primitives";
+import { ChatComposer } from "./ChatComposer";
+import { ChatTurn } from "./ChatTurn";
+
+const SUGGESTIONS = [
+  { label: "修复一个 Bug", prompt: "修复一个 Bug：" },
+  { label: "增加一个功能", prompt: "增加一个功能：" },
+  { label: "重构某个模块", prompt: "重构某个模块：" },
+  { label: "解释这段代码", prompt: "解释这段代码：" },
+];
+
+export function ChatPanel(props: { state: AppState }) {
+  const s = props.state;
+  const inputRef = signal<InputRef>();
+  const scrollRef = signal<ScrollRef>();
+  const autoScroll = signal(true);
+  let lastTurnCount = 0;
+  let lastSelected: string | null = null;
+
+  effect(() => {
+    const list = s.turns();
+    const sel = s.selectedRun();
+    if (sel !== lastSelected) {
+      lastSelected = sel;
+      autoScroll.set(true);
+    }
+    if (list.length > lastTurnCount) autoScroll.set(true);
+    lastTurnCount = list.length;
+    const lv = s.live();
+    if (lv) {
+      // track streaming changes so the thread follows the tail
+      lv.text.length;
+      lv.tools.length;
+    }
+    if (autoScroll()) scrollRef()?.scrollToEnd({ animated: false });
+  });
+
+  const doSend = () => {
+    autoScroll.set(true);
+    void s.send();
+  };
+
+  const suggest = (prompt: string) => {
+    s.draft.set(prompt);
+    inputRef()?.focus();
+  };
+
+  const title = () => {
+    const list = s.turns();
+    if (list.length > 0) return list[list.length - 1].prompt;
+    if (s.runMeta() && s.runMeta()!.request) return s.runMeta()!.request || "新任务";
+    return "新任务";
+  };
+
+  const headerStatus = () => {
+    if (s.live() && s.live()!.pendingApproval) return "waiting_approval";
+    if (s.busy()) return "executing";
+    if (s.selectedRun()) return s.runMeta()?.status || "completed";
+    return "idle";
+  };
+  const headerStatusLabel = () => (headerStatus() === "idle" ? "就绪" : statusLabel(headerStatus()));
+  const strategy = () => strategyLabel(s.runMeta()?.strategy || "focused");
+
+  return (
+    <PageView>
+      <PageHeader>
+        <Text class="text-[13px] text-foreground flex-1 truncate" style={{ fontWeight: 600 }}>
+          {title()}
+        </Text>
+        <Chip label={strategy()} tone="accent" />
+        <Chip label={headerStatusLabel()} tone={statusTone(headerStatus())} />
+        <IconBtn
+          name="panel-left"
+          label="收起/展开检查器"
+          size={15}
+          onPress={() => s.inspectorOpen.update((v) => !v)}
+          testID="toggle-inspector"
+        />
+      </PageHeader>
+
+      <NoticeBar message={() => s.notice()} />
+
+      <Scroll
+        ref={scrollRef}
+        class="flex-1"
+        style={{ minHeight: 0 }}
+        onScrollDragStart={() => autoScroll.set(false)}
+      >
+        <PageContent gap={16}>
+          <If when={s.turns().length === 0 && !s.busy()}>
+            <View class="flex-col items-center gap-2.5 px-4" style={{ maxWidth: 560, alignSelf: "center", paddingTop: 56 }}>
+              <Text class="text-[20px] text-foreground" style={{ fontWeight: 700, letterSpacing: -0.4 }}>
+                今天想让 Forge 做什么？
+              </Text>
+              <Text class="text-[13px] text-muted-foreground text-center" style={{ lineHeight: 21 }}>
+                选择项目，描述任务。Forge 会阅读代码、修改文件、运行验证，并把每一步都展示给你。
+              </Text>
+              <View class="flex-row flex-wrap justify-center gap-2 pt-2">
+                <Each of={SUGGESTIONS} key={(x) => x.label}>
+                  {(item) => (
+                    <Btn variant="suggest" onPress={() => suggest(item().prompt)}>
+                      <Text class="text-[12px] text-foreground">{item().label}</Text>
+                    </Btn>
+                  )}
+                </Each>
+              </View>
+            </View>
+          </If>
+
+          <Each of={s.turns()} key={(t) => t.id}>
+            {(turn) => <ChatTurn s={s} turn={() => turn()} />}
+          </Each>
+        </PageContent>
+      </Scroll>
+
+      <ChatComposer s={s} inputRef={inputRef} onSend={doSend} />
+    </PageView>
+  );
+}

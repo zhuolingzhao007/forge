@@ -1,0 +1,196 @@
+import { Text, View } from "nsh";
+import { Icon } from "ui-native";
+import type { AppState } from "../../store";
+import type {
+  ChatTurn as ChatTurnModel,
+  LiveRun,
+  LiveTool,
+  PendingApproval,
+  RunPlan,
+  UiTool,
+  VerificationItem,
+} from "../../types";
+import { AttachmentChip } from "../../ui/attachments";
+import { DiffCard, VerificationCard } from "../../ui/cards";
+import { Btn, Chip } from "../../ui/primitives";
+import { PlanCard } from "./PlanCard";
+import { ToolRow } from "./ToolRow";
+
+function toUiTool(t: LiveTool, i: number): UiTool {
+  return {
+    key: t.id || t.name + "-" + i,
+    name: t.name,
+    arg: t.arg,
+    state: t.state,
+    durationMs: t.durationMs,
+    output: "",
+    diff: "",
+    error: "",
+  };
+}
+
+function ApprovalCard(props: { pending: () => PendingApproval; onDecide: (id: string, allow: boolean) => void }) {
+  return (
+    <View class="flex-col my-2.5 rounded-[10px] border border-border bg-surface overflow-hidden">
+      <View class="flex-row items-center gap-2 border-b border-border px-3 py-[9px]">
+        <View class="text-warning">
+          <Icon name="shield-check" size={14} />
+        </View>
+        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>需要审批</Text>
+        <Chip label="等待确认" tone="warning" />
+      </View>
+      <View class="flex-col gap-2 px-3 py-2.5">
+        <Text class="text-[12.5px] text-foreground">{props.pending().summary}</Text>
+        <If when={props.pending().path !== ""}>
+          <Text class="font-mono text-[11.5px] text-muted-foreground">{props.pending().path}</Text>
+        </If>
+        <View class="flex-row items-center gap-2 pt-1">
+          <Btn variant="primary" onPress={() => props.onDecide(props.pending().id, true)} testID="approve-allow">
+            <Text class="text-[12.5px] text-primary-foreground" style={{ fontWeight: 550 }}>批准并运行</Text>
+          </Btn>
+          <Btn onPress={() => props.onDecide(props.pending().id, false)} testID="approve-deny">
+            <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>拒绝</Text>
+          </Btn>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/** One user/agent turn in the conversation thread. */
+export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
+  const s = props.s;
+  const t = () => props.turn();
+  const isLive = () => t().live;
+  const prompt = () => t().prompt;
+  const text = () => (isLive() && s.live() ? s.live()!.text : t().text);
+  const tools = () => {
+    if (isLive() && s.live()) {
+      const lv = s.live() as LiveRun;
+      return lv.tools.map((tool, i) => toUiTool(tool, i));
+    }
+    return t().tools;
+  };
+  const running = () => {
+    if (isLive()) return s.live() ? s.live()!.running : t().running;
+    return false;
+  };
+  const error = () => (isLive() && s.live() ? s.live()!.error : t().error);
+  const pending = () => (isLive() && s.live() ? s.live()!.pendingApproval : t().pendingApproval);
+  const isExpanded = (key: string) => !!s.expandedTools()[key];
+  const toggleTool = (key: string) => {
+    s.expandedTools.update((m) => ({ ...m, [key]: !m[key] }));
+  };
+
+  return (
+    <View class="flex-col gap-4">
+      <View class="flex-row gap-[10px]">
+        <View
+          class="items-center justify-center rounded-[7px] bg-border"
+          style={{ width: 24, height: 24, flexShrink: 0, marginTop: 1 }}
+        >
+          <Text class="text-[11px] text-muted-foreground" style={{ fontWeight: 650 }}>你</Text>
+        </View>
+        <View class="flex-1 flex-col" style={{ minWidth: 0 }}>
+          <View class="flex-row items-center gap-1.5 mb-[3px]">
+            <Text class="text-[11.5px] text-muted-foreground">你</Text>
+          </View>
+          <View class="rounded-[10px] border border-border bg-surface px-3 py-[9px]">
+            <Text class="text-[13px] text-foreground" style={{ lineHeight: 19.5 }}>{prompt()}</Text>
+            <If when={(t().attachments || []).length > 0}>
+              <View class="flex-row flex-wrap gap-1.5 pt-2 mt-2 border-t border-border">
+                <Each of={t().attachments || []} key={(a, i) => a.name + ":" + i}>
+                  {(att) => <AttachmentChip att={() => att()} />}
+                </Each>
+              </View>
+            </If>
+          </View>
+        </View>
+      </View>
+
+      <View class="flex-row gap-[10px]">
+        <View
+          class="items-center justify-center rounded-[7px] bg-primary"
+          style={{ width: 24, height: 24, flexShrink: 0, marginTop: 1 }}
+        >
+          <Text class="text-[11px] text-primary-foreground" style={{ fontWeight: 650 }}>F</Text>
+        </View>
+        <View class="flex-1 flex-col" style={{ minWidth: 0 }}>
+          <View class="flex-row items-center gap-1.5 mb-[3px]">
+            <Text class="text-[11.5px] text-muted-foreground">Forge</Text>
+            <Chip label="Agent" />
+          </View>
+
+          <If when={error() !== null}>
+            <View class="flex-col gap-1.5 rounded-[10px] border border-danger bg-danger-weak px-3 py-2.5 my-1.5">
+              <View class="flex-row items-center gap-1.5">
+                <View class="text-danger">
+                  <Icon name="circle-alert" size={14} />
+                </View>
+                <Text class="text-[12.5px] text-danger" style={{ fontWeight: 600 }}>执行失败</Text>
+              </View>
+              <Text class="text-[12px] text-danger">{error() || ""}</Text>
+              <View class="flex-row items-center gap-2 pt-1">
+                <Btn onPress={() => s.retry(prompt())}>
+                  <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>重试</Text>
+                </Btn>
+                <Btn onPress={() => s.settingsOpen.set(true)}>
+                  <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>打开设置</Text>
+                </Btn>
+              </View>
+            </View>
+          </If>
+
+          <If when={text() === "" && running() && tools().length === 0}>
+            <Text class="text-[13px] text-muted-foreground" style={{ lineHeight: 21.5 }}>
+              正在理解任务并检查项目…
+              <Text class="text-primary animate-pulse">▍</Text>
+            </Text>
+          </If>
+
+          <If when={text() !== ""}>
+            <Text class="text-[13px] text-foreground" style={{ lineHeight: 21.5 }}>
+              {text()}
+              <Text class="text-primary animate-pulse">{running() ? "▍" : ""}</Text>
+            </Text>
+          </If>
+
+          <Each of={tools()} key={(tool, i) => t().id + ":" + tool.key + ":" + i}>
+            {(tool, i) => {
+              const k = () => t().id + ":" + tool().key + ":" + String(i());
+              return (
+                <ToolRow
+                  tool={() => tool()}
+                  expanded={() => isExpanded(k())}
+                  onToggle={() => toggleTool(k())}
+                />
+              );
+            }}
+          </Each>
+
+          <If when={t().plan !== null}>
+            <PlanCard
+              plan={() => t().plan as RunPlan}
+              onRunTeam={() => s.usePlanForTeam(t().plan)}
+            />
+          </If>
+
+          <If when={t().diffs.length > 0}>
+            <DiffCard diffs={() => t().diffs} fileCount={() => (t().files.length > 0 ? t().files.length : t().diffs.length)} />
+          </If>
+
+          <If when={t().verification !== null}>
+            <VerificationCard item={() => t().verification as VerificationItem} />
+          </If>
+
+          <If when={pending() !== null}>
+            <ApprovalCard
+              pending={() => pending() as PendingApproval}
+              onDecide={(id, allow) => void s.approve(id, allow)}
+            />
+          </If>
+        </View>
+      </View>
+    </View>
+  );
+}

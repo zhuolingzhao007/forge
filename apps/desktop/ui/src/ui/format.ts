@@ -1,3 +1,6 @@
+import { findModel } from "../lib/models";
+import type { ModelInfo } from "../types";
+
 export function relativeTime(ts: number): string {
   const diff = Math.max(0, Date.now() - ts);
   const min = Math.floor(diff / 60000);
@@ -105,6 +108,23 @@ export function shortPath(root: string): string {
     if (slash > 0) return "~" + rest.slice(slash);
   }
   return root;
+}
+
+export function strategyLabel(strategy: string): string {
+  if (!strategy) return "";
+  return strategy.charAt(0).toUpperCase() + strategy.slice(1);
+}
+
+export function modelLabel(value: string, models: ModelInfo[]): string {
+  if (!value || value === "auto") return "Auto · 首个可用";
+  const found = findModel(models, value);
+  return found ? `${found.provider} / ${found.id}` : value.replace("::", " / ");
+}
+
+export function approvalPolicyLabel(policy: string | undefined): string {
+  if (policy === "ask") return "每次写入前询问";
+  if (policy === "readonly") return "只读模式";
+  return "项目内自动允许写入";
 }
 
 export function isActiveStatus(status: string): boolean {
