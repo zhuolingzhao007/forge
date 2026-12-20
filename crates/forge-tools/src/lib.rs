@@ -1,5 +1,9 @@
 use async_trait::async_trait;
 use forge_domain::{now_millis, RunId};
+use forge_environment::{
+    shared_cache_violation, validate_command, ProcessError, ProcessSpec, ProcessSupervisor, ProjectConfig,
+    ReferenceRegistry, ResourceCoordinator,
+};
 use forge_protocol::tools::{ToolExecuteParams, ToolExecuteResult};
 use forge_runtime::ToolHandler;
 use forge_store::{Storage, ToolCallRecord};
@@ -13,6 +17,16 @@ use std::time::Instant;
 
 pub const TOOL_NAMES: &[&str] = &[
     "read_file",
+    "inspect_file",
+    "read_files",
+    "read_ranges",
+    "query_json",
+    "get_file_outline",
+    "read_symbols",
+    "get_public_api",
+    "read_reference",
+    "codegraph_context",
+    "codegraph_impact",
     "list_files",
     "search_code",
     "write_file",
@@ -25,6 +39,7 @@ pub const TOOL_NAMES: &[&str] = &[
 
 const MAX_READ_BYTES: u64 = 1_000_000;
 const DEFAULT_READ_LINES: usize = 500;
+const MAX_READ_CHARS: usize = 16_000;
 const MAX_LIST_ENTRIES: usize = 500;
 const MAX_SEARCH_MATCHES: usize = 100;
 const MAX_SCAN_FILES: usize = 5000;
@@ -147,6 +162,13 @@ pub struct ToolGateway {
     storage: Option<Arc<Storage>>,
     run_id: Option<RunId>,
     write_scope: Option<Vec<String>>,
+    supervisor: ProcessSupervisor,
+    resources: Option<Arc<ResourceCoordinator>>,
+    references: Option<ReferenceRegistry>,
+    config: ProjectConfig,
+    read_ledger: Mutex<HashMap<String, String>>,
+    probes: Mutex<forge_intelligence::ProbeManager>,
+    codegraph: Arc<dyn forge_codegraph::CodeGraphProvider>,
 }
 
 struct ToolFailure {
@@ -163,9 +185,78 @@ impl ToolFailure {
     }
 }
 
+fn graph_failure(tool: &str, err: forge_domain::ForgeError) -> ToolFailure {
+    let message = err.to_string();
+    let code = if message.contains("symbol not found") {
+        "NOT_FOUND"
+    } else {
+        "CODEGRAPH_ERROR"
+    };
+    ToolFailure::new(code, format!("{tool}: {message}"))
+}
+
 #[derive(Deserialize)]
 struct ReadArgs {
     path: String,
+    #[serde(default)]
+    offset: Option<usize>,
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    force: bool,
+}
+#[derive(Deserialize)]
+struct PathArg {
+    path: String,
+}
+#[derive(Deserialize)]
+struct ReadFileItem {
+    path: String,
+    #[serde(default)]
+    offset: Option<usize>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+#[derive(Deserialize)]
+struct ReadFilesArgs {
+    paths: Vec<ReadFileItem>,
+}
+#[derive(Deserialize)]
+struct ReadRangeItem {
+    path: String,
+    start_line: usize,
+    end_line: usize,
+}
+#[derive(Deserialize)]
+struct ReadRangesArgs {
+    ranges: Vec<ReadRangeItem>,
+}
+#[derive(Deserialize)]
+struct QueryJsonArgs {
+    path: String,
+    #[serde(default)]
+    query: Option<String>,
+    #[serde(default)]
+    pointer: Option<String>,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+#[derive(Deserialize)]
+struct OutlineArgs {
+    path: String,
+    #[serde(default)]
+    max_symbols: Option<usize>,
+}
+#[derive(Deserialize)]
+struct ReadSymbolsArgs {
+    path: String,
+    symbols: Vec<String>,
+}
+#[derive(Deserialize)]
+struct ReadReferenceArgs {
+    id: String,
+    #[serde(default)]
+    path: Option<String>,
     #[serde(default)]
     offset: Option<usize>,
     #[serde(default)]
@@ -205,6 +296,22 @@ struct RunCommandArgs {
     timeout_seconds: Option<u64>,
 }
 #[derive(Deserialize)]
+struct CodegraphContextArgs {
+    symbol: String,
+    #[serde(default)]
+    depth: Option<usize>,
+    #[serde(default)]
+    include: Option<Vec<String>>,
+    #[serde(default)]
+    max_tokens: Option<usize>,
+}
+#[derive(Deserialize)]
+struct CodegraphImpactArgs {
+    symbol: String,
+    #[serde(default)]
+    depth: Option<usize>,
+}
+#[derive(Deserialize)]
 struct EditArgs {
     path: String,
     expected_hash: String,
@@ -214,7 +321,43 @@ struct EditArgs {
 impl ToolGateway {
     pub fn new(root: impl AsRef<Path>, policy: WritePolicy) -> Result<Self, forge_domain::ForgeError> {
         let root = root.as_ref().canonicalize()?;
-        Ok(Self { root, policy, storage: None, run_id: None, write_scope: None })
+        Ok(Self {
+            root,
+            policy,
+            storage: None,
+            run_id: None,
+            write_scope: None,
+            supervisor: ProcessSupervisor::in_memory(),
+            resources: None,
+            references: None,
+            config: ProjectConfig::default(),
+            read_ledger: Mutex::new(HashMap::new()),
+            probes: Mutex::new(forge_intelligence::ProbeManager::default()),
+            codegraph: Arc::new(forge_codegraph::LocalCodeGraphProvider::new()),
+        })
+    }
+
+    /// Replace the code-graph provider (external MCP / tree-sitter / LSP adapters
+    /// can be injected without changing tool schemas).
+    pub fn with_codegraph(mut self, provider: Arc<dyn forge_codegraph::CodeGraphProvider>) -> Self {
+        self.codegraph = provider;
+        self
+    }
+
+    /// Attach deterministic execution environment: process journal/supervision,
+    /// resource coordination, reference registry and project config/constraints.
+    pub fn with_environment(
+        mut self,
+        config: ProjectConfig,
+        references: Option<ReferenceRegistry>,
+        supervisor: ProcessSupervisor,
+        resources: Option<Arc<ResourceCoordinator>>,
+    ) -> Self {
+        self.config = config;
+        self.references = references;
+        self.supervisor = supervisor;
+        self.resources = resources;
+        self
     }
 
     /// Restrict write/edit tools to paths matching one of these glob patterns.
@@ -235,12 +378,22 @@ impl ToolGateway {
 
     async fn execute_inner(&self, name: &str, args: Value, session_id: &str) -> ToolExecuteResult {
         let outcome = match name {
-            "read_file" => self.read_file(args),
+            "read_file" => self.read_file(args, session_id),
+            "inspect_file" => self.inspect_file(args),
+            "read_files" => self.read_files(args, session_id),
+            "read_ranges" => self.read_ranges(args),
+            "query_json" => self.query_json(args),
+            "get_file_outline" => self.get_file_outline(args),
+            "read_symbols" => self.read_symbols(args),
+            "get_public_api" => self.get_public_api(args),
+            "read_reference" => self.read_reference(args, session_id),
+            "codegraph_context" => self.codegraph_context(args),
+            "codegraph_impact" => self.codegraph_impact(args),
             "list_files" => self.list_files(args),
             "search_code" => self.search_code(args),
             "write_file" => self.write_file(args, session_id).await,
             "edit_file" => self.edit_file(args, session_id).await,
-            "run_command" => self.run_command(args).await,
+            "run_command" => self.run_command(args, session_id).await,
             "get_project_info" => Ok(self.project_info()),
             "submit_plan" => Ok(self.submit_plan(args)),
             "submit_result" => Ok(self.submit_result(args)),
@@ -252,7 +405,7 @@ impl ToolGateway {
         }
     }
 
-    fn read_file(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
+    fn read_file(&self, args: Value, session_id: &str) -> Result<ToolExecuteResult, ToolFailure> {
         let args: ReadArgs = serde_json::from_value(args)
             .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("read_file: {e}")))?;
         let resolved = self.resolve_existing(&args.path)?;
@@ -264,37 +417,594 @@ impl ToolGateway {
         let text = read_text(&resolved)?;
         let rel = self.relative(&resolved);
         let full_hash = hash_text(&text);
-        let total_lines = text.lines().count();
-        let default_range = args.offset.is_none() && args.limit.is_none();
-        let (body, start_line, end_line, truncated) = if default_range && total_lines <= DEFAULT_READ_LINES {
-            (text, 1, total_lines, false)
-        } else {
-            let lines: Vec<&str> = text.lines().collect();
-            let start = args.offset.unwrap_or(1).max(1);
-            let from = (start - 1).min(lines.len());
-            let requested = args.limit.unwrap_or_else(|| lines.len().saturating_sub(from));
-            let take = if default_range { requested.min(DEFAULT_READ_LINES) } else { requested.max(1) };
-            let slice: Vec<&str> = lines.iter().skip(from).take(take).copied().collect();
-            let end = if slice.is_empty() { start.saturating_sub(1) } else { start + slice.len() - 1 };
-            let truncated = from + slice.len() < lines.len();
-            (slice.join("\n"), start, end, truncated)
-        };
-        let mut metadata = json!({
-            "path": rel,
-            "bytes": meta.len(),
-            "sha256": full_hash,
-            "hashAlgorithm": "blake3",
-            "totalLines": total_lines,
-        });
-        if args.offset.is_some() || args.limit.is_some() || truncated {
-            metadata["startLine"] = json!(start_line);
-            metadata["endLine"] = json!(end_line);
-            metadata["truncated"] = json!(truncated);
-            if truncated {
-                metadata["nextOffset"] = json!(end_line + 1);
+        let slice = slice_text(&text, args.offset, args.limit, DEFAULT_READ_LINES, MAX_READ_CHARS);
+        let mut metadata = slice_metadata(&rel, meta.len(), &full_hash, &slice, args.offset, args.limit, MAX_READ_CHARS);
+        let dedup_key = read_key(session_id, "read_file", &rel, args.offset, args.limit);
+        if !args.force && self.read_seen(&dedup_key, &full_hash) {
+            metadata["deduplicated"] = json!(true);
+            let notice = format!(
+                "[unchanged read] {rel} lines {}-{} were already read in this session with identical content (sha256: {full_hash}). Reuse the earlier content and this sha256 as expected_hash for edits; pass force=true to read the text again.",
+                slice.start_line, slice.end_line
+            );
+            return Ok(ToolExecuteResult::text(notice, metadata));
+        }
+        self.remember_read(dedup_key, &full_hash);
+        Ok(ToolExecuteResult::text(slice.body, metadata))
+    }
+
+    fn read_seen(&self, key: &str, hash: &str) -> bool {
+        self.read_ledger
+            .lock()
+            .ok()
+            .and_then(|map| map.get(key).map(|h| h == hash))
+            .unwrap_or(false)
+    }
+
+    fn remember_read(&self, key: String, hash: &str) {
+        if let Ok(mut map) = self.read_ledger.lock() {
+            if map.len() > 4096 {
+                map.clear();
+            }
+            map.insert(key, hash.to_string());
+        }
+    }
+
+    fn inspect_file(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
+        const MAX_INSPECT_BYTES: u64 = 10_000_000;
+        let args: PathArg = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("inspect_file: {e}")))?;
+        let resolved = self.resolve_existing(&args.path)?;
+        let meta = std::fs::metadata(&resolved).map_err(|e| ToolFailure::new("NOT_FOUND", e.to_string()))?;
+        if meta.is_dir() {
+            return Err(ToolFailure::new("INVALID_ARGS", "inspect_file expects a file, not a directory"));
+        }
+        if meta.len() > MAX_INSPECT_BYTES {
+            return Err(ToolFailure::new("TOO_LARGE", format!("file exceeds {MAX_INSPECT_BYTES} bytes")));
+        }
+        let bytes = std::fs::read(&resolved).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
+        let rel = self.relative(&resolved);
+        let digest = blake3::hash(&bytes).to_hex().to_string();
+        let binary = bytes.contains(&0);
+        let mut metadata = json!({"path": rel, "bytes": meta.len(), "sha256": digest, "hashAlgorithm": "blake3", "binary": binary});
+        if binary {
+            return Ok(ToolExecuteResult::text(
+                format!("binary file: {rel} ({} bytes, sha256 {digest})", meta.len()),
+                metadata,
+            ));
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        let lines: Vec<&str> = text.lines().collect();
+        let language = file_language(&rel);
+        let max_line_chars = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+        let minified = max_line_chars > 2000 && lines.len() <= 5;
+        let mut symbols: Vec<Value> = forge_project::extract_symbols("", &rel, language, &text)
+            .into_iter()
+            .take(30)
+            .map(|s| json!({"name": s.name, "kind": s.kind, "line": s.line}))
+            .collect();
+        if symbols.is_empty() && language == Some("json") {
+            if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                if let Some(obj) = value.as_object() {
+                    symbols = obj.keys().take(20).map(|k| json!({"name": k, "kind": "key", "line": 1})).collect();
+                } else if let Some(arr) = value.as_array() {
+                    symbols = vec![json!({"name": format!("[{} items]", arr.len()), "kind": "array", "line": 1})];
+                }
             }
         }
-        Ok(ToolExecuteResult::text(body, metadata))
+        let ext = std::path::Path::new(&rel).extension().and_then(|e| e.to_str()).unwrap_or("");
+        let suggestion = if minified && matches!(ext, "json" | "jsonl" | "geojson") {
+            "query_json"
+        } else if matches!(language, Some("rust" | "typescript" | "javascript" | "swift" | "python" | "go" | "kotlin" | "java")) {
+            "get_file_outline / read_symbols / get_public_api"
+        } else {
+            "read_file"
+        };
+        let inspection = json!({
+            "path": rel,
+            "bytes": meta.len(),
+            "lines": lines.len(),
+            "chars": text.chars().count(),
+            "language": language,
+            "minified": minified,
+            "maxLineChars": max_line_chars,
+            "sha256": digest,
+            "symbols": symbols,
+            "suggestedTool": suggestion,
+        });
+        metadata["language"] = json!(language);
+        metadata["minified"] = json!(minified);
+        metadata["lines"] = json!(lines.len());
+        Ok(ToolExecuteResult::text(inspect_json(&inspection), metadata))
+    }
+
+    fn read_files(&self, args: Value, session_id: &str) -> Result<ToolExecuteResult, ToolFailure> {
+        const MAX_FILES: usize = 10;
+        const PER_FILE_MAX_LINES: usize = 200;
+        const PER_FILE_MAX_CHARS: usize = 8000;
+        const TOTAL_MAX_CHARS: usize = 32_000;
+        let args: ReadFilesArgs = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("read_files: {e}")))?;
+        if args.paths.is_empty() {
+            return Err(ToolFailure::new("INVALID_ARGS", "read_files requires at least one path"));
+        }
+        if args.paths.len() > MAX_FILES {
+            return Err(ToolFailure::new("INVALID_ARGS", format!("read_files accepts at most {MAX_FILES} paths")));
+        }
+        let mut sections = Vec::new();
+        let mut files_meta = Vec::new();
+        let mut used_chars = 0usize;
+        let mut body_truncated = false;
+        for item in &args.paths {
+            let outcome: Result<(String, Value), ToolFailure> = (|| {
+                let resolved = self.resolve_existing(&item.path)?;
+                let meta = std::fs::metadata(&resolved).map_err(|e| ToolFailure::new("NOT_FOUND", e.to_string()))?;
+                if meta.len() > MAX_READ_BYTES {
+                    return Err(ToolFailure::new("TOO_LARGE", format!("{} exceeds {MAX_READ_BYTES} bytes", item.path)));
+                }
+                let text = read_text(&resolved)?;
+                let rel = self.relative(&resolved);
+                let hash = hash_text(&text);
+                let slice = slice_text(&text, item.offset, item.limit, PER_FILE_MAX_LINES, PER_FILE_MAX_CHARS);
+                let mut m = slice_metadata(&rel, meta.len(), &hash, &slice, item.offset, item.limit, PER_FILE_MAX_CHARS);
+                let key = read_key(session_id, "read_files", &rel, item.offset, item.limit);
+                let body = if self.read_seen(&key, &hash) {
+                    m["deduplicated"] = json!(true);
+                    format!("[unchanged read] already read lines {}-{} with sha256 {hash}; pass read_file force=true for the text", slice.start_line, slice.end_line)
+                } else {
+                    self.remember_read(key, &hash);
+                    slice.body
+                };
+                Ok((body, m))
+            })();
+            match outcome {
+                Ok((body, m)) => {
+                    let remaining = TOTAL_MAX_CHARS.saturating_sub(used_chars);
+                    let section_body: String = if body.chars().count() > remaining {
+                        body_truncated = true;
+                        body.chars().take(remaining).collect()
+                    } else {
+                        body
+                    };
+                    used_chars += section_body.chars().count();
+                    sections.push(format!("=== {} ===\n{}", m["path"].as_str().unwrap_or(&item.path), section_body));
+                    files_meta.push(m);
+                    if body_truncated {
+                        break;
+                    }
+                }
+                Err(failure) => {
+                    files_meta.push(json!({"path": item.path, "error": failure.message}));
+                }
+            }
+        }
+        Ok(ToolExecuteResult::text(
+            sections.join("\n\n"),
+            json!({"files": files_meta, "count": files_meta.len(), "truncated": body_truncated}),
+        ))
+    }
+
+    fn read_ranges(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
+        const MAX_RANGES: usize = 20;
+        const PER_RANGE_CHARS: usize = 12_000;
+        const TOTAL_MAX_CHARS: usize = 32_000;
+        let args: ReadRangesArgs = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("read_ranges: {e}")))?;
+        if args.ranges.is_empty() {
+            return Err(ToolFailure::new("INVALID_ARGS", "read_ranges requires at least one range"));
+        }
+        if args.ranges.len() > MAX_RANGES {
+            return Err(ToolFailure::new("INVALID_ARGS", format!("read_ranges accepts at most {MAX_RANGES} ranges")));
+        }
+        let mut sections = Vec::new();
+        let mut ranges_meta = Vec::new();
+        let mut used_chars = 0usize;
+        let mut body_truncated = false;
+        for item in &args.ranges {
+            if item.start_line == 0 || item.end_line < item.start_line {
+                ranges_meta.push(json!({"path": item.path, "error": "invalid line range (start_line must be >= 1 and <= end_line)"}));
+                continue;
+            }
+            let result: Result<(String, Value), ToolFailure> = (|| {
+                let resolved = self.resolve_existing(&item.path)?;
+                let meta = std::fs::metadata(&resolved).map_err(|e| ToolFailure::new("NOT_FOUND", e.to_string()))?;
+                if meta.len() > MAX_READ_BYTES {
+                    return Err(ToolFailure::new("TOO_LARGE", format!("{} exceeds {MAX_READ_BYTES} bytes", item.path)));
+                }
+                let text = read_text(&resolved)?;
+                let rel = self.relative(&resolved);
+                let hash = hash_text(&text);
+                let lines: Vec<&str> = text.lines().collect();
+                let start = item.start_line;
+                let end = item.end_line.min(lines.len());
+                let limit = end.saturating_sub(start) + 1;
+                let slice = slice_text(&text, Some(start), Some(limit), usize::MAX, PER_RANGE_CHARS);
+                let mut numbered = String::new();
+                for (offset, line) in slice.body.lines().enumerate() {
+                    if !numbered.is_empty() {
+                        numbered.push('\n');
+                    }
+                    numbered.push_str(&format!("{}: {}", slice.start_line + offset, line));
+                }
+                let metadata = json!({
+                    "path": rel,
+                    "bytes": meta.len(),
+                    "sha256": hash,
+                    "totalLines": lines.len(),
+                    "startLine": slice.start_line,
+                    "endLine": slice.end_line,
+                    "truncated": slice.truncated,
+                    "charCapped": slice.capped,
+                });
+                Ok((numbered, metadata))
+            })();
+            match result {
+                Ok((body, m)) => {
+                    let remaining = TOTAL_MAX_CHARS.saturating_sub(used_chars);
+                    let section_body: String = if body.chars().count() > remaining {
+                        body_truncated = true;
+                        body.chars().take(remaining).collect()
+                    } else {
+                        body
+                    };
+                    used_chars += section_body.chars().count();
+                    sections.push(format!(
+                        "=== {}:{}-{} ===\n{}",
+                        m["path"].as_str().unwrap_or(&item.path),
+                        m["startLine"],
+                        m["endLine"],
+                        section_body
+                    ));
+                    ranges_meta.push(m);
+                    if body_truncated {
+                        break;
+                    }
+                }
+                Err(failure) => ranges_meta.push(json!({"path": item.path, "error": failure.message})),
+            }
+        }
+        Ok(ToolExecuteResult::text(
+            sections.join("\n\n"),
+            json!({"ranges": ranges_meta, "count": ranges_meta.len(), "truncated": body_truncated}),
+        ))
+    }
+
+    fn query_json(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
+        let args: QueryJsonArgs = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("query_json: {e}")))?;
+        let resolved = self.resolve_existing(&args.path)?;
+        let meta = std::fs::metadata(&resolved).map_err(|e| ToolFailure::new("NOT_FOUND", e.to_string()))?;
+        if meta.len() > 20_000_000 {
+            return Err(ToolFailure::new("TOO_LARGE", "query_json supports files up to 20MB"));
+        }
+        let text = read_text(&resolved)?;
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|e| ToolFailure::new("INVALID_JSON", format!("{} is not valid JSON: {e}", args.path)))?;
+        let rel = self.relative(&resolved);
+        let limit = args.limit.unwrap_or(20).clamp(1, 100);
+        if let Some(pointer) = args.pointer.as_deref() {
+            let Some(found) = value.pointer(pointer) else {
+                return Err(ToolFailure::new("NOT_FOUND", format!("JSON pointer {pointer} not found in {rel}")));
+            };
+            let payload = json!({
+                "path": rel,
+                "pointer": pointer,
+                "type": json_kind(found),
+                "preview": json_preview(found, 1200),
+                "value": if matches!(found, Value::Object(_) | Value::Array(_)) { Value::Null } else { found.clone() },
+            });
+            return Ok(ToolExecuteResult::text(
+                inspect_json(&payload),
+                json!({"path": rel, "bytes": meta.len(), "pointer": pointer, "rootType": json_kind(&value)}),
+            ));
+        }
+        let mut summary = json!({
+            "path": rel,
+            "bytes": meta.len(),
+            "rootType": json_kind(&value),
+        });
+        match &value {
+            Value::Object(map) => {
+                summary["keyCount"] = json!(map.len());
+                let keys: Vec<Value> = map
+                    .iter()
+                    .take(30)
+                    .map(|(k, v)| json!({"key": k, "type": json_kind(v), "length": json_len(v), "preview": json_preview(v, 120)}))
+                    .collect();
+                summary["keys"] = json!(keys);
+                if map.len() > 30 {
+                    summary["keysTruncated"] = json!(true);
+                }
+            }
+            Value::Array(items) => {
+                summary["length"] = json!(items.len());
+                summary["firstItems"] = json!(items.iter().take(5).map(|v| json_preview(v, 160)).collect::<Vec<_>>());
+            }
+            other => summary["value"] = json!(json_preview(other, 400)),
+        }
+        let mut matches = Vec::new();
+        let mut truncated = false;
+        if let Some(query) = args.query.as_deref().filter(|q| !q.trim().is_empty()) {
+            collect_json_matches(&value, "", &query.to_lowercase(), &mut matches, limit, &mut truncated);
+            summary["query"] = json!(query);
+            summary["matches"] = json!(matches);
+            summary["matchCount"] = json!(matches.len());
+            summary["truncated"] = json!(truncated);
+        }
+        Ok(ToolExecuteResult::text(
+            inspect_json(&summary),
+            json!({
+                "path": rel,
+                "bytes": meta.len(),
+                "rootType": json_kind(&value),
+                "matchCount": matches.len(),
+                "truncated": truncated,
+            }),
+        ))
+    }
+
+    fn get_file_outline(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
+        let args: OutlineArgs = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("get_file_outline: {e}")))?;
+        let resolved = self.resolve_existing(&args.path)?;
+        let meta = std::fs::metadata(&resolved).map_err(|e| ToolFailure::new("NOT_FOUND", e.to_string()))?;
+        if meta.len() > MAX_READ_BYTES {
+            return Err(ToolFailure::new("TOO_LARGE", format!("file exceeds {MAX_READ_BYTES} bytes")));
+        }
+        let text = read_text(&resolved)?;
+        let rel = self.relative(&resolved);
+        let language = file_language(&rel);
+        let symbols = forge_project::extract_symbols("", &rel, language, &text);
+        let total = symbols.len();
+        let max_symbols = args.max_symbols.unwrap_or(100).clamp(1, 500);
+        let body = symbols
+            .iter()
+            .take(max_symbols)
+            .map(|s| format!("{}\t{}\t{}", s.line, s.kind, s.name))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let body = if body.is_empty() { "(no top-level symbols detected)".to_string() } else { body };
+        Ok(ToolExecuteResult::text(
+            body,
+            json!({
+                "path": rel,
+                "sha256": hash_text(&text),
+                "totalLines": text.lines().count(),
+                "language": language,
+                "count": total,
+                "shown": total.min(max_symbols),
+                "truncated": total > max_symbols,
+            }),
+        ))
+    }
+
+    fn read_symbols(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
+        const MAX_LINES_PER_SYMBOL: usize = 400;
+        const MAX_CHARS_PER_SYMBOL: usize = 12_000;
+        let args: ReadSymbolsArgs = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("read_symbols: {e}")))?;
+        if args.symbols.is_empty() {
+            return Err(ToolFailure::new("INVALID_ARGS", "read_symbols requires at least one symbol name"));
+        }
+        let resolved = self.resolve_existing(&args.path)?;
+        let meta = std::fs::metadata(&resolved).map_err(|e| ToolFailure::new("NOT_FOUND", e.to_string()))?;
+        if meta.len() > MAX_READ_BYTES {
+            return Err(ToolFailure::new("TOO_LARGE", format!("file exceeds {MAX_READ_BYTES} bytes")));
+        }
+        let text = read_text(&resolved)?;
+        let rel = self.relative(&resolved);
+        let language = file_language(&rel);
+        let symbols = forge_project::extract_symbols("", &rel, language, &text);
+        let lines: Vec<&str> = text.lines().collect();
+        let mut sections = Vec::new();
+        let mut found_meta = Vec::new();
+        let mut missing = Vec::new();
+        for wanted in &args.symbols {
+            let Some(symbol) = symbols.iter().find(|s| &s.name == wanted) else {
+                missing.push(wanted.clone());
+                continue;
+            };
+            let start = symbol.line.max(1) as usize;
+            let end = symbol_end_line(&text, start, language).min(lines.len().max(start));
+            let mut rendered = String::new();
+            let mut chars = 0usize;
+            let mut actual_end = start;
+            let mut truncated = false;
+            for (idx, line) in lines.iter().enumerate().skip(start - 1).take(end.saturating_sub(start) + 1) {
+                if idx + 1 - start >= MAX_LINES_PER_SYMBOL {
+                    truncated = true;
+                    break;
+                }
+                let piece = format!("{}\t{}\n", idx + 1, line);
+                if chars + piece.chars().count() > MAX_CHARS_PER_SYMBOL {
+                    truncated = true;
+                    break;
+                }
+                chars += piece.chars().count();
+                rendered.push_str(&piece);
+                actual_end = idx + 1;
+            }
+            sections.push(format!("=== {} ({}, lines {}-{}) ===\n{}", symbol.name, symbol.kind, start, actual_end, rendered.trim_end()));
+            found_meta.push(json!({"name": symbol.name, "kind": symbol.kind, "startLine": start, "endLine": actual_end, "truncated": truncated}));
+        }
+        if found_meta.is_empty() {
+            let known: Vec<&str> = symbols.iter().take(30).map(|s| s.name.as_str()).collect();
+            return Err(ToolFailure::new(
+                "NOT_FOUND",
+                format!(
+                    "no requested symbol found in {rel} ({}); known symbols: {}",
+                    args.symbols.join(", "),
+                    if known.is_empty() { "(none)".to_string() } else { known.join(", ") }
+                ),
+            ));
+        }
+        Ok(ToolExecuteResult::text(
+            sections.join("\n\n"),
+            json!({
+                "path": rel,
+                "sha256": hash_text(&text),
+                "totalLines": lines.len(),
+                "symbols": found_meta,
+                "missing": missing,
+            }),
+        ))
+    }
+
+    fn get_public_api(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
+        let args: PathArg = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("get_public_api: {e}")))?;
+        let resolved = self.resolve_existing(&args.path)?;
+        let mut files = Vec::new();
+        if resolved.is_dir() {
+            collect_files(&self.root, &resolved, &mut files);
+            files.retain(|f| file_language(f).is_some());
+        } else {
+            files.push(self.relative(&resolved));
+        }
+        files.sort();
+        let total_files = files.len();
+        files.truncate(50);
+        let mut out = Vec::new();
+        let mut declarations = 0usize;
+        let mut truncated = false;
+        let mut used_chars = 0usize;
+        'files: for rel in &files {
+            let full = self.root.join(rel);
+            let Ok(text) = std::fs::read_to_string(&full) else { continue };
+            let language = file_language(rel);
+            let mut file_lines = Vec::new();
+            for (idx, raw) in text.lines().enumerate() {
+                let trimmed = raw.trim();
+                if is_public_declaration(trimmed, language, raw) {
+                    let line: String = trimmed.chars().take(200).collect();
+                    let rendered = format!("{}:{}: {}", rel, idx + 1, line);
+                    if used_chars + rendered.chars().count() + 1 > 16_000 || declarations >= 250 {
+                        truncated = true;
+                        if !file_lines.is_empty() {
+                            out.push(format!("== {rel} ==\n{}", file_lines.join("\n")));
+                        }
+                        break 'files;
+                    }
+                    used_chars += rendered.chars().count() + 1;
+                    declarations += 1;
+                    file_lines.push(rendered);
+                }
+            }
+            if !file_lines.is_empty() {
+                out.push(format!("== {rel} ==\n{}", file_lines.join("\n")));
+            }
+        }
+        let body = if out.is_empty() { "(no public declarations found)".to_string() } else { out.join("\n\n") };
+        Ok(ToolExecuteResult::text(
+            body,
+            json!({
+                "path": self.relative(&resolved),
+                "filesScanned": total_files.min(files.len()),
+                "filesTotal": total_files,
+                "declarations": declarations,
+                "truncated": truncated || total_files > files.len(),
+            }),
+        ))
+    }
+
+    fn codegraph_context(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
+        let args: CodegraphContextArgs = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("codegraph_context: {e}")))?;
+        if args.symbol.trim().is_empty() {
+            return Err(ToolFailure::new("INVALID_ARGS", "codegraph_context: symbol is required"));
+        }
+        let request = forge_codegraph::GraphContextRequest {
+            symbol: args.symbol.clone(),
+            include: args.include.unwrap_or_default(),
+            depth: args.depth.unwrap_or(2).clamp(1, 4),
+            max_tokens: args.max_tokens,
+        };
+        let context = self
+            .codegraph
+            .context(&self.root, &request)
+            .map_err(|e| graph_failure("codegraph_context", e))?;
+        let text = serde_json::to_string_pretty(&context)
+            .map_err(|e| ToolFailure::new("CODEGRAPH_ERROR", e.to_string()))?;
+        Ok(ToolExecuteResult::text(
+            text,
+            json!({
+                "provider": self.codegraph.descriptor().id,
+                "symbol": context.symbol.name,
+                "kind": context.symbol.kind,
+                "path": context.symbol.path,
+                "line": context.symbol.line,
+                "consumers": context.consumers.len(),
+                "dependencies": context.dependencies.len(),
+                "tests": context.tests.len(),
+                "truncated": context.truncated,
+            }),
+        ))
+    }
+
+    fn codegraph_impact(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
+        let args: CodegraphImpactArgs = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("codegraph_impact: {e}")))?;
+        if args.symbol.trim().is_empty() {
+            return Err(ToolFailure::new("INVALID_ARGS", "codegraph_impact: symbol is required"));
+        }
+        let report = self
+            .codegraph
+            .impact(&self.root, &args.symbol, args.depth.unwrap_or(2))
+            .map_err(|e| graph_failure("codegraph_impact", e))?;
+        let text = serde_json::to_string_pretty(&report)
+            .map_err(|e| ToolFailure::new("CODEGRAPH_ERROR", e.to_string()))?;
+        Ok(ToolExecuteResult::text(
+            text,
+            json!({
+                "provider": self.codegraph.descriptor().id,
+                "symbol": report.symbol.name,
+                "affectedFiles": report.affected_files.len(),
+                "tests": report.tests.len(),
+                "truncated": report.truncated,
+            }),
+        ))
+    }
+
+    fn read_reference(&self, args: Value, session_id: &str) -> Result<ToolExecuteResult, ToolFailure> {
+        let args: ReadReferenceArgs = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("read_reference: {e}")))?;
+        let Some(references) = &self.references else {
+            return Err(ToolFailure::new("NOT_FOUND", "no read-only references are configured (add [[references]] to .agent/project.toml)"));
+        };
+        let resolved = references
+            .resolve(&args.id, args.path.as_deref())
+            .map_err(|e| ToolFailure::new("NOT_FOUND", e))?;
+        let label = args.path.clone().unwrap_or_else(|| args.id.clone());
+        if resolved.is_dir() {
+            let entries = list_dir_relative(&resolved, 500);
+            let body = format!("reference {} ({})\n{}", args.id, resolved.display(), entries.join("\n"));
+            return Ok(ToolExecuteResult::text(
+                body,
+                json!({"reference": args.id, "path": label, "directory": true, "count": entries.len(), "truncated": entries.len() >= 500}),
+            ));
+        }
+        let meta = std::fs::metadata(&resolved).map_err(|e| ToolFailure::new("NOT_FOUND", e.to_string()))?;
+        if meta.len() > MAX_READ_BYTES {
+            return Err(ToolFailure::new("TOO_LARGE", format!("reference file exceeds {MAX_READ_BYTES} bytes; read a smaller path")));
+        }
+        let text = read_text(&resolved)?;
+        let hash = hash_text(&text);
+        let slice = slice_text(&text, args.offset, args.limit, DEFAULT_READ_LINES, MAX_READ_CHARS);
+        let mut metadata = slice_metadata(&label, meta.len(), &hash, &slice, args.offset, args.limit, MAX_READ_CHARS);
+        metadata["reference"] = json!(args.id);
+        metadata["readOnly"] = json!(true);
+        let key = format!(
+            "{session_id}|read_reference|{}|{}|{:?}|{:?}",
+            args.id, label, args.offset, args.limit
+        );
+        if self.read_seen(&key, &hash) {
+            metadata["deduplicated"] = json!(true);
+            return Ok(ToolExecuteResult::text(
+                format!("[unchanged read] reference {}/{} lines {}-{} already read (sha256: {hash})", args.id, label, slice.start_line, slice.end_line),
+                metadata,
+            ));
+        }
+        self.remember_read(key, &hash);
+        Ok(ToolExecuteResult::text(slice.body, metadata))
     }
 
     fn list_files(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
@@ -385,6 +1095,7 @@ impl ToolGateway {
         let args: WriteArgs = serde_json::from_value(args)
             .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("write_file: {e}")))?;
         let resolved = self.resolve_for_write(&args.path)?;
+        self.ensure_not_reference(&resolved)?;
         let rel = self.relative(&resolved);
         self.ensure_write_scope(&rel)?;
         let current = if resolved.exists() {
@@ -417,6 +1128,9 @@ impl ToolGateway {
         let intent = self.begin_edit_intent("write_file", &rel, current.as_deref(), &after_hash, session_id);
         std::fs::write(&resolved, &args.content).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
         self.finish_edit(intent, &rel, &after_hash);
+        if let Ok(mut probes) = self.probes.lock() {
+            probes.note_edit();
+        }
         let diff = unified_diff(&rel, current.as_deref().unwrap_or(""), &args.content);
         Ok(ToolExecuteResult::text(
             format!("wrote {rel} ({} bytes)", args.content.len()),
@@ -431,6 +1145,7 @@ impl ToolGateway {
             return Err(ToolFailure::new("INVALID_ARGS", "edit_file requires at least one edit"));
         }
         let resolved = self.resolve_existing(&args.path)?;
+        self.ensure_not_reference(&resolved)?;
         let rel = self.relative(&resolved);
         self.ensure_write_scope(&rel)?;
         let original = read_text(&resolved)?;
@@ -458,11 +1173,26 @@ impl ToolGateway {
         let intent = self.begin_edit_intent("edit_file", &rel, Some(&original), &after_hash, session_id);
         std::fs::write(&resolved, &updated).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
         self.finish_edit(intent, &rel, &after_hash);
+        if let Ok(mut probes) = self.probes.lock() {
+            probes.note_edit();
+        }
         let diff = unified_diff(&rel, &original, &updated);
         Ok(ToolExecuteResult::text(
             format!("edited {rel} ({} edits)", args.edits.len()),
             json!({"path": rel, "bytes": updated.len(), "sha256": hash_text(&updated), "diff": diff}),
         ))
+    }
+
+    fn ensure_not_reference(&self, resolved: &Path) -> Result<(), ToolFailure> {
+        if let Some(refs) = &self.references {
+            if refs.protects(resolved) {
+                return Err(ToolFailure::new(
+                    "PERMISSION_DENIED",
+                    "reference sources are read-only; use read_reference to inspect them",
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn ensure_write_scope(&self, rel: &str) -> Result<(), ToolFailure> {
@@ -477,11 +1207,19 @@ impl ToolGateway {
         Ok(())
     }
 
-    async fn run_command(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
+    async fn run_command(&self, args: Value, session_id: &str) -> Result<ToolExecuteResult, ToolFailure> {
         let args: RunCommandArgs = serde_json::from_value(args)
             .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("run_command: {e}")))?;
         if args.program.trim().is_empty() {
             return Err(ToolFailure::new("INVALID_ARGS", "run_command requires a program"));
+        }
+        validate_command(&self.config, &args.program, &args.args)
+            .map_err(|reason| ToolFailure::new("INVALID_ARGS", reason))?;
+        if let Some(reason) = shared_cache_violation(&args.program, &args.args) {
+            return Err(ToolFailure::new(
+                "PERMISSION_DENIED",
+                format!("refusing command that mutates shared toolchain caches: {reason}"),
+            ));
         }
         if self.write_scope.is_some() {
             if let Some(reason) = shell_edit_reason(&args.program, &args.args) {
@@ -503,6 +1241,12 @@ impl ToolGateway {
             }
             _ => self.root.clone(),
         };
+        let probe_key = format!("{} {} @{}", args.program, args.args.join(" "), cwd.display());
+        if let Ok(probes) = self.probes.lock() {
+            if let forge_intelligence::ProbeDecision::Block { reason, .. } = probes.check(&probe_key) {
+                return Err(ToolFailure::new("PROBE_LIMIT", reason));
+            }
+        }
         self.approve_write(
             "run_command",
             &cwd.strip_prefix(&self.root).unwrap_or(&cwd).to_string_lossy(),
@@ -510,49 +1254,67 @@ impl ToolGateway {
         )
         .await?;
         let timeout_secs = args.timeout_seconds.unwrap_or(60).clamp(1, 600);
-        let mut command = tokio::process::Command::new(&args.program);
-        command
-            .args(&args.args)
-            .current_dir(&cwd)
-            .kill_on_drop(true)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", std::env::var_os("HOME").unwrap_or_default())
-            .env("CI", "1");
-        #[cfg(unix)]
-        command.process_group(0);
-        let child = command
-            .spawn()
-            .map_err(|err| ToolFailure::new("COMMAND_FAILED", format!("failed to start {}: {err}", args.program)))?;
-        let child_pid = child.id();
-        let output = tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), child.wait_with_output()).await;
-        let (exit_code, stdout, stderr) = match output {
-            Ok(Ok(output)) => (
-                output.status.code(),
-                truncate_output(&String::from_utf8_lossy(&output.stdout)),
-                truncate_output(&String::from_utf8_lossy(&output.stderr)),
-            ),
-            Ok(Err(err)) => {
-                return Err(ToolFailure::new("COMMAND_FAILED", format!("failed to run {}: {err}", args.program)))
+        let lease = if let Some(coordinator) = &self.resources {
+            let keys = coordinator.classify(&args.program, &args.args, &cwd);
+            if keys.is_empty() {
+                None
+            } else {
+                Some(coordinator.acquire(&keys).await.map_err(|e| ToolFailure::new("RESOURCE_ERROR", e))?)
             }
-            Err(_) => {
-                // kill the whole process group so build tools cannot leave orphan descendants
-                #[cfg(unix)]
-                if let Some(pid) = child_pid {
-                    let _ = tokio::process::Command::new("kill")
-                        .args(["-KILL", &format!("-{pid}")])
-                        .status()
-                        .await;
-                }
-                return Err(ToolFailure::new("COMMAND_TIMEOUT", format!("command timed out after {timeout_secs}s")))
+        } else {
+            None
+        };
+        let resource_wait_ms = lease.as_ref().map(|l| l.wait_ms()).unwrap_or(0);
+        let resource_keys = lease.as_ref().map(|l| l.keys().to_vec()).unwrap_or_default();
+        let program = args.program.clone();
+        let spec = ProcessSpec {
+            program: args.program,
+            args: args.args,
+            cwd,
+            env: BTreeMap::new(),
+            timeout_secs,
+            run_id: self.run_id.as_ref().map(|r| r.to_string()),
+            task_id: None,
+            session_id: Some(session_id.to_string()),
+        };
+        let outcome = self.supervisor.run(spec).await;
+        drop(lease);
+        let record_probe = |success: bool| {
+            if let Ok(mut probes) = self.probes.lock() {
+                probes.record(&probe_key, success);
             }
         };
+        let output = match outcome {
+            Ok(output) => output,
+            Err(ProcessError::Timeout { seconds, .. }) => {
+                record_probe(false);
+                return Err(ToolFailure::new("COMMAND_TIMEOUT", format!("command timed out after {seconds}s")))
+            }
+            Err(ProcessError::Spawn { program, message }) => {
+                record_probe(false);
+                return Err(ToolFailure::new("COMMAND_FAILED", format!("failed to start {program}: {message}")))
+            }
+            Err(ProcessError::Io(err)) => {
+                record_probe(false);
+                return Err(ToolFailure::new("COMMAND_FAILED", format!("failed to run {program}: {err}")))
+            }
+        };
+        record_probe(output.exit_code == Some(0));
+        let exit_code = output.exit_code;
+        let stdout = truncate_output(&output.stdout);
+        let stderr = truncate_output(&output.stderr);
         let text = format!("exit_code: {:?}\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}", exit_code);
         Ok(ToolExecuteResult::text(
             text,
-            json!({"exit_code": exit_code, "stdout": stdout, "stderr": stderr, "timeout_seconds": timeout_secs}),
+            json!({
+                "exit_code": exit_code,
+                "stdout": stdout,
+                "stderr": stderr,
+                "timeout_seconds": timeout_secs,
+                "duration_ms": output.duration_ms,
+                "resource_wait_ms": resource_wait_ms,
+                "resources": resource_keys,
+            }),
         ))
     }
 
@@ -944,6 +1706,330 @@ fn collect_files(root: &Path, base: &Path, out: &mut Vec<String>) {
     }
 }
 
+struct SliceText {
+    body: String,
+    start_line: usize,
+    end_line: usize,
+    total_lines: usize,
+    truncated: bool,
+    capped: bool,
+}
+
+fn slice_text(
+    text: &str,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    default_max_lines: usize,
+    max_chars: usize,
+) -> SliceText {
+    let lines: Vec<&str> = text.lines().collect();
+    let total_lines = lines.len();
+    let default_range = offset.is_none() && limit.is_none();
+    let start = offset.unwrap_or(1).max(1);
+    let from = (start - 1).min(lines.len());
+    let requested = limit.unwrap_or_else(|| lines.len().saturating_sub(from));
+    let take = if default_range { requested.min(default_max_lines) } else { requested.max(1) };
+    let mut body = String::new();
+    let mut end_line = start.saturating_sub(1);
+    let mut used_chars = 0usize;
+    let mut capped = false;
+    for (idx, line) in lines.iter().enumerate().skip(from).take(take) {
+        let line_no = idx + 1;
+        let sep = usize::from(!body.is_empty());
+        let chars = line.chars().count();
+        if used_chars + sep + chars <= max_chars {
+            if sep == 1 {
+                body.push('\n');
+            }
+            body.push_str(line);
+            used_chars += sep + chars;
+            end_line = line_no;
+        } else {
+            let remaining = max_chars.saturating_sub(used_chars + sep);
+            if remaining > 0 {
+                if sep == 1 {
+                    body.push('\n');
+                }
+                body.extend(line.chars().take(remaining));
+                end_line = line_no;
+            }
+            capped = true;
+            break;
+        }
+    }
+    let truncated = end_line < total_lines || capped;
+    SliceText { body, start_line: start, end_line, total_lines, truncated, capped }
+}
+
+fn slice_metadata(
+    rel: &str,
+    bytes: u64,
+    hash: &str,
+    slice: &SliceText,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    max_chars: usize,
+) -> Value {
+    let mut metadata = json!({
+        "path": rel,
+        "bytes": bytes,
+        "sha256": hash,
+        "hashAlgorithm": "blake3",
+        "totalLines": slice.total_lines,
+    });
+    if offset.is_some() || limit.is_some() || slice.truncated || slice.capped {
+        metadata["startLine"] = json!(slice.start_line);
+        metadata["endLine"] = json!(slice.end_line);
+        metadata["truncated"] = json!(slice.truncated);
+        if slice.truncated || slice.capped {
+            metadata["nextOffset"] = json!(slice.end_line + 1);
+        }
+    }
+    if slice.capped {
+        metadata["charCapped"] = json!(true);
+        metadata["maxChars"] = json!(max_chars);
+    }
+    metadata
+}
+
+fn read_key(session_id: &str, tool: &str, rel: &str, offset: Option<usize>, limit: Option<usize>) -> String {
+    format!("{session_id}|{tool}|{rel}|{offset:?}|{limit:?}")
+}
+
+fn file_language(rel: &str) -> Option<&'static str> {
+    let ext = std::path::Path::new(rel).extension().and_then(|e| e.to_str())?;
+    Some(match ext {
+        "rs" => "rust",
+        "ts" | "tsx" => "typescript",
+        "js" | "jsx" | "mjs" | "cjs" => "javascript",
+        "py" => "python",
+        "go" => "go",
+        "swift" => "swift",
+        "kt" | "kts" => "kotlin",
+        "java" => "java",
+        "toml" => "toml",
+        "json" | "jsonl" => "json",
+        "md" => "markdown",
+        _ => return None,
+    })
+}
+
+fn inspect_json(value: &Value) -> String {
+    serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())
+}
+
+fn json_kind(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+fn json_len(value: &Value) -> Option<usize> {
+    match value {
+        Value::Array(items) => Some(items.len()),
+        Value::Object(map) => Some(map.len()),
+        Value::String(s) => Some(s.chars().count()),
+        _ => None,
+    }
+}
+
+fn json_preview(value: &Value, max_chars: usize) -> String {
+    let raw = match value {
+        Value::String(s) => format!("\"{s}\""),
+        Value::Array(items) => format!("[array len={}]", items.len()),
+        Value::Object(map) => {
+            let keys: Vec<&str> = map.keys().take(6).map(|k| k.as_str()).collect();
+            format!("{{object keys=[{}]{}}}", keys.join(", "), if map.len() > 6 { ", …" } else { "" })
+        }
+        other => other.to_string(),
+    };
+    if raw.chars().count() <= max_chars {
+        raw
+    } else {
+        let mut out: String = raw.chars().take(max_chars).collect();
+        out.push('…');
+        out
+    }
+}
+
+fn collect_json_matches(
+    value: &Value,
+    pointer: &str,
+    query_lower: &str,
+    out: &mut Vec<Value>,
+    limit: usize,
+    truncated: &mut bool,
+) {
+    if out.len() >= limit {
+        *truncated = true;
+        return;
+    }
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                if out.len() >= limit {
+                    *truncated = true;
+                    return;
+                }
+                let child_pointer = format!("{pointer}/{}", key.replace('~', "~0").replace('/', "~1"));
+                if key.to_lowercase().contains(query_lower) {
+                    out.push(json!({"pointer": child_pointer, "match": "key", "value": json_preview(child, 240)}));
+                }
+                collect_json_matches(child, &child_pointer, query_lower, out, limit, truncated);
+            }
+        }
+        Value::Array(items) => {
+            for (idx, child) in items.iter().enumerate() {
+                if out.len() >= limit {
+                    *truncated = true;
+                    return;
+                }
+                collect_json_matches(child, &format!("{pointer}/{idx}"), query_lower, out, limit, truncated);
+            }
+        }
+        Value::String(s) => {
+            if s.to_lowercase().contains(query_lower) {
+                out.push(json!({"pointer": pointer, "match": "value", "value": json_preview(value, 240)}));
+            }
+        }
+        Value::Number(_) | Value::Bool(_) | Value::Null => {
+            let text = value.to_string();
+            if text.to_lowercase().contains(query_lower) {
+                out.push(json!({"pointer": pointer, "match": "value", "value": text}));
+            }
+        }
+    }
+}
+
+fn symbol_end_line(text: &str, start_line: usize, language: Option<&str>) -> usize {
+    let lines: Vec<&str> = text.lines().collect();
+    if start_line == 0 || start_line > lines.len() {
+        return start_line;
+    }
+    let start_idx = start_line - 1;
+    if language == Some("python") {
+        let base_indent = lines[start_idx].chars().take_while(|c| c.is_whitespace()).count();
+        let mut end = start_line;
+        for (idx, line) in lines.iter().enumerate().skip(start_idx + 1) {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let indent = line.chars().take_while(|c| c.is_whitespace()).count();
+            if indent <= base_indent {
+                break;
+            }
+            end = idx + 1;
+        }
+        return end;
+    }
+    let mut depth = 0i32;
+    let mut seen_open = false;
+    for (idx, line) in lines.iter().enumerate().skip(start_idx) {
+        let mut in_string: Option<char> = None;
+        let mut prev = '\0';
+        for ch in line.chars() {
+            if let Some(quote) = in_string {
+                if ch == quote && prev != '\\' {
+                    in_string = None;
+                }
+            } else if ch == '"' || ch == '\'' {
+                in_string = Some(ch);
+            } else if ch == '{' {
+                depth += 1;
+                seen_open = true;
+            } else if ch == '}' {
+                depth -= 1;
+                if seen_open && depth <= 0 {
+                    return idx + 1;
+                }
+            } else if ch == ';' && !seen_open && depth == 0 {
+                return idx + 1;
+            }
+            prev = ch;
+        }
+        if idx > start_idx + 400 {
+            return idx + 1;
+        }
+    }
+    if seen_open {
+        lines.len()
+    } else {
+        start_line
+    }
+}
+
+fn is_public_declaration(trimmed: &str, language: Option<&str>, raw: &str) -> bool {
+    if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('#') || trimmed.starts_with('*') {
+        return false;
+    }
+    match language {
+        Some("rust") => trimmed.starts_with("pub ") || trimmed.starts_with("pub(crate) "),
+        Some("typescript") | Some("javascript") => trimmed.starts_with("export "),
+        Some("swift") => trimmed.starts_with("public ") || trimmed.starts_with("open "),
+        Some("python") => {
+            let indent = raw.chars().take_while(|c| c.is_whitespace()).count();
+            if indent != 0 {
+                return false;
+            }
+            let rest = trimmed.strip_prefix("async ").unwrap_or(trimmed);
+            if let Some(after) = rest.strip_prefix("def ").or_else(|| rest.strip_prefix("class ")) {
+                !after.starts_with('_')
+            } else {
+                false
+            }
+        }
+        Some("go") => {
+            if let Some(rest) = trimmed.strip_prefix("func ").or_else(|| trimmed.strip_prefix("type ")) {
+                let name = rest.trim_start_matches('(').trim_start_matches('*');
+                name.chars().next().map(|c| c.is_uppercase()).unwrap_or(false)
+            } else {
+                false
+            }
+        }
+        Some("kotlin") | Some("java") => {
+            trimmed.starts_with("public ") || trimmed.starts_with("open ") || trimmed.starts_with("class ") && trimmed.contains("public")
+        }
+        _ => false,
+    }
+}
+
+fn list_dir_relative(base: &Path, limit: usize) -> Vec<String> {
+    fn walk(base: &Path, dir: &Path, out: &mut Vec<String>, limit: usize) {
+        if out.len() >= limit {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        paths.sort();
+        for path in paths {
+            if out.len() >= limit {
+                break;
+            }
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if path.is_dir() {
+                if SKIP_DIRS.contains(&name) || name.starts_with('.') {
+                    continue;
+                }
+                walk(base, &path, out, limit);
+            } else if !is_skipped_file(name) {
+                if let Ok(rel) = path.strip_prefix(base) {
+                    out.push(rel.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(base, base, &mut out, limit);
+    out.sort();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1160,6 +2246,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn read_file_caps_huge_single_line_output() {
+        let root = temp_root("huge-line");
+        let content = "x".repeat(50_000);
+        std::fs::write(root.join("min.json"), &content).unwrap();
+        let gateway = ToolGateway::new(&root, WritePolicy::Allow).unwrap();
+        let read = gateway.execute(params("read_file", json!({"path": "min.json"}))).await;
+        assert!(read.success);
+        assert_eq!(read.content[0].text.chars().count(), MAX_READ_CHARS);
+        assert_eq!(read.metadata["truncated"], true);
+        assert_eq!(read.metadata["charCapped"], true);
+        assert_eq!(read.metadata["endLine"], 1);
+        assert_eq!(read.metadata["nextOffset"], 2);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
     async fn records_large_utf8_tool_results_without_panicking() {
         let root = temp_root("utf8");
         std::fs::write(root.join("big.txt"), "中文内容".repeat(2000)).unwrap();
@@ -1191,6 +2293,174 @@ mod tests {
         assert!(search.content[0].text.contains("Sources/Core/Game.swift:1:"));
         let hidden = gateway.execute(params("search_code", json!({"query": "hidden"}))).await;
         assert!(hidden.content[0].text.contains("No matches"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn source_tools_inspect_query_and_batch_reads() {
+        let root = temp_root("source-tools");
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        let padding = "x".repeat(4000);
+        let data = json!({
+            "city": {"name": "LuoYang", "population": 100000, "note": padding},
+            "officers": [{"id": 1, "name": "Cao Cao"}, {"id": 2, "name": "Liu Bei"}]
+        });
+        std::fs::write(root.join("data/big.json"), data.to_string()).unwrap();
+        std::fs::write(root.join("src/a.rs"), "pub fn alpha() -> u32 {\n    40 + 2\n}\n\nfn private_helper() {}\n\npub struct Army { pub size: u32 }\n").unwrap();
+        std::fs::write(root.join("src/b.ts"), "export function beta() { return 1; }\n").unwrap();
+        let gateway = ToolGateway::new(&root, WritePolicy::Allow).unwrap();
+
+        let inspect = gateway.execute(params("inspect_file", json!({"path": "data/big.json"}))).await;
+        assert!(inspect.success, "{inspect:?}");
+        assert_eq!(inspect.metadata["minified"], true);
+        assert!(inspect.content[0].text.contains("query_json"));
+        assert!(inspect.content[0].text.len() < data.to_string().len());
+
+        let queried = gateway.execute(params("query_json", json!({"path": "data/big.json", "query": "luoyang"}))).await;
+        assert!(queried.success, "{queried:?}");
+        assert!(queried.content[0].text.contains("/city/name"));
+        assert!(queried.content[0].text.contains("LuoYang"));
+        assert!(queried.content[0].text.len() < data.to_string().len() / 2);
+        let pointed = gateway.execute(params("query_json", json!({"path": "data/big.json", "pointer": "/officers/1/name"}))).await;
+        assert!(pointed.content[0].text.contains("Liu Bei"));
+        let missing = gateway.execute(params("query_json", json!({"path": "data/big.json", "pointer": "/nope"}))).await;
+        assert_eq!(missing.error.unwrap().code, "NOT_FOUND");
+
+        let batch = gateway
+            .execute(params("read_files", json!({"paths": [{"path": "src/a.rs", "limit": 2}, {"path": "src/b.ts"}]})))
+            .await;
+        assert!(batch.success, "{batch:?}");
+        assert!(batch.content[0].text.contains("=== src/a.rs ==="));
+        assert!(batch.content[0].text.contains("pub fn alpha"));
+        assert!(batch.content[0].text.contains("=== src/b.ts ==="));
+        assert_eq!(batch.metadata["files"][0]["sha256"].as_str().unwrap().len(), 64);
+
+        let ranges = gateway
+            .execute(params("read_ranges", json!({"ranges": [{"path": "src/a.rs", "start_line": 2, "end_line": 3}]})))
+            .await;
+        assert!(ranges.success, "{ranges:?}");
+        assert!(ranges.content[0].text.contains("2:     40 + 2"));
+        assert!(ranges.content[0].text.contains("3: }"));
+
+        let outline = gateway.execute(params("get_file_outline", json!({"path": "src/a.rs"}))).await;
+        assert!(outline.success, "{outline:?}");
+        assert!(outline.content[0].text.contains("alpha"));
+        assert!(outline.content[0].text.contains("Army"));
+
+        let symbols = gateway.execute(params("read_symbols", json!({"path": "src/a.rs", "symbols": ["alpha"]}))).await;
+        assert!(symbols.success, "{symbols:?}");
+        assert!(symbols.content[0].text.contains("40 + 2"));
+        assert!(!symbols.content[0].text.contains("private_helper"));
+
+        let api = gateway.execute(params("get_public_api", json!({"path": "src"}))).await;
+        assert!(api.success, "{api:?}");
+        assert!(api.content[0].text.contains("pub fn alpha"));
+        assert!(api.content[0].text.contains("beta"));
+        assert!(!api.content[0].text.contains("private_helper"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn repeated_read_is_deduplicated_until_forced_or_changed() {
+        let root = temp_root("dedup");
+        std::fs::write(root.join("notes.txt"), "alpha\nbeta\ngamma\n").unwrap();
+        let gateway = ToolGateway::new(&root, WritePolicy::Allow).unwrap();
+        let first = gateway.execute(params("read_file", json!({"path": "notes.txt"}))).await;
+        assert!(first.success);
+        assert!(first.content[0].text.contains("beta"));
+        let hash = first.metadata["sha256"].as_str().unwrap().to_string();
+        let second = gateway.execute(params("read_file", json!({"path": "notes.txt"}))).await;
+        assert!(second.success);
+        assert!(second.content[0].text.starts_with("[unchanged read]"));
+        assert_eq!(second.metadata["deduplicated"], true);
+        assert_eq!(second.metadata["sha256"], hash);
+        let forced = gateway.execute(params("read_file", json!({"path": "notes.txt", "force": true}))).await;
+        assert!(forced.content[0].text.contains("beta"));
+        // a different session still receives the content
+        let mut other = params("read_file", json!({"path": "notes.txt"}));
+        other.session_id = "other-session".into();
+        let other_read = gateway.execute(other).await;
+        assert!(other_read.content[0].text.contains("beta"));
+        // an edit changes the hash so the next read returns fresh content
+        let written = gateway
+            .execute(params("write_file", json!({"path": "notes.txt", "content": "updated\n", "expected_hash": hash})))
+            .await;
+        assert!(written.success);
+        let after = gateway.execute(params("read_file", json!({"path": "notes.txt"}))).await;
+        assert!(after.content[0].text.contains("updated"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn references_are_read_only_and_commands_are_validated() {
+        let root = temp_root("refs");
+        std::fs::create_dir_all(root.join(".ref/legacy/src")).unwrap();
+        std::fs::write(root.join(".ref/legacy/src/game.c"), "int main() { return 0; }\n").unwrap();
+        std::fs::create_dir_all(root.join(".agent")).unwrap();
+        std::fs::write(
+            root.join(".agent/project.toml"),
+            "[[references]]\nid = \"legacy\"\npath = \".ref/legacy\"\nkind = \"source\"\n",
+        )
+        .unwrap();
+        let config = forge_environment::load_config(&root).unwrap();
+        let refs = forge_environment::ReferenceRegistry::from_config(&root, &config).unwrap();
+        let gateway = ToolGateway::new(&root, WritePolicy::Allow)
+            .unwrap()
+            .with_environment(config, Some(refs), forge_environment::ProcessSupervisor::in_memory(), None);
+
+        let listing = gateway.execute(params("read_reference", json!({"id": "legacy"}))).await;
+        assert!(listing.success, "{listing:?}");
+        assert!(listing.content[0].text.contains("src/game.c"));
+        let file = gateway.execute(params("read_reference", json!({"id": "legacy", "path": "src/game.c"}))).await;
+        assert!(file.success, "{file:?}");
+        assert!(file.content[0].text.contains("int main()"));
+        let escape = gateway.execute(params("read_reference", json!({"id": "legacy", "path": "../secret"}))).await;
+        assert_eq!(escape.error.unwrap().code, "NOT_FOUND");
+
+        let denied = gateway
+            .execute(params("write_file", json!({"path": ".ref/legacy/new.c", "content": "x"})))
+            .await;
+        assert_eq!(denied.error.unwrap().code, "PERMISSION_DENIED");
+        let read = gateway.execute(params("read_file", json!({"path": ".ref/legacy/src/game.c"}))).await;
+        let hash = read.metadata["sha256"].as_str().unwrap().to_string();
+        let edit_denied = gateway
+            .execute(params("edit_file", json!({"path": ".ref/legacy/src/game.c", "expected_hash": hash, "edits": [{"old_text": "0", "new_text": "1"}]})))
+            .await;
+        assert_eq!(edit_denied.error.unwrap().code, "PERMISSION_DENIED");
+
+        let invalid = gateway
+            .execute(params("run_command", json!({"program": "nsh", "args": ["test", "--target", "ios", "--width", "402"]})))
+            .await;
+        assert_eq!(invalid.error.unwrap().code, "INVALID_ARGS");
+        let cache = gateway
+            .execute(params("run_command", json!({"program": "sh", "args": ["-c", "mv ~/.cargo/targets/shared-deps /tmp/x"]})))
+            .await;
+        assert_eq!(cache.error.unwrap().code, "PERMISSION_DENIED");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn repeated_failing_commands_are_blocked_until_an_edit_resets_the_probe_ledger() {
+        let root = temp_root("probe-limit");
+        std::fs::write(root.join("file.txt"), "v1\n").unwrap();
+        let gateway = ToolGateway::new(&root, WritePolicy::Allow).unwrap();
+        let failing = json!({"program": "sh", "args": ["-c", "exit 2"]});
+        for _ in 0..3 {
+            let out = gateway.execute(params("run_command", failing.clone())).await;
+            assert_eq!(out.metadata["exit_code"], 2);
+        }
+        let blocked = gateway.execute(params("run_command", failing.clone())).await;
+        assert_eq!(blocked.error.unwrap().code, "PROBE_LIMIT");
+
+        let read = gateway.execute(params("read_file", json!({"path": "file.txt"}))).await;
+        let hash = read.metadata["sha256"].as_str().unwrap().to_string();
+        let edit = gateway
+            .execute(params("edit_file", json!({"path": "file.txt", "expected_hash": hash, "edits": [{"old_text": "v1", "new_text": "v2"}]})))
+            .await;
+        assert!(edit.success);
+        let allowed = gateway.execute(params("run_command", failing)).await;
+        assert_eq!(allowed.metadata["exit_code"], 2, "an edit resets probe limits: {allowed:?}");
         let _ = std::fs::remove_dir_all(root);
     }
 }
@@ -1253,5 +2523,63 @@ mod router_tests {
             })
             .await;
         assert_eq!(result.error.unwrap().code, "SESSION_NOT_FOUND");
+    }
+}
+
+#[cfg(test)]
+mod codegraph_tool_tests {
+    use super::*;
+
+    fn params(name: &str, args: Value) -> forge_protocol::tools::ToolExecuteParams {
+        forge_protocol::tools::ToolExecuteParams {
+            session_id: "s".into(),
+            invocation_id: "i".into(),
+            tool_call_id: "c".into(),
+            name: name.into(),
+            arguments: args,
+        }
+    }
+
+    #[tokio::test]
+    async fn codegraph_tools_return_structured_context_and_impact() {
+        let root = std::env::temp_dir().join(format!(
+            "forge-tools-codegraph-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("src/orders.ts"),
+            "export function OrdersSheet(props: Props) {\n  return props;\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("src/screen.ts"),
+            "import { OrdersSheet } from './orders';\nexport function Screen() { return OrdersSheet({}); }\n",
+        )
+        .unwrap();
+        let gateway = ToolGateway::new(&root, WritePolicy::Allow).unwrap();
+        let result = gateway
+            .execute(params("codegraph_context", json!({"symbol": "OrdersSheet"})))
+            .await;
+        assert!(result.success, "error: {:?}", result.error);
+        let text = &result.content[0].text;
+        assert!(text.contains("\"definition\""));
+        assert!(text.contains("src/screen.ts"));
+        assert_eq!(result.metadata["provider"], "local");
+        assert_eq!(result.metadata["symbol"], "OrdersSheet");
+
+        let impact = gateway
+            .execute(params("codegraph_impact", json!({"symbol": "OrdersSheet", "depth": 2})))
+            .await;
+        assert!(impact.success, "error: {:?}", impact.error);
+        assert!(impact.content[0].text.contains("src/screen.ts"));
+
+        let missing = gateway
+            .execute(params("codegraph_context", json!({"symbol": "MissingSymbol"})))
+            .await;
+        assert!(!missing.success);
+        assert_eq!(missing.error.unwrap().code, "NOT_FOUND");
+        let _ = std::fs::remove_dir_all(root);
     }
 }

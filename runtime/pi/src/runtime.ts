@@ -35,6 +35,9 @@ interface SessionRecord {
   sequence: number;
   lastStopReason?: string;
   lastError?: string;
+  model?: { provider: string; id: string };
+  requestSequence: number;
+  currentRequest?: { requestId: string; startedAt: number; firstTokenAt?: number };
 }
 
 interface SessionCreateParams {
@@ -52,11 +55,102 @@ interface SessionCreateParams {
 const TOOL_SCHEMAS: Record<string, { description: string; parameters: TSchema }> = {
   read_file: {
     description:
-      "Read a UTF-8 text file inside the workspace. Returns the file content followed by a `[metadata]` JSON line whose `sha256` field is the whole-file BLAKE3 digest; pass that exact value as expected_hash to write_file/edit_file, never compute hashes with shell commands. Files longer than 500 lines return the first 500 lines with truncated=true and nextOffset; call again with offset=nextOffset (or pass offset/limit) to read more. sha256 is still for the whole file.",
+      "Read a UTF-8 text file inside the workspace. Returns the file content followed by a `[metadata]` JSON line whose `sha256` field is the whole-file BLAKE3 digest; pass that exact value as expected_hash to write_file/edit_file, never compute hashes with shell commands. Files longer than 500 lines return the first 500 lines with truncated=true and nextOffset; output is also capped at 16000 characters (minified single-line files stop early with charCapped=true). Repeating an identical read of an unchanged range returns a short dedup notice (pass force=true to get the content again). For minified JSON/prefer query_json; for large code prefer get_file_outline/read_symbols.",
     parameters: Type.Object({
       path: Type.String({ description: "Path relative to the workspace root" }),
       offset: Type.Optional(Type.Number({ description: "1-based first line to return (optional)" })),
       limit: Type.Optional(Type.Number({ description: "Maximum number of lines to return (optional)" })),
+      force: Type.Optional(Type.Boolean({ description: "Return content even if this exact range was already read unchanged" })),
+    }),
+  },
+  inspect_file: {
+    description:
+      "Inspect a file's shape without dumping its contents: bytes, line count, language, BLAKE3 sha256, minified-line detection, top-level symbols and suggested next tool. Use before reading a large or unfamiliar file.",
+    parameters: Type.Object({ path: Type.String({ description: "Path relative to the workspace root" }) }),
+  },
+  read_files: {
+    description:
+      "Batch-read up to 10 files in one call. Each path may specify offset/limit. Prefer this over separate read_file calls when you know several files you need.",
+    parameters: Type.Object({
+      paths: Type.Array(
+        Type.Object({
+          path: Type.String(),
+          offset: Type.Optional(Type.Number()),
+          limit: Type.Optional(Type.Number()),
+        }),
+      ),
+    }),
+  },
+  read_ranges: {
+    description:
+      "Read specific line ranges from one or more files in a single call (up to 20 ranges). Output includes line numbers and whole-file sha256 metadata for editing.",
+    parameters: Type.Object({
+      ranges: Type.Array(
+        Type.Object({
+          path: Type.String(),
+          start_line: Type.Number({ description: "1-based first line" }),
+          end_line: Type.Number({ description: "1-based last line, inclusive" }),
+        }),
+      ),
+    }),
+  },
+  query_json: {
+    description:
+      "Query a JSON file without loading it into context. Returns structure summary plus matching entries (pointer + compact value preview). Use `query` to search keys/scalars case-insensitively, or `pointer` to fetch a JSON pointer. Essential for large/minified data files.",
+    parameters: Type.Object({
+      path: Type.String(),
+      query: Type.Optional(Type.String({ description: "Case-insensitive substring to match keys or scalar values" })),
+      pointer: Type.Optional(Type.String({ description: "RFC 6901 JSON pointer to fetch directly, e.g. /cities/0" })),
+      limit: Type.Optional(Type.Number({ description: "Maximum matches to return (default 20, max 100)" })),
+    }),
+  },
+  get_file_outline: {
+    description: "Return a file's top-level symbols (functions, structs, classes, components, etc.) with line numbers, without the file body.",
+    parameters: Type.Object({
+      path: Type.String(),
+      max_symbols: Type.Optional(Type.Number({ description: "Maximum symbols to return (default 100)" })),
+    }),
+  },
+  read_symbols: {
+    description:
+      "Read one or more named symbol definitions from a file (e.g. function/struct/class bodies) instead of reading the whole file. Returns line-numbered definitions and the file sha256 metadata.",
+    parameters: Type.Object({
+      path: Type.String(),
+      symbols: Type.Array(Type.String({ description: "Symbol name(s)" })),
+    }),
+  },
+  get_public_api: {
+    description: "Return public/exported declarations (signatures only) for a source file or directory, without implementation bodies.",
+    parameters: Type.Object({
+      path: Type.String({ description: "File or directory relative to workspace root" }),
+    }),
+  },
+  read_reference: {
+    description:
+      "Read a declared read-only reference source (e.g. legacy source code) by reference id from .agent/project.toml. Pass path relative to the reference to read a file, or omit path to list its contents.",
+    parameters: Type.Object({
+      id: Type.String({ description: "Reference id from [[references]]" }),
+      path: Type.Optional(Type.String({ description: "Optional path inside the reference" })),
+      offset: Type.Optional(Type.Number()),
+      limit: Type.Optional(Type.Number()),
+    }),
+  },
+  codegraph_context: {
+    description:
+      "Query the local CodeGraph for a symbol and get its definition excerpt, signature, consumers/callers, tests, imports and related symbols in one call. Prefer this over repeated search_code + read_file loops when exploring code structure.",
+    parameters: Type.Object({
+      symbol: Type.String({ description: "Symbol name to look up" }),
+      depth: Type.Optional(Type.Number({ description: "Neighborhood depth (1-4, default 2)" })),
+      include: Type.Optional(Type.Array(Type.String(), { description: "Optional sections to include (informational)" })),
+      max_tokens: Type.Optional(Type.Number({ description: "Optional budget for the definition excerpt" })),
+    }),
+  },
+  codegraph_impact: {
+    description:
+      "Return an impact report for a symbol: files that transitively reference it (with distance), related tests and whether the list was truncated.",
+    parameters: Type.Object({
+      symbol: Type.String({ description: "Symbol name to analyze" }),
+      depth: Type.Optional(Type.Number({ description: "Traversal depth (1-4, default 2)" })),
     }),
   },
   list_files: {
@@ -279,6 +373,7 @@ export class PiRuntimeAdapter {
       abortRequested: false,
       watchdog: undefined as unknown as IdleWatchdog,
       sequence: 0,
+      requestSequence: 0,
     };
     record.watchdog = new IdleWatchdog(resolveIdleTimeoutMs, (limitMs) => {
       record.timedOut = true;
@@ -317,10 +412,11 @@ export class PiRuntimeAdapter {
     });
 
     record.session = session;
+    const activeModel = session.model;
+    record.model = activeModel ? { provider: activeModel.provider, id: activeModel.id } : undefined;
     record.unsubscribe = session.subscribe((event) => this.onSessionEvent(record, event));
     this.sessions.set(sessionId, record);
 
-    const activeModel = session.model;
     return {
       sessionId,
       model: activeModel ? { provider: activeModel.provider, id: activeModel.id } : null,
@@ -447,8 +543,22 @@ export class PiRuntimeAdapter {
       return;
     }
 
+    if ((event as any).type === "message_start") {
+      const message: any = (event as any).message;
+      if (message?.role === "assistant") {
+        record.currentRequest = {
+          requestId: `${record.id}-req-${++record.requestSequence}`,
+          startedAt: typeof message.timestamp === "number" ? message.timestamp : Date.now(),
+        };
+      }
+      return;
+    }
+
     if (event.type === "message_update") {
-      const delta = event.assistantMessageEvent;
+      const delta: any = event.assistantMessageEvent;
+      if (record.currentRequest && record.currentRequest.firstTokenAt === undefined && delta?.type && delta.type !== "start" && delta.type !== "done") {
+        record.currentRequest.firstTokenAt = Date.now();
+      }
       if (delta.type === "text_delta" && delta.delta) {
         this.peer.notify("agent.textDelta", {
           ...base,
@@ -464,8 +574,62 @@ export class PiRuntimeAdapter {
       if (message?.role === "assistant") {
         record.lastStopReason = message.stopReason;
         record.lastError = message.errorMessage;
+        const endedAt = Date.now();
+        const current = record.currentRequest;
+        const startedAt = current?.startedAt ?? (typeof message.timestamp === "number" ? message.timestamp : endedAt);
+        const firstTokenAt = current?.firstTokenAt;
+        const requestId = current?.requestId ?? `${record.id}-req-${++record.requestSequence}`;
+        const usage = message.usage ?? {};
+        const content: any[] = Array.isArray(message.content) ? message.content : [];
+        let toolJsonChars = 0;
+        let codeChars = 0;
+        let proseChars = 0;
+        for (const part of content) {
+          if (part?.type === "toolCall") {
+            toolJsonChars += (part.name?.length ?? 0) + JSON.stringify(part.arguments ?? {}).length;
+          } else if (part?.type === "text" && typeof part.text === "string") {
+            let inCode = false;
+            for (const line of part.text.split("\n")) {
+              if (line.trimStart().startsWith("```")) {
+                inCode = !inCode;
+                continue;
+              }
+              if (inCode) codeChars += line.length + 1;
+              else proseChars += line.length + 1;
+            }
+          }
+        }
+        const timing = {
+          requestId,
+          model: record.model ?? null,
+          startedAt,
+          firstTokenMs: firstTokenAt !== undefined ? Math.max(0, firstTokenAt - startedAt) : null,
+          generationMs: firstTokenAt !== undefined ? Math.max(0, endedAt - firstTokenAt) : null,
+          totalMs: Math.max(0, endedAt - startedAt),
+          stopReason: message.stopReason ?? null,
+          toolCallCount: content.filter((part) => part?.type === "toolCall").length,
+          inputTokens: typeof usage.input === "number" ? usage.input : null,
+          outputTokens: typeof usage.output === "number" ? usage.output : null,
+          cacheReadTokens: typeof usage.cacheRead === "number" ? usage.cacheRead : null,
+          cacheWriteTokens: typeof usage.cacheWrite === "number" ? usage.cacheWrite : null,
+          reasoningTokens:
+            typeof usage.reasoning === "number"
+              ? usage.reasoning
+              : typeof usage.reasoningTokens === "number"
+                ? usage.reasoningTokens
+                : null,
+          outputBreakdown: {
+            toolCallTokens: Math.ceil(toolJsonChars / 4),
+            codeTokens: Math.ceil(codeChars / 4),
+            explanationTokens: Math.ceil(proseChars / 4),
+            otherTokens: 0,
+          },
+        };
+        record.currentRequest = undefined;
         if (message.usage) {
-          this.peer.notify("agent.usage", { ...base, usage: message.usage });
+          this.peer.notify("agent.usage", { ...base, usage: message.usage, timing });
+        } else {
+          this.peer.notify("agent.usage", { ...base, timing });
         }
       }
       return;

@@ -1,0 +1,12 @@
+[package]
+name = "forge-codegraph"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+forge-domain = { path = "../forge-domain" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true

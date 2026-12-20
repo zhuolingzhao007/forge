@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tokio::sync::watch;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,6 +62,12 @@ pub struct CheckResult {
     pub stdout_tail: String,
     pub stderr_tail: String,
     pub error: Option<String>,
+    #[serde(default)]
+    pub resource_wait_ms: u64,
+    #[serde(default)]
+    pub resources: Vec<String>,
+    #[serde(default)]
+    pub cached: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,6 +81,8 @@ pub struct VerificationResult {
     pub cached: bool,
     #[serde(default)]
     pub deduplicated: bool,
+    #[serde(default)]
+    pub feedback: Option<forge_intelligence::VerificationFeedback>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -124,15 +132,28 @@ pub struct VerificationEngine {
     storage: Option<Arc<Storage>>,
     cache_enabled: bool,
     inflight: Arc<tokio::sync::Mutex<HashMap<String, watch::Receiver<Option<VerificationResult>>>>>,
+    data_dir: Option<std::path::PathBuf>,
 }
 
 impl VerificationEngine {
     pub fn new(storage: Option<Arc<Storage>>) -> Self {
-        Self { storage, cache_enabled: true, inflight: Arc::new(tokio::sync::Mutex::new(HashMap::new())) }
+        Self {
+            storage,
+            cache_enabled: true,
+            inflight: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            data_dir: None,
+        }
     }
 
     pub fn with_cache(mut self, enabled: bool) -> Self {
         self.cache_enabled = enabled;
+        self
+    }
+
+    /// Journal managed verification commands under `<data_dir>/process-journal/`
+    /// so a crashed run's child process trees can be reconciled on next start.
+    pub fn with_data_dir(mut self, data_dir: impl Into<std::path::PathBuf>) -> Self {
+        self.data_dir = Some(data_dir.into());
         self
     }
 
@@ -171,6 +192,7 @@ impl VerificationEngine {
             }
         }
         let level = effective_level;
+        let env_config = forge_environment::load_config(&root).map_err(ForgeError::InvalidInput)?;
         let configured = parsed.map(|c| c.commands).unwrap_or_default();
 
         let mut checks = Vec::new();
@@ -191,6 +213,8 @@ impl VerificationEngine {
                 if !wanted.contains(&command.capability.as_str()) {
                     continue;
                 }
+                forge_environment::validate_command(&env_config, &command.program, &command.args)
+                    .map_err(|reason| ForgeError::InvalidInput(format!("command '{}': {reason}", command.id)))?;
                 checks.push(VerificationCheck {
                     id: command.id,
                     kind: command.capability,
@@ -292,9 +316,32 @@ impl VerificationEngine {
             }
         }
         let started = Instant::now();
+        let env_config = forge_environment::load_config(&root).map_err(ForgeError::InvalidInput)?;
+        let coordinator = forge_environment::ResourceCoordinator::from_config(root.clone(), &env_config);
+        let supervisor = forge_environment::ProcessSupervisor::new(self.data_dir.clone());
+        let state_fp = workspace_state_hash(&root);
         let mut results = Vec::new();
         for check in &plan.checks {
-            results.push(run_check(&root, check).await);
+            let check_key = check_cache_key(check, &state_fp);
+            if self.cache_enabled {
+                if let Some(storage) = &self.storage {
+                    if let Ok(Some((_outcome, json))) = storage.cache_get(&check_key) {
+                        if let Ok(mut cached) = serde_json::from_str::<CheckResult>(&json) {
+                            cached.cached = true;
+                            results.push(cached);
+                            continue;
+                        }
+                    }
+                }
+            }
+            let mut result = run_check(&root, check, &env_config, &coordinator, &supervisor).await;
+            result.cached = false;
+            if self.cache_enabled {
+                if let Some(storage) = &self.storage {
+                    let _ = storage.cache_put(&check_key, result.outcome.as_str(), &serde_json::to_string(&result).unwrap_or_default());
+                }
+            }
+            results.push(result);
         }
         let outcome = if results.is_empty() {
             VerificationOutcome::Blocked
@@ -308,14 +355,27 @@ impl VerificationEngine {
         } else {
             Vec::new()
         };
+        let feedback_inputs: Vec<forge_intelligence::CheckDiagnosticInput> = results
+            .iter()
+            .map(|c| forge_intelligence::CheckDiagnosticInput {
+                check_id: c.check_id.clone(),
+                outcome: c.outcome.as_str().to_string(),
+                stdout: c.stdout_tail.clone(),
+                stderr: c.stderr_tail.clone(),
+                error: c.error.clone(),
+            })
+            .collect();
+        let feedback = forge_intelligence::aggregate_diagnostics(&feedback_inputs, outcome.as_str());
+        let all_cached = !results.is_empty() && results.iter().all(|c| c.cached);
         let result = VerificationResult {
             outcome,
             executed_level: plan.level,
             checks: results,
             missing_checks,
             duration_ms: started.elapsed().as_millis() as u64,
-            cached: false,
+            cached: all_cached,
             deduplicated: false,
+            feedback: Some(feedback),
         };
         if let Some(tx) = leader_tx {
             let _ = tx.send(Some(result.clone()));
@@ -357,6 +417,19 @@ fn project_fingerprint(root: &Path, plan: &VerificationPlan) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(plan.revision.as_bytes());
     hasher.update(plan.level.as_str().as_bytes());
+    hasher.update(workspace_state_hash(root).as_bytes());
+    hasher.finalize().to_hex().to_string()
+}
+
+fn check_cache_key(check: &VerificationCheck, state_fp: &str) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(serde_json::to_string(check).unwrap_or_default().as_bytes());
+    hasher.update(state_fp.as_bytes());
+    format!("check:{}", hasher.finalize().to_hex())
+}
+
+fn workspace_state_hash(root: &Path) -> String {
+    let mut hasher = blake3::Hasher::new();
     let in_git = git_output(root, &["rev-parse", "--is-inside-work-tree"])
         .map(|out| String::from_utf8_lossy(&out).trim() == "true")
         .unwrap_or(false);
@@ -497,51 +570,96 @@ fn npm_script(id: &str, kind: &str, script: &str) -> VerificationCheck {
     }
 }
 
-async fn run_check(root: &Path, check: &VerificationCheck) -> CheckResult {
+async fn run_check(
+    root: &Path,
+    check: &VerificationCheck,
+    env_config: &forge_environment::ProjectConfig,
+    coordinator: &forge_environment::ResourceCoordinator,
+    supervisor: &forge_environment::ProcessSupervisor,
+) -> CheckResult {
     let started = Instant::now();
     let cwd = root.join(&check.cwd);
-    let mut command = tokio::process::Command::new(&check.program);
-    command
-        .args(&check.args)
-        .current_dir(&cwd)
-        .env("CI", "1")
-        .kill_on_drop(true)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let timeout = Duration::from_secs(check.timeout_seconds.max(1));
-    let output = tokio::time::timeout(timeout, command.output()).await;
-
-    let (outcome, exit_code, stdout_tail, stderr_tail, error) = match output {
-        Ok(Ok(output)) => {
-            let outcome = if output.status.success() {
-                VerificationOutcome::Passed
-            } else {
-                VerificationOutcome::Failed
-            };
+    if let Err(reason) = forge_environment::validate_command(env_config, &check.program, &check.args) {
+        return CheckResult {
+            check_id: check.id.clone(),
+            kind: check.kind.clone(),
+            outcome: VerificationOutcome::Failed,
+            exit_code: None,
+            duration_ms: 0,
+            stdout_tail: String::new(),
+            stderr_tail: String::new(),
+            error: Some(reason),
+            resource_wait_ms: 0,
+            resources: Vec::new(),
+            cached: false,
+        };
+    }
+    let keys = coordinator.classify(&check.program, &check.args, &cwd);
+    let lease = if keys.is_empty() {
+        None
+    } else {
+        match coordinator.acquire(&keys).await {
+            Ok(lease) => Some(lease),
+            Err(err) => {
+                return CheckResult {
+                    check_id: check.id.clone(),
+                    kind: check.kind.clone(),
+                    outcome: VerificationOutcome::Failed,
+                    exit_code: None,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                    stdout_tail: String::new(),
+                    stderr_tail: String::new(),
+                    error: Some(format!("resource coordination failed: {err}")),
+                    resource_wait_ms: 0,
+                    resources: keys.iter().map(|k| k.slot_key()).collect(),
+                    cached: false,
+                }
+            }
+        }
+    };
+    let resource_wait_ms = lease.as_ref().map(|l| l.wait_ms()).unwrap_or(0);
+    let resources = lease.as_ref().map(|l| l.keys().to_vec()).unwrap_or_default();
+    let spec = forge_environment::ProcessSpec::new(
+        check.program.clone(),
+        check.args.clone(),
+        cwd,
+        check.timeout_seconds.max(1),
+    );
+    let outcome = supervisor.run(spec).await;
+    drop(lease);
+    let (outcome, exit_code, stdout_tail, stderr_tail, error) = match outcome {
+        Ok(output) => {
+            let passed = output.exit_code == Some(0);
             (
-                outcome,
-                output.status.code(),
-                tail(&String::from_utf8_lossy(&output.stdout)),
-                tail(&String::from_utf8_lossy(&output.stderr)),
+                if passed { VerificationOutcome::Passed } else { VerificationOutcome::Failed },
+                output.exit_code,
+                tail(&output.stdout),
+                tail(&output.stderr),
                 None,
             )
         }
-        Ok(Err(err)) => (
+        Err(forge_environment::ProcessError::Timeout { seconds, .. }) => (
+            VerificationOutcome::Failed,
+            None,
+            String::new(),
+            String::new(),
+            Some(format!("timed out after {seconds}s")),
+        ),
+        Err(forge_environment::ProcessError::Spawn { program, message }) => (
+            VerificationOutcome::Failed,
+            None,
+            String::new(),
+            String::new(),
+            Some(format!("failed to run {program}: {message}")),
+        ),
+        Err(forge_environment::ProcessError::Io(err)) => (
             VerificationOutcome::Failed,
             None,
             String::new(),
             String::new(),
             Some(format!("failed to run {}: {err}", check.program)),
         ),
-        Err(_) => (
-            VerificationOutcome::Failed,
-            None,
-            String::new(),
-            String::new(),
-            Some(format!("timed out after {}s", timeout.as_secs())),
-        ),
     };
-
     CheckResult {
         check_id: check.id.clone(),
         kind: check.kind.clone(),
@@ -551,6 +669,9 @@ async fn run_check(root: &Path, check: &VerificationCheck) -> CheckResult {
         stdout_tail,
         stderr_tail,
         error,
+        resource_wait_ms,
+        resources,
+        cached: false,
     }
 }
 
@@ -787,6 +908,76 @@ args = ["-c", "sleep 0.2; echo run >> count.txt; echo ok"]
         assert!(a.deduplicated ^ b.deduplicated);
         let lines = std::fs::read_to_string(root.join("count.txt")).unwrap().lines().count();
         assert_eq!(lines, 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn reuses_passed_check_results_when_plan_changes_without_workspace_changes() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let a_count = std::env::temp_dir().join(format!("forge-verify-a-{}-{nanos}.txt", std::process::id()));
+        let b_count = std::env::temp_dir().join(format!("forge-verify-b-{}-{nanos}.txt", std::process::id()));
+        let config = format!(
+            r#"
+[[commands]]
+id = "a"
+capability = "test"
+program = "sh"
+args = ["-c", "echo a >> {}; echo ok"]
+
+[[commands]]
+id = "b"
+capability = "test"
+program = "sh"
+args = ["-c", "echo b >> {}; echo ok"]
+"#,
+            a_count.display(),
+            b_count.display()
+        );
+        let root = temp_project("check-cache", &config);
+        let storage = std::sync::Arc::new(forge_store::Storage::open_in_memory().unwrap());
+        let engine = VerificationEngine::new(Some(storage));
+        let plan = engine.plan(&root, VerificationLevel::L2, &[]).unwrap();
+        assert_eq!(plan.checks.len(), 2);
+        let first = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert_eq!(first.outcome, VerificationOutcome::Passed);
+        assert!(!first.cached);
+        assert!(first.feedback.as_ref().unwrap().diagnostics.is_empty());
+
+        let mut subset = plan.clone();
+        subset.id = "subset".into();
+        subset.checks.retain(|c| c.id == "a");
+        subset.revision = "subset-revision".into();
+        let second = engine.execute(&root, &subset, None, None).await.unwrap();
+        assert_eq!(second.outcome, VerificationOutcome::Passed);
+        assert!(second.cached, "the single remaining check comes from the check cache");
+        assert!(second.checks[0].cached);
+        assert_eq!(std::fs::read_to_string(&a_count).unwrap().lines().count(), 1);
+        assert_eq!(std::fs::read_to_string(&b_count).unwrap().lines().count(), 1);
+        let _ = std::fs::remove_file(&a_count);
+        let _ = std::fs::remove_file(&b_count);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn failed_verification_includes_aggregated_feedback() {
+        let root = temp_project(
+            "feedback",
+            r#"
+[[commands]]
+id = "unit"
+capability = "test"
+program = "sh"
+args = ["-c", "echo 'error: boom at src/main.rs:7' >&2; exit 1"]
+"#,
+        );
+        let engine = VerificationEngine::new(None);
+        let plan = engine.plan(&root, VerificationLevel::L2, &[]).unwrap();
+        let result = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert_eq!(result.outcome, VerificationOutcome::Failed);
+        let feedback = result.feedback.unwrap();
+        assert_eq!(feedback.failed_checks, vec!["unit"]);
+        assert!(feedback.diagnostics.iter().any(|d| d.message.contains("boom")));
+        assert!(feedback.format_for_prompt().contains("unit"));
         let _ = std::fs::remove_dir_all(root);
     }
 }

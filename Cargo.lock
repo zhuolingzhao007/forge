@@ -155,6 +155,7 @@ name = "forge-application"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "forge-artifacts",
  "forge-domain",
  "forge-knowledge",
  "forge-store",
@@ -167,16 +168,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-artifacts"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "forge-domain",
+ "forge-store",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
 name = "forge-cli"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "forge-application",
+ "forge-codegraph",
  "forge-context",
  "forge-domain",
+ "forge-environment",
  "forge-evaluation",
  "forge-execution",
  "forge-host",
+ "forge-intelligence",
  "forge-knowledge",
  "forge-observability",
  "forge-project",
@@ -190,6 +207,16 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "forge-codegraph"
+version = "0.1.0"
+dependencies = [
+ "forge-domain",
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]
@@ -212,6 +239,18 @@ dependencies = [
  "serde_json",
  "thiserror",
  "uuid",
+]
+
+[[package]]
+name = "forge-environment"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "toml",
 ]
 
 [[package]]
@@ -254,6 +293,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-intelligence"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "forge-domain",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "forge-knowledge"
 version = "0.1.0"
 dependencies = [
@@ -283,6 +333,7 @@ dependencies = [
 name = "forge-observability"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "forge-domain",
  "forge-store",
  "serde",
@@ -351,7 +402,10 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "blake3",
+ "forge-codegraph",
  "forge-domain",
+ "forge-environment",
+ "forge-intelligence",
  "forge-observability",
  "forge-project",
  "forge-protocol",
@@ -370,6 +424,8 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "forge-domain",
+ "forge-environment",
+ "forge-intelligence",
  "forge-provider-sdk",
  "forge-store",
  "serde",
@@ -383,6 +439,7 @@ dependencies = [
 name = "forge-workspace"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "blake3",
  "forge-domain",
  "serde",

@@ -1380,7 +1380,7 @@ async fn execute_team_task(
         ContextItem::new(
             "base-instructions",
             "instruction",
-            format!("You are a Forge worker agent in {workspace_kind}. Read files before editing and pass the sha256 from read_file as expected_hash. Other agents may edit other files at the same time: only write files inside your write scope. Keep changes minimal and report a concise summary."),
+            format!("You are a Forge worker agent in {workspace_kind}. Read files before editing and pass the sha256 from read_file as expected_hash. Other agents may edit other files at the same time: only write files inside your write scope. You must actually modify files with write_file or edit_file when the task requires changes; finishing without any successful edit fails the task. Never paste whole minified data files into context. Keep changes minimal and report a concise summary."),
             100, 1.0, true,
         ),
         ContextItem::new(

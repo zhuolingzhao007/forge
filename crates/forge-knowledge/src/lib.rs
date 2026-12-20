@@ -12,6 +12,17 @@ pub struct KnowledgeService {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KnowledgeEffectiveness {
+    pub id: String,
+    pub title: String,
+    pub status: String,
+    pub confidence: f32,
+    pub occurrences: u32,
+    pub applied_count: usize,
+    pub last_applied_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RetroReport {
     pub run_id: String,
     pub tool_calls: usize,
@@ -314,6 +325,44 @@ impl KnowledgeService {
     }
 
     /// Deterministic retro over persisted tool calls and verification results.
+    /// Measure how often each learned experience was actually injected into runs and how
+    /// its confidence evolved; used to evaluate whether knowledge is effective.
+    pub fn knowledge_effectiveness(&self, project_id: Option<&str>, limit: usize) -> Result<Vec<KnowledgeEffectiveness>, ForgeError> {
+        let mut applied: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        if let Ok(events) = self.storage.list_events(None, 0, 5000) {
+            for event in events {
+                if event.event_type != EXPERIENCE_APPLIED_EVENT {
+                    continue;
+                }
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&event.payload_json) {
+                    if let Some(ids) = value.get("experienceIds").and_then(|v| v.as_array()) {
+                        for id in ids.iter().filter_map(|v| v.as_str()) {
+                            *applied.entry(id.to_string()).or_insert(0) += 1;
+                        }
+                    }
+                }
+            }
+        }
+        let mut rows: Vec<KnowledgeEffectiveness> = self
+            .storage
+            .list_experiences(None, 500)?
+            .into_iter()
+            .filter(|exp| project_id.map(|p| exp.scope_json.is_empty() || exp.scope_json.contains(p) || exp.scope_json.contains("\"global\"")).unwrap_or(true))
+            .map(|exp| KnowledgeEffectiveness {
+                applied_count: applied.get(&exp.id).copied().unwrap_or(0),
+                id: exp.id,
+                title: exp.title,
+                status: exp.status.as_str().to_string(),
+                confidence: exp.confidence,
+                occurrences: exp.occurrences,
+                last_applied_at: exp.last_applied_at,
+            })
+            .collect();
+        rows.sort_by(|a, b| b.applied_count.cmp(&a.applied_count).then_with(|| b.confidence.partial_cmp(&a.confidence).unwrap_or(std::cmp::Ordering::Equal)).then_with(|| a.id.cmp(&b.id)));
+        rows.truncate(limit);
+        Ok(rows)
+    }
+
     pub fn retro(&self, run_id: &str) -> Result<RetroReport, ForgeError> {
         let run = self
             .storage

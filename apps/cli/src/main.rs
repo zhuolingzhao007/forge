@@ -14,15 +14,25 @@ use forge_protocol::tools::{ToolExecuteParams, ToolExecuteResult};
 use forge_runtime::{model_ref, PiRuntime, RuntimeOptions, ToolHandler};
 use forge_store::AgentSessionRecord;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
+mod agent_cli;
+mod codegraph_cli;
+mod conversation_cli;
+mod team_cli;
+
 const USAGE: &str = "usage:
   forge [run] [options] <prompt>      run the coding agent
+  forge agent list|create|inspect|update|duplicate|activate|archive|revisions|run ...
+  forge conversation create|list|show|send ...
+  forge attachment import <path>
+  forge team list|create|inspect|instantiate|temporary|instances|add-member|remove-member|replace-member|save-template|recommend ...
+  forge codegraph context|impact|search|index ...
   forge team --plan plan.json [options]
   forge verify [options]
   forge runs [--workspace DIR] [--limit N]
@@ -32,10 +42,12 @@ const USAGE: &str = "usage:
   forge retro <run-id>
   forge evolve <run-id>       # complete self-evolution cycle: retro + feedback + promotion
   forge audit [--workspace DIR] [--deep]
-  forge skills list
+  forge skills list | forge skills evaluate <observations.json>
   forge recover [--data-dir DIR] [--mark-paused] [--workspace DIR]
   forge benchmark --fixture DIR [--variant ID] [--data-dir DIR]
   forge inspect <run-id> [--data-dir DIR]    # metrics/span report
+  forge run profile|critical-path|waste|tools|timeline <run-id> [--data-dir DIR] [--json]
+  forge run compare <baseline-run> <candidate-run> [--data-dir DIR] [--json]
   forge doctor [--data-dir DIR] [--runtime-dir DIR]
   forge mission create --workspace DIR objective | list | handoff <id> [--run ID --completed TEXT --remaining TEXT] | resume <id>
   forge storage inspect | gc [--data-dir DIR] [--dry-run]
@@ -53,10 +65,14 @@ run options:
   --verify LEVEL         run verification after agent completion (L1..L5)
   --resume SESSION_ID    resume a persisted Pi session
   --mission MISSION_ID   inject mission handoff context and auto-record handoff
+  --agent ID             use a registered agent's instructions, model policy, skills and tools
+  --conversation ID      attach the run to a persisted conversation (history, images, new messages)
   --system-prompt TEXT   override system prompt
 
 team options:
-  --plan FILE            JSON plan: {tasks:[{id,objective,depends_on,write_scope,resources,kind,isolation:shared|worktree}]}
+  --plan FILE            JSON plan: {tasks:[{id,objective,depends_on,write_scope,resources,kind,isolation:shared|worktree,agent:<id>}]}
+  --team TEAM_ID         instantiate this team template and assign tasks to its member agents
+  --team-instance ID     reuse an existing team instance (mutually exclusive with --team)
   --max-agents N         max concurrent task sessions (default 2)
   --mission MISSION_ID   auto-record handoff for failed/pending tasks
   --verify-nodes LEVEL   add per-task Verification DAG nodes (L1..L5)
@@ -80,6 +96,8 @@ struct RunArgs {
     verify: Option<VerificationLevel>,
     resume: Option<String>,
     mission: Option<String>,
+    agent: Option<String>,
+    conversation: Option<String>,
     prompt: String,
 }
 
@@ -126,15 +144,86 @@ fn pick_worker_summary<'a>(last: &'a str, all: &'a str, fallback: &'a str) -> &'
     }
 }
 
+fn completed_without_edits(task: &Task, edit_calls: u32) -> bool {
+    task.kind == TaskKind::Implement && !task.scope.write.is_empty() && edit_calls == 0
+}
+
+fn apply_submitted_status(status: TaskStatus, submitted: Option<&str>) -> TaskStatus {
+    if status != TaskStatus::Succeeded {
+        return status;
+    }
+    match submitted {
+        Some("blocked") => TaskStatus::Blocked,
+        Some("failed") => TaskStatus::Failed,
+        _ => status,
+    }
+}
+
+struct ExecutionEnvironment {
+    config: forge_environment::ProjectConfig,
+    references: Option<forge_environment::ReferenceRegistry>,
+    supervisor: forge_environment::ProcessSupervisor,
+    resources: Arc<forge_environment::ResourceCoordinator>,
+}
+
+/// Preflight the workspace and assemble deterministic execution services. Any
+/// required reference or invalid declared command fails before a run is created.
+fn prepare_execution_environment(root: &Path, data_dir: &Path) -> Result<ExecutionEnvironment, String> {
+    let report = forge_environment::preflight(root);
+    for warning in &report.warnings {
+        eprintln!("[forge] preflight warning: {warning}");
+    }
+    if !report.ok {
+        return Err(format!("preflight failed: {}", report.errors.join("; ")));
+    }
+    let config = forge_environment::load_config(root)?;
+    let references = if config.references.is_empty() {
+        None
+    } else {
+        Some(forge_environment::ReferenceRegistry::from_config(root, &config)?)
+    };
+    let supervisor = forge_environment::ProcessSupervisor::new(Some(data_dir.to_path_buf()));
+    let reconciled = supervisor.reconcile();
+    if reconciled.checked > 0 {
+        eprintln!(
+            "[forge] process reconcile: checked={} terminated={} exited={} unknown={}",
+            reconciled.checked, reconciled.terminated, reconciled.exited, reconciled.unknown
+        );
+        for entry in &reconciled.entries {
+            eprintln!("[forge]   {} pid={} {} ({})", entry.action, entry.pid, entry.id, entry.detail);
+        }
+    }
+    let resources = Arc::new(forge_environment::ResourceCoordinator::from_config(root.to_path_buf(), &config));
+    Ok(ExecutionEnvironment { config, references, supervisor, resources })
+}
+
 fn resolve_run_model(
     provider: Option<&str>,
     model: Option<&str>,
     data_dir: &Path,
 ) -> Result<Option<forge_protocol::runtime::ModelRef>, String> {
+    resolve_run_model_with_agent(provider, model, data_dir, None)
+}
+
+/// Explicit CLI `--provider/--model` wins; otherwise an agent revision's explicit
+/// model binding (when present) wins over the remembered UI model.
+fn resolve_run_model_with_agent(
+    provider: Option<&str>,
+    model: Option<&str>,
+    data_dir: &Path,
+    agent_model: Option<(&str, &str)>,
+) -> Result<Option<forge_protocol::runtime::ModelRef>, String> {
     match (provider, model) {
         (Some(p), Some(m)) => Ok(model_ref(p, m)),
-        (None, None) => Ok(remembered_model(data_dir).and_then(|(p, m)| model_ref(&p, &m))),
-        _ => Err("--provider and --model must be given together".into()),
+        (Some(_), None) | (None, Some(_)) => Err("--provider and --model must be given together".into()),
+        (None, None) => {
+            if let Some((p, m)) = agent_model {
+                if let Some(resolved) = model_ref(p, m) {
+                    return Ok(Some(resolved));
+                }
+            }
+            Ok(remembered_model(data_dir).and_then(|(p, m)| model_ref(&p, &m)))
+        }
     }
 }
 
@@ -151,6 +240,8 @@ fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
     let mut verify = None;
     let mut resume = None;
     let mut mission = None;
+    let mut agent = None;
+    let mut conversation = None;
     let mut system_prompt =
         "You are Forge's coding agent. Work on the user's project using only the provided tools. Read files before editing; read_file returns a `[metadata]` JSON line whose `sha256` field (BLAKE3, whole file) must be passed verbatim as expected_hash to edit_file/write_file. Never compute hashes externally. Never modify source files through run_command (no python/sed heredocs, redirection or tee): always use edit_file/write_file so write scope, conflict checks and the edit journal apply. Be efficient: search first and read only relevant line ranges with read_file offset/limit; implement the change and run tests instead of reading unrelated files. Do not stop until the requested task is complete. Keep answers concise."
             .to_string();
@@ -170,6 +261,8 @@ fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
             "--system-prompt" => system_prompt = next("--system-prompt")?,
             "--resume" => resume = Some(next("--resume")?),
             "--mission" => mission = Some(next("--mission")?),
+            "--agent" => agent = Some(next("--agent")?),
+            "--conversation" => conversation = Some(next("--conversation")?),
             "--read-only" => read_only = true,
             "--ask" => ask = true,
             "--worktree" => worktree = true,
@@ -202,6 +295,8 @@ fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
         verify,
         resume,
         mission,
+        agent,
+        conversation,
         prompt: words.join(" "),
     })
 }
@@ -273,8 +368,26 @@ async fn main() {
         Some("project") => cmd_project(args[1..].to_vec()),
         Some("providers") => cmd_providers(args[1..].to_vec()),
         Some("serve") => cmd_serve(args[1..].to_vec()).await,
-        Some("team") => cmd_team(args[1..].to_vec()).await,
-        Some("run") => cmd_run(args[1..].to_vec()).await,
+        Some("agent") => agent_cli::cmd_agent(args[1..].to_vec()).await,
+        Some("conversation") | Some("conv") => conversation_cli::cmd_conversation(args[1..].to_vec()),
+        Some("attachment") | Some("attachments") => conversation_cli::cmd_attachment(args[1..].to_vec()),
+        Some("codegraph") => codegraph_cli::cmd_codegraph(args[1..].to_vec()),
+        Some("team") => {
+            let rest = args[1..].to_vec();
+            if team_cli::is_builder_invocation(&rest) {
+                team_cli::cmd_team_builder(rest)
+            } else {
+                cmd_team(rest).await
+            }
+        }
+        Some("run") => {
+            let rest = args[1..].to_vec();
+            if is_run_analytics_invocation(&rest) {
+                cmd_run_analytics(rest)
+            } else {
+                cmd_run(rest).await
+            }
+        }
         _ => cmd_run(args).await,
     };
     let code = match code {
@@ -307,10 +420,18 @@ fn build_context(
     project_id: &str,
     project_root: &Path,
     run_id: Option<&str>,
+    skill_filter: Option<&[String]>,
 ) -> Result<String, String> {
     let registry = SkillRegistry::load_dir(&default_resources_dir().join("skills")).unwrap_or_default();
     let mut items = vec![ContextItem::new("base-instructions", "instruction", base, 100, 1.0, true).with_confidence(1.0)];
-    for skill in registry.select_for_phase(objective_phase).into_iter().take(2) {
+    let (selected_skills, skill_limit): (Vec<&forge_context::Skill>, usize) = match skill_filter {
+        Some(ids) if !ids.is_empty() => (
+            ids.iter().filter_map(|id| registry.get(id)).collect(),
+            4,
+        ),
+        _ => (registry.select_for_phase(objective_phase), 2),
+    };
+    for skill in selected_skills.into_iter().take(skill_limit) {
         let content: String = skill.content.chars().take(skill.max_context_tokens * 3).collect();
         items.push(ContextItem::new(
             &skill.id,
@@ -373,6 +494,15 @@ fn build_context(
 
 fn cmd_skills(args: Vec<String>) -> Result<i32, String> {
     let sub = args.first().map(|s| s.as_str()).unwrap_or("list");
+    if sub == "evaluate" {
+        let path = args.get(1).ok_or("skills evaluate requires a JSON file of variant observations")?;
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        let observations: Vec<forge_intelligence::VariantObservation> =
+            serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
+        let scores = forge_intelligence::evaluate_variants(&observations);
+        println!("{}", serde_json::to_string_pretty(&scores).map_err(|e| e.to_string())?);
+        return Ok(0);
+    }
     if sub != "list" {
         return Err(format!("unknown skills subcommand: {sub}"));
     }
@@ -408,6 +538,16 @@ fn cmd_recover(args: Vec<String>) -> Result<i32, String> {
         }
     }
     let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let process_report = forge_environment::ProcessSupervisor::new(Some(data_dir.clone())).reconcile();
+    if process_report.checked > 0 {
+        println!(
+            "processes: checked={} terminated={} exited={} unknown={}",
+            process_report.checked, process_report.terminated, process_report.exited, process_report.unknown
+        );
+        for entry in &process_report.entries {
+            println!("  {} pid={} {} ({})", entry.action, entry.pid, entry.id, entry.detail);
+        }
+    }
     if let Some(root) = workspace {
         let root = root.canonicalize().map_err(|e| e.to_string())?;
         let report = forge_application::reconcile_edits(&forge.storage, &root).map_err(|e| e.to_string())?;
@@ -444,6 +584,32 @@ fn cmd_recover(args: Vec<String>) -> Result<i32, String> {
 async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     let mut args = parse_run_args(args)?;
     let forge = Forge::open(&args.data_dir).map_err(|e| e.to_string())?;
+    let agent_registry = forge.agents();
+    let agent_revision = match &args.agent {
+        Some(id) => {
+            let def = agent_registry.get(id).map_err(|e| e.to_string())?;
+            if def.status == AgentDefinitionStatus::Archived {
+                return Err(format!("agent is archived: {}", def.id));
+            }
+            let rev = agent_registry
+                .revision(def.id.as_str(), def.active_revision)
+                .map_err(|e| e.to_string())?;
+            eprintln!("[forge] agent={} rev={} ({})", def.id, rev.revision, rev.identity.name);
+            Some(rev)
+        }
+        None => None,
+    };
+    let conversation_service = forge.conversations();
+    let conversation_id = match &args.conversation {
+        Some(id) => {
+            let conv = conversation_service
+                .get_conversation(id)
+                .map_err(|e| e.to_string())?;
+            eprintln!("[forge] conversation={} title={:?}", conv.id, conv.title);
+            Some(conv.id.to_string())
+        }
+        None => None,
+    };
 
     if let Some(session_id) = &args.resume {
         if let Some(record) = forge.storage.get_agent_session(session_id).map_err(|e| e.to_string())? {
@@ -459,6 +625,7 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         format!("cannot open workspace {}: {e}", args.workspace.display())
     })?;
     let project = forge.projects.open_project(&project_root).map_err(|e| e.to_string())?;
+    let environment = prepare_execution_environment(&project_root, &args.data_dir)?;
     let base_revision = WorkspaceManager::head(&project_root).await.ok().flatten();
 
     let mut run = forge
@@ -472,6 +639,11 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         )
         .map_err(|e| e.to_string())?;
     eprintln!("[forge] project={} run={}", project.name, run.id);
+    if let Some(cid) = &conversation_id {
+        if let Err(err) = conversation_service.link_run(cid, &run.id) {
+            eprintln!("[forge] failed to link run to conversation: {err}");
+        }
+    }
 
     let mut workspace_root = project_root.clone();
     if args.worktree {
@@ -480,6 +652,10 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         }
         let dest = WorkspaceManager::worktree_path(&args.data_dir, project.id.as_str(), run.id.as_str());
         WorkspaceManager::create_worktree(&project_root, &dest).await.map_err(|e| e.to_string())?;
+        let linked = forge_environment::link_references(&project_root, &dest, &environment.config)?;
+        if !linked.is_empty() {
+            eprintln!("[forge] linked references into worktree: {}", linked.join(", "));
+        }
         eprintln!("[forge] worktree={} (kept after run)", dest.display());
         workspace_root = dest.canonicalize().map_err(|e| e.to_string())?;
     }
@@ -489,7 +665,13 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     let gateway = Arc::new(
         ToolGateway::new(&workspace_root, policy_from_flags(args.read_only, args.ask))
             .map_err(|e| e.to_string())?
-            .with_storage(forge.storage.clone(), Some(run.id.clone())),
+            .with_storage(forge.storage.clone(), Some(run.id.clone()))
+            .with_environment(
+                environment.config,
+                environment.references,
+                environment.supervisor,
+                Some(environment.resources),
+            ),
     );
     let runtime = start_runtime(args.runtime_dir.clone(), Arc::new(SharedGateway(gateway))).await?;
 
@@ -498,14 +680,53 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         .clone()
         .unwrap_or_else(|| format!("session-{}", run.id));
     let invocation_id = format!("invocation-{}", run.id);
-    let model = resolve_run_model(args.provider.as_deref(), args.model.as_deref(), &args.data_dir)?;
-    let base_prompt = match &args.mission {
+    let agent_model = agent_revision.as_ref().and_then(|rev| match (&rev.model_policy.provider, &rev.model_policy.model) {
+        (Some(p), Some(m)) => Some((p.as_str(), m.as_str())),
+        _ => None,
+    });
+    let model = resolve_run_model_with_agent(
+        args.provider.as_deref(),
+        args.model.as_deref(),
+        &args.data_dir,
+        agent_model,
+    )?;
+    let conversation_context = match &conversation_id {
+        Some(cid) => conversation_service.context_text(cid, 6000).unwrap_or_else(|err| {
+            eprintln!("[forge] conversation context unavailable: {err}");
+            String::new()
+        }),
+        None => String::new(),
+    };
+    let mut base_prompt = match &args.mission {
         Some(mission_id) => match forge_application::MissionService::new(forge.storage.clone()).resume_context(mission_id) {
             Ok(ctx) => format!("{ctx}\n\n{}", args.system_prompt),
             Err(err) => { eprintln!("[forge] mission context unavailable: {err}"); args.system_prompt.clone() }
         },
         None => args.system_prompt.clone(),
     };
+    if let Some(rev) = &agent_revision {
+        if !rev.instructions.trim().is_empty() {
+            base_prompt = format!("{}\n\n{}", rev.instructions.trim(), base_prompt);
+        }
+    }
+    if !conversation_context.is_empty() {
+        base_prompt = format!("Conversation history (oldest to newest):\n{conversation_context}\n\n{base_prompt}");
+    }
+    let agent_skills = agent_revision
+        .as_ref()
+        .map(|r| r.skills.all())
+        .filter(|v| !v.is_empty());
+    let session_tools: Vec<String> = match &agent_revision {
+        Some(rev) => {
+            let resolution = forge_application::resolve_agent_tools(rev, TOOL_NAMES);
+            for warning in &resolution.warnings {
+                eprintln!("[forge] agent tool warning: {warning}");
+            }
+            resolution.tools
+        }
+        None => TOOL_NAMES.iter().map(|s| s.to_string()).collect(),
+    };
+    let session_skills = agent_skills.clone().unwrap_or_default();
     let assembled_system_prompt = build_context(
         "implement",
         &base_prompt,
@@ -513,10 +734,11 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         project.id.as_str(),
         &project_root,
         Some(run.id.as_str()),
+        agent_skills.as_deref(),
     )
     .unwrap_or_else(|err| {
         eprintln!("[forge] context assembly failed, using base prompt: {err}");
-        args.system_prompt.clone()
+        base_prompt.clone()
     });
     let session_dir = args.data_dir.join("sessions").join(&session_id);
     let created = runtime
@@ -526,8 +748,8 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             cwd: workspace_root.to_string_lossy().into_owned(),
             system_prompt: assembled_system_prompt,
             model,
-            skills: vec![],
-            tools: TOOL_NAMES.iter().map(|s| s.to_string()).collect(),
+            skills: session_skills,
+            tools: session_tools,
             persistence: Some(SessionPersistence {
                 mode: "persistent".into(),
                 directory: Some(session_dir.to_string_lossy().into_owned()),
@@ -557,14 +779,43 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
 
     install_ctrl_c(&runtime, &session_id);
 
+    let mut prompt_images: Vec<forge_protocol::runtime::PromptImage> = Vec::new();
+    if let Some(cid) = &conversation_id {
+        if let Err(err) = conversation_service.send_message(cid, SenderKind::User, None, &args.prompt, &[], None) {
+            eprintln!("[forge] failed to record user message: {err}");
+        }
+        match conversation_service.recent_image_attachments(cid, 4) {
+            Ok(images) => {
+                for att in images {
+                    match conversation_service.attachment_bytes(&att) {
+                        Ok(bytes) => prompt_images.push(forge_protocol::runtime::PromptImage {
+                            data: forge_application::base64_encode(&bytes),
+                            mime_type: att.media_type.clone(),
+                        }),
+                        Err(err) => eprintln!("[forge] image {} unavailable: {err}", att.display_name),
+                    }
+                }
+            }
+            Err(err) => eprintln!("[forge] failed to load conversation images: {err}"),
+        }
+        if !prompt_images.is_empty() {
+            eprintln!("[forge] attached {} image(s) from conversation", prompt_images.len());
+        }
+    }
+
     let mut events = runtime.subscribe();
-    let accepted = runtime.prompt(&session_id, &invocation_id, &args.prompt).await.map_err(|e| e.to_string())?;
+    let accepted = runtime
+        .prompt_with_images(&session_id, &invocation_id, &args.prompt, prompt_images)
+        .await
+        .map_err(|e| e.to_string())?;
     if !accepted.accepted {
         return Err("runtime rejected prompt".into());
     }
 
     let mut agent_failed = false;
     let mut cancelled = false;
+    let mut assistant_text = String::new();
+    let mut failure_message: Option<String> = None;
     loop {
         let event = match events.recv().await {
             Ok(e) => e,
@@ -582,7 +833,9 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         }
         match event.method.as_str() {
             "agent.textDelta" => {
-                print!("{}", event_field(params, "text"));
+                let text = event_field(params, "text");
+                print!("{text}");
+                assistant_text.push_str(text);
                 let _ = std::io::stdout().flush();
             }
             "agent.toolStarted" => {
@@ -594,12 +847,17 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             }
             "agent.usage" => {
                 if let Some(usage) = params.get("usage") {
+                    let cache_read = usage.get("cacheRead").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let latency = params.pointer("/timing/totalMs").and_then(|v| v.as_u64()).unwrap_or(0);
                     eprintln!(
-                        "[forge] usage in={} out={}",
+                        "[forge] usage in={} out={} cache_read={} latency_ms={}",
                         usage.get("input").and_then(|v| v.as_u64()).unwrap_or(0),
-                        usage.get("output").and_then(|v| v.as_u64()).unwrap_or(0)
+                        usage.get("output").and_then(|v| v.as_u64()).unwrap_or(0),
+                        cache_read,
+                        latency
                     );
                 }
+                record_model_usage(&forge.storage, run.id.as_str(), None, params);
             }
             "agent.completed" => {
                 println!("\n[forge] completed");
@@ -611,7 +869,9 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
                 break;
             }
             "agent.failed" => {
-                eprintln!("\n[forge] failed: {}", event_field(params, "error"));
+                let err = event_field(params, "error").to_string();
+                eprintln!("\n[forge] failed: {err}");
+                failure_message = Some(err);
                 agent_failed = true;
                 break;
             }
@@ -621,6 +881,48 @@ async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
 
     let _ = runtime.close_session(&session_id).await;
     runtime.stop().await;
+
+    if let Some(cid) = &conversation_id {
+        let (status, text) = if agent_failed {
+            (
+                "failed",
+                if assistant_text.trim().is_empty() {
+                    failure_message.unwrap_or_else(|| "agent failed".into())
+                } else {
+                    assistant_text.clone()
+                },
+            )
+        } else if cancelled {
+            (
+                "cancelled",
+                if assistant_text.trim().is_empty() {
+                    "[cancelled]".into()
+                } else {
+                    assistant_text.clone()
+                },
+            )
+        } else {
+            (
+                "complete",
+                if assistant_text.trim().is_empty() {
+                    "(no output)".into()
+                } else {
+                    assistant_text.clone()
+                },
+            )
+        };
+        let sender_id = agent_revision.as_ref().map(|rev| rev.agent_id.to_string());
+        if let Err(err) = conversation_service.append_message(
+            cid,
+            SenderKind::Agent,
+            sender_id.as_deref(),
+            vec![ContentPart::Text { text }],
+            None,
+            status,
+        ) {
+            eprintln!("[forge] failed to record assistant message: {err}");
+        }
+    }
 
     let mut exit_code = if agent_failed { 1 } else if cancelled { 130 } else { 0 };
     if agent_failed {
@@ -742,6 +1044,11 @@ async fn run_verification(
         result.cached,
         result.duration_ms
     );
+    if result.outcome != VerificationOutcome::Passed {
+        if let Some(feedback) = &result.feedback {
+            println!("{}", feedback.format_for_prompt());
+        }
+    }
     Ok(result.outcome == VerificationOutcome::Passed)
 }
 
@@ -896,6 +1203,13 @@ fn cmd_knowledge(args: Vec<String>) -> Result<i32, String> {
             }
             Ok(0)
         }
+        "effectiveness" => {
+            let rows = service.knowledge_effectiveness(Some(project.id.as_str()), limit).map_err(|e| e.to_string())?;
+            for row in rows {
+                println!("{}\t{}\tapplied={}\tocc={}\tconf={:.2}\t{}", row.id, row.status, row.applied_count, row.occurrences, row.confidence, row.title);
+            }
+            Ok(0)
+        }
         other => Err(format!("unknown knowledge subcommand: {other}")),
     }
 }
@@ -1037,13 +1351,15 @@ fn cmd_audit(args: Vec<String>) -> Result<i32, String> {
 #[derive(Debug, Deserialize)]
 struct PlanFile {
     tasks: Vec<PlanTask>,
+    #[serde(default)]
+    contracts: Vec<forge_intelligence::PlanContract>,
 }
 
 fn default_isolation() -> String {
     "shared".into()
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct PlanTask {
     id: String,
     objective: String,
@@ -1059,6 +1375,172 @@ struct PlanTask {
     resources: Vec<String>,
     #[serde(default = "default_isolation")]
     isolation: String,
+    #[serde(default)]
+    consumes: Vec<String>,
+    #[serde(default)]
+    affinity: Option<String>,
+    #[serde(default)]
+    acceptance: Vec<String>,
+    #[serde(default)]
+    agent: Option<String>,
+}
+
+fn plan_performance_lint(graph: &TaskGraph, plan: &PlanFile) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let depth = graph.critical_path_len();
+    if depth > 5 {
+        warnings.push(format!(
+            "plan critical path depth is {depth} (>5); flatten dependencies or split independent work to shorten wall time"
+        ));
+    }
+    if graph.tasks.len() > 12 {
+        warnings.push(format!(
+            "plan has {} tasks; consider merging small tasks to reduce model requests",
+            graph.tasks.len()
+        ));
+    }
+    for task in graph.tasks.values() {
+        if task.kind == TaskKind::Implement && task.scope.write.is_empty() {
+            warnings.push(format!("task {} is an implement task without a write scope", task.id));
+        }
+    }
+    let _ = plan;
+    warnings
+}
+
+fn record_model_usage(storage: &Arc<forge_store::Storage>, run_id: &str, task_id: Option<&str>, params: &Value) {
+    let Some(timing) = params.get("timing") else { return };
+    let total_ms = timing.get("totalMs").and_then(|v| v.as_u64()).unwrap_or(0);
+    let started_at_ms = timing
+        .get("startedAt")
+        .and_then(|v| v.as_u64())
+        .or_else(|| timing.get("startedAt").and_then(|v| v.as_i64()).map(|v| v.max(0) as u64))
+        .unwrap_or_else(|| (now_millis() as u64).saturating_sub(total_ms));
+    let mut attrs = timing.clone();
+    attrs["sessionId"] = json!(event_field_value(params, "sessionId"));
+    attrs["invocationId"] = json!(event_field_value(params, "invocationId"));
+    if let Some(usage) = params.get("usage") {
+        attrs["usage"] = usage.clone();
+    }
+    forge_observability::record_model_span(storage, run_id, task_id, started_at_ms, total_ms, attrs);
+}
+
+fn event_field_value<'a>(params: &'a Value, key: &str) -> &'a str {
+    params.get(key).and_then(|v| v.as_str()).unwrap_or("")
+}
+
+fn looks_like_uuid(value: &str) -> bool {
+    if value.len() != 36 {
+        return false;
+    }
+    value.chars().enumerate().all(|(i, c)| match i {
+        8 | 13 | 18 | 23 => c == '-',
+        _ => c.is_ascii_hexdigit(),
+    })
+}
+
+/// `forge run profile ...` can also be a normal prompt ("profile the database
+/// queries"). Only treat it as the analytics subcommand when the arguments after the
+/// subcommand are the expected run-id UUID(s) plus known flags.
+fn is_run_analytics_invocation(rest: &[String]) -> bool {
+    let Some(sub) = rest.first().map(|s| s.as_str()) else { return false };
+    let required = match sub {
+        "profile" | "critical-path" | "waste" | "tools" | "timeline" => 1,
+        "compare" => 2,
+        _ => return false,
+    };
+    let mut iter = rest[1..].iter();
+    let mut ids = 0usize;
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data-dir" => {
+                if iter.next().is_none() {
+                    return false;
+                }
+            }
+            "--json" => {}
+            other if looks_like_uuid(other) => ids += 1,
+            _ => return false,
+        }
+    }
+    ids == required
+}
+
+fn model_tier_for_kind(kind: &str) -> forge_intelligence::ModelTier {
+    forge_intelligence::ModelRouter::tier_for_kind(kind)
+}
+
+fn build_model_router(
+    config: &forge_environment::ProjectConfig,
+    default_model: Option<&forge_protocol::runtime::ModelRef>,
+    data_dir: &Path,
+) -> forge_intelligence::ModelRouter {
+    let mut router = forge_intelligence::ModelRouter::load(&data_dir.join("model-stats.json"));
+    let mut candidates: Vec<forge_intelligence::ModelCandidate> = config
+        .models
+        .iter()
+        .filter_map(|m| {
+            Some(forge_intelligence::ModelCandidate {
+                tier: forge_intelligence::ModelTier::parse(&m.tier)?,
+                provider: m.provider.clone(),
+                id: m.model.clone(),
+            })
+        })
+        .collect();
+    if candidates.is_empty() {
+        if let Some(model) = default_model {
+            candidates.push(forge_intelligence::ModelCandidate {
+                tier: forge_intelligence::ModelTier::Standard,
+                provider: model.provider.clone(),
+                id: model.id.clone(),
+            });
+        }
+    }
+    router.candidates = candidates;
+    router
+}
+
+fn record_model_observation(router: &Arc<std::sync::Mutex<forge_intelligence::ModelRouter>>, candidate: Option<&forge_intelligence::ModelCandidate>, params: &Value) {
+    let Some(candidate) = candidate else { return };
+    let Some(timing) = params.get("timing") else { return };
+    let stop_reason = timing.get("stopReason").and_then(|v| v.as_str()).unwrap_or("");
+    let observation = forge_intelligence::ModelObservation {
+        success: !matches!(stop_reason, "error" | "aborted"),
+        latency_ms: timing.get("totalMs").and_then(|v| v.as_u64()).unwrap_or(0),
+        input_tokens: timing.get("inputTokens").and_then(|v| v.as_u64()).unwrap_or(0),
+        output_tokens: timing.get("outputTokens").and_then(|v| v.as_u64()).unwrap_or(0),
+        cache_read_tokens: timing.get("cacheReadTokens").and_then(|v| v.as_u64()).unwrap_or(0),
+        cache_write_tokens: timing.get("cacheWriteTokens").and_then(|v| v.as_u64()).unwrap_or(0),
+        retry: stop_reason == "error",
+        error: timing.get("stopReason").and_then(|v| v.as_str()).map(|s| s.to_string()),
+    };
+    if let Ok(mut guard) = router.lock() {
+        guard.record(candidate, &observation);
+    }
+}
+
+fn progress_policy(config: &forge_environment::ProgressConfig) -> forge_intelligence::ProgressPolicy {
+    forge_intelligence::ProgressPolicy {
+        max_identical_probes: config.max_identical_probes,
+        max_repeated_failures: config.max_repeated_failures,
+        warn_requests_without_edit: config.warn_requests_without_edit,
+        intervene_requests_without_edit: config.intervene_requests_without_edit,
+    }
+}
+
+fn worker_pool_policy(config: &forge_environment::ExecutionConfig) -> forge_intelligence::ReusePolicy {
+    let env_enabled = std::env::var("FORGE_REUSE_WORKERS")
+        .map(|v| !matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "off"))
+        .ok();
+    let mut policy = forge_intelligence::ReusePolicy::default();
+    policy.enabled = config.reuse_workers.unwrap_or(env_enabled.unwrap_or(true));
+    if let Some(max_tasks) = config.max_tasks_per_worker {
+        policy.max_tasks_per_worker = max_tasks.max(1);
+    }
+    if let Some(max_tokens) = config.max_context_tokens {
+        policy.max_context_tokens = max_tokens.max(1000);
+    }
+    policy
 }
 
 struct TeamArgs {
@@ -1075,6 +1557,8 @@ struct TeamArgs {
     verify: Option<VerificationLevel>,
     verify_nodes: Option<VerificationLevel>,
     mission: Option<String>,
+    team: Option<String>,
+    team_instance: Option<String>,
 }
 
 fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
@@ -1097,6 +1581,8 @@ fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
     let mut verify = None;
     let mut verify_nodes = None;
     let mut mission = None;
+    let mut team = None;
+    let mut team_instance = None;
     let mut iter = raw.into_iter();
     while let Some(arg) = iter.next() {
         let mut next = |name: &str| iter.next().ok_or(format!("missing value for {name}"));
@@ -1116,6 +1602,8 @@ fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
             "--read-only" => read_only = true,
             "--ask" => ask = true,
             "--mission" => mission = Some(next("--mission")?),
+            "--team" => team = Some(next("--team")?),
+            "--team-instance" => team_instance = Some(next("--team-instance")?),
             "--verify-nodes" => {
                 let value = next("--verify-nodes")?;
                 verify_nodes = Some(VerificationLevel::parse(&value).ok_or(format!("invalid level: {value}"))?);
@@ -1144,6 +1632,8 @@ fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
         verify,
         verify_nodes,
         mission,
+        team,
+        team_instance,
     })
 }
 
@@ -1163,8 +1653,122 @@ fn task_kind(raw: Option<&str>) -> TaskKind {
     }
 }
 
+#[derive(Clone)]
+struct AgentRunContext {
+    agent_id: String,
+    agent_revision: u64,
+    instance_id: Option<String>,
+    display_name: String,
+    instructions: String,
+    model_provider: Option<String>,
+    model_model: Option<String>,
+    tools: Vec<String>,
+    capabilities: Vec<String>,
+    skills: Vec<String>,
+}
+
+fn agent_run_context(revision: &AgentRevision, instance_id: Option<String>) -> AgentRunContext {
+    let resolution = forge_application::resolve_agent_tools(revision, TOOL_NAMES);
+    for warning in &resolution.warnings {
+        eprintln!("[team] agent {} tool warning: {warning}", revision.agent_id);
+    }
+    let (model_provider, model_model) = match (&revision.model_policy.provider, &revision.model_policy.model) {
+        (Some(provider), Some(model)) => (Some(provider.clone()), Some(model.clone())),
+        _ => (None, None),
+    };
+    AgentRunContext {
+        agent_id: revision.agent_id.to_string(),
+        agent_revision: revision.revision,
+        instance_id,
+        display_name: revision.identity.name.clone(),
+        instructions: revision.instructions.clone(),
+        model_provider,
+        model_model,
+        tools: resolution.tools,
+        capabilities: revision.capabilities.iter().map(|c| c.capability.clone()).collect(),
+        skills: revision.skills.all(),
+    }
+}
+
+fn load_team_member_contexts(
+    service: &forge_application::TeamService,
+    instance_id: &str,
+    contexts: &mut HashMap<String, AgentRunContext>,
+    order: &mut Vec<String>,
+) -> Result<(), String> {
+    let pairs = service.member_revisions(instance_id).map_err(|e| e.to_string())?;
+    for (member, revision) in pairs {
+        let ctx = agent_run_context(&revision, Some(member.instance_id.to_string()));
+        let key = member.agent_id.to_string();
+        contexts.insert(key.clone(), ctx);
+        if !order.contains(&key) {
+            order.push(key);
+        }
+    }
+    Ok(())
+}
+
+fn choose_member_for_task(
+    task: &PlanTask,
+    order: &[String],
+    contexts: &HashMap<String, AgentRunContext>,
+    loads: &HashMap<String, usize>,
+) -> Option<AgentRunContext> {
+    let tokens: Vec<String> = task
+        .skills
+        .iter()
+        .chain(task.affinity.iter())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let kind = task
+        .kind
+        .clone()
+        .unwrap_or_else(|| "implement".into())
+        .to_ascii_lowercase();
+    let kind_hint = match kind.as_str() {
+        "implement" | "integrate" => "implementation",
+        "review" | "audit" => "review",
+        "test" | "verify" => "testing",
+        "design" => "design",
+        "analyze" | "explore" | "specify" => "analysis",
+        _ => "",
+    };
+    let mut best: Option<(i64, AgentRunContext)> = None;
+    for key in order {
+        let Some(ctx) = contexts.get(key) else { continue };
+        let mut score: i64 = 0;
+        for token in &tokens {
+            if ctx.capabilities.iter().any(|c| c.to_ascii_lowercase().contains(token.as_str())) {
+                score += 3;
+            }
+            if ctx
+                .skills
+                .iter()
+                .any(|s| s.to_ascii_lowercase() == *token || s.to_ascii_lowercase().contains(token.as_str()))
+            {
+                score += 2;
+            }
+        }
+        if !kind_hint.is_empty()
+            && ctx
+                .capabilities
+                .iter()
+                .any(|c| c.to_ascii_lowercase().contains(kind_hint))
+        {
+            score += 2;
+        }
+        let load = loads.get(key).copied().unwrap_or(0) as i64;
+        score -= load * 2;
+        if best.as_ref().map(|(best_score, _)| score > *best_score).unwrap_or(true) {
+            best = Some((score, ctx.clone()));
+        }
+    }
+    best.map(|(_, ctx)| ctx)
+}
+
 async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
-    let args = parse_team_args(args)?;
+    let mut args = parse_team_args(args)?;
     let root = args.workspace.canonicalize().map_err(|e| format!("cannot open workspace: {e}"))?;
     let plan_text = std::fs::read_to_string(&args.plan_path).map_err(|e| format!("cannot read plan: {e}"))?;
     let plan: PlanFile = serde_json::from_str(&plan_text).map_err(|e| format!("invalid plan json: {e}"))?;
@@ -1173,8 +1777,84 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     }
 
     let forge = Forge::open(&args.data_dir).map_err(|e| e.to_string())?;
+    let environment = prepare_execution_environment(&root, &args.data_dir)?;
+    for (key, capacity) in &environment.config.resources {
+        args.resources.entry(key.clone()).or_insert(*capacity);
+    }
     let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
     let base_revision = WorkspaceManager::head(&root).await.ok().flatten();
+    let registry = forge.agents();
+    let team_service = forge.teams();
+    if args.team.is_some() && args.team_instance.is_some() {
+        return Err("use either --team or --team-instance, not both".into());
+    }
+    let mut team_instance_id: Option<String> = None;
+    let mut member_contexts: HashMap<String, AgentRunContext> = HashMap::new();
+    let mut member_order: Vec<String> = Vec::new();
+    if let Some(instance_id) = &args.team_instance {
+        let instance = team_service.get_instance(instance_id).map_err(|e| e.to_string())?;
+        if matches!(
+            instance.status,
+            TeamStatus::Completed | TeamStatus::Failed | TeamStatus::Archived
+        ) {
+            return Err(format!(
+                "team instance {} is not active (status={})",
+                instance.id,
+                instance.status.as_str()
+            ));
+        }
+        load_team_member_contexts(&team_service, instance.id.as_str(), &mut member_contexts, &mut member_order)?;
+        team_instance_id = Some(instance.id.to_string());
+        eprintln!("[team] team_instance={} members={}", instance.id, member_order.len());
+    } else if let Some(team_id) = &args.team {
+        let instance = team_service
+            .instantiate(team_id, None, Some(project.id.clone()))
+            .map_err(|e| e.to_string())?;
+        load_team_member_contexts(&team_service, instance.id.as_str(), &mut member_contexts, &mut member_order)?;
+        team_instance_id = Some(instance.id.to_string());
+        eprintln!("[team] team={} team_instance={} members={}", team_id, instance.id, member_order.len());
+    }
+    let team_mode = team_instance_id.is_some();
+    let mut task_assignments: HashMap<String, AgentRunContext> = HashMap::new();
+    let mut member_loads: HashMap<String, usize> = member_order.iter().map(|k| (k.clone(), 0)).collect();
+    if team_mode {
+        if member_order.is_empty() {
+            return Err("team instance has no active members".into());
+        }
+        for task in &plan.tasks {
+            let ctx = if let Some(raw_agent) = &task.agent {
+                let def = registry.get(raw_agent).map_err(|e| e.to_string())?;
+                member_contexts.get(def.id.as_str()).cloned().ok_or_else(|| {
+                    format!(
+                        "plan task {} assigns agent {} which is not a member of the team instance",
+                        task.id, def.id
+                    )
+                })?
+            } else {
+                choose_member_for_task(task, &member_order, &member_contexts, &member_loads)
+                    .ok_or_else(|| "could not assign a team member to a task".to_string())?
+            };
+            *member_loads.entry(ctx.agent_id.clone()).or_insert(0) += 1;
+            eprintln!("[team] task {} -> agent {} ({})", task.id, ctx.agent_id, ctx.display_name);
+            task_assignments.insert(task.id.clone(), ctx);
+        }
+    } else {
+        for task in &plan.tasks {
+            if let Some(raw_agent) = &task.agent {
+                let def = registry.get(raw_agent).map_err(|e| e.to_string())?;
+                if def.status == AgentDefinitionStatus::Archived {
+                    return Err(format!("agent is archived: {}", def.id));
+                }
+                let revision = registry
+                    .revision(def.id.as_str(), def.active_revision)
+                    .map_err(|e| e.to_string())?;
+                eprintln!("[team] task {} -> agent {} ({})", task.id, def.id, revision.identity.name);
+                task_assignments.insert(task.id.clone(), agent_run_context(&revision, None));
+            }
+        }
+    }
+    let task_assignments = Arc::new(task_assignments);
+    let cli_model_explicit = args.provider.is_some() && args.model.is_some();
     let strategy = if plan.tasks.len() > 1 { ExecutionStrategy::Parallel } else { ExecutionStrategy::Planned };
     let mut run = forge
         .runs
@@ -1182,6 +1862,37 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         .map_err(|e| e.to_string())?;
     eprintln!("[team] run={} tasks={} max_agents={}", run.id, plan.tasks.len(), args.max_agents);
     forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
+
+    let mut contracts = plan.contracts.clone();
+    for task in &plan.tasks {
+        for cid in &task.consumes {
+            let Some(contract) = contracts.iter_mut().find(|c| &c.id == cid) else {
+                return Err(format!("plan lint: task {} consumes unknown contract '{cid}'", task.id));
+            };
+            if !contract.consumers.contains(&task.id) {
+                contract.consumers.push(task.id.clone());
+            }
+        }
+    }
+    for contract in &contracts {
+        if let Some(owner) = &contract.owner {
+            if !plan.tasks.iter().any(|t| &t.id == owner) {
+                return Err(format!("contract lint: contract '{}' owner task '{}' does not exist", contract.id, owner));
+            }
+        }
+    }
+    let contract_registry = forge_intelligence::ContractRegistry::from_plan(&contracts)
+        .map_err(|errs| format!("contract lint errors: {}", errs.join("; ")))?;
+    let acceptance_map: HashMap<String, Vec<String>> = plan
+        .tasks
+        .iter()
+        .map(|t| (t.id.clone(), t.acceptance.clone()))
+        .collect();
+    let affinity_map: HashMap<String, String> = plan
+        .tasks
+        .iter()
+        .filter_map(|t| t.affinity.as_ref().map(|a| (t.id.clone(), a.clone())))
+        .collect();
 
     let mut graph = TaskGraph::new();
     for pt in &plan.tasks {
@@ -1194,13 +1905,31 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             .iter()
             .map(|key| ResourceRequirement { key: key.clone(), units: 1, access: ResourceAccess::Exclusive })
             .collect();
+        let mut dependencies: Vec<String> = pt.depends_on.clone();
+        for cid in &pt.consumes {
+            if let Some(contract) = contract_registry.get(cid) {
+                if !contract.contract.frozen {
+                    if let Some(owner) = &contract.contract.owner {
+                        if owner == &pt.id {
+                            return Err(format!("task {} consumes its own non-frozen contract '{cid}'", pt.id));
+                        }
+                        if !dependencies.contains(owner) {
+                            dependencies.push(owner.clone());
+                            eprintln!("[team] contract {cid}: task {} waits for contract owner {owner}", pt.id);
+                        }
+                    } else {
+                        return Err(format!("task {} consumes non-frozen contract '{cid}' which has no owner task", pt.id));
+                    }
+                }
+            }
+        }
         let task = Task {
             id: TaskId::from(pt.id.as_str()),
             run_id: run.id.clone(),
             objective: pt.objective.clone(),
             kind: task_kind(pt.kind.as_deref()),
             status: TaskStatus::Pending,
-            dependencies: pt.depends_on.iter().map(|d| TaskId::from(d.as_str())).collect(),
+            dependencies: dependencies.iter().map(|d| TaskId::from(d.as_str())).collect(),
             profile: "worker".into(),
             skills: pt.skills.clone(),
             scope: FileScope { read: vec!["**".into()], write: pt.write_scope.clone(), exclude: vec![], protected: vec![".agent/**".into()] },
@@ -1220,6 +1949,13 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     if !lint.errors.is_empty() {
         return Err(format!("plan lint errors: {}", lint.errors.join("; ")));
     }
+    for warning in plan_performance_lint(&graph, &plan) {
+        eprintln!("[team] plan performance warning: {warning}");
+    }
+    let initial_critical = graph.critical_path_len();
+    if initial_critical > 1 {
+        eprintln!("[team] plan critical-path depth={initial_critical}");
+    }
     if let Some(level) = args.verify_nodes {
         graph = forge_execution::expand_with_verification(graph, level);
     }
@@ -1235,10 +1971,65 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     let run_id = run.id.clone();
     let root_c = root.clone();
     let data_dir = args.data_dir.clone();
+    let env_config = environment.config;
+    let env_references = environment.references;
+    let env_supervisor = environment.supervisor;
+    let env_resources = environment.resources;
     let engine = forge.verification.clone();
     let project_id_c = project.id.clone();
-    let summaries = Arc::new(std::sync::Mutex::new(std::collections::HashMap::<String, (String, String)>::new()));
+    let summaries = Arc::new(std::sync::Mutex::new(HashMap::<String, forge_intelligence::StructuredHandoff>::new()));
     let skills_registry = SkillRegistry::load_dir(&default_resources_dir().join("skills")).unwrap_or_default();
+    let stable_skills: Vec<(String, String)> = skills_registry
+        .select_for_phase("implement")
+        .into_iter()
+        .take(1)
+        .map(|skill| {
+            let content: String = skill.content.chars().take(skill.max_context_tokens.saturating_mul(3)).collect();
+            (skill.id.clone(), format!("{}\n{}", skill.description, content))
+        })
+        .collect();
+    let knowledge_fragment = forge_knowledge::KnowledgeService::new(forge.storage.clone())
+        .context_fragment(Some(project.id.as_str()), 4)
+        .unwrap_or_default();
+    let stable_rules = vec![
+        "Use edit_file/write_file for all source changes; never modify source through run_command.".to_string(),
+        "Read before editing; prefer inspect_file, query_json, read_files, read_ranges, get_file_outline and read_symbols over pulling large files into context.".to_string(),
+        "Stay strictly inside the owned write scope; reference sources are read-only.".to_string(),
+        "Finish by calling submit_result with status completed|blocked|failed and a concise summary.".to_string(),
+    ];
+    let stable_system_prompt = forge_context::stable_system_prefix(
+        "You are a Forge worker. Execute only the task in the dynamic prompt; this role, rules and project knowledge stay stable across tasks.",
+        &stable_rules,
+        &stable_skills,
+        &knowledge_fragment,
+    );
+    let progress_policy = progress_policy(&env_config.progress);
+    let worker_policy = worker_pool_policy(&env_config.execution);
+    let facts_path = data_dir.join("runs").join(run_id.as_str()).join("facts.json");
+    let mut fact_store = forge_intelligence::FactStore::load(&facts_path)
+        .unwrap_or_else(|_| forge_intelligence::FactStore::persisted(&facts_path));
+    if fact_store.list().is_empty() {
+        if let Ok(items) = forge_knowledge::KnowledgeService::new(forge.storage.clone()).list_knowledge(Some(project.id.as_str()), 20) {
+            for item in items {
+                let statement = format!("{}: {}", item.title, item.content.chars().take(280).collect::<String>());
+                fact_store.add(&statement, &format!("knowledge:{}", item.id), true, vec![]);
+            }
+            let _ = fact_store.save();
+        }
+    }
+    let facts = Arc::new(std::sync::Mutex::new(fact_store));
+    let contracts_state = Arc::new(std::sync::Mutex::new(contract_registry));
+    let worker_pool = Arc::new(std::sync::Mutex::new(forge_intelligence::WorkerPool::new(args.max_agents.max(1), worker_policy)));
+    let model_router = Arc::new(std::sync::Mutex::new(build_model_router(&env_config, model.as_ref(), &data_dir)));
+    let live_sessions = Arc::new(std::sync::Mutex::new(std::collections::HashSet::<String>::new()));
+    let router_for_save = model_router.clone();
+    let verification_commands: Vec<String> = env_config
+        .commands
+        .iter()
+        .filter(|c| matches!(c.capability.as_str(), "type-check" | "lint" | "test" | "targeted-test" | "integration-test" | "verify"))
+        .map(|c| format!("{} {}", c.program, c.args.join(" ")))
+        .collect();
+    let reference_lines: Vec<String> = env_config.references.iter().map(|r| format!("{}: {}", r.id, r.path)).collect();
     let executor: Arc<dyn forge_execution::TaskExecutor> = Arc::new(forge_execution::AsyncFnExecutor(move |task: Task| {
             let rt = rt.clone();
             let router = router_c.clone();
@@ -1248,18 +2039,38 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             let data_dir = data_dir.clone();
             let policy = policy.clone();
             let model = model.clone();
+            let env_config = env_config.clone();
+            let env_references = env_references.clone();
+            let env_supervisor = env_supervisor.clone();
+            let env_resources = env_resources.clone();
             let engine = engine.clone();
             let project_id_c = project_id_c.clone();
             let summaries = summaries.clone();
-            let skills_registry = skills_registry.clone();
+            let stable_system_prompt = stable_system_prompt.clone();
+            let progress_policy = progress_policy.clone();
+            let facts = facts.clone();
+            let contracts_state = contracts_state.clone();
+            let worker_pool = worker_pool.clone();
+            let model_router = model_router.clone();
+            let live_sessions = live_sessions.clone();
+            let acceptance_map = acceptance_map.clone();
+            let affinity_map = affinity_map.clone();
+            let verification_commands = verification_commands.clone();
+            let reference_lines = reference_lines.clone();
+            let task_assignments = task_assignments.clone();
+            let cli_model_explicit = cli_model_explicit;
             async move {
                 let task_id = task.id.to_string();
                 let knowledge_storage = storage.clone();
+                let span_storage = storage.clone();
                 let started_at = std::time::Instant::now();
                 let mut requests: u64 = 0;
-                let mut max_input: u64 = 0;
+                let mut max_input: u64 = 64;
                 let mut total_input: u64 = 0;
                 let mut total_output: u64 = 0;
+                let mut total_cache_read: u64 = 0;
+                let mut total_cache_write: u64 = 0;
+                let agent_ctx = task_assignments.get(&task_id).cloned();
                 eprintln!(
                     "[team][{task_id}] started deps={:?} scope={:?} resources={:?}",
                     task.dependencies, task.scope.write, task.resources
@@ -1281,6 +2092,9 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         }
                         Ok(res) => {
                             eprintln!("[team][{task_id}] verification {} {}", level.as_str(), res.outcome.as_str());
+                            if let Some(feedback) = &res.feedback {
+                                eprintln!("[team][{task_id}] {}", feedback.format_for_prompt());
+                            }
                             return TaskStatus::Failed;
                         }
                         Err(err) => { eprintln!("[team][{task_id}] verification error: {err}"); return TaskStatus::Failed; }
@@ -1313,110 +2127,260 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     None
                 };
                 let task_root = worktree.clone().unwrap_or_else(|| root.clone());
-                let session_id = format!("task-{}", task_id);
+                if let Some(wt) = &worktree {
+                    if let Err(err) = forge_environment::link_references(&root, wt, &env_config) {
+                        eprintln!("[team][{task_id}] link references failed: {err}");
+                        remove_task_worktree(&root, &worktree, &task_id).await;
+                        return TaskStatus::Failed;
+                    }
+                }
+                let affinity = if worktree.is_some() {
+                    format!("worktree:{task_id}")
+                } else if let Some(ctx) = &agent_ctx {
+                    format!("agent:{}", ctx.agent_id)
+                } else {
+                    affinity_map.get(&task_id).cloned().unwrap_or_else(|| forge_execution::affinity_key(&task))
+                };
+                let handoffs_for_task: Vec<forge_intelligence::StructuredHandoff> = summaries
+                    .lock()
+                    .ok()
+                    .map(|map| task.dependencies.iter().filter_map(|dep| map.get(dep.as_str()).cloned()).collect())
+                    .unwrap_or_default();
+                let contract_lines: Vec<String> = contracts_state
+                    .lock()
+                    .ok()
+                    .map(|registry| {
+                        registry
+                            .contracts_for_task(&task_id)
+                            .iter()
+                            .map(|c| {
+                                format!(
+                                    "{} {} (owner={}, ready={}, paths={}){}",
+                                    c.contract.id,
+                                    c.contract.version.clone().unwrap_or_default(),
+                                    c.contract.owner.clone().unwrap_or_else(|| "-".into()),
+                                    c.ready,
+                                    c.contract.paths.join(","),
+                                    c.contract.description.as_ref().map(|d| format!(" — {d}")).unwrap_or_default()
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let contract_ids: Vec<String> = contracts_state
+                    .lock()
+                    .ok()
+                    .map(|registry| {
+                        registry
+                            .contracts_for_task(&task_id)
+                            .iter()
+                            .filter(|c| c.contract.owner.as_deref() == Some(task_id.as_str()))
+                            .map(|c| c.contract.id.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let fact_lines: Vec<String> = facts
+                    .lock()
+                    .ok()
+                    .map(|store| store.verified().iter().take(12).map(|f| f.statement.clone()).collect())
+                    .unwrap_or_default();
+                let mut pack = forge_context::ContextPack::new(format!("Task {task_id}: {}", task.objective));
+                pack.acceptance = acceptance_map.get(&task_id).cloned().unwrap_or_default();
+                pack.owned_files = task.scope.write.clone();
+                pack.contracts = contract_lines;
+                pack.facts = fact_lines;
+                pack.references = reference_lines.clone();
+                pack.handoffs = handoffs_for_task.iter().map(|h| h.render()).collect();
+                pack.verification = verification_commands.clone();
+                let mut notes = vec![format!(
+                    "Workspace: {} ({})",
+                    task_root.display(),
+                    if worktree.is_some() { "isolated git worktree" } else { "shared workspace" }
+                )];
+                if let Some(ctx) = &agent_ctx {
+                    notes.push(format!(
+                        "Active agent: {} ({}@{})",
+                        ctx.display_name, ctx.agent_id, ctx.agent_revision
+                    ));
+                    if !ctx.instructions.trim().is_empty() {
+                        let excerpt: String = ctx.instructions.chars().take(1500).collect();
+                        notes.push(format!("Agent instructions:\n{excerpt}"));
+                    }
+                }
+                pack.notes = notes;
+                let pack_text = pack.render_with_budget(2200);
+                let estimated_tokens = forge_context::estimate_tokens(&pack_text) + 200;
+                let assignment = match worker_pool.lock() {
+                    Ok(mut pool) => pool.acquire(&affinity, &task_id, estimated_tokens),
+                    Err(_) => forge_intelligence::WorkerAssignment {
+                        worker_id: format!("worker-fallback-{task_id}"),
+                        kind: forge_intelligence::AssignmentKind::New,
+                        context_delta: None,
+                    },
+                };
+                let worker_id = assignment.worker_id.clone();
+                let session_id = worker_id.clone();
                 let invocation_id = format!("inv-{}", task_id);
-                let gateway = match ToolGateway::new(&task_root, policy)
-                    .map(|g| g.with_storage(storage, Some(run_id.clone())).with_write_scope(task.scope.write.clone()))
+                let gateway = match ToolGateway::new(&task_root, policy.clone())
+                    .map(|g| {
+                        g.with_storage(storage.clone(), Some(run_id.clone()))
+                            .with_write_scope(task.scope.write.clone())
+                            .with_environment(
+                                env_config.clone(),
+                                env_references.clone(),
+                                env_supervisor.clone(),
+                                Some(env_resources.clone()),
+                            )
+                    })
                 {
                     Ok(g) => Arc::new(g),
                     Err(err) => {
                         eprintln!("[team][{task_id}] gateway error: {err}");
+                        if let Ok(mut pool) = worker_pool.lock() {
+                            pool.complete(&worker_id, false, 0);
+                        }
                         remove_task_worktree(&root, &worktree, &task_id).await;
                         return TaskStatus::Failed;
                     }
                 };
                 router.register(&session_id, gateway);
-                let dependency_handoffs = {
-                    let items: Vec<(String, String, String)> = summaries
-                        .lock()
-                        .ok()
-                        .map(|map| {
-                            task.dependencies
-                                .iter()
-                                .filter_map(|dep| {
-                                    let id = dep.to_string();
-                                    map.get(&id).map(|(objective, summary)| (id.clone(), objective.clone(), summary.clone()))
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    forge_context::format_dependency_handoffs(&items)
-                };
-                let workspace_kind = if worktree.is_some() { "an isolated git worktree" } else { "the shared workspace" };
-                let mut system_prompt = format!(
-                    "You are Forge worker '{}'. Execute only this task in {}. Write only within: {}. Read other files freely. Report a concise summary.",
-                    task_id,
-                    workspace_kind,
-                    if task.scope.write.is_empty() { "(no writes allowed)".into() } else { task.scope.write.join(", ") }
-                );
-                if let Some(handoffs) = dependency_handoffs {
-                    system_prompt.push_str(&format!(
-                        "\n\nUpstream task results (reference data; verify in the workspace before relying on them):\n{handoffs}"
-                    ));
-                }
-                let mut selected_skills: Vec<_> = task
-                    .skills
-                    .iter()
-                    .filter_map(|id| skills_registry.get(id))
-                    .collect();
-                if selected_skills.is_empty() {
-                    selected_skills = skills_registry.select_for_phase("implement").into_iter().take(1).collect();
-                }
-                for skill in selected_skills {
-                    let content: String = skill
-                        .content
-                        .chars()
-                        .take(skill.max_context_tokens.saturating_mul(3))
-                        .collect();
-                    system_prompt.push_str(&format!(
-                        "\n\nSkill {}: {}\n{}",
-                        skill.id, skill.description, content
-                    ));
-                }
                 let knowledge = forge_knowledge::KnowledgeService::new(knowledge_storage);
-                if let Ok((fragment, ids)) = knowledge.context_fragment_with_ids(Some(project_id_c.as_str()), 4) {
-                    if !fragment.trim().is_empty() {
-                        system_prompt.push_str(&fragment);
-                    }
+                if let Ok((_fragment, ids)) = knowledge.context_fragment_with_ids(Some(project_id_c.as_str()), 4) {
                     if let Err(err) = knowledge.record_applied_experiences(run_id.as_str(), Some(project_id_c.as_str()), &ids) {
                         eprintln!("[team][{task_id}] failed to record applied experiences: {err}");
                     }
                 }
-                let session_dir = data_dir.join("sessions").join(&session_id);
-                let created = rt
-                    .create_session(SessionCreateParams {
-                        session_id: session_id.clone(),
-                        workspace_id: "workspace-local".into(),
-                        cwd: task_root.to_string_lossy().into_owned(),
-                        system_prompt,
-                        model,
-                        skills: vec![],
-                        tools: TOOL_NAMES.iter().map(|s| s.to_string()).collect(),
-                        persistence: Some(SessionPersistence {
-                            mode: "persistent".into(),
-                            directory: Some(session_dir.to_string_lossy().into_owned()),
-                            restore: false,
-                        }),
-                    })
-                    .await;
-                if let Err(err) = created {
-                    eprintln!("[team][{task_id}] create session failed: {err}");
-                    router.unregister(&session_id);
-                    remove_task_worktree(&root, &worktree, &task_id).await;
-                    return TaskStatus::Failed;
+                let tier = model_tier_for_kind(task.kind.as_str());
+                let chosen_candidate = model_router.lock().ok().and_then(|router| router.choose(tier));
+                let mut chosen_model = chosen_candidate
+                    .as_ref()
+                    .and_then(|c| model_ref(&c.provider, &c.id))
+                    .or(model.clone());
+                if !cli_model_explicit {
+                    if let Some(ctx) = &agent_ctx {
+                        if let (Some(provider), Some(model_id)) = (&ctx.model_provider, &ctx.model_model) {
+                            if let Some(bound) = model_ref(provider, model_id) {
+                                chosen_model = Some(bound);
+                            }
+                        }
+                    }
                 }
+                let session_alive = live_sessions.lock().map(|set| set.contains(&session_id)).unwrap_or(false);
+                let reuse_existing = assignment.kind == forge_intelligence::AssignmentKind::Reused && session_alive;
+                let agent_preamble = agent_ctx
+                    .as_ref()
+                    .map(|ctx| {
+                        let excerpt: String = ctx.instructions.trim().chars().take(4000).collect();
+                        format!(
+                            "Agent: {} ({}@{})\n{}\n\n",
+                            ctx.display_name, ctx.agent_id, ctx.agent_revision, excerpt
+                        )
+                    })
+                    .unwrap_or_default();
+                let prompt = if reuse_existing {
+                    format!("Task {task_id} (continuing in the same worker session; this task supersedes the previous task objective unless it references it)\n\n{agent_preamble}{pack_text}")
+                } else {
+                    format!("Task {task_id}\n\n{agent_preamble}{pack_text}")
+                };
+                let session_tools: Vec<String> = agent_ctx
+                    .as_ref()
+                    .map(|ctx| ctx.tools.clone())
+                    .unwrap_or_else(|| TOOL_NAMES.iter().map(|s| s.to_string()).collect());
+                if !reuse_existing {
+                    let _ = rt.close_session(&session_id).await;
+                    if let Ok(mut set) = live_sessions.lock() {
+                        set.remove(&session_id);
+                    }
+                    let session_dir = data_dir.join("sessions").join(&session_id);
+                    let created = rt
+                        .create_session(SessionCreateParams {
+                            session_id: session_id.clone(),
+                            workspace_id: "workspace-local".into(),
+                            cwd: task_root.to_string_lossy().into_owned(),
+                            system_prompt: stable_system_prompt.clone(),
+                            model: chosen_model,
+                            skills: vec![],
+                            tools: session_tools,
+                            persistence: Some(SessionPersistence {
+                                mode: "persistent".into(),
+                                directory: Some(session_dir.to_string_lossy().into_owned()),
+                                restore: false,
+                            }),
+                        })
+                        .await;
+                    if let Err(err) = created {
+                        eprintln!("[team][{task_id}] create session failed: {err}");
+                        if let Some(instance_id) = agent_ctx.as_ref().and_then(|c| c.instance_id.as_deref()) {
+                            let _ = storage.update_agent_instance_status(
+                                instance_id,
+                                AgentInstanceStatus::Failed,
+                                Some(task_id.as_str()),
+                                now_millis(),
+                            );
+                        }
+                        router.unregister(&session_id);
+                        if let Ok(mut pool) = worker_pool.lock() {
+                            pool.complete(&worker_id, false, 0);
+                        }
+                        remove_task_worktree(&root, &worktree, &task_id).await;
+                        return TaskStatus::Failed;
+                    }
+                    if let Ok(mut set) = live_sessions.lock() {
+                        set.insert(session_id.clone());
+                    }
+                }
+                if let Some(ctx) = &agent_ctx {
+                    if let Some(instance_id) = &ctx.instance_id {
+                        let _ = storage.update_agent_instance_status(
+                            instance_id,
+                            AgentInstanceStatus::Running,
+                            Some(task_id.as_str()),
+                            now_millis(),
+                        );
+                        let _ = storage.set_agent_instance_session(instance_id, Some(session_id.as_str()), now_millis());
+                    }
+                    eprintln!(
+                        "[team][{task_id}] agent={}@{} instance={}",
+                        ctx.agent_id,
+                        ctx.agent_revision,
+                        ctx.instance_id.as_deref().unwrap_or("-")
+                    );
+                }
+                eprintln!(
+                    "[team][{task_id}] worker={worker_id} {} affinity={affinity}",
+                    if reuse_existing { "reused" } else { "new" }
+                );
                 let mut events = rt.subscribe();
-                let prompt = format!("Task {}: {}", task.id, task.objective);
                 if let Err(err) = rt.prompt(&session_id, &invocation_id, &prompt).await {
                     eprintln!("[team][{task_id}] prompt failed: {err}");
+                    if let Some(instance_id) = agent_ctx.as_ref().and_then(|c| c.instance_id.as_deref()) {
+                        let _ = storage.update_agent_instance_status(
+                            instance_id,
+                            AgentInstanceStatus::Failed,
+                            None,
+                            now_millis(),
+                        );
+                    }
                     let _ = rt.close_session(&session_id).await;
+                    if let Ok(mut set) = live_sessions.lock() {
+                        set.remove(&session_id);
+                    }
                     router.unregister(&session_id);
+                    if let Ok(mut pool) = worker_pool.lock() {
+                        pool.complete(&worker_id, false, estimated_tokens);
+                    }
                     remove_task_worktree(&root, &worktree, &task_id).await;
                     return TaskStatus::Failed;
                 }
                 let mut status = TaskStatus::Succeeded;
                 let mut summary_all = String::new();
                 let mut summary_last = String::new();
+                let mut edit_calls: u32 = 0;
+                let mut submitted_status: Option<String> = None;
+                let mut edit_files: Vec<String> = Vec::new();
+                let mut tool_paths: HashMap<String, String> = HashMap::new();
+                let mut progress = forge_intelligence::ProgressTracker::new(progress_policy.clone());
+                let mut no_progress_message: Option<String> = None;
                 loop {
                     let event = match events.recv().await {
                         Ok(e) => e,
@@ -1437,9 +2401,26 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                             summary_last.push_str(&text);
                         }
                         "agent.toolStarted" => {
-                            // 只保留最后一次工具调用后的模型文字，避免把中间说明混进交接摘要
                             summary_last.clear();
                             let name = event_field(p, "name");
+                            progress.record_tool_call();
+                            if matches!(name, "write_file" | "edit_file") {
+                                if let (Some(call_id), Some(path)) = (
+                                    p.get("toolCallId").and_then(|v| v.as_str()),
+                                    p.get("arguments").and_then(|a| a.get("path")).and_then(|v| v.as_str()),
+                                ) {
+                                    tool_paths.insert(call_id.to_string(), path.to_string());
+                                }
+                            }
+                            if name == "submit_result" {
+                                if let Some(status) = p
+                                    .get("arguments")
+                                    .and_then(|a| a.get("status"))
+                                    .and_then(|v| v.as_str())
+                                {
+                                    submitted_status = Some(status.to_string());
+                                }
+                            }
                             let args = p.get("arguments").cloned().unwrap_or(Value::Null).to_string();
                             let truncated: String = args.chars().take(160).collect();
                             let ellipsis = if args.chars().count() > 160 { "…" } else { "" };
@@ -1449,11 +2430,46 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                             if let Some(usage) = p.get("usage") {
                                 let input = usage.get("input").and_then(|v| v.as_u64()).unwrap_or(0);
                                 let output = usage.get("output").and_then(|v| v.as_u64()).unwrap_or(0);
+                                let cache_read = usage.get("cacheRead").and_then(|v| v.as_u64()).unwrap_or(0);
+                                let cache_write = usage.get("cacheWrite").and_then(|v| v.as_u64()).unwrap_or(0);
                                 requests += 1;
                                 max_input = max_input.max(input);
                                 total_input += input;
                                 total_output += output;
-                                eprintln!("[team][{task_id}] usage in={input} out={output}");
+                                total_cache_read += cache_read;
+                                total_cache_write += cache_write;
+                                let latency = p.pointer("/timing/totalMs").and_then(|v| v.as_u64()).unwrap_or(0);
+                                eprintln!("[team][{task_id}] usage in={input} out={output} cache_read={cache_read} cache_write={cache_write} latency_ms={latency}");
+                            }
+                            record_model_usage(&span_storage, run_id.as_str(), Some(task_id.as_str()), p);
+                            record_model_observation(&model_router, chosen_candidate.as_ref(), p);
+                            match progress.record_request() {
+                                forge_intelligence::ProgressVerdict::Warn(msg) => {
+                                    eprintln!("[team][{task_id}] progress warning: {msg}");
+                                }
+                                forge_intelligence::ProgressVerdict::Intervene(msg) => {
+                                    eprintln!("[team][{task_id}] no-progress intervention: {msg}");
+                                    no_progress_message = Some(msg);
+                                    status = TaskStatus::Failed;
+                                    let _ = rt.abort(&session_id).await;
+                                    break;
+                                }
+                                forge_intelligence::ProgressVerdict::Healthy => {}
+                            }
+                        }
+                        "agent.toolFinished" => {
+                            let name = event_field(p, "name");
+                            let is_error = p.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
+                            if !is_error && (name == "write_file" || name == "edit_file") {
+                                edit_calls += 1;
+                                progress.record_edit();
+                                if let Some(call_id) = p.get("toolCallId").and_then(|v| v.as_str()) {
+                                    if let Some(path) = tool_paths.remove(call_id) {
+                                        if !edit_files.contains(&path) {
+                                            edit_files.push(path);
+                                        }
+                                    }
+                                }
                             }
                         }
                         "agent.completed" => break,
@@ -1469,15 +2485,32 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         _ => {}
                     }
                 }
-                let _ = rt.close_session(&session_id).await;
-                router.unregister(&session_id);
+                if status == TaskStatus::Succeeded {
+                    status = apply_submitted_status(status, submitted_status.as_deref());
+                    if status != TaskStatus::Succeeded {
+                        eprintln!("[team][{task_id}] {}: worker reported {}", status.as_str(), submitted_status.as_deref().unwrap_or(""));
+                    }
+                }
+                if status == TaskStatus::Succeeded && completed_without_edits(&task, edit_calls) {
+                    eprintln!("[team][{task_id}] failed: worker completed without any successful write_file/edit_file call");
+                    status = TaskStatus::Failed;
+                }
+                if let Some(msg) = &no_progress_message {
+                    if status == TaskStatus::Succeeded {
+                        status = TaskStatus::Failed;
+                    }
+                    summary_last = msg.clone();
+                    summary_all = summary_last.clone();
+                }
                 if let Some(wt) = &worktree {
                     if status == TaskStatus::Succeeded {
                         match WorkspaceManager::merge_worktree_changes(wt, &root).await {
-                            Ok(files) => eprintln!(
-                                "[team][{task_id}] merged {} file(s) from worktree",
-                                files.len()
-                            ),
+                            Ok(files) => {
+                                eprintln!("[team][{task_id}] merged {file_count} file(s) from worktree", file_count = files.len());
+                                if !files.is_empty() {
+                                    edit_files = files;
+                                }
+                            }
                             Err(err) => {
                                 eprintln!("[team][{task_id}] merge worktree failed: {err}");
                                 status = TaskStatus::Failed;
@@ -1488,16 +2521,79 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 }
                 let final_text = pick_worker_summary(&summary_last, &summary_all, status.as_str());
                 let trimmed: String = final_text.chars().take(1200).collect();
+                if let Ok(mut store) = facts.lock() {
+                    for path in &edit_files {
+                        store.invalidate_path(path);
+                    }
+                    if !trimmed.is_empty() {
+                        store.add(
+                            &format!("Task {task_id} {}: {}", status.as_str(), trimmed.chars().take(240).collect::<String>()),
+                            &format!("task:{task_id}"),
+                            status == TaskStatus::Succeeded,
+                            edit_files.clone(),
+                        );
+                    }
+                    let _ = store.save();
+                }
+                let run_dir = data_dir.join("runs").join(run_id.as_str());
+                let _ = std::fs::create_dir_all(&run_dir);
+                if let Ok(mut registry) = contracts_state.lock() {
+                    if status == TaskStatus::Succeeded {
+                        let ready = registry.mark_ready_for_task(&task_id);
+                        if !ready.is_empty() {
+                            let consumers: Vec<String> = ready.iter().flat_map(|id| registry.consumers_of(id)).collect();
+                            eprintln!("[team][{task_id}] contracts ready: {} (consumers: {})", ready.join(","), consumers.join(","));
+                        }
+                    }
+                    if let Ok(json) = serde_json::to_string_pretty(&*registry) {
+                        let _ = std::fs::write(run_dir.join("contracts.json"), json);
+                    }
+                }
+                let handoff = forge_intelligence::StructuredHandoff {
+                    task_id: task_id.clone(),
+                    status: status.as_str().to_string(),
+                    summary: trimmed.clone(),
+                    changed_files: edit_files.clone(),
+                    contracts: contract_ids,
+                    evidence: vec![],
+                    open_issues: if status == TaskStatus::Succeeded { vec![] } else { vec![trimmed.chars().take(240).collect()] },
+                    verification: None,
+                };
                 if let Ok(mut map) = summaries.lock() {
-                    map.insert(task_id.clone(), (task.objective.clone(), trimmed.clone()));
+                    map.insert(task_id.clone(), handoff);
+                }
+                if let Some(ctx) = &agent_ctx {
+                    if let Some(instance_id) = &ctx.instance_id {
+                        let final_status = if status == TaskStatus::Succeeded {
+                            AgentInstanceStatus::Idle
+                        } else if status == TaskStatus::Cancelled {
+                            AgentInstanceStatus::Interrupted
+                        } else {
+                            AgentInstanceStatus::Failed
+                        };
+                        let _ = storage.update_agent_instance_status(instance_id, final_status, None, now_millis());
+                    }
+                }
+                if let Ok(mut pool) = worker_pool.lock() {
+                    pool.complete(&worker_id, status == TaskStatus::Succeeded, max_input.max(estimated_tokens as u64) as usize);
+                }
+                let keep_session = status == TaskStatus::Succeeded && worktree.is_none();
+                if !keep_session {
+                    let _ = rt.close_session(&session_id).await;
+                    if let Ok(mut set) = live_sessions.lock() {
+                        set.remove(&session_id);
+                    }
+                    router.unregister(&session_id);
                 }
                 eprintln!(
-                    "[team][{task_id}] metrics elapsed_ms={} requests={} max_in={} total_in={} total_out={}",
+                    "[team][{task_id}] metrics worker={worker_id} elapsed_ms={} requests={} max_in={} total_in={} total_out={} cache_read={} cache_write={}",
                     started_at.elapsed().as_millis(),
                     requests,
                     max_input,
                     total_input,
-                    total_output
+                    total_output,
+                    total_cache_read,
+                    total_cache_write
                 );
                 eprintln!("[team][{task_id}] {} {}", status.as_str(), trimmed.chars().take(400).collect::<String>().replace('\n', " "));
                 status
@@ -1512,6 +2608,11 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     scheduler.shutdown().await;
     let _ = actor_task.await;
 
+    if let Ok(router_state) = router_for_save.lock() {
+        if let Err(err) = router_state.save(&args.data_dir.join("model-stats.json")) {
+            eprintln!("[team] failed to save model stats: {err}");
+        }
+    }
     runtime.stop().await;
     let mut failures = 0;
     let mut remaining_tasks = Vec::new();
@@ -1536,6 +2637,12 @@ async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         }
     } else {
         let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+    }
+    if let Some(instance_id) = &team_instance_id {
+        let ok = matches!(run.status, RunStatus::Completed);
+        if let Err(err) = forge.teams().finish_instance(instance_id, ok) {
+            eprintln!("[team] failed to update team instance {instance_id}: {err}");
+        }
     }
     run_evolution(&forge, run.id.as_str());
     if let Some(mission_id) = &args.mission {
@@ -1638,17 +2745,157 @@ fn cmd_inspect(args: Vec<String>) -> Result<i32, String> {
     println!("Commands            {} ({} duplicate)", report.commands_executed, report.duplicate_commands);
     println!("Edit Conflicts      {}", report.edit_conflicts);
     println!("Verification        {:?}", report.verification_outcomes);
+    println!(
+        "Model Requests      {} ({} ms inference, {} input / {} output tokens, cache read {} / write {})",
+        report.model_requests,
+        report.model_inference_wall_ms,
+        report.total_input_tokens,
+        report.total_output_tokens,
+        report.cache_read_tokens,
+        report.cache_write_tokens
+    );
+    println!("Resource Wait       {} ms", report.resource_wait_ms);
+    println!(
+        "Output Breakdown    tool_calls={} code={} explanation={} other={}",
+        report.output_breakdown.tool_call_tokens,
+        report.output_breakdown.code_tokens,
+        report.output_breakdown.explanation_tokens,
+        report.output_breakdown.other_tokens
+    );
+    if let Ok(waste) = forge_observability::analyze_waste(&forge.storage, &run_id) {
+        println!("Estimated Waste     {} ms across {} finding(s)", waste.estimated_waste_ms, waste.findings.len());
+        for finding in waste.findings.iter().take(5) {
+            println!("  [{}] {} ({} ms)", finding.kind, finding.message, finding.estimated_ms);
+        }
+    }
+    Ok(0)
+}
+
+fn cmd_run_analytics(args: Vec<String>) -> Result<i32, String> {
+    let sub = args.first().cloned().ok_or("missing analytics subcommand")?;
+    let mut data_dir = default_data_dir();
+    let mut json_out = false;
+    let mut positional = Vec::new();
+    let mut iter = args[1..].iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
+            "--json" => json_out = true,
+            other if other.starts_with('-') => return Err(format!("unknown run {sub} option: {other}")),
+            other => positional.push(other.to_string()),
+        }
+    }
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    match sub.as_str() {
+        "profile" => {
+            let run_id = positional.first().ok_or("run profile requires a run id")?;
+            let profile = forge_observability::build_run_profile(&forge.storage, run_id)?;
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&profile).map_err(|e| e.to_string())?);
+            } else {
+                let r = &profile.report;
+                println!("Run                 {}", r.run_id);
+                println!("Wall Time           {} ms", r.wall_time_ms);
+                println!("Critical Path       depth={} dag_depth={} est {} ms: {}", profile.critical_path.depth, profile.critical_path.dag_depth, profile.critical_path.estimated_total_ms, profile.critical_path.critical_path.join(" -> "));
+                println!("Model Requests      {} ({} ms, {} in / {} out, cache {} r / {} w)", r.model_requests, r.model_inference_wall_ms, r.total_input_tokens, r.total_output_tokens, r.cache_read_tokens, r.cache_write_tokens);
+                println!("Tool Calls          {} ({} failed), resource wait {} ms", r.tool_calls, r.failed_tool_calls, r.resource_wait_ms);
+                println!("Files               {} read ({} unique, {} dup), {} changed", r.files_read, r.unique_files_read, r.duplicate_file_reads, r.files_changed);
+                println!("Estimated Waste     {} ms across {} finding(s)", profile.waste.estimated_waste_ms, profile.waste.findings.len());
+                if !profile.tasks.is_empty() {
+                    println!("Tasks:");
+                    for t in &profile.tasks {
+                        println!("  {}\t{}\tstatus={}\twall={}ms model={}ms requests={} edits={} dup_reads={}", t.task_id, "", t.status.clone().unwrap_or_default(), t.wall_ms, t.model_ms, t.requests, t.edits, t.duplicate_reads);
+                    }
+                }
+                if !profile.tools.is_empty() {
+                    println!("Tools:");
+                    for tool in &profile.tools {
+                        println!("  {}\tcalls={}\tfail={}\ttotal={}ms\tavg={}ms\tdedup={}", tool.name, tool.calls, tool.failures, tool.total_ms, tool.avg_ms, tool.deduplicated);
+                    }
+                }
+                for finding in &profile.waste.findings {
+                    println!("  waste[{}] {} — {} ({} ms)", finding.severity, finding.kind, finding.message, finding.estimated_ms);
+                }
+            }
+        }
+        "critical-path" => {
+            let run_id = positional.first().ok_or("run critical-path requires a run id")?;
+            let report = forge_observability::critical_path_report(&forge.storage, run_id)?;
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+            } else {
+                println!("critical path depth={} dag_depth={} estimated={}ms", report.depth, report.dag_depth, report.estimated_total_ms);
+                println!("{}", if report.critical_path.is_empty() { "(no tasks)".to_string() } else { report.critical_path.join(" -> ") });
+            }
+        }
+        "waste" => {
+            let run_id = positional.first().ok_or("run waste requires a run id")?;
+            let report = forge_observability::analyze_waste(&forge.storage, run_id)?;
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+            } else {
+                println!("estimated waste: {} ms ({} findings)", report.estimated_waste_ms, report.findings.len());
+                for finding in &report.findings {
+                    println!("  [{}] {}{}: {} (count={}, est={}ms)", finding.severity, finding.kind, finding.task_id.as_ref().map(|t| format!(" task={t}")).unwrap_or_default(), finding.message, finding.count, finding.estimated_ms);
+                }
+            }
+        }
+        "tools" => {
+            let run_id = positional.first().ok_or("run tools requires a run id")?;
+            let rows = forge_observability::tool_usage(&forge.storage, run_id)?;
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&rows).map_err(|e| e.to_string())?);
+            } else {
+                println!("tool\tcalls\tfail\ttotal_ms\tavg_ms\tmax_ms\tresult_chars\tdedup");
+                for row in &rows {
+                    println!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}", row.name, row.calls, row.failures, row.total_ms, row.avg_ms, row.max_ms, row.total_result_chars, row.deduplicated);
+                }
+            }
+        }
+        "timeline" => {
+            let run_id = positional.first().ok_or("run timeline requires a run id")?;
+            let entries = forge_observability::build_timeline(&forge.storage, run_id)?;
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&entries).map_err(|e| e.to_string())?);
+            } else {
+                for entry in &entries {
+                    println!("{}\t{}\t{}\t{}\t{}ms", entry.started_at_ms, entry.kind, entry.label, entry.task_id.clone().unwrap_or_default(), entry.duration_ms);
+                }
+            }
+        }
+        "compare" => {
+            if positional.len() < 2 {
+                return Err("run compare requires two run ids: <baseline> <candidate>".into());
+            }
+            let comparison = forge_observability::compare_runs(&forge.storage, &positional[0], &positional[1])?;
+            if json_out {
+                println!("{}", serde_json::to_string_pretty(&comparison).map_err(|e| e.to_string())?);
+            } else {
+                println!("baseline={} candidate={}", comparison.run_a, comparison.run_b);
+                println!("wall_time_delta_ms      {:+}", comparison.wall_time_delta_ms);
+                println!("model_requests_delta    {:+}", comparison.model_requests_delta);
+                println!("input_tokens_delta      {:+}", comparison.input_tokens_delta);
+                println!("output_tokens_delta     {:+}", comparison.output_tokens_delta);
+                println!("tool_calls_delta        {:+}", comparison.tool_calls_delta);
+                println!("duplicate_reads_delta   {:+}", comparison.duplicate_reads_delta);
+                println!("estimated_waste_delta   {:+} ms", comparison.estimated_waste_delta_ms);
+            }
+        }
+        other => return Err(format!("unknown run analytics subcommand: {other}")),
+    }
     Ok(0)
 }
 
 async fn cmd_doctor(args: Vec<String>) -> Result<i32, String> {
     let mut data_dir = default_data_dir();
     let mut runtime_dir = default_runtime_dir();
+    let mut workspace: Option<PathBuf> = None;
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
             "--runtime-dir" => runtime_dir = PathBuf::from(iter.next().ok_or("missing value for --runtime-dir")?),
+            "--workspace" | "--cwd" => workspace = Some(PathBuf::from(iter.next().ok_or("missing value for --workspace")?)),
             other => return Err(format!("unknown doctor option: {other}")),
         }
     }
@@ -1670,6 +2917,25 @@ async fn cmd_doctor(args: Vec<String>) -> Result<i32, String> {
     } else {
         ok = false;
         println!("fail pi runtime entry missing: {} (run pnpm build:runtime)", entry.display());
+    }
+    if let Some(root) = workspace {
+        let report = forge_environment::preflight(&root);
+        if report.ok {
+            println!(
+                "ok   project preflight: {} command(s), {} reference(s), {} resource cap(s)",
+                report.commands,
+                report.references.len(),
+                report.resources.len()
+            );
+            for warning in &report.warnings {
+                println!("warn project preflight: {warning}");
+            }
+        } else {
+            ok = false;
+            for error in &report.errors {
+                println!("fail project preflight: {error}");
+            }
+        }
     }
     Ok(if ok { 0 } else { 1 })
 }
@@ -1918,5 +3184,248 @@ mod tests {
         assert_eq!(pick_worker_summary(" final summary \n", "draft\nfinal summary", "completed"), "final summary");
         assert_eq!(pick_worker_summary("   ", "all text", "completed"), "all text");
         assert_eq!(pick_worker_summary("", "  ", "failed"), "failed");
+    }
+
+    #[test]
+    fn worker_reported_blocked_or_failed_overrides_completion() {
+        assert_eq!(apply_submitted_status(TaskStatus::Succeeded, Some("completed")), TaskStatus::Succeeded);
+        assert_eq!(apply_submitted_status(TaskStatus::Succeeded, Some("blocked")), TaskStatus::Blocked);
+        assert_eq!(apply_submitted_status(TaskStatus::Succeeded, Some("failed")), TaskStatus::Failed);
+        assert_eq!(apply_submitted_status(TaskStatus::Failed, Some("blocked")), TaskStatus::Failed);
+    }
+
+    #[test]
+    fn implement_task_requires_a_successful_file_edit() {
+        let mut task = Task {
+            id: TaskId::from("t"),
+            run_id: RunId::from("r"),
+            objective: "edit".into(),
+            kind: TaskKind::Implement,
+            status: TaskStatus::Pending,
+            dependencies: Vec::new(),
+            profile: "worker".into(),
+            skills: Vec::new(),
+            scope: FileScope { read: vec!["**".into()], write: vec!["src/**".into()], exclude: vec![], protected: vec![] },
+            isolation: "shared".into(),
+            risk: RiskLevel::Low,
+            acceptance: Vec::new(),
+            resources: Vec::new(),
+            revision: 0,
+        };
+        assert!(completed_without_edits(&task, 0));
+        assert!(!completed_without_edits(&task, 1));
+        task.kind = TaskKind::Verify;
+        assert!(!completed_without_edits(&task, 0));
+        task.kind = TaskKind::Implement;
+        task.scope.write.clear();
+        assert!(!completed_without_edits(&task, 0));
+    }
+
+    #[test]
+    fn plan_file_parses_contracts_consumes_and_acceptance() {
+        let plan: PlanFile = serde_json::from_str(
+            r#"{
+              "contracts": [{"id":"api","owner":"backend","version":"v1","paths":["src/api/**"],"frozen":true,"consumers":[]}],
+              "tasks": [
+                {"id":"backend","objective":"build api","write_scope":["src/api/**"]},
+                {"id":"ui","objective":"build ui","consumes":["api"],"affinity":"frontend","acceptance":["panel renders"]}
+              ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(plan.contracts.len(), 1);
+        assert_eq!(plan.tasks[1].consumes, vec!["api"]);
+        assert_eq!(plan.tasks[1].affinity.as_deref(), Some("frontend"));
+        assert_eq!(plan.tasks[1].acceptance, vec!["panel renders"]);
+        let registry = forge_intelligence::ContractRegistry::from_plan(&plan.contracts).unwrap();
+        assert_eq!(registry.ready_ids(), vec!["api"]);
+    }
+
+    #[test]
+    fn plan_performance_lint_flags_deep_chains_and_missing_write_scope() {
+        let mut plan = PlanFile {
+            contracts: vec![],
+            tasks: (0..6)
+                .map(|i| PlanTask {
+                    id: format!("t{i}"),
+                    objective: format!("task {i}"),
+                    depends_on: if i == 0 { vec![] } else { vec![format!("t{}", i - 1)] },
+                    kind: Some("implement".into()),
+                    skills: vec![],
+                    write_scope: if i == 5 { vec![] } else { vec![format!("src/t{i}.rs")] },
+                    resources: vec![],
+                    isolation: "shared".into(),
+                    consumes: vec![],
+                    affinity: None,
+                    acceptance: vec![],
+                    agent: None,
+                })
+                .collect(),
+        };
+        let mut graph = TaskGraph::new();
+        for pt in &plan.tasks {
+            graph
+                .add_task(Task {
+                    id: TaskId::from(pt.id.as_str()),
+                    run_id: RunId::from("r"),
+                    objective: pt.objective.clone(),
+                    kind: TaskKind::Implement,
+                    status: TaskStatus::Pending,
+                    dependencies: pt.depends_on.iter().map(|d| TaskId::from(d.as_str())).collect(),
+                    profile: "worker".into(),
+                    skills: vec![],
+                    scope: FileScope { read: vec!["**".into()], write: pt.write_scope.clone(), exclude: vec![], protected: vec![] },
+                    isolation: "shared".into(),
+                    risk: RiskLevel::Low,
+                    acceptance: vec![],
+                    resources: vec![],
+                    revision: 0,
+                })
+                .unwrap();
+        }
+        let warnings = plan_performance_lint(&graph, &plan);
+        assert!(warnings.iter().any(|w| w.contains("critical path depth is 6")), "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.contains("without a write scope")), "{warnings:?}");
+        plan.tasks.clear();
+        assert!(plan_performance_lint(&graph, &plan).iter().any(|w| w.contains("critical path depth is 6")));
+    }
+
+    #[test]
+    fn analytics_dispatch_requires_uuid_run_ids_and_does_not_swallow_prompts() {
+        let id = RunId::new().as_str().to_string();
+        assert!(is_run_analytics_invocation(&["profile".into(), id.clone()]));
+        assert!(is_run_analytics_invocation(&["timeline".into(), id.clone(), "--json".into()]));
+        assert!(is_run_analytics_invocation(&["compare".into(), id.clone(), id.clone()]));
+        assert!(!is_run_analytics_invocation(&["profile".into(), "the".into(), "database".into(), "queries".into()]));
+        assert!(!is_run_analytics_invocation(&["compare".into(), id.clone()]));
+        assert!(!is_run_analytics_invocation(&["fix".into(), "the".into(), "build".into()]));
+    }
+
+    #[test]
+    fn profile_analytics_handles_a_run_without_any_spans() {
+        let dir = temp_data_dir("analytics-empty");
+        let workspace = dir.join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let forge = Forge::open(&dir).unwrap();
+        let project = forge.projects.open_project(&workspace).unwrap();
+        let run = forge
+            .runs
+            .create_run(&project.id, "empty", ExecutionStrategy::Focused, RiskLevel::Low, None)
+            .unwrap();
+        let code = cmd_run_analytics(vec![
+            "profile".into(),
+            run.id.as_str().to_string(),
+            "--data-dir".into(),
+            dir.to_string_lossy().into_owned(),
+            "--json".into(),
+        ])
+        .unwrap();
+        assert_eq!(code, 0);
+        let waste = cmd_run_analytics(vec![
+            "waste".into(),
+            run.id.as_str().to_string(),
+            "--data-dir".into(),
+            dir.to_string_lossy().into_owned(),
+        ]);
+        assert!(waste.is_ok());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn agent_model_policy_sits_between_cli_override_and_remembered_model() {
+        let dir = temp_data_dir("agent-model");
+        std::fs::write(dir.join("ui-settings.json"), r#"{"model":"magpie::remembered/model"}"#).unwrap();
+        let from_agent = resolve_run_model_with_agent(
+            None,
+            None,
+            &dir,
+            Some(("magpie", "mistral/agent-model")),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(from_agent.id, "mistral/agent-model");
+        let explicit = resolve_run_model_with_agent(
+            Some("magpie"),
+            Some("mistral/cli-model"),
+            &dir,
+            Some(("magpie", "mistral/agent-model")),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(explicit.id, "mistral/cli-model");
+        let remembered = resolve_run_model_with_agent(None, None, &dir, None).unwrap().unwrap();
+        assert_eq!(remembered.id, "remembered/model");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn plan_file_parses_explicit_task_agent() {
+        let plan: PlanFile = serde_json::from_str(
+            r#"{"tasks":[{"id":"t1","objective":"ui","agent":"nsh-engineer","kind":"implement","write_scope":["src/**"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(plan.tasks[0].agent.as_deref(), Some("nsh-engineer"));
+        let defaulted: PlanFile = serde_json::from_str(r#"{"tasks":[{"id":"t1","objective":"ui"}]}"#).unwrap();
+        assert!(defaulted.tasks[0].agent.is_none());
+    }
+
+    #[test]
+    fn team_task_assignment_prefers_matching_capability_and_balances_load() {
+        let mut contexts = HashMap::new();
+        contexts.insert(
+            "builtin:rust-engineer".to_string(),
+            AgentRunContext {
+                agent_id: "builtin:rust-engineer".into(),
+                agent_revision: 1,
+                instance_id: Some("ai-rust".into()),
+                display_name: "Rust Engineer".into(),
+                instructions: "rust".into(),
+                model_provider: None,
+                model_model: None,
+                tools: vec![],
+                capabilities: vec!["language.rust".into(), "engineering.implementation".into()],
+                skills: vec!["implement-feature".into()],
+            },
+        );
+        contexts.insert(
+            "builtin:nsh-engineer".to_string(),
+            AgentRunContext {
+                agent_id: "builtin:nsh-engineer".into(),
+                agent_revision: 1,
+                instance_id: Some("ai-nsh".into()),
+                display_name: "NSH Engineer".into(),
+                instructions: "nsh".into(),
+                model_provider: None,
+                model_model: None,
+                tools: vec![],
+                capabilities: vec!["framework.nsh".into(), "ui.layout".into()],
+                skills: vec!["implement-feature".into()],
+            },
+        );
+        let order = vec!["builtin:rust-engineer".to_string(), "builtin:nsh-engineer".to_string()];
+        let loads = HashMap::new();
+        let ui_task = PlanTask {
+            id: "ui".into(),
+            objective: "layout".into(),
+            depends_on: vec![],
+            kind: Some("implement".into()),
+            skills: vec!["ui.layout".into()],
+            write_scope: vec!["src/ui/**".into()],
+            resources: vec![],
+            isolation: "shared".into(),
+            consumes: vec![],
+            affinity: None,
+            acceptance: vec![],
+            agent: None,
+        };
+        let chosen = choose_member_for_task(&ui_task, &order, &contexts, &loads).unwrap();
+        assert_eq!(chosen.agent_id, "builtin:nsh-engineer");
+
+        // With equal affinity, the member with the lower current load wins.
+        let generic_task = PlanTask { skills: vec![], objective: "generic".into(), ..ui_task.clone() };
+        let mut loaded = HashMap::new();
+        loaded.insert("builtin:rust-engineer".to_string(), 2usize);
+        let chosen = choose_member_for_task(&generic_task, &order, &contexts, &loaded).unwrap();
+        assert_eq!(chosen.agent_id, "builtin:nsh-engineer");
     }
 }

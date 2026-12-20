@@ -10,8 +10,11 @@ path = "src/main.rs"
 [dependencies]
 forge-application = { path = "../../crates/forge-application" }
 forge-execution = { path = "../../crates/forge-execution" }
+forge-environment = { path = "../../crates/forge-environment" }
+forge-intelligence = { path = "../../crates/forge-intelligence" }
 forge-evaluation = { path = "../../crates/forge-evaluation" }
 forge-project = { path = "../../crates/forge-project" }
+forge-codegraph = { path = "../../crates/forge-codegraph" }
 forge-tools = { path = "../../crates/forge-tools" }
 forge-workspace = { path = "../../crates/forge-workspace" }
 forge-verification = { path = "../../crates/forge-verification" }

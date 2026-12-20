@@ -1,0 +1,64 @@
+# Example Forge Execution Engine 2.0 project configuration.
+# Merge the sections you need into .agent/project.toml.
+
+[resources]
+nsh_test = 1
+ios_simulator = 1
+cargo_target = 1
+
+[[commands]]
+id = "nsh-check"
+capability = "type-check"
+program = "nsh"
+args = ["check"]
+
+[[commands]]
+id = "cargo-test"
+capability = "test"
+program = "cargo"
+args = ["test", "--workspace"]
+
+[[references]]
+id = "legacy"
+path = ".ref/swift-legacy"
+kind = "source"
+access = "read_only"
+required = true
+
+[[command_resources]]
+program = "nsh"
+args_contain = ["test"]
+resources = ["nsh_test"]
+scope = "host"
+
+[[constraints]]
+program = "nsh"
+args_contain = ["test", "ios"]
+forbidden_args = ["--width", "--height"]
+reason = "nsh test --target ios takes its window size from the device"
+
+[progress]
+warn_requests_without_edit = 8
+intervene_requests_without_edit = 18
+max_identical_probes = 8
+max_repeated_failures = 3
+
+[execution]
+reuse_workers = true
+max_tasks_per_worker = 3
+max_context_tokens = 160000
+
+# Optional tiered model routing for forge team. Without [[models]] the resolved
+# --provider/--model (or remembered model) is used in the Standard tier.
+# [[models]]
+# tier = "fast"
+# provider = "magpie"
+# model = "mistral/mistral-5-flash"
+# [[models]]
+# tier = "standard"
+# provider = "magpie"
+# model = "mistral/mistral-5-flash"
+# [[models]]
+# tier = "strong"
+# provider = "magpie"
+# model = "mistral/mistral-large"

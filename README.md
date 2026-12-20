@@ -19,9 +19,9 @@ Pi Runtime (runtime/pi, @mariozechner/pi-coding-agent 0.73.1)
 
 ```bash
 pnpm install && pnpm build:runtime
-~/.cargo/bin/cargo test          # 23 tests
-~/.cargo/bin/cargo build
-cd apps/desktop/ui && nsh check  # NSH Rust app type/build check
+PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" cargo test --workspace
+PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" pnpm --filter @forge/pi-runtime test
+cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh check  # NSH Rust app type/build check
 ```
 
 ## CLI
@@ -31,34 +31,70 @@ forge run [--workspace DIR] [options] <prompt>
   --read-only | --ask | --worktree | --verify L1..L5
   --resume SESSION_ID          # continue a persisted Pi session (history restored)
   --provider P --model M       # default: remembered model in ui-settings.json, else first available Pi model
-forge team --plan plan.json [--max-agents N] [--resource KEY=CAP] [--verify L2] [--read-only|--ask]
+  --agent ID                   # use a registered agent's instructions, model policy, skills and tools
+  --conversation ID            # attach to a persisted conversation (history, images, new messages)
+forge agent list|create --manifest FILE|inspect <id>|update <id> --manifest FILE|duplicate|activate|archive|revisions|run <id> ...
+forge conversation create|list|show|send ...   # persistent messages + CAS attachments
+forge attachment import <path>
+forge codegraph context|impact|search|index ...  # local CodeGraph provider + project index
+forge team list|create|inspect|update|instantiate|temporary|instances|add-member|remove-member|replace-member|save-template|recommend ...
+forge team post|board|ask|answer|inbox|consume|handoff ...   # blackboard, durable mailbox, question resolver, handoffs
+forge team --plan plan.json [--team TEAM_ID|--team-instance ID] [--max-agents N] [--resource KEY=CAP] [--verify L2] [--read-only|--ask]
 forge verify [--workspace DIR] [--level L1..L5] [--changed PATH] [--no-cache]
 forge runs | forge snapshot --json
-forge knowledge add --kind fact --title T --content C | forge knowledge list
+forge knowledge add --kind fact --title T --content C | forge knowledge list | forge knowledge effectiveness
+forge inspect <run-id>         # metrics/span report incl. model timing, tokens, output breakdown, waste
+forge run profile|critical-path|waste|tools|timeline <run-id> [--json]
+forge run compare <baseline> <candidate> [--json]
 forge retro <run-id>           # deterministic retro -> candidate experiences
 forge experience list [--status active] | approve <id> | reject <id>
 forge audit [--workspace DIR] [--deep]   # readiness score + .agent/readiness.md
+forge doctor [--workspace DIR]  # DB/Node/Pi entry/project preflight
 ```
 
 ### Team plan (`plan.json`)
 
 ```json
 {
+  "contracts": [
+    { "id": "api", "owner": "contract", "version": "v1", "paths": ["src/types.ts"], "frozen": true, "consumers": ["impl"] }
+  ],
   "tasks": [
-    { "id": "contract", "objective": "Define the shared type", "write_scope": ["src/types.ts"] },
-    { "id": "impl", "objective": "Use the type", "depends_on": ["contract"], "write_scope": ["src/service.ts"], "resources": ["heavy_build"] },
-    { "id": "parallel-build", "objective": "Independent build-heavy task", "write_scope": ["src/other.ts"], "isolation": "worktree" }
+    { "id": "contract", "objective": "Define the shared type", "write_scope": ["src/types.ts"], "acceptance": ["type compiles"] },
+    { "id": "impl", "objective": "Use the type", "depends_on": ["contract"], "consumes": ["api"], "write_scope": ["src/service.ts"], "resources": ["heavy_build"] },
+    { "id": "parallel-build", "objective": "Independent build-heavy task", "write_scope": ["src/other.ts"], "isolation": "worktree", "affinity": "frontend" }
   ]
 }
 ```
 
-The scheduler is event-driven: dependencies, file ownership (overlapping write scopes serialize; actual writes are also scope-checked in the tool gateway), resource capacities, longest-downstream priority, and blocked detection. Each task runs in its own Pi session; sessions are persisted under `$FORGE_DATA_DIR/sessions/<id>`.
+The scheduler is event-driven: dependencies (including implicit owner dependency for non-frozen contracts), file ownership (overlapping write scopes serialize; actual writes are also scope-checked in the tool gateway), resource capacities, weighted critical-path priority with affinity tie-break, plan performance lint warnings, and blocked detection. Team workers run in pooled persistent Pi sessions (`worker-N`) with a stable system prefix and a per-task layered ContextPack; successful shared tasks can reuse the worker session until its task/context budget, failure, or contract change resets it. Sessions are persisted under `$FORGE_DATA_DIR/sessions/<id>`.
 
-Tasks default to the shared workspace. Set `"isolation": "worktree"` for independent build-heavy tasks: Forge creates a detached git worktree under `$FORGE_DATA_DIR/worktrees/...`, copies the main workspace's uncommitted state into a temporary base commit, runs the worker there (so e.g. Swift/Cargo builds get their own build directory and can run concurrently), then copies changed files back on success and removes the worktree. Because each isolated task has its own build directory, omit shared `heavy_build` resource requirements when you want such tasks to run in parallel. Non-git workspaces fall back to shared mode.
+Tasks default to the shared workspace. Set `"isolation": "worktree"` for independent build-heavy tasks: Forge creates a detached git worktree under `$FORGE_DATA_DIR/worktrees/...`, copies the main workspace's uncommitted state into a temporary base commit, symlinks declared `[[references]]` into it, runs the worker there (so e.g. Swift/Cargo builds get their own build directory and can run concurrently), then copies changed files back on success and removes the worktree. Because each isolated task has its own build directory, omit shared `heavy_build` resource requirements when you want such tasks to run in parallel. Non-git workspaces fall back to shared mode.
 
 ### Tools (all through Rust ToolGateway)
 
-`read_file`, `list_files`, `search_code`, `write_file`, `edit_file` (blake3 `expected_hash` conflict guard + unified diff), `run_command` (program+args, no shell string, timeout 1–600s, output truncated, env filtered, denied in read-only mode), `get_project_info`.
+`read_file` (500-line default chunks with `nextOffset`, capped at 16000 chars per chunk, duplicate-read dedup notice with `force` override), `inspect_file`, `read_files`, `read_ranges`, `query_json`, `get_file_outline`, `read_symbols`, `get_public_api`, `read_reference`, `codegraph_context` (symbol definition, signature, consumers, dependencies, tests and related symbols in one call), `codegraph_impact` (transitive affected files + tests), `list_files`, `search_code`, `write_file`, `edit_file` (blake3 `expected_hash` conflict guard + unified diff), `run_command` (program+args, no shell string, timeout 1–600s, output truncated, env filtered, denied in read-only mode, deterministic argument constraints, shared-cache mutation guard, resource leases, supervised process group + journal), `get_project_info`.
+
+Team workers for `implement` tasks fail if they finish without any successful `write_file`/`edit_file` call, so a worker cannot claim success by only summarizing a plan. A worker's `submit_result` with `status: "blocked"` or `"failed"` also overrides a clean exit and marks the task `blocked`/`failed`. Identical failing commands are blocked after 3 failures until an edit resets the probe ledger; workers with no source edit after a configurable number of model requests are aborted.
+
+### Execution Engine 2.0
+
+See `docs/EXECUTION_ENGINE.md` for the full PERF-001..058 implementation map, configuration reference (`docs/execution-engine.project.toml`), benchmark plan (`benchmarks/README.md`) and known limitations. Highlights:
+
+- `forge-environment`: process supervisor + startup reconciliation, host/workspace resource coordinator with cross-process advisory locks (NSH test / Cargo target / simulator), read-only reference registry, project preflight and deterministic command validation.
+- `forge-intelligence`: run fact store, contract registry, probe/progress tracking, verification diagnostics, structured handoffs, worker pool/session reuse, model router + throughput stats, output classification, variant scoring, build fingerprint and in-flight dedup.
+- Verification: resource leases + supervised checks + check-level incremental cache + aggregated diagnostics; `forge inspect` and `forge run profile/critical-path/waste/tools/timeline/compare` expose model/tool/task performance and waste findings.
+
+### Forge 2.0 (incremental, Batches 01–08 core)
+
+See `docs/FORGE_2_0.md` for the chapter/batch implementation map, CLI reference, deviations and deferred work. Highlights:
+
+- `forge-artifacts` + migrations `0012`–`0016`: BLAKE3 content-addressed object store (`objects/b3/...`, staging + atomic publish, metadata + references), attachments with text/image/JSON processors.
+- Agents as first-class versioned objects (`forge agent ...`, manifest TOML + `instructions.md`), built-in agents (`builtin:general`, `implementer`, `reviewer`, `rust-engineer`, `nsh-engineer`, `ui-designer`), and Agent → Pi Session wiring in `forge run --agent` / `forge team --team`.
+- Conversations + messages + attachments (`forge conversation ...`), `forge run --agent --conversation` persists both turns and forwards trailing-turn images through `prompt_with_images`.
+- Team templates/instances/agent instances + dynamic membership/replacement/handoff (`forge team ...`), deterministic capability-based team selection (`forge team recommend`, incremental set-cover + bounded exhaustive search), durable mailbox/blackboard/question resolver (`forge team ask|answer|inbox|post|board`).
+- Local CodeGraph provider + `codegraph_context` / `codegraph_impact` tools and `forge codegraph` CLI.
+- Pluggable workspace backends (`Shared`, `NativeClone` APFS CoW with copy fallback, `GitWorktree`) with manifest snapshots and contract tests in `forge-workspace`.
 
 ### Verification
 
@@ -144,20 +180,27 @@ crates/
   forge-store        SQLite migrations, repositories, durable events, edit journal, snapshots
   forge-runtime      Pi child process, RPC client, Mock/Replay runtime
   forge-tools        ToolGateway, policies/approvals, scoped tools, SessionToolRouter
-  forge-workspace    git worktrees + WorktreePool
+  forge-workspace    git worktrees + WorktreePool + pluggable workspace backends (shared / native-clone / git-worktree)
   forge-verification VerificationEngine, cache + in-flight dedup
-  forge-context      Context Engine + Skill Registry
-  forge-knowledge    Knowledge/Experience/Retro/Readiness
+  forge-context      Context Engine + Skill Registry + layered ContextPack
+  forge-knowledge    Knowledge/Experience/Retro/Readiness/Effectiveness
   forge-project      project inventory/discovery
   forge-execution    DAG scheduler, Actor, state machine, progress, replanning
-  forge-application  Forge facade/services, edit reconciliation
+  forge-environment  process supervisor/journal, resource coordinator, references, preflight
+  forge-intelligence facts, contracts, probes/progress, diagnostics, handoff, worker pool, model router, build fingerprint
+  forge-artifacts    BLAKE3 content-addressed artifact store (objects/b3, metadata/refs, attachment processors in application)
+  forge-codegraph    local CodeGraph provider + impact analysis
+  forge-application  Forge facade/services (agents, conversations, teams, collaboration, edit reconciliation)
   forge-evaluation   benchmark fixture/variant runner
+  forge-observability spans/analytics/waste/profile/compare
+  forge-provider-sdk discovery/verification/context providers
+  forge-host         token-authenticated HTTP host
   forge-nsh          NSH DTO bridge (transactional snapshot + dispatch)
 ```
 
-`~/.cargo/bin/cargo test`: 44 tests pass across all crates. `nsh check` / `cargo check --manifest-path apps/desktop/ui/Cargo.toml` passes.
+Run `cargo test --workspace`, `pnpm --filter @forge/pi-runtime test`, and `nsh check` for the current test totals; all pass in this environment (see `docs/FORGE_2_0.md` and `docs/EXECUTION_ENGINE.md`).
 
-Note: storage layer still uses `rusqlite` (not SQLx); the rest of the previous backlog is complete. `nsh test` headless runner still times out in this environment.
+Note: storage layer still uses `rusqlite` (not SQLx); UUIDs are v4 string IDs. Some Forge 2.0 batches are deferred or partial — see `docs/FORGE_2_0.md`. `nsh test` headless runner still times out in this environment.
 
 
 ## UI development notes

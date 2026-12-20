@@ -17,10 +17,12 @@
 
 ## 架构与约定
 
-- [2026-12-19 ×1] Rust 是唯一状态/策略所有者，工具调用一律经 `ToolGateway`；Pi（`runtime/pi`）只通过 NDJSON JSON-RPC over stdio 通信，只有 allowlist 工具（`read_file/list_files/search_code/write_file/edit_file/run_command/get_project_info/submit_plan/submit_result`）。来源：project-setup / docs/RUNTIME_PROTOCOL.md
+- [2026-12-19 ×1] Rust 是唯一状态/策略所有者，工具调用一律经 `ToolGateway`；Pi（`runtime/pi`）只通过 NDJSON JSON-RPC over stdio 通信，allowlist 以 `forge_tools::TOOL_NAMES` 为准（含 source tools：inspect_file/read_files/read_ranges/query_json/get_file_outline/read_symbols/get_public_api/read_reference 等）。来源：project-setup / docs/RUNTIME_PROTOCOL.md
 - [2026-12-19 ×1] UI 与后端唯一 JSON 边界：`apps/desktop/ui/src/api.ts` → `ui-native` `ForgeApi.request(route, body)`；新增功能先在 Rust 侧加路由/服务，再在 `src/store.ts` 加 signal 与组件。来源：project-setup
-- [2026-12-19 ×1] SQLite 迁移在 `migrations/NNNN_*.sql`，需在 `crates/forge-store/src/lib.rs` 的 `MIGRATIONS` 注册；只能新增不能改已有文件（当前 10 个迁移已应用）。来源：project-setup
+- [2026-12-19 ×1] SQLite 迁移在 `migrations/NNNN_*.sql`，需在 `crates/forge-store/src/lib.rs` 的 `MIGRATIONS` 注册；只能新增不能改已有文件（当前 15 个迁移已应用：0001–0005、0007–0016，0006 为历史空缺）。来源：project-setup / Forge 2.0
 - [2026-12-19 ×1] 代码检索用 codegraph（索引已在 `.codegraph/`：55 文件 / 1155 节点；合并或切分支后先 `codegraph sync`）。来源：project-setup
+- [2026-12-20 ×1] Execution Engine 2.0：`forge-environment`（进程 supervisor/journal+reconcile、跨进程资源协调 `FORGE_LOCK_DIR`、references/preflight）与 `forge-intelligence`（facts/contracts/probes/worker pool/model router 等）；`forge run profile|critical-path|waste|tools|timeline|compare <uuid-run-id> [--json]`，`forge inspect` 含模型/缓存/浪费指标；worker 会话复用可用 `FORGE_REUSE_WORKERS=0` 或 `[execution] reuse_workers=false` 关闭。详见 `docs/EXECUTION_ENGINE.md`。来源：Execution Engine 2.0 重构
+- [2026-12-20 ×1] Forge 2.0 增量实现：新 crate `forge-artifacts`（BLAKE3 CAS，`$FORGE_DATA_DIR/objects/b3/...`）与 `forge-codegraph`（本地符号/引用/影响）；`forge-application` 新增 agents/attachments/conversations/teams/team_selection/collaboration 模块；迁移 0012–0016（agents/conversations/artifacts/teams/team_collab）。`Forge::open` 会幂等写入 6 个 builtin agent（`builtin:general|implementer|reviewer|rust-engineer|nsh-engineer|ui-designer`，短别名自动解析）。`forge team` 首参为子命令词（list/create/instantiate/ask/recommend…）走 Team Builder，`--plan` 仍走原执行器。详见 `docs/FORGE_2_0.md`。来源：Forge 2.0 重构
 
 ## 踩过的坑
 
@@ -28,6 +30,14 @@
 - [2026-12-19 ×1] 项目没有任何 lint 配置（无 eslint/ruff/clippy 配置）；类型/编译检查即 `cargo check` + `nsh check`。来源：project-setup
 - [2026-12-19 ×1] 仓库没有 `.env` / `.env.example` 或测试用本地配置文件；测试都用临时目录（`--data-dir /tmp/...`）。来源：project-setup
 - [2026-12-20 ×1] Pi SDK 的 tool result `details` 只给 UI、不发给模型：模型需要看到的值（如 read_file 的 BLAKE3 `sha256`）必须拼进 content text；`runtime.ts` bridgeTool 已在正文末尾追加 `[metadata] {...}` 行。来源：sanguo dogfooding run10（模型一直传 placeholder hash）
+
+- [2026-12-20 ×1] `magpie::mistral/deepseek-v4-1-flash-1017` 触发 OpenRouter 免费日限额 429 时切到 `--provider magpie --model mistral/mistral-5-flash`（`~/.forge/ui-settings.json` 已改为它）；Mistral 5 Flash 做多文件移植稳定但单次输出大、耗时较长。来源：sanguo NSH 重构 t1–t6
+- [2026-12-20 ×1] Forge `read_file` 已改为同时按 500 行与 16000 字符截断（`charCapped`/`nextOffset`），否则读取单行 minified JSON（如 baye_data.json 285KB）会一次灌入十几万 token；`forge team` 对 implement 任务若无成功 `write_file/edit_file` 会判失败，防止 worker 空谈假成功。来源：sanguo 重构 t1 空转排查
+- [2026-12-20 ×1] `forge team` 的 worktree 隔离只复制 tracked+未忽略 untracked 文件；gitignored 的参考源码需在 `.agent/project.toml` 声明 `[[references]] id/path/access=read_only`，preflight 校验、worktree 自动 symlink 声明路径并通过 `read_reference` 只读访问（旧的“手动复制 .ref”做法已过时）。来源：sanguo t2/t5 + Execution Engine 2.0
+- [2026-12-20 ×1] `forge run profile|waste|...` 与普通 prompt 可能重名（如 “profile the database queries”）：仅当子命令后的参数是 UUID run id（compare 需两个）时才走分析子命令，否则照常作为 prompt 运行。来源：Execution Engine 2.0 自审
+- [2026-12-20 ×1] 用户自定义 agent 使用短 id（如 `nsh-engineer`）会遮蔽同名 `builtin:nsh-engineer` 短别名；归档自定义 agent 后该短别名会指向已归档记录而不可用，模板成员应写完整 `builtin:...` 或删除/重命名冲突的自定义 agent。来源：Forge 2.0 smoke 测试
+- [2026-12-20 ×1] `forge agent run/--conversation` 仅从会话末尾的 user turn（最后一条 agent 消息之后）重新发送图片；历史中的旧图片只作为文本上下文，避免每轮重复上传。来源：Forge 2.0 附件/成本优化
+- [2026-12-20 ×1] NSH `nsh test --target ios` 的测试 host（com.longbridge.nsh.host）使用 generic Info.plist，不带 nsh.json 的横屏方向，所以截图默认竖屏；布局必须同时兼容 402×874 竖屏与 874×402 横屏，`nsh test` 不要全量跑（会挂起），逐个 test 文件运行。来源：sanguo iOS 验证
 
 ## 用户对本项目的偏好
 

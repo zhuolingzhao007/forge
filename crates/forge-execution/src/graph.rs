@@ -133,6 +133,21 @@ impl Default for SchedulerConfig {
     }
 }
 
+/// Deterministic affinity key used to keep related work on the same worker/order.
+pub fn affinity_key(task: &Task) -> String {
+    if let Some(resource) = task.resources.first() {
+        return format!("res:{}", resource.key);
+    }
+    if let Some(skill) = task.skills.first() {
+        return format!("skill:{skill}");
+    }
+    if let Some(scope) = task.scope.write.first() {
+        let root = scope.split('/').next().unwrap_or(scope);
+        return format!("scope:{root}");
+    }
+    format!("profile:{}", task.profile)
+}
+
 /// Event-driven DAG scheduler: dependencies + file ownership + resource admission.
 pub async fn run_graph<F, Fut>(
     mut graph: TaskGraph,
@@ -169,12 +184,14 @@ where
             if ready.is_empty() {
                 break;
             }
-            // Longest downstream chain first; deterministic tie-break by id.
+            // Weighted critical-path height first, then affinity, then deterministic id.
+            let heights = graph.critical_heights();
+            let affinities: HashMap<TaskId, String> = ready.iter().map(|id| (id.clone(), affinity_key(&graph.tasks[id]))).collect();
             ready.sort_by(|a, b| {
-                graph
-                    .downstream(b)
-                    .len()
-                    .cmp(&graph.downstream(a).len())
+                heights
+                    .get(b)
+                    .cmp(&heights.get(a))
+                    .then_with(|| affinities[a].cmp(&affinities[b]))
                     .then_with(|| a.as_str().cmp(b.as_str()))
             });
             let mut started = false;

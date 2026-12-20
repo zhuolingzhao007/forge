@@ -156,6 +156,46 @@ impl TaskGraph {
         seen.into_iter().collect()
     }
 
+    /// Weighted critical-path height for every task: the longest remaining chain of
+    /// dependent work (kind-weighted) starting at this task. Used by the scheduler to
+    /// run tasks on the critical path first instead of merely counting fan-out.
+    pub fn critical_heights(&self) -> HashMap<TaskId, usize> {
+        fn weight(kind: crate::models::TaskKind) -> usize {
+            use crate::models::TaskKind;
+            match kind {
+                TaskKind::Implement => 3,
+                TaskKind::Test => 2,
+                TaskKind::Integrate => 3,
+                TaskKind::Design | TaskKind::Specify => 2,
+                TaskKind::Verify | TaskKind::Review | TaskKind::Explore | TaskKind::Analyze | TaskKind::Audit => 1,
+                TaskKind::Custom => 2,
+            }
+        }
+        fn height(
+            id: &TaskId,
+            tasks: &HashMap<TaskId, Task>,
+            dependents: &HashMap<TaskId, HashSet<TaskId>>,
+            memo: &mut HashMap<TaskId, usize>,
+        ) -> usize {
+            if let Some(value) = memo.get(id) {
+                return *value;
+            }
+            let own = tasks.get(id).map(|t| weight(t.kind)).unwrap_or(1);
+            let downstream = dependents
+                .get(id)
+                .map(|kids| kids.iter().map(|kid| height(kid, tasks, dependents, memo)).max().unwrap_or(0))
+                .unwrap_or(0);
+            let value = own + downstream;
+            memo.insert(id.clone(), value);
+            value
+        }
+        let mut memo = HashMap::new();
+        for id in self.tasks.keys() {
+            height(id, &self.tasks, &self.dependents, &mut memo);
+        }
+        memo
+    }
+
     /// Longest path length in number of nodes from a root to any sink.
     pub fn critical_path_len(&self) -> usize {
         fn depth(

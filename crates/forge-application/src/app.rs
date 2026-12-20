@@ -1,3 +1,7 @@
+use crate::agents::AgentRegistry;
+use crate::collaboration::TeamCollaborationService;
+use crate::conversations::ConversationService;
+use crate::teams::TeamService;
 use forge_knowledge::KnowledgeService;
 use forge_verification::VerificationEngine;
 use forge_domain::ForgeError;
@@ -10,6 +14,30 @@ impl Forge {
     pub fn knowledge(&self) -> KnowledgeService {
         KnowledgeService::new(self.storage.clone())
     }
+
+    pub fn agents(&self) -> AgentRegistry {
+        AgentRegistry::new(self.storage.clone())
+    }
+
+    pub fn conversations(&self) -> ConversationService {
+        ConversationService::new(self.storage.clone(), &self.data_dir)
+    }
+
+    pub fn teams(&self) -> TeamService {
+        TeamService::new(self.storage.clone())
+    }
+
+    pub fn collaboration(&self) -> TeamCollaborationService {
+        TeamCollaborationService::new(self.storage.clone())
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
+    pub fn ensure_builtin_agents(&self) -> Result<usize, ForgeError> {
+        self.agents().ensure_builtins()
+    }
 }
 
 pub struct Forge {
@@ -17,20 +45,35 @@ pub struct Forge {
     pub projects: Arc<ProjectService>,
     pub runs: Arc<RunService>,
     pub verification: Arc<VerificationEngine>,
+    pub data_dir: PathBuf,
 }
 
 impl Forge {
     pub fn open(data_dir: impl AsRef<Path>) -> Result<Self, ForgeError> {
-        let storage = Arc::new(Storage::open(data_dir.as_ref().join("forge.db"))?);
-        Ok(Self::with_storage(storage))
+        let dir = data_dir.as_ref();
+        let storage = Arc::new(Storage::open(dir.join("forge.db"))?);
+        AgentRegistry::new(storage.clone()).ensure_builtins()?;
+        Ok(Self {
+            projects: Arc::new(ProjectService { storage: storage.clone() }),
+            runs: Arc::new(RunService { storage: storage.clone() }),
+            verification: Arc::new(VerificationEngine::new(Some(storage.clone())).with_data_dir(dir)),
+            storage,
+            data_dir: dir.to_path_buf(),
+        })
     }
 
     pub fn with_storage(storage: Arc<Storage>) -> Self {
+        let data_dir = storage
+            .path()
+            .and_then(|p| p.parent())
+            .map(PathBuf::from)
+            .unwrap_or_else(default_data_dir);
         Self {
             projects: Arc::new(ProjectService { storage: storage.clone() }),
             runs: Arc::new(RunService { storage: storage.clone() }),
             verification: Arc::new(VerificationEngine::new(Some(storage.clone()))),
             storage,
+            data_dir,
         }
     }
 }

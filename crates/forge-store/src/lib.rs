@@ -4,6 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use thiserror::Error;
 
+mod agents;
+mod artifacts;
+mod collaboration;
+mod conversations;
+mod teams;
+
 #[derive(Debug, Error)]
 pub enum StorageError {
     #[error("sqlite error: {0}")]
@@ -25,6 +31,11 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0009_observability", include_str!("../../../migrations/0009_observability.sql")),
     ("0010_missions", include_str!("../../../migrations/0010_missions.sql")),
     ("0011_project_index", include_str!("../../../migrations/0011_project_index.sql")),
+    ("0012_agents", include_str!("../../../migrations/0012_agents.sql")),
+    ("0013_conversations", include_str!("../../../migrations/0013_conversations.sql")),
+    ("0014_artifacts", include_str!("../../../migrations/0014_artifacts.sql")),
+    ("0015_teams", include_str!("../../../migrations/0015_teams.sql")),
+    ("0016_team_collab", include_str!("../../../migrations/0016_team_collab.sql")),
 ];
 
 pub struct Storage {
@@ -453,6 +464,17 @@ impl Storage {
     pub fn list_task_ids_by_status(&self, run_id: &str) -> Result<Vec<(String, String)>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT id, status FROM tasks WHERE run_id=?1 ORDER BY rowid")?;
+        let rows = stmt.query_map(params![run_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// Persisted task dependency edges for a run (`(task_id, dependency_id)`), used by
+    /// critical-path analysis.
+    pub fn list_task_dependencies(&self, run_id: &str) -> Result<Vec<(String, String)>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT d.task_id, d.dependency_id FROM task_dependencies d JOIN tasks t ON t.id=d.task_id WHERE t.run_id=?1 ORDER BY d.task_id, d.dependency_id",
+        )?;
         let rows = stmt.query_map(params![run_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
@@ -1237,7 +1259,7 @@ mod tests {
     #[test]
     fn migrations_apply_once_and_roundtrip_run_and_events() {
         let storage = Storage::open_in_memory().unwrap();
-        assert_eq!(storage.applied_migrations().unwrap().len(), 10);
+        assert_eq!(storage.applied_migrations().unwrap().len(), 15);
         let project = sample_project();
         storage.upsert_project(&project).unwrap();
         let run = Run {

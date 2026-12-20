@@ -8,7 +8,7 @@
 Forge：local-first 软件工程 agent 平台，由 NSH 桌面工作台（TSX + Rust 原生桥）、CLI、Rust 核心（工具网关 / 验证 / SQLite 持久化 / 调度）和 Pi Node 子进程运行时组成。
 
 ## 技术栈
-- 语言 / 框架：Rust（Cargo workspace，edition 2021，17 个 `forge-*` crate + `apps/cli`）、NSH 0.10.1（TSX 前端 + nshm Rust 原生模块）、Node.js/TypeScript（`runtime/pi`，Pi SDK 0.73.1）
+- 语言 / 框架：Rust（Cargo workspace，edition 2021，21 个 `forge-*` crate + `apps/cli`）、NSH 0.10.1（TSX 前端 + nshm Rust 原生模块）、Node.js/TypeScript（`runtime/pi`，Pi SDK 0.73.1）
 - 数据库：SQLite（`rusqlite` bundled；迁移 SQL 在 `migrations/`，由 `crates/forge-store/src/lib.rs` 嵌入注册）
 - 包管理器：Rust → cargo（优先 `~/.cargo/bin/cargo` 缓存版）；Node → pnpm（workspace：`runtime/*`、`apps/*`）
 
@@ -37,10 +37,11 @@ Forge：local-first 软件工程 agent 平台，由 NSH 桌面工作台（TSX + 
 apps/cli/                  CLI 入口（forge run/team/verify/snapshot/doctor/...）
 apps/desktop/ui/           NSH 0.10.1 桌面应用（App.tsx + src/ TSX 组件 + src/store.ts 状态）
   ext/ui-native/           应用自带 nshm Rust 原生模块（ForgeApi 路由，单 JSON 边界）
-crates/                    17 个 Rust crate：domain/protocol/store/runtime/tools/workspace/
+crates/                    21 个 Rust crate：domain/protocol/store/runtime/tools/workspace/
                            verification/context/knowledge/project/execution/application/
-                           evaluation/observability/provider-sdk/host/nsh
-migrations/                SQLite 迁移 SQL（0001..0011，只新增不改旧文件）
+                           evaluation/observability/provider-sdk/host/nsh/environment/
+                           intelligence/artifacts/codegraph
+migrations/                SQLite 迁移 SQL（0001..0016，只新增不改旧文件）
 resources/skills/          Forge 内置技能（explore-codebase / implement-feature / review-changes）
 runtime/pi/                Pi Node 子进程（@forge/pi-runtime，TS 编译到 dist/）
 docs/                      架构、NSH UI 契约、运行时协议、UI 规格、ADR
