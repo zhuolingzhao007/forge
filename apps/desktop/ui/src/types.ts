@@ -85,6 +85,13 @@ export type ChatAttachment = AttachmentMeta & {
   textLines?: number;
 };
 
+/** A follow-up typed while a run is active; sent as the next turn once it finishes. */
+export type QueuedFollowUp = {
+  id: string;
+  text: string;
+  attachments: ChatAttachment[];
+};
+
 export type Usage = {
   input: number;
   output: number;

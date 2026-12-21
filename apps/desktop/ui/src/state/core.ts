@@ -12,6 +12,7 @@ import type {
   ModelInfo,
   Project,
   ProviderInfo,
+  QueuedFollowUp,
   Report,
   RunDetail,
   RunMeta,
@@ -59,6 +60,8 @@ export function createCore() {
   const threadId = signal<string | null>(null);
   const currentPrompt = signal("");
   const turns = signal<ChatTurn[]>([]);
+  /** Follow-ups queued while the active run is executing; auto-sent in order when it finishes. */
+  const followUps = signal<QueuedFollowUp[]>([]);
   const live = signal<LiveRun | null>(null);
   const events = signal<EventItem[]>([]);
   const toolCalls = signal<ToolCallItem[]>([]);
@@ -155,6 +158,7 @@ export function createCore() {
     currentRun.set(null);
     live.set(null);
     turns.set([]);
+    followUps.set([]);
     clearRunDetail(keepVerifyResult);
   };
 
@@ -192,7 +196,7 @@ export function createCore() {
 
   return {
     projects, runs, models, providers, settings, project, model, approvalPolicy, thinkingLevel, draft, busy, currentRun, selectedRun,
-    threadId, currentPrompt, turns, live, events, toolCalls, files, report, verification, plan, runMeta, usage,
+    threadId, currentPrompt, turns, followUps, live, events, toolCalls, files, report, verification, plan, runMeta, usage,
     settingsOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav, inspectorOpen,
     inspectorTab, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
     reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, backendOk,

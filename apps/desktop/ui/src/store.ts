@@ -182,7 +182,7 @@ export function createAppState() {
     projects: core.projects, runs: core.runs, models: core.models, providers: core.providers,
     settings: core.settings, project: core.project, model: core.model, thinkingLevel: core.thinkingLevel, approvalPolicy: core.approvalPolicy, draft: core.draft, busy: core.busy,
     currentRun: core.currentRun, selectedRun: core.selectedRun, threadId: core.threadId,
-    currentPrompt: core.currentPrompt, turns: core.turns, live: core.live, events: core.events, toolCalls: core.toolCalls,
+    currentPrompt: core.currentPrompt, turns: core.turns, followUps: core.followUps, live: core.live, events: core.events, toolCalls: core.toolCalls,
     files: core.files, report: core.report, verification: core.verification, plan: core.plan,
     runMeta: core.runMeta, usage: core.usage, settingsOpen: core.settingsOpen, dataDir: core.dataDir,
     appVersion: core.appVersion, piDir: core.piDir, legacyPiDir: core.legacyPiDir,
@@ -219,6 +219,7 @@ export function createAppState() {
     toggleTheme: settings.toggleTheme,
     // chat
     loadRun: chat.loadRun, send: chat.send, retry: chat.retry, cancel: chat.cancel, newTask: chat.newTask,
+    queueFollowUp: chat.queueFollowUp, removeFollowUp: chat.removeFollowUp,
     setApprovalPolicy: chat.setApprovalPolicy,
     askDeleteTask: chat.askDeleteTask, cancelDeleteTask: chat.cancelDeleteTask, confirmDeleteTask: chat.confirmDeleteTask,
     // attachments

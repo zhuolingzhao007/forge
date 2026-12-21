@@ -7,6 +7,7 @@ import { Btn, Chip, IconBtn } from "../../ui/primitives";
 import { Composer } from "../Composer";
 import { TeamRunView } from "../team/TeamRunView";
 import { ChatTurn } from "./ChatTurn";
+import { QueuedFollowUp } from "./QueuedFollowUp";
 
 const SUGGESTIONS = [
   { label: "修复一个 Bug", prompt: "修复一个 Bug：" },
@@ -21,6 +22,7 @@ export function ChatPanel(props: { state: AppState }) {
   const scrollRef = signal<ScrollRef>();
   const autoScroll = signal(true);
   let lastTurnCount = 0;
+  let lastQueueCount = 0;
   let lastSelected: string | null = null;
   let lastExpanded: Record<string, boolean> = {};
 
@@ -33,6 +35,9 @@ export function ChatPanel(props: { state: AppState }) {
     }
     if (list.length > lastTurnCount) autoScroll.set(true);
     lastTurnCount = list.length;
+    const queued = s.followUps();
+    if (queued.length > lastQueueCount) autoScroll.set(true);
+    lastQueueCount = queued.length;
     const expanded = s.expandedTools();
     if (expanded !== lastExpanded) {
       // Reveal newly expanded detail in the latest turn; leave history browsing alone.
@@ -138,6 +143,10 @@ export function ChatPanel(props: { state: AppState }) {
             {(turn) => <ChatTurn s={s} turn={() => turn()} />}
           </Each>
 
+          <Each of={s.followUps()} key={(item) => item.id}>
+            {(item) => <QueuedFollowUp item={() => item()} onRemove={() => s.removeFollowUp(item().id)} />}
+          </Each>
+
           <If when={s.teamRun() !== null}>
             <TeamRunView s={s} />
           </If>
@@ -148,10 +157,13 @@ export function ChatPanel(props: { state: AppState }) {
         s={s}
         draft={s.draft}
         inputRef={inputRef}
-        placeholder="描述你要完成的任务… 例如：修复登录后状态丢失的问题"
+        placeholder={s.busy()
+          ? "输入追问，Enter 排队，当前回复结束后自动发送…"
+          : "描述你要完成的任务… 例如：修复登录后状态丢失的问题"}
         busy={s.busy}
         canStop={true}
         onSend={doSend}
+        onQueue={() => s.queueFollowUp()}
         onStop={() => void s.cancel()}
         model={s.model}
         onModelChange={s.setModel}
@@ -172,3 +184,4 @@ export function ChatPanel(props: { state: AppState }) {
     </PageView>
   );
 }
+

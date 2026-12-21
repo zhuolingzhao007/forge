@@ -33,6 +33,8 @@ export function Composer(props: {
   canStop?: boolean;
   busyLabel?: string;
   onSend: () => void;
+  /** When set, Enter / the 追问 button queues the draft while busy instead of being ignored. */
+  onQueue?: () => void;
   onStop?: () => void;
   model: () => string;
   onModelChange: (v: string) => void;
@@ -63,6 +65,8 @@ export function Composer(props: {
 
   const canSend = () =>
     !props.busy() && (props.draft().trim() !== "" || props.attachments.list().length > 0);
+  const canQueue = () =>
+    !!props.onQueue && (props.draft().trim() !== "" || props.attachments.list().length > 0);
   const selectorsDisabled = () => props.locked() || props.busy();
   const attachDisabled = () => props.locked() || props.busy();
 
@@ -91,6 +95,7 @@ export function Composer(props: {
             onChange={(e) => props.draft.set(e.value)}
             onSubmit={() => {
               if (!props.busy()) props.onSend();
+              else if (props.onQueue) props.onQueue();
             }}
             onPaste={onPaste}
             pasteBehavior="report"
@@ -175,9 +180,22 @@ export function Composer(props: {
 
           <View class="flex-row items-center gap-2" style={{ flexShrink: 0 }}>
             <If when={s.settings().showShortcutHints}>
-              <Text class="text-[11px] text-faint whitespace-nowrap">Enter 发送 · Shift+Enter 换行</Text>
+              <Text class="text-[11px] text-faint whitespace-nowrap">
+                {props.busy() && props.onQueue ? "Enter 追问排队 · Shift+Enter 换行" : "Enter 发送 · Shift+Enter 换行"}
+              </Text>
             </If>
             <If when={props.busy()}>
+              <If when={canQueue()}>
+                <Btn
+                  onPress={() => props.onQueue && props.onQueue()}
+                  accessibilityLabel="追加追问"
+                  testID={prefix() + "followup-button"}
+                  style={{ height: 34, borderRadius: 10, paddingLeft: 10, paddingRight: 11 }}
+                >
+                  <Icon name="send" size={12} />
+                  <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>追问</Text>
+                </Btn>
+              </If>
               <If
                 when={!!props.canStop}
                 else={

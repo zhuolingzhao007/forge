@@ -1,7 +1,7 @@
 import { api } from "../api";
 import { attachmentMetaOf, attachmentPayloadOf } from "../lib/attachments";
 import { emptyTurn, turnFromDetail } from "../lib/turns";
-import type { Project, RunDetail, TaskRow } from "../types";
+import type { ChatAttachment, Project, QueuedFollowUp, RunDetail, TaskRow } from "../types";
 import { approvalPolicyLabel } from "../ui/format";
 import type { StoreCore } from "./core";
 
@@ -15,13 +15,14 @@ type ChatDeps = {
 /** Single-run chat lifecycle: sending, finishing, cancelling, loading history. */
 export function createChat(core: StoreCore, deps: ChatDeps) {
   const {
-    runs, projects, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, live,
+    runs, projects, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, followUps, live,
     attachments, nav, setNotice, teamRunning, anyBusy, modelSpec, applyDetail, resetThread, clearRunDetail,
     teamRun, teamRunId, pendingDelete, deleteBusy, deleteError, approvalPolicy, teamApprovalPolicy,
     model, thinkingLevel, settings, files, toolCalls,
   } = core;
 
   let turnSeq = 0;
+  let followUpSeq = 0;
   let finishing = false;
   let policySeq = 0;
 
@@ -65,6 +66,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       });
     } finally {
       finishing = false;
+      dispatchFollowUps();
     }
   };
 
@@ -72,6 +74,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   const loadRun = async (taskId: string) => {
     if (anyBusy()) return;
     live.set(null);
+    followUps.set([]);
     try {
       const group = runs()
         .filter((r) => (r.threadId || r.id) === taskId)
@@ -135,23 +138,15 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     }
   };
 
-  const send = async (override?: string) => {
-    const text = (override ?? draft()).trim();
-    const pendingAtts = attachments();
-    const prompt = text || (pendingAtts.length > 0 ? "请查看并处理我上传的附件" : "");
-    if (!prompt || busy()) return;
-    if (teamRunning()) {
-      setNotice("团队任务正在执行，请等待完成或先停止团队");
-      return;
-    }
+  /** Starts one run as a new turn; callers own the composer draft and attachments. */
+  async function startTurn(prompt: string, pendingAtts: ChatAttachment[], restoreText?: string): Promise<boolean> {
     const p = project();
     if (!p) {
       setNotice("请先在对话框中选择项目");
-      return;
+      return false;
     }
     const tid = threadId();
     const turnId = "turn-" + Date.now() + "-" + (++turnSeq);
-    draft.set("");
     currentPrompt.set(prompt);
     busy.set(true);
     finishing = false;
@@ -174,7 +169,6 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       currentRun.set(res.runId);
       selectedRun.set(res.runId);
       threadId.set(runThread);
-      deps.clearAttachments();
       runs.update((list) => [
         {
           id: res.runId,
@@ -191,16 +185,75 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       ]);
       turns.update((list) => list.map((t) => (t.id === turnId ? { ...t, runId: res.runId } : t)));
       deps.requestPoll();
+      return true;
     } catch (err) {
       live.set(null);
       busy.set(false);
-      if (text) draft.set(text);
+      if (restoreText) draft.set(restoreText);
       turns.update((list) =>
         list.map((t) =>
           t.id === turnId ? { ...t, live: false, running: false, status: "failed", error: "启动失败: " + String(err) } : t
         )
       );
+      dispatchFollowUps();
+      return false;
     }
+  }
+
+  /** Sends the next queued follow-up in the same thread once the active run has finished. */
+  function dispatchFollowUps() {
+    if (busy() || teamRunning() || finishing) return;
+    const next = followUps()[0];
+    if (!next) return;
+    followUps.update((list) => list.slice(1));
+    void startTurn(next.text, next.attachments);
+  }
+
+  async function send(override?: string) {
+    const text = (override ?? draft()).trim();
+    const pendingAtts = attachments();
+    const prompt = text || (pendingAtts.length > 0 ? "请查看并处理我上传的附件" : "");
+    if (!prompt || busy()) return;
+    if (teamRunning()) {
+      setNotice("团队任务正在执行，请等待完成或先停止团队");
+      return;
+    }
+    if (!project()) {
+      setNotice("请先在对话框中选择项目");
+      return;
+    }
+    draft.set("");
+    const ok = await startTurn(prompt, pendingAtts, text || undefined);
+    if (ok) deps.clearAttachments();
+  }
+
+  /** Queues a follow-up typed while a run is active; an idle composer sends normally. */
+  const queueFollowUp = () => {
+    if (!busy()) {
+      void send();
+      return;
+    }
+    if (teamRunning()) {
+      setNotice("团队任务正在执行，请等待完成或先停止团队");
+      return;
+    }
+    const text = draft().trim();
+    const pendingAtts = attachments();
+    const prompt = text || (pendingAtts.length > 0 ? "请查看并处理我上传的附件" : "");
+    if (!prompt) return;
+    const item: QueuedFollowUp = {
+      id: "fu-" + Date.now() + "-" + (++followUpSeq),
+      text: prompt,
+      attachments: pendingAtts.map((att) => ({ ...att })),
+    };
+    followUps.update((list) => [...list, item]);
+    draft.set("");
+    deps.clearAttachments();
+    setNotice(`已加入追问队列（${followUps().length} 条），当前回复结束后自动发送`);
+  };
+
+  const removeFollowUp = (id: string) => {
+    followUps.update((list) => list.filter((item) => item.id !== id));
   };
 
   const retry = (prompt: string) => {
@@ -291,6 +344,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
 
   return {
     loadRun, finishRun, send, retry, cancel, newTask, setApprovalPolicy,
+    queueFollowUp, removeFollowUp,
     askDeleteTask, cancelDeleteTask, confirmDeleteTask,
   };
 }
