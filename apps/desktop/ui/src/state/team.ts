@@ -16,8 +16,9 @@ type TeamDeps = {
 export function createTeam(core: StoreCore, deps: TeamDeps) {
   const {
     runs, project, teamModel, teamThinkingLevel, teamAttachments, teamGoal, teamPlanning, teamPlan,
-    teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, teamApprovalPolicy, selectedRun, nav, notice,
-    setNotice, teamRunning, applyDetail, resetTeam, clearRunDetail, clearRunState, threadId, live,
+    teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, teamSourceThread, teamSourceRun, teamApprovalPolicy,
+    selectedRun, nav, notice, setNotice, teamRunning, applyDetail, resetTeam, clearRunDetail, clearRunState,
+    threadId, live,
   } = core;
   const teamModelSpec = () => parseModelValue(teamModel() || "auto");
 
@@ -53,10 +54,10 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
         teamPlan.set(plan);
         teamRun.set(null);
         teamRunId.set(null);
-        selectedRun.set(null);
-        // A fresh plan generated from the Team page starts a new task. Plans
-        // handed off from Chat use usePlanForTeam and keep their source thread.
-        threadId.set(null);
+        // A fresh plan generated from the Team page starts an independent task.
+        // Only plans handed off from Chat via usePlanForTeam bind to a conversation.
+        teamSourceThread.set(null);
+        teamSourceRun.set(null);
         setNotice("团队计划已生成，可审阅后启动");
         nav.set("team");
       }
@@ -73,7 +74,11 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
       setNotice("这个计划里没有可执行的任务");
       return;
     }
+    const sourceThread = threadId();
+    const sourceRun = selectedRun();
     resetTeam();
+    teamSourceThread.set(sourceThread);
+    teamSourceRun.set(sourceRun);
     teamPlan.set(plan);
     deps.clearTeamAttachments();
     nav.set("team");
@@ -94,8 +99,11 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
     if (teamRunning()) return;
     setNotice("");
     try {
-      const activeThread = threadId();
-      const sourceRun = selectedRun();
+      // Bind only when the plan was explicitly handed off from a conversation.
+      // A plan generated directly on the Team page has no source thread and
+      // must stay an independent task.
+      const boundThread = teamSourceThread();
+      const sourceRun = teamSourceRun();
       const res = await api("/team/start", {
         workspace: p.root,
         plan: draftPlan,
@@ -104,18 +112,20 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
         model: teamModelSpec(),
         thinkingLevel: teamThinkingLevel(),
         approvalPolicy: teamApprovalPolicy(),
-        threadId: activeThread || undefined,
+        threadId: boundThread || undefined,
         sourceRunId: sourceRun || undefined,
         attachments: teamAttachments().map(attachmentPayloadOf),
       });
+      const runThread = res.threadId || boundThread || res.runId;
       teamRunId.set(res.runId);
       teamRun.set(res.team as TeamRunState);
-      // Keep the source conversation turns: the team run is another stage of
-      // the same task, not a replacement task.
+      // Keep the source conversation turns when bound; otherwise this is a new task.
       live.set(null);
       clearRunDetail();
       selectedRun.set(res.runId);
-      threadId.set(res.threadId || activeThread || res.runId);
+      threadId.set(runThread);
+      teamSourceThread.set(null);
+      teamSourceRun.set(null);
       runs.update((list) => [
         {
           id: res.runId,
@@ -125,7 +135,7 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
           strategy: res.strategy || "parallel",
           request: res.request || `团队任务：${draftPlan.objective || "团队任务"}`,
           createdAt: Date.now(),
-          threadId: res.threadId || activeThread || res.runId,
+          threadId: runThread,
         },
         ...list,
       ]);

@@ -17,6 +17,7 @@ mod knowledge_store;
 mod lab;
 mod layers;
 mod execution_store;
+mod resume;
 mod runs_store;
 mod teams;
 
@@ -52,6 +53,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0020_lab", include_str!("../../../migrations/0020_lab.sql")),
     ("0021_run_threads", include_str!("../../../migrations/0021_run_threads.sql")),
     ("0022_context_mode", include_str!("../../../migrations/0022_context_mode.sql")),
+    ("0023_run_resume", include_str!("../../../migrations/0023_run_resume.sql")),
 ];
 
 pub struct Storage {

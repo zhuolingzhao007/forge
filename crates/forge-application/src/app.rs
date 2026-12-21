@@ -5,6 +5,7 @@ use crate::evolution::EvolutionService;
 use crate::lab::LabService;
 use crate::execution_manifest::ExecutionManifestService;
 use crate::observations::ObservationService;
+use crate::recovery::RecoveryService;
 use crate::teams::TeamService;
 use forge_knowledge::KnowledgeService;
 use forge_verification::VerificationEngine;
@@ -49,6 +50,10 @@ impl Forge {
 
     pub fn lab(&self) -> LabService {
         LabService::new(self.storage.clone(), &self.data_dir)
+    }
+
+    pub fn recovery(&self) -> RecoveryService {
+        RecoveryService::new(self.storage.clone(), &self.data_dir)
     }
 
     pub fn data_dir(&self) -> &Path {

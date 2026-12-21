@@ -531,6 +531,75 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         payload_json: plan_event_payload.to_string(),
     });
 
+    // Persist a CLI-compatible plan plus durable resume cursor/lease so an
+    // interrupted desktop team run can be resumed by `forge recover --resume`.
+    let resume_plan = json!({
+        "contracts": [],
+        "tasks": ordered
+            .iter()
+            .map(|t| {
+                let internal = local_to_internal.get(&t.local_id).cloned().unwrap_or_default();
+                json!({
+                    "id": internal,
+                    "objective": t.objective,
+                    "depends_on": t.depends_on.iter().filter_map(|d| local_to_internal.get(d).cloned()).collect::<Vec<_>>(),
+                    "kind": t.kind,
+                    "skills": t.skills,
+                    "write_scope": t.write_scope,
+                    "resources": t.resources,
+                    "isolation": t.isolation,
+                    "consumes": [],
+                    "affinity": null,
+                    "acceptance": t.acceptance_ids,
+                    "agent": null,
+                })
+            })
+            .collect::<Vec<_>>(),
+    });
+    let resume_plan_path = data_dir.join("runs").join(&run_id).join("plan.json");
+    if let Some(parent) = resume_plan_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(&resume_plan) {
+        let _ = std::fs::write(&resume_plan_path, text);
+    }
+    let recovery_payload = json!({
+        "workspace": root_key.clone(),
+        "plan_path": resume_plan_path.to_string_lossy(),
+        "max_agents": max_agents,
+        "resources": resources_caps,
+        "provider": model.as_ref().map(|(provider, _)| provider.clone()),
+        "model": model.as_ref().map(|(_, id)| id.clone()),
+        "read_only": approval_policy == "readonly",
+        "ask": approval_policy == "ask",
+        "context_mode": context_mode,
+        "verify": verify_level.map(|level| level.as_str()),
+        "verify_nodes": null,
+        "mission": null,
+        "team": null,
+        "team_instance": null,
+        "base_revision": null,
+        "start_snapshot_id": null,
+    });
+    let recovery = forge.recovery();
+    if let Err(err) = recovery.start_run(&run_id, "team", None, &root_key, None, 0, &recovery_payload) {
+        let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+        return Err(err.to_string());
+    }
+    let owner = format!("pid:{}", std::process::id());
+    let lease_guard = match recovery.acquire_lease(
+        &run_id,
+        &owner,
+        Some(std::process::id() as i64),
+        30_000,
+    ) {
+        Ok(guard) => guard,
+        Err(err) => {
+            let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+            return Err(err.to_string());
+        }
+    };
+
     let started_at = now_ms();
     let live_tasks: Vec<TeamLiveTask> = spec
         .tasks
@@ -619,6 +688,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             thinking_level,
             team_suffix,
             team_images,
+            lease_guard,
         )
         .await;
     });

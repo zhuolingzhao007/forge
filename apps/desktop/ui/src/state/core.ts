@@ -96,6 +96,10 @@ export function createCore() {
   const teamVerifyLevel = signal("none");
   const teamRun = signal<TeamRunState | null>(null);
   const teamRunId = signal<string | null>(null);
+  /** Conversation thread this team plan was handed off from (null = independent team task). */
+  const teamSourceThread = signal<string | null>(null);
+  /** Run that produced a chat plan, kept for the handoff payload. */
+  const teamSourceRun = signal<string | null>(null);
   const teamApprovalPolicy = signal("allow");
   const teamModel = signal("auto");
   const teamThinkingLevel = signal("medium");
@@ -184,6 +188,8 @@ export function createCore() {
     teamPlan.set(null);
     teamRun.set(null);
     teamRunId.set(null);
+    teamSourceThread.set(null);
+    teamSourceRun.set(null);
     teamApprovalPolicy.set("allow");
     teamModel.set(settings().model || "auto");
     teamThinkingLevel.set(settings().thinkingLevel || "medium");
@@ -195,7 +201,7 @@ export function createCore() {
     settingsOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav, inspectorOpen, notice, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
     pendingDelete, deleteBusy, deleteError,
-    teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, teamApprovalPolicy,
+    teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, teamSourceThread, teamSourceRun, teamApprovalPolicy,
     teamModel, teamThinkingLevel, teamAttachments,
     setNotice, teamRunning, anyBusy, modelSpec, filteredRuns, filteredTasks, clearRunDetail, clearRunState, resetThread, applyDetail, resetTeam,
   };

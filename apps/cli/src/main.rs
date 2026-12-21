@@ -33,7 +33,7 @@ pub(crate) const USAGE: &str = "usage:
   forge evolve <run-id>       # complete self-evolution cycle: retro + feedback + promotion
   forge audit [--workspace DIR] [--deep]
   forge skills list | forge skills evaluate <observations.json>
-  forge recover [--data-dir DIR] [--mark-paused] [--workspace DIR]
+  forge recover [--data-dir DIR] [--mark-paused] [--workspace DIR] [--resume RUN_ID]
   forge benchmark --fixture DIR [--variant ID] [--data-dir DIR]
   forge inspect <run-id> [--data-dir DIR]    # metrics/span report
   forge run profile|critical-path|waste|tools|timeline <run-id> [--data-dir DIR] [--json]
@@ -55,6 +55,7 @@ run options:
   --worktree             run in a fresh detached git worktree (kept after run)
   --verify LEVEL         run verification after agent completion (L1..L5)
   --resume SESSION_ID    resume a persisted Pi session
+  --resume-run RUN_ID    resume an interrupted run from its persisted checkpoint/lease
   --mission MISSION_ID   inject mission handoff context and auto-record handoff
   --agent ID             use a registered agent's instructions, model policy, skills and tools
   --conversation ID      attach the run to a persisted conversation (history, images, new messages)
@@ -67,6 +68,7 @@ team options:
   --max-agents N         max concurrent task sessions (default 2)
   --mission MISSION_ID   auto-record handoff for failed/pending tasks
   --verify-nodes LEVEL   add per-task Verification DAG nodes (L1..L5)
+  --resume-run RUN_ID    resume an interrupted team run (skips succeeded tasks)
   --resource KEY=CAP     resource capacity (repeatable; defaults: heavy_build=1, light_tests=4, llm_sessions=4, worktrees=3)
   plus --workspace/--data-dir/--runtime-dir/--provider/--model/--read-only/--ask/--context-mode/--verify
 
@@ -99,7 +101,7 @@ async fn main() {
         Some("evolve") => cmd_evolve(args[1..].to_vec()),
         Some("audit") => cmd_audit(args[1..].to_vec()),
         Some("skills") => cmd_skills(args[1..].to_vec()),
-        Some("recover") => cmd_recover(args[1..].to_vec()),
+        Some("recover") => cmd_recover(args[1..].to_vec()).await,
         Some("benchmark") => cmd_benchmark(args[1..].to_vec()).await,
         Some("inspect") => cmd_inspect(args[1..].to_vec()),
         Some("doctor") => cmd_doctor(args[1..].to_vec()).await,

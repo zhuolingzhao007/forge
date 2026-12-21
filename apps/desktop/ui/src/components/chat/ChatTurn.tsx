@@ -1,5 +1,6 @@
-import { Text, View } from "nsh";
+import { Image, Text, View } from "nsh";
 import { Icon } from "ui-native";
+import appIcon from "../../assets/app-icon.png";
 import type { AppState } from "../../store";
 import type {
   ChatTurn as ChatTurnModel,
@@ -117,12 +118,12 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
       </View>
 
       <View class="flex-row gap-[10px]">
-        <View
-          class="items-center justify-center rounded-[7px] bg-primary"
+        <Image
+          src={appIcon}
+          testID="assistant-avatar"
+          accessibilityLabel="Forge"
           style={{ width: 24, height: 24, flexShrink: 0, marginTop: 1 }}
-        >
-          <Text class="text-[11px] text-primary-foreground" style={{ fontWeight: 650 }}>F</Text>
-        </View>
+        />
         <View class="flex-1 flex-col" style={{ minWidth: 0 }}>
           <View class="flex-row items-center gap-1.5 mb-[3px]">
             <Text class="text-[11.5px] text-muted-foreground">Forge</Text>

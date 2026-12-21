@@ -14,6 +14,8 @@
 - [2026-12-20 ×1] 实测模型：`magpie::mistral/deepseek-v4-1-flash-1017`（`mistral/mistral-5-flash` 备选）通过 `~/.forge/ui-settings.json` 记忆为默认模型，CLI `forge run/team` 未传 `--provider/--model` 时读取该文件；免费模型易排队/限流/乱传工具参数，优先用 Mistral。来源：sanguo run11 + team1
 - [2026-12-20 ×1] CLI `forge team` 的 worker 日志现在包含 started（deps/scope/resources）、工具参数摘要、usage in/out、结束 metrics（elapsed_ms/requests/max_in/total_in/total_out）；交接摘要取最后一次工具调用后的模型文本（`pick_worker_summary`）。共享工作区的 swift build/test 任务用 `heavy_build` 资源串行是预期；4 任务 sanguo team 实测约 162s、53 次请求、总输入 ~119k tokens。来源：sanguo team2 监控
 - [2026-12-20 ×1] Team 任务可在 plan 指定 `"isolation": "worktree"`（CLI 与桌面 planner/submit_plan 均支持）：Forge 建 detached worktree、把主工作区未提交状态冻结为临时 base commit，成功后把变更文件拷回主工作区并移除 worktree；并行构建任务应省略 `heavy_build` 资源。来源：sanguo 克隆 worktree 实测（2 任务并行 + 最终 L2 共 79s）
+- [2026-12-21 ×1] 同一仓库的 cargo / nsh 构建与测试共享 `~/.cargo/targets` 与 `apps/desktop/ui/.nsh` 缓存：禁止在多个 worktree 并行跑构建/测试（并发 `nsh test` 曾 5s→4min、残留进程占 CPU 1.5h）；统一走 `scripts/agent-test.sh` 的全局串行锁，`AGENT_TEST_NO_LOCK=1` 仅用于隔离调试。来源：sanguo 重构 u1–u7 并发 worktree + `.agent/setup.md`
+- [2026-12-21 ×1] 领域规范在 `.claude/skills/stack-{rust-core,database,runtime,nsh-ui}/SKILL.md`：改对应目录前先读；其中迁移/crate 数量等易变事实以目录现状和 CLAUDE.md 为准（2 天内 10→21 迁移、17→21 crate，stack-rust-core/database/runtime 曾 0 次读取）。来源：本会话（project-setup 生成后内容过期）
 
 ## 架构与约定
 

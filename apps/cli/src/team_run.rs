@@ -1,7 +1,7 @@
 use crate::cli_support::*;
 use crate::misc_cli::*;
 use crate::run_cmd::*;
-use forge_application::{default_data_dir, Forge};
+use forge_application::{default_data_dir, Forge, RunLeaseGuard};
 use forge_domain::*;
 use forge_execution::SchedulerConfig;
 use forge_tools::*;
@@ -21,7 +21,51 @@ pub(crate) use helpers::*;
 
 pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     let mut args = parse_team_args(args)?;
-    if !args.context_mode {
+    let forge = Forge::open(&args.data_dir).map_err(|e| e.to_string())?;
+    let recovery = forge.recovery();
+    let runtime_dir = resolve_active_runtime_dir(&forge, &args.runtime_dir);
+    let mut resume_state: Option<RunResumeState> = None;
+    let mut resume_payload: Option<TeamResumePayload> = None;
+    if let Some(run_id) = args.resume_run.clone() {
+        let state = recovery
+            .get_state(&run_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("run {run_id} has no persisted resume state; cannot resume"))?;
+        if state.kind != "team" {
+            return Err(format!(
+                "run {run_id} is a '{}' run; resume it with `forge run --resume-run {run_id}`",
+                state.kind
+            ));
+        }
+        let payload: TeamResumePayload = serde_json::from_str(&state.resume_payload_json)
+            .map_err(|e| format!("invalid resume payload for run {run_id}: {e}"))?;
+        if !payload.workspace.is_empty() {
+            args.workspace = PathBuf::from(&payload.workspace);
+        }
+        if !payload.plan_path.is_empty() {
+            args.plan_path = PathBuf::from(&payload.plan_path);
+        }
+        if payload.max_agents > 0 {
+            args.max_agents = payload.max_agents;
+        }
+        if !payload.resources.is_empty() {
+            args.resources = payload.resources.clone();
+        }
+        args.provider = payload.provider.clone();
+        args.model = payload.model.clone();
+        args.read_only = payload.read_only;
+        args.ask = payload.ask;
+        args.context_mode = payload.context_mode;
+        args.verify = payload.verify.as_deref().and_then(VerificationLevel::parse);
+        args.verify_nodes = payload.verify_nodes.as_deref().and_then(VerificationLevel::parse);
+        args.mission = payload.mission.clone();
+        args.team = payload.team.clone();
+        args.team_instance = payload.team_instance.clone();
+        resume_state = Some(state);
+        resume_payload = Some(payload);
+    }
+    let is_resume = resume_state.is_some();
+    if !is_resume && !args.context_mode {
         args.context_mode = remembered_context_mode(&args.data_dir);
     }
     let thinking_level = Some(
@@ -34,33 +78,53 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         return Err("plan has no tasks".into());
     }
 
-    let forge = Forge::open(&args.data_dir).map_err(|e| e.to_string())?;
     let environment = prepare_execution_environment(&root, &args.data_dir)?;
     for (key, capacity) in &environment.config.resources {
         args.resources.entry(key.clone()).or_insert(*capacity);
     }
     let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
-    let base_revision = WorkspaceManager::head(&root).await.ok().flatten();
+    let base_revision = if let Some(payload) = &resume_payload {
+        payload.base_revision.clone()
+    } else {
+        WorkspaceManager::head(&root).await.ok().flatten()
+    };
     let object_store = forge_artifacts::ObjectStore::new(&args.data_dir, forge.storage.clone());
-    let start_snapshot = match object_store.capture_snapshot(
-        &project.id,
-        &root,
-        &forge_artifacts::CaptureOptions::default(),
-    ) {
-        Ok(snapshot) => {
-            eprintln!(
-                "[team] snapshot start={} files={} source={}",
-                snapshot.id,
-                snapshot.metadata.get("file_count").and_then(|v| v.as_u64()).unwrap_or(0),
-                snapshot.source.as_str()
-            );
-            Some(snapshot)
+    let start_snapshot = if let Some(state) = &resume_state {
+        match state
+            .workspace_snapshot_id
+            .as_deref()
+            .and_then(|id| object_store.get_snapshot(id).ok())
+        {
+            Some(snapshot) => Some(snapshot),
+            None => {
+                eprintln!("[team] stored start snapshot unavailable; capturing current workspace state");
+                object_store
+                    .capture_snapshot(&project.id, &root, &forge_artifacts::CaptureOptions::default())
+                    .ok()
+            }
         }
-        Err(err) => {
-            eprintln!("[team] snapshot capture unavailable: {err}");
-            None
+    } else {
+        match object_store.capture_snapshot(
+            &project.id,
+            &root,
+            &forge_artifacts::CaptureOptions::default(),
+        ) {
+            Ok(snapshot) => {
+                eprintln!(
+                    "[team] snapshot start={} files={} source={}",
+                    snapshot.id,
+                    snapshot.metadata.get("file_count").and_then(|v| v.as_u64()).unwrap_or(0),
+                    snapshot.source.as_str()
+                );
+                Some(snapshot)
+            }
+            Err(err) => {
+                eprintln!("[team] snapshot capture unavailable: {err}");
+                None
+            }
         }
     };
+    let start_snapshot_id = start_snapshot.as_ref().map(|s| s.id.to_string());
     let registry = forge.agents();
     let team_service = forge.teams();
     if args.team.is_some() && args.team_instance.is_some() {
@@ -134,12 +198,101 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     let task_assignments = Arc::new(task_assignments);
     let cli_model_explicit = args.provider.is_some() && args.model.is_some();
     let strategy = if plan.tasks.len() > 1 { ExecutionStrategy::Parallel } else { ExecutionStrategy::Planned };
-    let mut run = forge
-        .runs
-        .create_run(&project.id, &format!("team plan: {}", args.plan_path.display()), strategy, RiskLevel::Low, base_revision)
-        .map_err(|e| e.to_string())?;
-    eprintln!("[team] run={} tasks={} max_agents={}", run.id, plan.tasks.len(), args.max_agents);
-    forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
+    let mut run = if let Some(state) = &resume_state {
+        forge
+            .storage
+            .get_run(&state.run_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("run {} not found", state.run_id))?
+    } else {
+        let run = forge
+            .runs
+            .create_run(&project.id, &format!("team plan: {}", args.plan_path.display()), strategy, RiskLevel::Low, base_revision.clone())
+            .map_err(|e| e.to_string())?;
+        eprintln!("[team] run={} tasks={} max_agents={}", run.id, plan.tasks.len(), args.max_agents);
+        run
+    };
+    if run.status.is_terminal() {
+        return Err(format!("run {} is already terminal (status={})", run.id, run.status.as_str()));
+    }
+    let owner = lease_owner();
+    let pid = std::process::id() as i64;
+    let mut lease_guard: Option<RunLeaseGuard>;
+    let mut heartbeat: Option<LeaseHeartbeat>;
+    let generation: u64;
+    if let Some(state) = &resume_state {
+        let (plan, guard) = recovery
+            .begin_resume(&state.run_id, &owner, Some(pid), DEFAULT_RUN_LEASE_TTL_MS)
+            .map_err(|e| e.to_string())?;
+        eprintln!(
+            "[team] resume run={} generation={} phase={} checkpoints={} completed_tasks={} pending_tasks={} edits_applied={} edits_conflicts={} processes_checked={}",
+            plan.run_id,
+            plan.generation,
+            plan.phase,
+            plan.checkpoint_count,
+            plan.completed_tasks.len(),
+            plan.pending_tasks.len(),
+            plan.edit_reconciliation.applied,
+            plan.edit_reconciliation.conflicts,
+            plan.process_reconciliation.checked
+        );
+        for entry in &plan.edit_reconciliation.entries {
+            if entry.contains("needs human") {
+                eprintln!("[team] reconcile: {entry}");
+            }
+        }
+        generation = guard.generation();
+        forge.runs.transition(&mut run, RunStatus::Recovering).map_err(|e| e.to_string())?;
+        heartbeat = Some(LeaseHeartbeat::spawn(
+            recovery.clone(),
+            run.id.to_string(),
+            owner.clone(),
+            generation,
+            DEFAULT_RUN_LEASE_TTL_MS,
+        ));
+        lease_guard = Some(guard);
+        forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
+    } else {
+        let mut payload = TeamResumePayload::from_args(&args);
+        payload.workspace = root.to_string_lossy().into_owned();
+        payload.plan_path = args
+            .plan_path
+            .canonicalize()
+            .unwrap_or_else(|_| args.plan_path.clone())
+            .to_string_lossy()
+            .into_owned();
+        payload.base_revision = base_revision.clone();
+        payload.start_snapshot_id = start_snapshot_id.clone();
+        if let Some(instance_id) = &team_instance_id {
+            payload.team_instance = Some(instance_id.clone());
+            payload.team = None;
+        }
+        let payload_value = serde_json::to_value(&payload).map_err(|e| e.to_string())?;
+        recovery
+            .start_run(
+                run.id.as_str(),
+                "team",
+                None,
+                &root.to_string_lossy(),
+                start_snapshot_id.as_deref(),
+                run.plan_revision,
+                &payload_value,
+            )
+            .map_err(|e| e.to_string())?;
+        let guard = recovery
+            .acquire_lease(run.id.as_str(), &owner, Some(pid), DEFAULT_RUN_LEASE_TTL_MS)
+            .map_err(|e| e.to_string())?;
+        generation = guard.generation();
+        heartbeat = Some(LeaseHeartbeat::spawn(
+            recovery.clone(),
+            run.id.to_string(),
+            owner.clone(),
+            generation,
+            DEFAULT_RUN_LEASE_TTL_MS,
+        ));
+        lease_guard = Some(guard);
+        forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
+    }
 
     let mut contracts = plan.contracts.clone();
     for task in &plan.tasks {
@@ -159,8 +312,25 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             }
         }
     }
-    let contract_registry = forge_intelligence::ContractRegistry::from_plan(&contracts)
+    let mut contract_registry = forge_intelligence::ContractRegistry::from_plan(&contracts)
         .map_err(|errs| format!("contract lint errors: {}", errs.join("; ")))?;
+    let persisted_task_statuses: HashMap<String, String> = if is_resume {
+        forge
+            .storage
+            .list_task_ids_by_status(run.id.as_str())
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    if is_resume {
+        for (task_id, status) in &persisted_task_statuses {
+            if status == "succeeded" {
+                contract_registry.mark_ready_for_task(task_id);
+            }
+        }
+    }
     let acceptance_map: HashMap<String, Vec<String>> = plan
         .tasks
         .iter()
@@ -218,7 +388,6 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             revision: 0,
         };
         graph.add_task(task).map_err(|e| format!("plan lint: {e}"))?;
-        forge.storage.save_task(&graph.tasks[&TaskId::from(pt.id.as_str())]).map_err(|e| e.to_string())?;
     }
     let lint = graph.lint();
     for warning in &lint.warnings {
@@ -237,9 +406,15 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     if let Some(level) = args.verify_nodes {
         graph = forge_execution::expand_with_verification(graph, level);
     }
+    if is_resume {
+        apply_persisted_task_statuses(&mut graph, &persisted_task_statuses);
+    }
+    for task in graph.tasks.values() {
+        forge.storage.save_task(task).map_err(|e| e.to_string())?;
+    }
 
     let router = Arc::new(SessionToolRouter::new());
-    let (runtime, pi_sdk_version) = start_runtime(args.runtime_dir.clone(), args.data_dir.clone(), router.clone()).await?;
+    let (runtime, pi_sdk_version) = start_runtime(runtime_dir.clone(), args.data_dir.clone(), router.clone()).await?;
     let policy = policy_from_flags(args.read_only, args.ask);
     let model = resolve_run_model(args.provider.as_deref(), args.model.as_deref(), &args.data_dir)?;
 
@@ -256,6 +431,24 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     let engine = forge.verification.clone();
     let project_id_c = project.id.clone();
     let summaries = Arc::new(std::sync::Mutex::new(HashMap::<String, forge_intelligence::StructuredHandoff>::new()));
+    if is_resume {
+        let handoff_dir = data_dir.join("runs").join(run_id.as_str()).join("handoffs");
+        if let Ok(entries) = std::fs::read_dir(&handoff_dir) {
+            if let Ok(mut map) = summaries.lock() {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                        continue;
+                    }
+                    if let Ok(text) = std::fs::read_to_string(&path) {
+                        if let Ok(handoff) = serde_json::from_str::<forge_intelligence::StructuredHandoff>(&text) {
+                            map.insert(handoff.task_id.clone(), handoff);
+                        }
+                    }
+                }
+            }
+        }
+    }
     let skills_registry = load_skill_registry(forge.data_dir()).unwrap_or_default();
     let stable_skills: Vec<(String, String)> = skills_registry
         .select_for_phase("implement")
@@ -305,24 +498,26 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             "team": args.team,
             "team_instance": args.team_instance,
         });
-        if let Err(err) = record_execution_manifest(
-            &forge,
-            &run.id,
-            team_agent_refs,
-            model.as_ref(),
-            &team_skill_ids,
-            &team_tools,
-            &project.id,
-            &root,
-            &root,
-            &args.runtime_dir,
-            start_snapshot.as_ref(),
-            team_policy,
-            Some(pi_sdk_version.as_str()),
-            None,
-            Vec::new(),
-        ) {
-            eprintln!("[team] execution manifest unavailable: {err}");
+        if !is_resume {
+            if let Err(err) = record_execution_manifest(
+                &forge,
+                &run.id,
+                team_agent_refs,
+                model.as_ref(),
+                &team_skill_ids,
+                &team_tools,
+                &project.id,
+                &root,
+                &root,
+                &runtime_dir,
+                start_snapshot.as_ref(),
+                team_policy,
+                Some(pi_sdk_version.as_str()),
+                None,
+                Vec::new(),
+            ) {
+                eprintln!("[team] execution manifest unavailable: {err}");
+            }
         }
     }
     let stable_rules = vec![
@@ -371,6 +566,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     let reference_lines: Vec<String> = env_config.references.iter().map(|r| format!("{}: {}", r.id, r.path)).collect();
     let context_mode_enabled = args.context_mode;
     let thinking_level_c = thinking_level;
+    let recovery_for_tasks = recovery.clone();
     let executor: Arc<dyn forge_execution::TaskExecutor> = Arc::new(forge_execution::AsyncFnExecutor(move |task: Task| {
             let context_mode = context_mode_enabled;
             let thinking_level = thinking_level_c.clone();
@@ -402,8 +598,22 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             let reference_lines = reference_lines.clone();
             let task_assignments = task_assignments.clone();
             let cli_model_explicit = cli_model_explicit;
+            let recovery = recovery_for_tasks.clone();
+            let generation = generation;
             async move {
                 let task_id = task.id.to_string();
+                let mut task_persistence = TaskPersistence::start(storage.clone(), &task);
+                if let Err(err) = recovery.checkpoint(
+                    run_id.as_str(),
+                    Some(generation),
+                    "task_started",
+                    Some(task_id.as_str()),
+                    None,
+                    None,
+                    &json!({"kind": task.kind.as_str()}),
+                ) {
+                    eprintln!("[team][{task_id}] checkpoint failed: {err}");
+                }
                 let knowledge_storage = storage.clone();
                 let span_storage = storage.clone();
                 let started_at = std::time::Instant::now();
@@ -426,11 +636,16 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         .unwrap_or(VerificationLevel::L2);
                     let plan = match engine.plan(&root, level, &[]) {
                         Ok(p) => p,
-                        Err(err) => { eprintln!("[team][{task_id}] verification plan error: {err}"); return TaskStatus::Failed; }
+                        Err(err) => {
+                            eprintln!("[team][{task_id}] verification plan error: {err}");
+                            task_persistence.finish(TaskStatus::Failed);
+                            return TaskStatus::Failed;
+                        }
                     };
                     match engine.execute(&root, &plan, Some(project_id_c.as_str()), Some(run_id.as_str())).await {
                         Ok(res) if res.outcome == VerificationOutcome::Passed => {
                             eprintln!("[team][{task_id}] verification {} passed", level.as_str());
+                            task_persistence.finish(TaskStatus::Succeeded);
                             return TaskStatus::Succeeded;
                         }
                         Ok(res) => {
@@ -438,9 +653,14 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                             if let Some(feedback) = &res.feedback {
                                 eprintln!("[team][{task_id}] {}", feedback.format_for_prompt());
                             }
+                            task_persistence.finish(TaskStatus::Failed);
                             return TaskStatus::Failed;
                         }
-                        Err(err) => { eprintln!("[team][{task_id}] verification error: {err}"); return TaskStatus::Failed; }
+                        Err(err) => {
+                            eprintln!("[team][{task_id}] verification error: {err}");
+                            task_persistence.finish(TaskStatus::Failed);
+                            return TaskStatus::Failed;
+                        }
                     }
                 }
                 let worktree = if task.isolation == "worktree" {
@@ -462,6 +682,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                             }
                             Err(err) => {
                                 eprintln!("[team][{task_id}] prepare worktree failed: {err}");
+                                task_persistence.finish(TaskStatus::Failed);
                                 return TaskStatus::Failed;
                             }
                         }
@@ -474,6 +695,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     if let Err(err) = forge_environment::link_references(&root, wt, &env_config) {
                         eprintln!("[team][{task_id}] link references failed: {err}");
                         remove_task_worktree(&root, &worktree, &task_id).await;
+                        task_persistence.finish(TaskStatus::Failed);
                         return TaskStatus::Failed;
                     }
                 }
@@ -585,6 +807,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                             pool.complete(&worker_id, false, 0);
                         }
                         remove_task_worktree(&root, &worktree, &task_id).await;
+                        task_persistence.finish(TaskStatus::Failed);
                         return TaskStatus::Failed;
                     }
                 };
@@ -672,6 +895,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                             pool.complete(&worker_id, false, 0);
                         }
                         remove_task_worktree(&root, &worktree, &task_id).await;
+                        task_persistence.finish(TaskStatus::Failed);
                         return TaskStatus::Failed;
                     }
                     if let Ok(mut set) = live_sessions.lock() {
@@ -719,6 +943,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         pool.complete(&worker_id, false, estimated_tokens);
                     }
                     remove_task_worktree(&root, &worktree, &task_id).await;
+                    task_persistence.finish(TaskStatus::Failed);
                     return TaskStatus::Failed;
                 }
                 let mut status = TaskStatus::Succeeded;
@@ -868,6 +1093,18 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     }
                     remove_task_worktree(&root, &worktree, &task_id).await;
                 }
+                task_persistence.finish(status);
+                if let Err(err) = recovery.checkpoint(
+                    run_id.as_str(),
+                    Some(generation),
+                    "task_finished",
+                    Some(task_id.as_str()),
+                    None,
+                    None,
+                    &json!({"status": status.as_str(), "edits": edit_calls}),
+                ) {
+                    eprintln!("[team][{task_id}] checkpoint failed: {err}");
+                }
                 let final_text = pick_worker_summary(&summary_last, &summary_all, status.as_str());
                 let trimmed: String = final_text.chars().take(1200).collect();
                 if let Ok(mut store) = facts.lock() {
@@ -908,6 +1145,11 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     open_issues: if status == TaskStatus::Succeeded { vec![] } else { vec![trimmed.chars().take(240).collect()] },
                     verification: None,
                 };
+                let handoff_dir = run_dir.join("handoffs");
+                let _ = std::fs::create_dir_all(&handoff_dir);
+                if let Ok(text) = serde_json::to_string_pretty(&handoff) {
+                    let _ = std::fs::write(handoff_dir.join(format!("{task_id}.json")), text);
+                }
                 if let Ok(mut map) = summaries.lock() {
                     map.insert(task_id.clone(), handoff);
                 }
@@ -992,6 +1234,23 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         if let Err(err) = forge.teams().finish_instance(instance_id, ok) {
             eprintln!("[team] failed to update team instance {instance_id}: {err}");
         }
+    }
+    let final_status = run.status.as_str().to_string();
+    if let Err(err) = recovery.finish(
+        run.id.as_str(),
+        Some(generation),
+        &final_status,
+        &final_status,
+        &json!({"failures": failures, "status": final_status}),
+    ) {
+        eprintln!("[team] failed to record resume completion: {err}");
+    }
+    if let Some(guard) = lease_guard.take() {
+        let mut guard = guard;
+        guard.release();
+    }
+    if let Some(heartbeat) = heartbeat.take() {
+        heartbeat.stop();
     }
     let _ = capture_run_change_set(
         &forge.storage,

@@ -31,6 +31,7 @@ forge run [--workspace DIR] [options] <prompt>
   --read-only | --ask | --worktree | --verify L1..L5
   --context-mode               # expose ctx_* tools, index large output locally (see docs/CONTEXT_MODE.md)
   --resume SESSION_ID          # continue a persisted Pi session (history restored)
+  --resume-run RUN_ID          # resume an interrupted run from its persisted checkpoint/lease
   --provider P --model M       # default: remembered model in ui-settings.json, else first available Pi model
   --agent ID                   # use a registered agent's instructions, model policy, skills and tools
   --conversation ID            # attach to a persisted conversation (history, images, new messages)
@@ -46,6 +47,7 @@ forge evaluate fixture <fixture-dir> --workspace DIR | prepare <fixture-dir> <di
 forge team list|create|inspect|update|instantiate|temporary|instances|add-member|remove-member|replace-member|save-template|recommend ...
 forge team post|board|ask|answer|inbox|consume|handoff ...   # blackboard, durable mailbox, question resolver, handoffs
 forge team --plan plan.json [--team TEAM_ID|--team-instance ID] [--max-agents N] [--resource KEY=CAP] [--verify L2] [--read-only|--ask] [--context-mode]
+forge team --resume-run RUN_ID     # resume an interrupted team run (skips succeeded tasks, restores handoffs/contracts)
 forge verify [--workspace DIR] [--level L1..L5] [--changed PATH] [--no-cache]
 forge runs | forge snapshot --json
 forge knowledge add --kind fact --title T --content C | forge knowledge list | forge knowledge effectiveness
@@ -55,6 +57,7 @@ forge run compare <baseline> <candidate> [--json]
 forge retro <run-id>           # deterministic retro -> candidate experiences
 forge experience list [--status active] | approve <id> | reject <id>
 forge audit [--workspace DIR] [--deep]   # readiness score + .agent/readiness.md
+forge recover [--data-dir DIR] [--mark-paused] [--workspace DIR] [--resume RUN_ID]
 forge doctor [--workspace DIR]  # DB/Node/Pi entry/project preflight
 ```
 
@@ -86,6 +89,16 @@ Team workers for `implement` tasks fail if they finish without any successful `w
 ### Context Mode (opt-in, native)
 
 Enable globally in 设置 → 通用 (`ui-settings.json` `contextMode`) or with `--context-mode` on `forge run` / `forge team` (CLI also falls back to the remembered `ui-settings.json` value). Extra tools `ctx_execute`, `ctx_batch`, `ctx_index`, `ctx_search`, `ctx_stats`, `ctx_purge` route through the same Rust `ToolGateway` and Pi tool bridge as every other tool, and large output/files/logs are indexed into a local per-workspace SQLite store (migration `0022_context_mode`) while only bounded previews or search hits return to the model. Full-file `read_file` over 16 KB is rejected with guidance in this mode and large `run_command` output is indexed automatically. Details, policy/approval behavior and limits: [`docs/CONTEXT_MODE.md`](docs/CONTEXT_MODE.md).
+
+### Durable execution / restart recovery
+
+Migration `0023_run_resume` adds `run_resume_state`, `run_checkpoints` and `run_leases`:
+
+- Every `forge run` / `forge team` and desktop chat/team run persists a resume cursor (kind, phase, generation, session id, workspace root/snapshot, payload) plus append-only checkpoints at safe boundaries (session created, tool start/finish, task start/finish, agent completed, terminal status). Desktop team runs also persist a CLI-compatible plan and per-task handoffs so they can be resumed after an app restart.
+- A cross-process lease with heartbeat and generation fencing prevents two workers from running the same run; a resumed worker bumps the generation so stale writers are rejected.
+- `forge recover` lists interrupted runs with phase/generation/checkpoint count/lease info; `forge recover --resume <run-id>` (or `forge run|team --resume-run <run-id>`) reconciles unfinished edit intents and supervised processes, restores the stored workspace snapshot/session, and continues. Interrupted desktop runs can be resumed the same way from the CLI.
+- Team resume rebuilds the plan graph from persisted task statuses: `succeeded`/`skipped` tasks are kept, interrupted/failed tasks reset to `pending`, contract readiness and per-task structured handoffs are reloaded, and completed tasks are not re-executed.
+- Workers resolve the active Lab runtime bundle for `FORGE_RUNTIME_TARGET` (default `forge`) when starting, so a promoted bundle is picked up after restart without editing the installed runtime directory.
 
 ### Execution Engine 2.0
 
@@ -141,7 +154,7 @@ See `docs/FORGE_ADVANCED.md` for the full mapping. Implemented this round:
 - **Context Engine** (`context`): `ContextItem` + token budget, mandatory overflow error, relevance×confidence ranking, untrusted-reference framing, context manifest output.
 - **Skill Registry** (`skills` + `resources/skills/*`): SKILL.md frontmatter + manifest.toml, phase selection, token caps; `forge skills list`; CLI run now assembles system prompt through assembled context instead of string concatenation.
 - **Transactional state+event**: `runs` transition/insert and durable `events` row commit in one SQLite transaction.
-- **Recovery entry**: `forge recover [--mark-paused]` detects interrupted runs and requires explicit human decision instead of auto-restarting.
+- **Recovery entry**: `forge recover [--mark-paused] [--resume RUN_ID]` detects interrupted runs, shows their durable phase/generation/checkpoint/lease state, and requires explicit human decision instead of auto-restarting. `--resume` rehydrates the run from its last safe checkpoint.
 
 ## v0.3 second pass
 

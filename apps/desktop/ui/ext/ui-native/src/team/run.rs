@@ -21,11 +21,43 @@ pub(crate) async fn run_team_background(
     thinking_level: String,
     team_suffix: String,
     team_images: Vec<PromptImage>,
+    mut lease_guard: forge_application::RunLeaseGuard,
 ) {
+    let generation = lease_guard.generation();
+    let owner = lease_guard.owner().to_string();
+    let recovery = forge.recovery();
+    let heartbeat_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let heartbeat_stop_c = heartbeat_stop.clone();
+    let heartbeat_recovery = recovery.clone();
+    let heartbeat_run = run_id.clone();
+    let heartbeat_owner = owner.clone();
+    let heartbeat_task = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            if heartbeat_stop_c.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+            match heartbeat_recovery.renew_lease(&heartbeat_run, &heartbeat_owner, generation, 30_000) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(err) => eprintln!("[team] lease renewal failed for run {heartbeat_run}: {err}"),
+            }
+        }
+    });
     let runtime = match shared_runtime(&data_dir).await {
         Ok(rt) => rt,
         Err(err) => {
             finalize_team_failure(&forge, &run_id, &err, started_at).await;
+            let _ = recovery.finish(
+                &run_id,
+                Some(generation),
+                "failed",
+                "failed",
+                &json!({"error": err, "source": "desktop"}),
+            );
+            heartbeat_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            heartbeat_task.abort();
+            lease_guard.release();
             remove_active_team(&root);
             return;
         }
@@ -107,6 +139,16 @@ pub(crate) async fn run_team_background(
         Ok(graph) => graph,
         Err(err) => {
             finalize_team_failure(&forge, &run_id, &err, started_at).await;
+            let _ = recovery.finish(
+                &run_id,
+                Some(generation),
+                "failed",
+                "failed",
+                &json!({"error": err, "source": "desktop"}),
+            );
+            heartbeat_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            heartbeat_task.abort();
+            lease_guard.release();
             remove_active_team(&root);
             return;
         }
@@ -245,6 +287,18 @@ pub(crate) async fn run_team_background(
     if let Ok(mut set) = cancel_set().lock() {
         set.remove(&run_id);
     }
+    if let Err(err) = recovery.finish(
+        &run_id,
+        Some(generation),
+        &final_status,
+        &final_status,
+        &json!({"failures": failures.len(), "source": "desktop"}),
+    ) {
+        eprintln!("[team] failed to record resume completion: {err}");
+    }
+    heartbeat_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    heartbeat_task.abort();
+    lease_guard.release();
     remove_active_team(&root);
 }
 
@@ -320,6 +374,17 @@ pub(crate) async fn execute_team_task(
     let mut running_task = task.clone();
     running_task.status = TaskStatus::Running;
     let _ = forge.storage.save_task(&running_task);
+    if let Err(err) = forge.recovery().checkpoint(
+        &run_id,
+        None,
+        "task_started",
+        Some(task_id.as_str()),
+        None,
+        None,
+        &json!({"source": "desktop"}),
+    ) {
+        eprintln!("[team][{task_id}] checkpoint failed: {err}");
+    }
     append_task_event(
         &forge,
         &project_id,
@@ -666,6 +731,36 @@ pub(crate) fn finalize_team_task(
     let mut final_task = task.clone();
     final_task.status = outcome;
     let _ = forge.storage.save_task(&final_task);
+    let handoff = json!({
+        "task_id": task_id,
+        "status": outcome.as_str(),
+        "summary": summary.clone(),
+        "changed_files": [],
+        "contracts": [],
+        "evidence": [],
+        "open_issues": if outcome == TaskStatus::Succeeded {
+            Vec::<String>::new()
+        } else {
+            vec![summary.chars().take(240).collect::<String>()]
+        },
+        "verification": null,
+    });
+    let handoff_dir = forge.data_dir().join("runs").join(run_id).join("handoffs");
+    let _ = std::fs::create_dir_all(&handoff_dir);
+    if let Ok(text) = serde_json::to_string_pretty(&handoff) {
+        let _ = std::fs::write(handoff_dir.join(format!("{task_id}.json")), text);
+    }
+    if let Err(err) = forge.recovery().checkpoint(
+        run_id,
+        None,
+        "task_finished",
+        Some(task_id),
+        None,
+        None,
+        &json!({"status": outcome.as_str(), "source": "desktop"}),
+    ) {
+        eprintln!("[team][{task_id}] checkpoint failed: {err}");
+    }
     append_task_event(
         forge,
         project_id,

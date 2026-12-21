@@ -41,20 +41,23 @@ pub(crate) fn cmd_skills(args: Vec<String>) -> Result<i32, String> {
     Ok(0)
 }
 
-pub(crate) fn cmd_recover(args: Vec<String>) -> Result<i32, String> {
+pub(crate) async fn cmd_recover(args: Vec<String>) -> Result<i32, String> {
     let mut data_dir = default_data_dir();
     let mut mark_paused = false;
     let mut workspace: Option<PathBuf> = None;
+    let mut resume_run: Option<String> = None;
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
             "--workspace" | "--cwd" => workspace = Some(PathBuf::from(iter.next().ok_or("missing value for --workspace")?)),
             "--mark-paused" => mark_paused = true,
+            "--resume" | "--resume-run" => resume_run = Some(iter.next().ok_or("missing value for --resume")?),
             other => return Err(format!("unknown recover option: {other}")),
         }
     }
     let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let recovery = forge.recovery();
     let process_report = forge_environment::ProcessSupervisor::new(Some(data_dir.clone())).reconcile();
     if process_report.checked > 0 {
         println!(
@@ -75,10 +78,37 @@ pub(crate) fn cmd_recover(args: Vec<String>) -> Result<i32, String> {
             }
         }
     }
+    if let Some(run_id) = resume_run {
+        let state = recovery
+            .get_state(&run_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("run {run_id} has no persisted resume state; cannot resume"))?;
+        let data_arg = data_dir.to_string_lossy().into_owned();
+        return if state.kind == "team" {
+            crate::team_run::cmd_team(vec![
+                "--resume-run".into(),
+                run_id,
+                "--data-dir".into(),
+                data_arg,
+            ])
+            .await
+        } else {
+            crate::run_cmd::cmd_run(vec![
+                "--resume-run".into(),
+                run_id,
+                "--data-dir".into(),
+                data_arg,
+            ])
+            .await
+        };
+    }
     let mut stale = Vec::new();
     for project in forge.projects.list().map_err(|e| e.to_string())? {
         for run in forge.runs.list_runs(Some(project.id.as_str()), 200).map_err(|e| e.to_string())? {
-            if matches!(run.status, RunStatus::Executing | RunStatus::Verifying | RunStatus::Recovering) {
+            let has_state = recovery.get_state(run.id.as_str()).ok().flatten().is_some();
+            if matches!(run.status, RunStatus::Executing | RunStatus::Verifying | RunStatus::Recovering)
+                || (run.status == RunStatus::Paused && has_state)
+            {
                 stale.push(run);
             }
         }
@@ -87,12 +117,42 @@ pub(crate) fn cmd_recover(args: Vec<String>) -> Result<i32, String> {
         println!("no interrupted runs");
         return Ok(0);
     }
+    let now = now_millis();
     for mut run in stale {
+        let state = recovery.get_state(run.id.as_str()).ok().flatten();
+        let lease = recovery.get_lease(run.id.as_str()).ok().flatten();
+        let checkpoint_count = recovery
+            .list_checkpoints(run.id.as_str(), 1000)
+            .map(|items| items.len())
+            .unwrap_or(0);
+        let lease_desc = lease
+            .as_ref()
+            .map(|l| {
+                let remaining = l.expires_at.saturating_sub(now);
+                format!("lease={} gen={} expires_in={}ms", l.owner, l.generation, remaining.max(0))
+            })
+            .unwrap_or_else(|| "lease=none".into());
         if mark_paused {
             forge.runs.transition(&mut run, RunStatus::Paused).map_err(|e| e.to_string())?;
+            if let Err(err) = recovery.mark_paused(run.id.as_str()) {
+                eprintln!("[recover] failed to pause resume state for {}: {err}", run.id);
+            }
             println!("{}\tpaused\t{}", run.id, run.request);
+        } else if let Some(state) = state {
+            println!(
+                "{}\t{}\tkind={} phase={} gen={} checkpoints={} {}\tresume: forge recover --resume {}\t{}",
+                run.id,
+                run.status.as_str(),
+                state.kind,
+                state.phase,
+                state.generation,
+                checkpoint_count,
+                lease_desc,
+                run.id,
+                run.request
+            );
         } else {
-            println!("{}\t{}\t{}", run.id, run.status.as_str(), run.request);
+            println!("{}\t{}\tno resume state\t{}", run.id, run.status.as_str(), run.request);
         }
     }
     Ok(0)

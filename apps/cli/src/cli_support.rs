@@ -7,9 +7,137 @@ use forge_tools::{ApprovalGate, ApprovalRequest, ToolGateway, WritePolicy};
 use forge_protocol::tools::*;
 use forge_runtime::{model_ref, ToolHandler};
 use forge_workspace::WorkspaceManager;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+
+pub(crate) const DEFAULT_RUN_LEASE_TTL_MS: i64 = 30_000;
+
+pub(crate) fn lease_owner() -> String {
+    format!("pid:{}", std::process::id())
+}
+
+pub(crate) struct LeaseHeartbeat {
+    stop: Arc<AtomicBool>,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+impl LeaseHeartbeat {
+    pub(crate) fn spawn(
+        service: forge_application::RecoveryService,
+        run_id: String,
+        owner: String,
+        generation: u64,
+        ttl_ms: i64,
+    ) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_c = stop.clone();
+        let interval = std::time::Duration::from_millis((ttl_ms.max(1000) / 3).max(200) as u64);
+        let handle = tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(interval).await;
+                if stop_c.load(Ordering::Relaxed) {
+                    break;
+                }
+                match service.renew_lease(&run_id, &owner, generation, ttl_ms) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        eprintln!("[forge] lease lost for run {run_id} generation {generation}");
+                        break;
+                    }
+                    Err(err) => eprintln!("[forge] lease renewal failed for run {run_id}: {err}"),
+                }
+            }
+        });
+        Self { stop, handle }
+    }
+
+    pub(crate) fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.handle.abort();
+    }
+}
+
+impl Drop for LeaseHeartbeat {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub(crate) struct RunResumePayload {
+    #[serde(default)]
+    pub(crate) workspace: String,
+    #[serde(default)]
+    pub(crate) provider: Option<String>,
+    #[serde(default)]
+    pub(crate) model: Option<String>,
+    #[serde(default)]
+    pub(crate) system_prompt: String,
+    #[serde(default)]
+    pub(crate) read_only: bool,
+    #[serde(default)]
+    pub(crate) ask: bool,
+    #[serde(default)]
+    pub(crate) context_mode: bool,
+    #[serde(default)]
+    pub(crate) worktree: bool,
+    #[serde(default)]
+    pub(crate) verify: Option<String>,
+    #[serde(default)]
+    pub(crate) mission: Option<String>,
+    #[serde(default)]
+    pub(crate) agent: Option<String>,
+    #[serde(default)]
+    pub(crate) conversation: Option<String>,
+    #[serde(default)]
+    pub(crate) prompt: String,
+    #[serde(default)]
+    pub(crate) base_revision: Option<String>,
+    #[serde(default)]
+    pub(crate) start_snapshot_id: Option<String>,
+    #[serde(default)]
+    pub(crate) runtime_bundle_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub(crate) struct TeamResumePayload {
+    #[serde(default)]
+    pub(crate) workspace: String,
+    #[serde(default)]
+    pub(crate) plan_path: String,
+    #[serde(default)]
+    pub(crate) max_agents: usize,
+    #[serde(default)]
+    pub(crate) resources: HashMap<String, usize>,
+    #[serde(default)]
+    pub(crate) provider: Option<String>,
+    #[serde(default)]
+    pub(crate) model: Option<String>,
+    #[serde(default)]
+    pub(crate) read_only: bool,
+    #[serde(default)]
+    pub(crate) ask: bool,
+    #[serde(default)]
+    pub(crate) context_mode: bool,
+    #[serde(default)]
+    pub(crate) verify: Option<String>,
+    #[serde(default)]
+    pub(crate) verify_nodes: Option<String>,
+    #[serde(default)]
+    pub(crate) mission: Option<String>,
+    #[serde(default)]
+    pub(crate) team: Option<String>,
+    #[serde(default)]
+    pub(crate) team_instance: Option<String>,
+    #[serde(default)]
+    pub(crate) base_revision: Option<String>,
+    #[serde(default)]
+    pub(crate) start_snapshot_id: Option<String>,
+}
 
 pub(crate) struct RunArgs {
     pub(crate) workspace: PathBuf,
@@ -25,10 +153,63 @@ pub(crate) struct RunArgs {
     pub(crate) worktree: bool,
     pub(crate) verify: Option<VerificationLevel>,
     pub(crate) resume: Option<String>,
+    pub(crate) resume_run: Option<String>,
     pub(crate) mission: Option<String>,
     pub(crate) agent: Option<String>,
     pub(crate) conversation: Option<String>,
     pub(crate) prompt: String,
+}
+
+impl RunResumePayload {
+    pub(crate) fn from_args(args: &RunArgs) -> Self {
+        Self {
+            workspace: args.workspace.to_string_lossy().into_owned(),
+            provider: args.provider.clone(),
+            model: args.model.clone(),
+            system_prompt: args.system_prompt.clone(),
+            read_only: args.read_only,
+            ask: args.ask,
+            context_mode: args.context_mode,
+            worktree: args.worktree,
+            verify: args.verify.map(|v| v.as_str().to_string()),
+            mission: args.mission.clone(),
+            agent: args.agent.clone(),
+            conversation: args.conversation.clone(),
+            prompt: args.prompt.clone(),
+            base_revision: None,
+            start_snapshot_id: None,
+            runtime_bundle_id: None,
+        }
+    }
+}
+
+/// Resolve the active Lab runtime bundle for the configured target (default
+/// `forge`). Promotion is a pointer switch, so a restarted worker picks up the
+/// new Pi runtime without editing the installed runtime directory.
+pub(crate) fn resolve_active_runtime_dir(forge: &forge_application::Forge, fallback: &Path) -> PathBuf {
+    let target = std::env::var("FORGE_RUNTIME_TARGET").unwrap_or_else(|_| "forge".into());
+    if let Ok(Some(bundle)) = forge.lab().active_bundle(&target, "global", "*") {
+        if let Some(path) = bundle
+            .manifest
+            .pointer("/pi_runtime_dist/path")
+            .and_then(|v| v.as_str())
+        {
+            let dist = Path::new(path);
+            if dist.is_file() {
+                if let Some(runtime_dir) = dist.parent().and_then(|d| d.parent()) {
+                    eprintln!(
+                        "[forge] active runtime bundle target={} bundle={} version={} dir={}",
+                        target,
+                        bundle.id,
+                        bundle.version,
+                        runtime_dir.display()
+                    );
+                    return runtime_dir.to_path_buf();
+                }
+            }
+        }
+    }
+    fallback.to_path_buf()
 }
 
 pub(crate) fn default_runtime_dir() -> PathBuf {
@@ -185,6 +366,7 @@ pub(crate) fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
     let mut worktree = false;
     let mut verify = None;
     let mut resume = None;
+    let mut resume_run = None;
     let mut mission = None;
     let mut agent = None;
     let mut conversation = None;
@@ -206,6 +388,7 @@ pub(crate) fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
             "--model" => model = Some(next("--model")?),
             "--system-prompt" => system_prompt = next("--system-prompt")?,
             "--resume" => resume = Some(next("--resume")?),
+            "--resume-run" => resume_run = Some(next("--resume-run")?),
             "--mission" => mission = Some(next("--mission")?),
             "--agent" => agent = Some(next("--agent")?),
             "--conversation" => conversation = Some(next("--conversation")?),
@@ -225,7 +408,7 @@ pub(crate) fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
     if read_only && ask {
         return Err("--read-only and --ask are mutually exclusive".into());
     }
-    if words.is_empty() {
+    if words.is_empty() && resume_run.is_none() {
         return Err("missing prompt".into());
     }
     Ok(RunArgs {
@@ -242,6 +425,7 @@ pub(crate) fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
         worktree,
         verify,
         resume,
+        resume_run,
         mission,
         agent,
         conversation,

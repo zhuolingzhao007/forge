@@ -1,7 +1,7 @@
 use crate::cli_support::*;
 use crate::misc_cli::*;
 use crate::team_run::*;
-use forge_application::{default_data_dir, Forge};
+use forge_application::{default_data_dir, Forge, RunLeaseGuard};
 use forge_context::{assemble_context, ContextItem};
 use forge_domain::*;
 use forge_tools::*;
@@ -98,13 +98,54 @@ pub(crate) fn build_context(
 
 pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     let mut args = parse_run_args(args)?;
-    if !args.context_mode {
+    let mut resume_state: Option<RunResumeState> = None;
+    let mut resume_payload: Option<RunResumePayload> = None;
+    if let Some(run_id) = args.resume_run.clone() {
+        let forge = Forge::open(&args.data_dir).map_err(|e| e.to_string())?;
+        let state = forge
+            .recovery()
+            .get_state(&run_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("run {run_id} has no persisted resume state; cannot resume"))?;
+        if state.kind != "run" {
+            return Err(format!(
+                "run {run_id} is a '{}' run; resume it with `forge team --resume-run {run_id}`",
+                state.kind
+            ));
+        }
+        let payload: RunResumePayload = serde_json::from_str(&state.resume_payload_json)
+            .map_err(|e| format!("invalid resume payload for run {run_id}: {e}"))?;
+        if !payload.workspace.is_empty() {
+            args.workspace = PathBuf::from(&payload.workspace);
+            args.workspace_explicit = true;
+        }
+        args.provider = payload.provider.clone();
+        args.model = payload.model.clone();
+        if !payload.system_prompt.is_empty() {
+            args.system_prompt = payload.system_prompt.clone();
+        }
+        args.read_only = payload.read_only;
+        args.ask = payload.ask;
+        args.context_mode = payload.context_mode;
+        args.worktree = payload.worktree;
+        args.verify = payload.verify.as_deref().and_then(VerificationLevel::parse);
+        args.mission = payload.mission.clone();
+        args.agent = payload.agent.clone();
+        args.conversation = payload.conversation.clone();
+        args.prompt = payload.prompt.clone();
+        resume_state = Some(state);
+        resume_payload = Some(payload);
+    }
+    let is_resume = resume_state.is_some();
+    if !is_resume && !args.context_mode {
         args.context_mode = remembered_context_mode(&args.data_dir);
     }
     let thinking_level = Some(
         remembered_thinking_level(&args.data_dir).unwrap_or_else(|| "medium".into()),
     );
     let forge = Forge::open(&args.data_dir).map_err(|e| e.to_string())?;
+    let recovery = forge.recovery();
+    let runtime_dir = resolve_active_runtime_dir(&forge, &args.runtime_dir);
     let agent_registry = forge.agents();
     let agent_revision = match &args.agent {
         Some(id) => {
@@ -132,13 +173,15 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         None => None,
     };
 
-    if let Some(session_id) = &args.resume {
-        if let Some(record) = forge.storage.get_agent_session(session_id).map_err(|e| e.to_string())? {
-            if !args.workspace_explicit {
-                args.workspace = PathBuf::from(&record.workspace_root);
+    if !is_resume {
+        if let Some(session_id) = &args.resume {
+            if let Some(record) = forge.storage.get_agent_session(session_id).map_err(|e| e.to_string())? {
+                if !args.workspace_explicit {
+                    args.workspace = PathBuf::from(&record.workspace_root);
+                }
+            } else {
+                return Err(format!("session not found: {session_id}"));
             }
-        } else {
-            return Err(format!("session not found: {session_id}"));
         }
     }
 
@@ -147,47 +190,95 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     })?;
     let project = forge.projects.open_project(&project_root).map_err(|e| e.to_string())?;
     let environment = prepare_execution_environment(&project_root, &args.data_dir)?;
-    let base_revision = WorkspaceManager::head(&project_root).await.ok().flatten();
+    let base_revision = if let Some(payload) = &resume_payload {
+        payload.base_revision.clone()
+    } else {
+        WorkspaceManager::head(&project_root).await.ok().flatten()
+    };
     let object_store = forge_artifacts::ObjectStore::new(&args.data_dir, forge.storage.clone());
-    let start_snapshot = match object_store.capture_snapshot(
-        &project.id,
-        &project_root,
-        &forge_artifacts::CaptureOptions::default(),
-    ) {
-        Ok(snapshot) => {
-            eprintln!(
-                "[forge] snapshot start={} files={} source={}",
-                snapshot.id,
-                snapshot.metadata.get("file_count").and_then(|v| v.as_u64()).unwrap_or(0),
-                snapshot.source.as_str()
-            );
-            Some(snapshot)
+    let start_snapshot = if let Some(state) = &resume_state {
+        match state
+            .workspace_snapshot_id
+            .as_deref()
+            .and_then(|id| object_store.get_snapshot(id).ok())
+        {
+            Some(snapshot) => Some(snapshot),
+            None => {
+                eprintln!("[forge] stored start snapshot unavailable; capturing current workspace state");
+                object_store
+                    .capture_snapshot(&project.id, &project_root, &forge_artifacts::CaptureOptions::default())
+                    .ok()
+            }
         }
-        Err(err) => {
-            eprintln!("[forge] snapshot capture unavailable: {err}");
-            None
+    } else {
+        match object_store.capture_snapshot(
+            &project.id,
+            &project_root,
+            &forge_artifacts::CaptureOptions::default(),
+        ) {
+            Ok(snapshot) => {
+                eprintln!(
+                    "[forge] snapshot start={} files={} source={}",
+                    snapshot.id,
+                    snapshot.metadata.get("file_count").and_then(|v| v.as_u64()).unwrap_or(0),
+                    snapshot.source.as_str()
+                );
+                Some(snapshot)
+            }
+            Err(err) => {
+                eprintln!("[forge] snapshot capture unavailable: {err}");
+                None
+            }
         }
     };
+    let start_snapshot_id = start_snapshot.as_ref().map(|s| s.id.to_string());
 
-    let mut run = forge
-        .runs
-        .create_run(
-            &project.id,
-            &args.prompt,
-            ExecutionStrategy::Focused,
-            RiskLevel::Low,
-            base_revision.clone(),
-        )
-        .map_err(|e| e.to_string())?;
-    eprintln!("[forge] project={} run={}", project.name, run.id);
-    if let Some(cid) = &conversation_id {
-        if let Err(err) = conversation_service.link_run(cid, &run.id) {
-            eprintln!("[forge] failed to link run to conversation: {err}");
+    let mut run = if let Some(state) = &resume_state {
+        forge
+            .storage
+            .get_run(&state.run_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("run {} not found", state.run_id))?
+    } else {
+        let run = forge
+            .runs
+            .create_run(
+                &project.id,
+                &args.prompt,
+                ExecutionStrategy::Focused,
+                RiskLevel::Low,
+                base_revision.clone(),
+            )
+            .map_err(|e| e.to_string())?;
+        eprintln!("[forge] project={} run={}", project.name, run.id);
+        run
+    };
+    if run.status.is_terminal() {
+        return Err(format!(
+            "run {} is already terminal (status={})",
+            run.id,
+            run.status.as_str()
+        ));
+    }
+    if !is_resume {
+        if let Some(cid) = &conversation_id {
+            if let Err(err) = conversation_service.link_run(cid, &run.id) {
+                eprintln!("[forge] failed to link run to conversation: {err}");
+            }
         }
     }
 
     let mut workspace_root = project_root.clone();
-    if args.worktree {
+    if is_resume {
+        if let Some(state) = &resume_state {
+            if !state.workspace_root.is_empty() {
+                let candidate = PathBuf::from(&state.workspace_root);
+                if candidate.is_dir() {
+                    workspace_root = candidate.canonicalize().unwrap_or(candidate);
+                }
+            }
+        }
+    } else if args.worktree {
         if base_revision.is_none() {
             return Err("--worktree requires a git repository with at least one commit".into());
         }
@@ -201,7 +292,85 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         workspace_root = dest.canonicalize().map_err(|e| e.to_string())?;
     }
 
-    forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
+    let session_id = if let Some(state) = &resume_state {
+        state
+            .session_id
+            .clone()
+            .or_else(|| args.resume.clone())
+            .unwrap_or_else(|| format!("session-{}", run.id))
+    } else {
+        args.resume
+            .clone()
+            .unwrap_or_else(|| format!("session-{}", run.id))
+    };
+    let owner = lease_owner();
+    let pid = std::process::id() as i64;
+    let mut lease_guard: Option<RunLeaseGuard>;
+    let mut heartbeat: Option<LeaseHeartbeat>;
+    let generation: u64;
+    if let Some(state) = &resume_state {
+        let (plan, guard) = recovery
+            .begin_resume(&state.run_id, &owner, Some(pid), DEFAULT_RUN_LEASE_TTL_MS)
+            .map_err(|e| e.to_string())?;
+        eprintln!(
+            "[forge] resume run={} generation={} phase={} checkpoints={} completed_tasks={} pending_tasks={} edits_applied={} edits_conflicts={} processes_checked={}",
+            plan.run_id,
+            plan.generation,
+            plan.phase,
+            plan.checkpoint_count,
+            plan.completed_tasks.len(),
+            plan.pending_tasks.len(),
+            plan.edit_reconciliation.applied,
+            plan.edit_reconciliation.conflicts,
+            plan.process_reconciliation.checked
+        );
+        for entry in &plan.edit_reconciliation.entries {
+            if entry.contains("needs human") {
+                eprintln!("[forge] reconcile: {entry}");
+            }
+        }
+        generation = guard.generation();
+        forge.runs.transition(&mut run, RunStatus::Recovering).map_err(|e| e.to_string())?;
+        heartbeat = Some(LeaseHeartbeat::spawn(
+            recovery.clone(),
+            run.id.to_string(),
+            owner.clone(),
+            generation,
+            DEFAULT_RUN_LEASE_TTL_MS,
+        ));
+        lease_guard = Some(guard);
+        forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
+    } else {
+        let mut payload = RunResumePayload::from_args(&args);
+        payload.workspace = project_root.to_string_lossy().into_owned();
+        payload.base_revision = base_revision.clone();
+        payload.start_snapshot_id = start_snapshot_id.clone();
+        let payload_value = serde_json::to_value(&payload).map_err(|e| e.to_string())?;
+        recovery
+            .start_run(
+                run.id.as_str(),
+                "run",
+                Some(session_id.as_str()),
+                &workspace_root.to_string_lossy(),
+                start_snapshot_id.as_deref(),
+                run.plan_revision,
+                &payload_value,
+            )
+            .map_err(|e| e.to_string())?;
+        let guard = recovery
+            .acquire_lease(run.id.as_str(), &owner, Some(pid), DEFAULT_RUN_LEASE_TTL_MS)
+            .map_err(|e| e.to_string())?;
+        generation = guard.generation();
+        heartbeat = Some(LeaseHeartbeat::spawn(
+            recovery.clone(),
+            run.id.to_string(),
+            owner.clone(),
+            generation,
+            DEFAULT_RUN_LEASE_TTL_MS,
+        ));
+        lease_guard = Some(guard);
+        forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
+    }
 
     let gateway = Arc::new(
         ToolGateway::new(&workspace_root, policy_from_flags(args.read_only, args.ask))
@@ -216,13 +385,9 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
                 Some(environment.resources),
             ),
     );
-    let (runtime, pi_sdk_version) = start_runtime(args.runtime_dir.clone(), args.data_dir.clone(), Arc::new(SharedGateway(gateway))).await?;
+    let (runtime, pi_sdk_version) = start_runtime(runtime_dir.clone(), args.data_dir.clone(), Arc::new(SharedGateway(gateway))).await?;
 
-    let session_id = args
-        .resume
-        .clone()
-        .unwrap_or_else(|| format!("session-{}", run.id));
-    let invocation_id = format!("invocation-{}", run.id);
+    let invocation_id = format!("invocation-{}-gen{}", run.id, generation);
     let agent_model = agent_revision.as_ref().and_then(|rev| match (&rev.model_policy.provider, &rev.model_policy.model) {
         (Some(p), Some(m)) => Some((p.as_str(), m.as_str())),
         _ => None,
@@ -291,6 +456,7 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         base_prompt.clone()
     });
     let session_dir = args.data_dir.join("sessions").join(&session_id);
+    let restore = args.resume.is_some() || (is_resume && session_dir_has_files(&session_dir));
     let manifest_skills = session_skills.clone();
     let manifest_tools = session_tools.clone();
     let created = runtime
@@ -306,7 +472,7 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             persistence: Some(SessionPersistence {
                 mode: "persistent".into(),
                 directory: Some(session_dir.to_string_lossy().into_owned()),
-                restore: args.resume.is_some(),
+                restore,
             }),
         })
         .await
@@ -345,32 +511,51 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         "verify": args.verify.map(|v| v.as_str()),
         "resume": args.resume.is_some(),
     });
-    if let Err(err) = record_execution_manifest(
-        &forge,
-        &run.id,
-        agent_refs,
-        created.model.as_ref().or(model.as_ref()),
-        &manifest_skills,
-        &manifest_tools,
-        &project.id,
-        &project_root,
-        &workspace_root,
-        &args.runtime_dir,
-        start_snapshot.as_ref(),
-        manifest_policy,
-        Some(pi_sdk_version.as_str()),
+    if !is_resume {
+        if let Err(err) = record_execution_manifest(
+            &forge,
+            &run.id,
+            agent_refs,
+            created.model.as_ref().or(model.as_ref()),
+            &manifest_skills,
+            &manifest_tools,
+            &project.id,
+            &project_root,
+            &workspace_root,
+            &runtime_dir,
+            start_snapshot.as_ref(),
+            manifest_policy,
+            Some(pi_sdk_version.as_str()),
+            None,
+            Vec::new(),
+        ) {
+            eprintln!("[forge] execution manifest unavailable: {err}");
+        }
+    }
+    if let Err(err) = recovery.checkpoint(
+        run.id.as_str(),
+        Some(generation),
+        "session_created",
         None,
-        Vec::new(),
+        Some(&session_id),
+        start_snapshot_id.as_deref(),
+        &json!({
+            "model": created.model.as_ref().map(|m| format!("{}/{}", m.provider, m.id)),
+            "restore": restore,
+            "resumed": is_resume,
+        }),
     ) {
-        eprintln!("[forge] execution manifest unavailable: {err}");
+        eprintln!("[forge] checkpoint failed: {err}");
     }
 
     install_ctrl_c(&runtime, &session_id);
 
     let mut prompt_images: Vec<forge_protocol::runtime::PromptImage> = Vec::new();
     if let Some(cid) = &conversation_id {
-        if let Err(err) = conversation_service.send_message(cid, SenderKind::User, None, &args.prompt, &[], None) {
-            eprintln!("[forge] failed to record user message: {err}");
+        if !is_resume {
+            if let Err(err) = conversation_service.send_message(cid, SenderKind::User, None, &args.prompt, &[], None) {
+                eprintln!("[forge] failed to record user message: {err}");
+            }
         }
         match conversation_service.recent_image_attachments(cid, 4) {
             Ok(images) => {
@@ -391,9 +576,24 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         }
     }
 
+    let prompt_text = if is_resume {
+        if restore {
+            format!(
+                "Resume interrupted run {}. The prior session history and workspace state have been restored. Continue the original task from where it stopped without repeating completed work. Original request:\n\n{}",
+                run.id, args.prompt
+            )
+        } else {
+            format!(
+                "Resume interrupted run {} in a fresh session. The workspace may already contain partial work from the interrupted attempt; reconcile it before continuing. Original request:\n\n{}",
+                run.id, args.prompt
+            )
+        }
+    } else {
+        args.prompt.clone()
+    };
     let mut events = runtime.subscribe();
     let accepted = runtime
-        .prompt_with_images(&session_id, &invocation_id, &args.prompt, prompt_images)
+        .prompt_with_images(&session_id, &invocation_id, &prompt_text, prompt_images)
         .await
         .map_err(|e| e.to_string())?;
     if !accepted.accepted {
@@ -427,11 +627,37 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
                 let _ = std::io::stdout().flush();
             }
             "agent.toolStarted" => {
-                eprintln!("\n[forge] → {}({})", event_field(params, "name"), params.get("arguments").cloned().unwrap_or(Value::Null));
+                let tool_name = event_field(params, "name");
+                let tool_call_id = params.get("toolCallId").and_then(|v| v.as_str()).unwrap_or("");
+                eprintln!("\n[forge] → {}({})", tool_name, params.get("arguments").cloned().unwrap_or(Value::Null));
+                if let Err(err) = recovery.checkpoint(
+                    run.id.as_str(),
+                    Some(generation),
+                    "tool_started",
+                    None,
+                    Some(&session_id),
+                    start_snapshot_id.as_deref(),
+                    &json!({"tool": tool_name, "tool_call_id": tool_call_id}),
+                ) {
+                    eprintln!("[forge] checkpoint failed: {err}");
+                }
             }
             "agent.toolFinished" => {
+                let tool_name = event_field(params, "name");
                 let ok = !params.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
-                eprintln!("[forge] ← {} {}", event_field(params, "name"), if ok { "ok" } else { "error" });
+                let tool_call_id = params.get("toolCallId").and_then(|v| v.as_str()).unwrap_or("");
+                eprintln!("[forge] ← {} {}", tool_name, if ok { "ok" } else { "error" });
+                if let Err(err) = recovery.checkpoint(
+                    run.id.as_str(),
+                    Some(generation),
+                    "tool_finished",
+                    None,
+                    Some(&session_id),
+                    start_snapshot_id.as_deref(),
+                    &json!({"tool": tool_name, "tool_call_id": tool_call_id, "is_error": !ok}),
+                ) {
+                    eprintln!("[forge] checkpoint failed: {err}");
+                }
             }
             "agent.usage" => {
                 if let Some(usage) = params.get("usage") {
@@ -449,6 +675,17 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             }
             "agent.completed" => {
                 println!("\n[forge] completed");
+                if let Err(err) = recovery.checkpoint(
+                    run.id.as_str(),
+                    Some(generation),
+                    "agent_completed",
+                    None,
+                    Some(&session_id),
+                    start_snapshot_id.as_deref(),
+                    &json!({"assistant_chars": assistant_text.chars().count()}),
+                ) {
+                    eprintln!("[forge] checkpoint failed: {err}");
+                }
                 break;
             }
             "agent.aborted" => {
@@ -547,6 +784,23 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         ) {
             eprintln!("[forge] mission handoff failed: {err}");
         }
+    }
+    let final_status = run.status.as_str().to_string();
+    if let Err(err) = recovery.finish(
+        run.id.as_str(),
+        Some(generation),
+        &final_status,
+        &final_status,
+        &json!({"exit_code": exit_code, "status": final_status}),
+    ) {
+        eprintln!("[forge] failed to record resume completion: {err}");
+    }
+    if let Some(guard) = lease_guard.take() {
+        let mut guard = guard;
+        guard.release();
+    }
+    if let Some(heartbeat) = heartbeat.take() {
+        heartbeat.stop();
     }
     let _ = capture_run_change_set(
         &forge.storage,
@@ -724,6 +978,12 @@ pub(crate) fn collect_run_observations(forge: &Forge, run_id: &str) {
         }
         Err(err) => eprintln!("[forge] observation collection unavailable: {err}"),
     }
+}
+
+fn session_dir_has_files(dir: &Path) -> bool {
+    std::fs::read_dir(dir)
+        .map(|mut entries| entries.next().is_some())
+        .unwrap_or(false)
 }
 
 pub(crate) async fn start_runtime(runtime_dir: PathBuf, data_dir: PathBuf, handler: Arc<dyn ToolHandler>) -> Result<(Arc<PiRuntime>, String), String> {

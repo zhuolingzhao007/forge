@@ -96,6 +96,54 @@ pub fn execution_manifest_fingerprint(manifest: &ExecutionManifest) -> String {
     blake3::hash(canonical.as_bytes()).to_hex().to_string()
 }
 
+/// Durable cursor for a run that can be resumed after a process restart or a
+/// runtime generation switch.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RunResumeState {
+    pub run_id: String,
+    /// `run` for a single-agent run, `team` for a team plan run.
+    pub kind: String,
+    pub generation: u64,
+    pub runtime_bundle_id: Option<String>,
+    pub phase: String,
+    pub session_id: Option<String>,
+    pub workspace_root: String,
+    pub workspace_snapshot_id: Option<String>,
+    pub plan_revision: u64,
+    pub last_event_seq: i64,
+    pub resume_payload_json: String,
+    /// active | resuming | paused | completed | failed | cancelled
+    pub status: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// Append-only checkpoint recorded at a safe execution boundary.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RunCheckpoint {
+    pub id: String,
+    pub run_id: String,
+    pub sequence: i64,
+    pub phase: String,
+    pub task_id: Option<String>,
+    pub session_id: Option<String>,
+    pub snapshot_id: Option<String>,
+    pub payload_json: String,
+    pub created_at: i64,
+}
+
+/// Cross-process execution lease with generation fencing.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RunLease {
+    pub run_id: String,
+    pub owner: String,
+    pub pid: Option<i64>,
+    pub generation: u64,
+    pub heartbeat_at: i64,
+    pub expires_at: i64,
+    pub created_at: i64,
+}
+
 impl ExecutionManifest {
     pub fn new(run_id: RunId, forge_version: impl Into<String>) -> Self {
         Self {

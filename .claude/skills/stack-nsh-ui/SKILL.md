@@ -16,7 +16,7 @@ description: 本项目 NSH 桌面 UI（apps/desktop/ui 的 TSX + nsh-shadcn 与 
 - 样式：8px 网格、语义 token 类名（`bg-background`/`text-muted-foreground`/`border-border`/`bg-card` 等，见 `theme.json` 与 `docs/UI_SPEC.md`）；动态尺寸/滚动用 `style={{ minHeight: 0, flex: 1 }}` + class
 - 状态管理：`src/store.ts` 的 `createAppState()` 作组合根，信号与派生选择器在 `src/state/core.ts`，按领域拆 `attachments/chat/team/settings` 切片；组件里 `s.xxx()` 读、`s.xxx.set(...)` 写（新增状态先放 `core.ts` 或对应切片，再在 `store.ts` 显式暴露到 `AppState`）
 - 调用后端：统一 `src/api.ts` 的 `api(route, body= {})` → `ForgeApi.request(route, JSON.stringify(body))`，返回解析后的 JSON；不要直接写 `ForgeApi`
-- 现有路由：`/bootstrap`、`/pick_project`、`/open_project`、`/run`、`/cancel`、`/live`、`/events`（见 `ext/ui-native/src/lib.rs` 的 `handle` match 与 `store.ts`）
+- 现有路由：以 `ext/ui-native/src/lib.rs` 的 `handle` match 为准（`/bootstrap`、`/pick_project`、`/open_project`、`/run`、`/cancel`、`/live`、`/events`、`/team/plan`、`/team/start`、`/thread/policy`、`/task/delete` 等；团队路由在 `team.rs`/`handlers.rs`，工程视图在 `engineering.rs`）
 - 长任务/轮询：`store.ts` 的 `refreshBootstrap`/定时刷新 `/live` 与 `/bootstrap`；取消走 `/cancel`（`forge-nsh` 侧取消集合）
 - Rust 原生模块：`ext/ui-native/src/lib.rs` 的 `ForgeApi::request` 用 `blocking(...)` 包同步逻辑；路由 handler 放 `handle(route, body) -> Result<String, String>`，返回 JSON 字符串
 - 原生文件选择：`/pick_project` 直接用 `nsh_core::file_dialog::OpenDialog::folders()` + `pick_paths`
@@ -24,7 +24,7 @@ description: 本项目 NSH 桌面 UI（apps/desktop/ui 的 TSX + nsh-shadcn 与 
 ## 配方：在本项目里怎么做
 ### 新增一个 UI 页面/面板动作
 1. 需要数据：先在 `src/types.ts` 加类型，`ext/ui-native/src/lib.rs` 的 `handle` 加路由（必要时调 `Forge` facade）
-2. 在 `src/store.ts` 加 signal + 加载/触发函数（参照 `loadRun`/`openProject`/`refreshBootstrap`）
+2. 在 `src/state/<领域>.ts`（如 `chat.ts`/`team.ts`/`settings.ts`）加 signal + 加载/触发函数，再在 `src/store.ts` 的 `createAppState()` 暴露到 `AppState`（参照 `loadRun`/`openProject`/`refreshBootstrap`）
 3. 新建或修改 `src/components/Xxx.tsx`，在 `App.tsx` 组装；文案按 `docs/UI_SPEC.md`，中文界面
 4. 验证：`cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh check`；需要看界面时 `PATH="$HOME/.cargo/bin:$PATH" nsh run .`（TSX 热更新，Rust 改动会重建重启）
 5. 改 UI 测试时更新 `App.test.tsx`（当前测试断言窗口文本包含 "Forge" 与 "任务对话"）
@@ -55,3 +55,4 @@ description: 本项目 NSH 桌面 UI（apps/desktop/ui 的 TSX + nsh-shadcn 与 
 - TSX 改动后先 `nsh check`；Rust/桥接改动后 `nsh check` 再 `nsh run .` 观察重建输出
 
 ## 经验规则（由 /retro 根据实际运行自动追加，每条注明日期和依据）
+- [2026-12-21 ×1] 仅 macOS 原生宿主（`nsh run .`），没有 web 目标：`ext/ui-native` 依赖 tokio/SQLite 无法编译到 wasm，不要用 `nsh run --target web` 或为 web 端改兼容；端到端验证用 `nsh run .` + `nsh test --attach`（`docs/UI_SPEC.md` 已写明）。来源：thunder 会话（用户确认「有 macOS 端、没有 web 端」）

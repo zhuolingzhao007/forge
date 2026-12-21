@@ -8,13 +8,13 @@ description: 本项目 Pi Node 运行时（runtime/pi，@forge/pi-runtime）开�
 
 ## 技术栈与位置
 - 框架 / 版本：TypeScript 5.9（`tsc -p tsconfig.json` 输出到 `dist/`），包 `@forge/pi-runtime`（私有），`@mariozechner/pi-coding-agent 0.73.1`、`typebox 1.4.10`、Node 24
-- 代码位置：`runtime/pi/src/main.ts`（入口，监听 stdio）、`src/rpc.ts`（`RpcPeer` NDJSON JSON-RPC 2.0）、`src/runtime.ts`（`PiRuntimeAdapter`，session 管理 + 工具 schema）；编译件 `runtime/pi/dist/`（已被 git 追踪/也是运行产物）
-- 测试位置与写法：无独立测试文件；由 Rust 侧 `forge-runtime` 的 `MockRuntime` 与 CLI 集成测试覆盖，协议级验证用 `forge doctor` / 真跑 CLI
+- 代码位置：`runtime/pi/src/main.ts`（入口，监听 stdio）、`src/rpc.ts`（`RpcPeer` NDJSON JSON-RPC 2.0）、`src/runtime.ts`（`PiRuntimeAdapter`，session 管理 + 工具 schema），以及 `context-tools.ts`（ctx_* schema）、`model-config.ts`、`provider-auth.ts`、`thinking.ts`、`tool-result.ts`、`idle-watchdog.ts`；编译件 `runtime/pi/dist/` 是 gitignore 的构建产物（不入库，`forge doctor` 检查入口）
+- 测试位置与写法：`runtime/pi/test/*.test.mjs`（`node --test`；`pnpm --filter @forge/pi-runtime test`），覆盖 model-config / provider-auth / thinking / tool-result / idle-watchdog / context-tools；另有 Rust 侧 `forge-runtime` 的 `MockRuntime` 与 CLI 集成测试，协议级验证用 `forge doctor` / 真跑 CLI
 
 ## 本项目的写法（附真实示例）
 - 协议：一行一条 JSON-RPC 2.0；stdout 只写协议帧，日志走 `console.error`（stderr）；`main.ts` 里 `peer.onRequest` 分发到 `adapter.handle(method, params)`，`runtime.shutdown` 先响应再退出
 - 方法集：`runtime.initialize`、`runtime.health`、`runtime.shutdown`、`models.list`、`session.create`、`session.prompt`、`session.abort`、`session.close`（见 `docs/RUNTIME_PROTOCOL.md`）
-- 工具：仅暴露 Rust allowlist 中的自定义工具，`TOOL_SCHEMAS`（`runtime.ts` 第 47 行起）用 `typebox` 定义参数；工具执行统一回给 Rust 的 `tool.execute`，不直接碰文件系统
+- 工具：仅暴露 Rust allowlist 中的自定义工具，`TOOL_SCHEMAS`（`runtime.ts`，ctx_* 在 `context-tools.ts` 的 `CONTEXT_TOOL_SCHEMAS`）用 `typebox` 定义参数；工具执行统一回给 Rust 的 `tool.execute`，不直接碰文件系统
 - Pi 配置：`createAgentSession` + 空 `ResourceLoader`（禁用自动发现扩展/技能/模板）；`SessionManager.create` / `continueRecent` 持久化到 Rust 传入目录
 - 事件：`agent.started`、`agent.textDelta {sequence,text}`、`agent.toolStarted`、`agent.toolFinished`、`agent.usage`、`agent.completed`、`agent.failed`、`agent.aborted`
 - 构建：`pnpm build:runtime`（根目录）→ `pnpm --filter @forge/pi-runtime build`；运行 `node runtime/pi/dist/main.js`
@@ -25,7 +25,7 @@ description: 本项目 Pi Node 运行时（runtime/pi，@forge/pi-runtime）开�
 2. `crates/forge-protocol/src/tools.rs`：需要的 wire 类型
 3. `runtime/pi/src/runtime.ts`：`TOOL_SCHEMAS` 加 schema，并在 `defineTool` 注册（走 Rust `tool.execute` 调用）
 4. `docs/RUNTIME_PROTOCOL.md` 的工具列表同步
-5. 验证：`pnpm build:runtime` + `PATH="$HOME/.cargo/bin:$PATH" cargo test --workspace`；`forge doctor` 确认 pi runtime 路径 ok
+5. 验证：`pnpm --filter @forge/pi-runtime test` + `pnpm build:runtime` + `PATH="$HOME/.cargo/bin:$PATH" cargo test --workspace`；`forge doctor` 确认 pi runtime 路径 ok
 
 ### 修改协议方法 / 事件
 1. 先改 `crates/forge-protocol/src/runtime.rs` 与 Rust 客户端 `crates/forge-runtime/src/client.rs` / `process.rs`

@@ -51,14 +51,16 @@ export function ToolStrip(props: {
             </If>
           </View>
 
-          <View class="flex-1 flex-row items-center gap-1.5" style={{ minWidth: 0 }}>
+          <View class="flex-1 flex-row items-center gap-1.5 overflow-hidden" style={{ minWidth: 0 }}>
             <If when={props.running()}>
               <If when={runningTool() !== undefined}>
                 <Text class="text-[12px] text-muted-foreground" style={{ flexShrink: 0 }}>正在执行</Text>
-                <Text class="font-mono text-[12px] text-foreground truncate" style={{ fontWeight: 550 }}>
+                <Text class="font-mono text-[12px] text-foreground truncate" style={{ fontWeight: 550, flexShrink: 0 }}>
                   {runningTool()!.name}
                 </Text>
-                <Text class="font-mono text-[11.5px] text-muted-foreground truncate">{runningTool()!.arg}</Text>
+                <Text class="font-mono text-[11.5px] text-muted-foreground flex-1 truncate" style={{ minWidth: 0 }}>
+                  {runningTool()!.arg}
+                </Text>
               </If>
               <If when={runningTool() === undefined}>
                 <Text class="text-[12px] text-muted-foreground">正在继续处理…</Text>

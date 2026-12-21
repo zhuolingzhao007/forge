@@ -3,6 +3,7 @@
   "id": "com.example.ui",
   "version": "1.0.0",
   "build": 1,
+  "icon": "icon.png",
   "dependencies": {
     "ui-native": {
       "path": "ext/ui-native"

@@ -45,6 +45,100 @@
     }
 
     #[test]
+    fn resume_run_args_allow_missing_prompt_and_team_plan() {
+        let run = parse_run_args(vec!["--resume-run".into(), "run-1".into()]).unwrap();
+        assert_eq!(run.resume_run.as_deref(), Some("run-1"));
+        assert!(run.prompt.is_empty());
+        let team = crate::team_run::parse_team_args(vec!["--resume-run".into(), "run-1".into()]).unwrap();
+        assert_eq!(team.resume_run.as_deref(), Some("run-1"));
+        assert!(team.plan_path.as_os_str().is_empty());
+        assert!(parse_run_args(vec!["--resume-run".into()]).is_err());
+        assert!(crate::team_run::parse_team_args(vec!["--resume-run".into()]).is_err());
+        assert!(parse_run_args(vec!["--resume-run".into(), "r".into(), "extra prompt".into()]).unwrap().prompt == "extra prompt");
+    }
+
+    #[test]
+    fn persisted_task_statuses_preserve_succeeded_and_reset_interrupted() {
+        let mut graph = TaskGraph::new();
+        for id in ["a", "b", "c"] {
+            graph
+                .add_task(Task {
+                    id: TaskId::from(id),
+                    run_id: RunId::from("r"),
+                    objective: id.into(),
+                    kind: TaskKind::Implement,
+                    status: TaskStatus::Pending,
+                    dependencies: vec![],
+                    profile: "worker".into(),
+                    skills: vec![],
+                    scope: FileScope::default(),
+                    isolation: "shared".into(),
+                    risk: RiskLevel::Low,
+                    acceptance: vec![],
+                    resources: vec![],
+                    revision: 0,
+                })
+                .unwrap();
+        }
+        let persisted = HashMap::from([
+            ("a".to_string(), "succeeded".to_string()),
+            ("b".to_string(), "running".to_string()),
+            ("c".to_string(), "failed".to_string()),
+        ]);
+        crate::team_run::apply_persisted_task_statuses(&mut graph, &persisted);
+        assert_eq!(graph.tasks[&TaskId::from("a")].status, TaskStatus::Succeeded);
+        assert_eq!(graph.tasks[&TaskId::from("b")].status, TaskStatus::Pending);
+        assert_eq!(graph.tasks[&TaskId::from("c")].status, TaskStatus::Pending);
+    }
+
+    #[tokio::test]
+    async fn recover_marks_paused_and_preserves_resume_state_and_checkpoints() {
+        let dir = temp_data_dir("recover-state");
+        let workspace = dir.join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let forge = Forge::open(&dir).unwrap();
+        let project = forge.projects.open_project(&workspace).unwrap();
+        let run = forge
+            .runs
+            .create_run(&project.id, "long task", ExecutionStrategy::Focused, RiskLevel::Low, None)
+            .unwrap();
+        let mut loaded = forge.storage.get_run(run.id.as_str()).unwrap().unwrap();
+        forge.runs.transition(&mut loaded, RunStatus::Executing).unwrap();
+        let recovery = forge.recovery();
+        recovery
+            .start_run(
+                run.id.as_str(),
+                "run",
+                Some("session-1"),
+                &workspace.to_string_lossy(),
+                None,
+                0,
+                &json!({"workspace": workspace, "prompt": "long task"}),
+            )
+            .unwrap();
+        recovery
+            .checkpoint(run.id.as_str(), Some(1), "tool_started", None, Some("session-1"), None, &json!({"tool": "read_file"}))
+            .unwrap();
+        let _guard = recovery.acquire_lease(run.id.as_str(), "pid:test", None, 60_000).unwrap();
+        let code = cmd_recover(vec![
+            "--data-dir".into(),
+            dir.to_string_lossy().into_owned(),
+            "--mark-paused".into(),
+        ])
+        .await
+        .unwrap();
+        assert_eq!(code, 0);
+        let paused = forge.storage.get_run(run.id.as_str()).unwrap().unwrap();
+        assert_eq!(paused.status, RunStatus::Paused);
+        let state = recovery.get_state(run.id.as_str()).unwrap().unwrap();
+        assert_eq!(state.status, "paused");
+        assert_eq!(state.phase, "paused");
+        assert!(recovery.get_lease(run.id.as_str()).unwrap().is_none());
+        assert!(recovery.list_checkpoints(run.id.as_str(), 10).unwrap().len() >= 3);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn resolves_remembered_model_and_honors_explicit_override() {
         let dir = temp_data_dir("model");
         std::fs::write(
