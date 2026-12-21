@@ -1,7 +1,7 @@
 import { signal, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { UiTool } from "../../types";
-import { formatDuration, toolIcon } from "../../ui/format";
+import { formatDuration } from "../../ui/format";
 import { Chip } from "../../ui/primitives";
 import { ToolRow } from "./ToolRow";
 
@@ -9,13 +9,7 @@ function toolKey(turnId: string, tool: UiTool, index: number): string {
   return turnId + ":" + tool.key + ":" + index;
 }
 
-function chipWrapClass(tool: UiTool, retrying: boolean): string {
-  if (retrying || tool.state === "running") return "border-primary bg-accent-weak text-accent";
-  if (tool.state === "failed") return "border-danger bg-danger-weak text-danger";
-  return "border-border bg-surface-2 text-muted-foreground";
-}
-
-/** Default-collapsed tool activity strip: live summary + chips when closed, full trace when opened. */
+/** Default-collapsed tool activity strip: only the current tool while closed, full trace when opened. */
 export function ToolStrip(props: {
   turnId: () => string;
   tools: () => UiTool[];
@@ -40,11 +34,6 @@ export function ToolStrip(props: {
     } finally {
       retrying.set(null);
     }
-  };
-
-  const openTool = (key: string) => {
-    if (!open()) open.set(true);
-    if (!props.expanded(key)) props.onToggle(key);
   };
 
   return (
@@ -87,6 +76,9 @@ export function ToolStrip(props: {
               <If when={runningTool() === undefined}>
                 <Text class="text-[12px] text-muted-foreground">正在继续处理…</Text>
               </If>
+              <If when={failedCount() > 0}>
+                <Chip label={`${failedCount()} 失败`} tone="danger" />
+              </If>
             </If>
             <If when={!props.running()}>
               <Text class="text-[12px] text-foreground" style={{ fontWeight: 550, flexShrink: 0 }}>
@@ -110,69 +102,6 @@ export function ToolStrip(props: {
               <Icon name={open() ? "chevron-up" : "chevron-down"} size={14} />
             </View>
           </View>
-        </View>
-
-        <View class="flex-row flex-wrap items-center gap-[5px] px-3 pb-[9px]">
-          <Each of={props.tools()} key={(tool, index) => props.turnId() + ":" + tool.key + ":" + index}>
-            {(tool, index) => {
-              const key = () => toolKey(props.turnId(), tool(), index());
-              const isRetrying = () => retrying() === tool().key;
-              const retryable = () => tool().state === "failed" && props.canRetry();
-              return (
-                <View class={"flex-row items-center rounded-[6px] border overflow-hidden " + chipWrapClass(tool(), isRetrying())}>
-                  <View
-                    class="flex-row items-center gap-[4px] h-[22px] pl-[7px] pr-[6px] font-mono text-[10.5px] transition duration-150 hover:bg-surface"
-                    role="button"
-                    accessibilityLabel={`${tool().name} ${tool().state}`}
-                    onPress={() => openTool(key())}
-                  >
-                    <If when={isRetrying() || tool().state === "running"}>
-                      <View class="animate-spin">
-                        <Icon name="loader-circle" size={11} />
-                      </View>
-                    </If>
-                    <If when={!isRetrying() && tool().state === "failed"}>
-                      <View class="text-danger">
-                        <Icon name="circle-alert" size={11} />
-                      </View>
-                    </If>
-                    <If when={!isRetrying() && tool().state !== "running" && tool().state !== "failed"}>
-                      <View class="text-success">
-                        <Icon name={toolIcon(tool().name)} size={11} />
-                      </View>
-                    </If>
-                    <Text class="font-mono text-[10.5px]">{tool().name}</Text>
-                    <If when={tool().state === "failed" && !isRetrying()}>
-                      <Text class="font-mono text-[10.5px]">· 失败</Text>
-                    </If>
-                    <If when={isRetrying()}>
-                      <Text class="text-[10px]">重试中</Text>
-                    </If>
-                  </View>
-                  <If when={(retryable() || isRetrying()) && props.canRetry()}>
-                    <If when={retryable() && !isRetrying()}>
-                      <View
-                        class="h-[22px] w-[24px] items-center justify-center text-danger transition duration-150 hover:bg-surface"
-                        role="button"
-                        accessibilityLabel={`重试 ${tool().name}`}
-                        testID={"tool-chip-retry-" + tool().key}
-                        onPress={() => void triggerRetry(tool())}
-                      >
-                        <Icon name="refresh-cw" size={11} />
-                      </View>
-                    </If>
-                    <If when={isRetrying()}>
-                      <View class="h-[22px] w-[24px] items-center justify-center">
-                        <View class="animate-spin">
-                          <Icon name="loader-circle" size={11} />
-                        </View>
-                      </View>
-                    </If>
-                  </If>
-                </View>
-              );
-            }}
-          </Each>
         </View>
 
         <If when={open()}>
