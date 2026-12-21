@@ -3,7 +3,7 @@ import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import type { TeamRunState, TeamTaskState, VerificationItem } from "../../types";
 import { formatDuration, statusLabel, statusTone } from "../../ui/format";
-import { Btn, Chip } from "../../ui/primitives";
+import { Chip } from "../../ui/primitives";
 import { VerificationCard } from "../../ui/cards";
 import { TeamTaskCard } from "./TeamTaskCard";
 
@@ -21,10 +21,6 @@ export function TeamRunView(props: { s: AppState }) {
   };
   const statusCls = () => statusTone(tr().status);
   const taskKey = (task: TeamTaskState) => tr().runId + ":" + (task.taskId || task.localId);
-  const linkCandidates = () => {
-    const rid = s.teamRunId() || tr().runId;
-    return s.filteredTasks().filter((task) => !task.runIds.includes(rid));
-  };
   const collapsed = signal<Record<string, boolean>>({});
   const toggle = (key: string) => collapsed.update((m) => ({ ...m, [key]: !m[key] }));
 
@@ -73,27 +69,6 @@ export function TeamRunView(props: { s: AppState }) {
           </Text>
         </If>
       </View>
-
-      <If when={!tr().running && linkCandidates().length > 0}>
-        <View class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3">
-          <Text class="text-[11.5px] text-muted-foreground">
-            这是一个独立团队任务，可归并到已有对话，后续继续在原任务中查看和执行：
-          </Text>
-          <View class="flex-row flex-wrap gap-1.5">
-            <Each of={linkCandidates()} key={(task) => task.id}>
-              {(task) => (
-                <Btn
-                  variant="pill"
-                  onPress={() => void s.linkTeamRun(task().id)}
-                  testID={"team-link-" + task().id}
-                >
-                  <Text class="text-[11.5px] text-foreground">归并到「{task().title}」</Text>
-                </Btn>
-              )}
-            </Each>
-          </View>
-        </View>
-      </If>
 
       <Each of={tasks()} key={(task) => taskKey(task)}>
         {(task) => {

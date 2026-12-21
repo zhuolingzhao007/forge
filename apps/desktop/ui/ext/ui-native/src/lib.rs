@@ -555,36 +555,6 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         }
         "/team/plan" => team::plan_team_route(&data_dir, &params),
         "/team/start" => team::start_team_route(&data_dir, &params),
-        "/team/link" => {
-            let run_id = params.get("runId").and_then(|v| v.as_str()).ok_or("missing runId")?;
-            let thread_id = params.get("threadId").and_then(|v| v.as_str()).ok_or("missing threadId")?;
-            if !tasks::is_safe_id(run_id) || !tasks::is_safe_id(thread_id) {
-                return Err("invalid runId or threadId".into());
-            }
-            let forge = forge_for(&data_dir)?;
-            if forge.storage.get_run(run_id).map_err(|e| e.to_string())?.is_none() {
-                return Err("run not found".into());
-            }
-            if forge
-                .storage
-                .list_runs_for_task(thread_id, 1)
-                .map_err(|e| e.to_string())?
-                .is_empty()
-            {
-                return Err("target conversation not found".into());
-            }
-            if team::team_map()
-                .lock()
-                .map_err(|e| e.to_string())?
-                .get(run_id)
-                .map(|team| team.running)
-                .unwrap_or(false)
-            {
-                return Err("团队任务正在执行，不能归并".into());
-            }
-            forge.storage.set_run_thread_id(run_id, thread_id).map_err(|e| e.to_string())?;
-            Ok(json!({"ok": true, "runId": run_id, "threadId": thread_id}).to_string())
-        }
         "/live" => Ok(json!({"runs": live_json(), "teams": team::teams_json()}).to_string()),
         "/cancel" => {
             let run_id = params.get("run_id").and_then(|v| v.as_str()).ok_or("missing run_id")?;

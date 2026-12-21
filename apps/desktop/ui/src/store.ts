@@ -45,7 +45,6 @@ export function createAppState() {
     clearTeamAttachments,
     requestPoll,
     refreshRunLists: settings.refreshRunLists,
-    loadRun: chat.loadRun,
   });
 
   let polling = false;
@@ -205,7 +204,7 @@ export function createAppState() {
     teamRunning: core.teamRunning, anyBusy: core.anyBusy, filteredTasks: core.filteredTasks, modelSpec: core.modelSpec,
     // team
     generateTeamPlan: team.generateTeamPlan, usePlanForTeam: team.usePlanForTeam, startTeam: team.startTeam,
-    cancelTeam: team.cancelTeam, resetTeamForm: team.resetTeamForm, linkTeamRun: team.linkTeamRun,
+    cancelTeam: team.cancelTeam, resetTeamForm: team.resetTeamForm,
     // settings & projects
     refreshBootstrap: settings.refreshBootstrap, saveSettings: settings.saveSettings, setModel: settings.setModel,
     setThinkingLevel: settings.setThinkingLevel,

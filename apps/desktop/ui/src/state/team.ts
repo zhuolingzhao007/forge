@@ -9,16 +9,15 @@ type TeamDeps = {
   clearTeamAttachments: () => void;
   requestPoll: () => void;
   refreshRunLists: () => Promise<void>;
-  loadRun: (taskId: string) => Promise<void>;
 };
 
 /** Multi-agent team page state transitions and run polling lifecycle. */
 export function createTeam(core: StoreCore, deps: TeamDeps) {
   const {
     runs, project, teamModel, teamThinkingLevel, teamAttachments, teamGoal, teamPlanning, teamPlan,
-    teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, teamSourceThread, teamSourceRun, teamApprovalPolicy,
-    selectedRun, nav, notice, setNotice, teamRunning, applyDetail, resetTeam, clearRunDetail, clearRunState,
-    threadId, live,
+    teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, teamApprovalPolicy,
+    selectedRun, nav, notice, setNotice, teamRunning, applyDetail, resetTeam, clearRunState,
+    threadId,
   } = core;
   const teamModelSpec = () => parseModelValue(teamModel() || "auto");
 
@@ -54,10 +53,6 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
         teamPlan.set(plan);
         teamRun.set(null);
         teamRunId.set(null);
-        // A fresh plan generated from the Team page starts an independent task.
-        // Only plans handed off from Chat via usePlanForTeam bind to a conversation.
-        teamSourceThread.set(null);
-        teamSourceRun.set(null);
         setNotice("团队计划已生成，可审阅后启动");
         nav.set("team");
       }
@@ -74,15 +69,11 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
       setNotice("这个计划里没有可执行的任务");
       return;
     }
-    const sourceThread = threadId();
-    const sourceRun = selectedRun();
     resetTeam();
-    teamSourceThread.set(sourceThread);
-    teamSourceRun.set(sourceRun);
     teamPlan.set(plan);
     deps.clearTeamAttachments();
     nav.set("team");
-    setNotice(`已载入 ${plan.tasks.length} 个任务的计划，可调整参数后启动团队`);
+    setNotice(`已载入 ${plan.tasks.length} 个任务的计划，可调整参数后启动团队（会作为独立任务运行）`);
   };
 
   const startTeam = async () => {
@@ -99,11 +90,6 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
     if (teamRunning()) return;
     setNotice("");
     try {
-      // Bind only when the plan was explicitly handed off from a conversation.
-      // A plan generated directly on the Team page has no source thread and
-      // must stay an independent task.
-      const boundThread = teamSourceThread();
-      const sourceRun = teamSourceRun();
       const res = await api("/team/start", {
         workspace: p.root,
         plan: draftPlan,
@@ -112,20 +98,15 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
         model: teamModelSpec(),
         thinkingLevel: teamThinkingLevel(),
         approvalPolicy: teamApprovalPolicy(),
-        threadId: boundThread || undefined,
-        sourceRunId: sourceRun || undefined,
         attachments: teamAttachments().map(attachmentPayloadOf),
       });
-      const runThread = res.threadId || boundThread || res.runId;
+      const runThread = res.threadId || res.runId;
+      // A team run is always its own task: clear any open conversation state.
+      clearRunState();
       teamRunId.set(res.runId);
       teamRun.set(res.team as TeamRunState);
-      // Keep the source conversation turns when bound; otherwise this is a new task.
-      live.set(null);
-      clearRunDetail();
       selectedRun.set(res.runId);
       threadId.set(runThread);
-      teamSourceThread.set(null);
-      teamSourceRun.set(null);
       runs.update((list) => [
         {
           id: res.runId,
@@ -169,21 +150,6 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
     setNotice("");
   };
 
-  const linkTeamRun = async (targetTaskId: string) => {
-    const rid = teamRunId() || teamRun()?.runId;
-    if (!rid || !targetTaskId || teamRunning()) return;
-    try {
-      await api("/team/link", { runId: rid, threadId: targetTaskId });
-      threadId.set(targetTaskId);
-      await deps.refreshRunLists();
-      await deps.loadRun(targetTaskId);
-      nav.set("chat");
-      setNotice("已将团队任务归并到对话任务");
-    } catch (err) {
-      setNotice("归并团队任务失败: " + String(err));
-    }
-  };
-
   const finishTeamRun = async (rid: string) => {
     if (teamFinishing) return;
     teamFinishing = true;
@@ -201,5 +167,5 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
     }
   };
 
-  return { generateTeamPlan, usePlanForTeam, startTeam, cancelTeam, resetTeamForm, linkTeamRun, finishTeamRun };
+  return { generateTeamPlan, usePlanForTeam, startTeam, cancelTeam, resetTeamForm, finishTeamRun };
 }

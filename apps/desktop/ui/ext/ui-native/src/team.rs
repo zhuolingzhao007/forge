@@ -342,19 +342,12 @@ async fn plan_team_worker(
 // Route: /team/start (parallel worker team)
 // ---------------------------------------------------------------------------
 
-fn team_thread_id(params: &Value, run_id: &str) -> Result<String, String> {
-    let Some(thread_id) = params.get("threadId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
-        return Ok(run_id.to_string());
-    };
-    if !crate::tasks::is_safe_id(thread_id) {
-        return Err("invalid threadId".into());
-    }
-    Ok(thread_id.to_string())
+/// A team run is always its own task; a source conversation `threadId` is ignored.
+fn team_thread_id(_params: &Value, run_id: &str) -> String {
+    run_id.to_string()
 }
 
 pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String, String> {
-    // Validate before creating a run so an invalid thread cannot leave an orphan run.
-    let requested_thread = team_thread_id(params, "")?;
     let workspace = params.get("workspace").and_then(|v| v.as_str()).ok_or("missing workspace")?;
     let plan_value = params.get("plan").ok_or("missing plan")?;
     let spec = parse_plan(plan_value)?;
@@ -406,7 +399,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         .map_err(|e| e.to_string())?;
     forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
     let run_id = run.id.to_string();
-    let thread_id = if requested_thread.is_empty() { run_id.clone() } else { requested_thread };
+    let thread_id = team_thread_id(params, &run_id);
     forge.storage.set_run_thread_id(&run_id, &thread_id).map_err(|e| e.to_string())?;
     let approval_policy = requested_policy.unwrap_or_else(|| "allow".into());
     if let Err(err) = save_thread_policy(data_dir, &thread_id, &approval_policy) {

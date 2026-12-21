@@ -50,7 +50,7 @@ export function TeamSetup(props: { s: AppState }) {
               3. 启动团队：独立 Agent 并行执行，实时查看每个任务的输出、工具调用与审批
             </Text>
             <Text class="text-[11.5px] text-faint" style={{ lineHeight: 17 }}>
-              提示：也可以在对话中让 Agent 提交计划，再点击计划卡片上的「以团队执行」。
+              提示：也可以在对话中让 Agent 提交计划，再点击计划卡片上的「以团队执行」；团队任务会作为独立任务出现在最近任务中。
             </Text>
           </View>
         </If>

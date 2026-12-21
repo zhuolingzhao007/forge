@@ -1,13 +1,10 @@
     use super::*;
 
     #[test]
-    fn team_run_can_join_the_source_conversation_thread() {
-        assert_eq!(team_thread_id(&json!({}), "run-1").unwrap(), "run-1");
-        assert_eq!(
-            team_thread_id(&json!({"threadId": "thread-42"}), "run-1").unwrap(),
-            "thread-42"
-        );
-        assert!(team_thread_id(&json!({"threadId": "../escape"}), "run-1").is_err());
+    fn team_run_ignores_source_conversation_thread() {
+        assert_eq!(team_thread_id(&json!({}), "run-1"), "run-1");
+        assert_eq!(team_thread_id(&json!({"threadId": "thread-42"}), "run-1"), "run-1");
+        assert_eq!(team_thread_id(&json!({"threadId": "../escape"}), "run-1"), "run-1");
     }
 
     #[test]
