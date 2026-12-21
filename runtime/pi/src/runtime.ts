@@ -18,6 +18,7 @@ import { RpcError, RpcPeer } from "./rpc.js";
 import { IdleWatchdog, resolveIdleTimeoutMs } from "./idle-watchdog.js";
 import { formatToolResultContent } from "./tool-result.js";
 import { syncProviderAuthEnv } from "./provider-auth.js";
+import { CONTEXT_TOOL_SCHEMAS } from "./context-tools.js";
 
 const sdkEntry = fileURLToPath(import.meta.resolve("@mariozechner/pi-coding-agent"));
 const sdkVersion: string = JSON.parse(
@@ -258,6 +259,7 @@ const TOOL_SCHEMAS: Record<string, { description: string; parameters: TSchema }>
       evidence: Type.Optional(Type.Any()),
     }),
   },
+  ...CONTEXT_TOOL_SCHEMAS,
 };
 const ALLOWED_TOOLS = new Set(Object.keys(TOOL_SCHEMAS));
 

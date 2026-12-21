@@ -16,7 +16,9 @@ export type BtnVariant =
   | "suggest"
   | "send"
   | "stop"
-  | "danger";
+  | "danger"
+  | "icon-sm"
+  | "icon-danger";
 
 export function Btn(props: {
   variant?: BtnVariant;
@@ -38,6 +40,10 @@ export function Btn(props: {
         return base + " h-[30px] rounded-[8px] border border-border bg-surface px-2.5 text-foreground hover:border-border-strong hover:bg-surface-2";
       case "icon":
         return base + " h-[30px] w-[30px] rounded-[8px] text-muted-foreground hover:bg-surface-2 hover:text-foreground";
+      case "icon-sm":
+        return base + " h-[24px] w-[24px] rounded-[6px] text-muted-foreground hover:bg-surface-2 hover:text-foreground";
+      case "icon-danger":
+        return base + " h-[24px] w-[24px] rounded-[6px] text-faint hover:bg-danger-weak hover:text-danger";
       case "nav":
         return (
           "flex-row items-center gap-[9px] rounded-[7px] px-[9px] py-[7px] transition duration-150 active:scale-[0.98] " +
@@ -82,9 +88,10 @@ export function IconBtn(props: {
   size?: number;
   onPress: () => void;
   testID?: string;
+  variant?: "icon" | "icon-sm" | "icon-danger";
 }) {
   return (
-    <Btn variant="icon" onPress={props.onPress} accessibilityLabel={props.label} testID={props.testID}>
+    <Btn variant={props.variant || "icon"} onPress={props.onPress} accessibilityLabel={props.label} testID={props.testID}>
       <Icon name={props.name} size={props.size ?? 16} />
     </Btn>
   );

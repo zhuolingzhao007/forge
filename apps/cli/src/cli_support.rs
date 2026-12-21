@@ -21,6 +21,7 @@ pub(crate) struct RunArgs {
     pub(crate) system_prompt: String,
     pub(crate) read_only: bool,
     pub(crate) ask: bool,
+    pub(crate) context_mode: bool,
     pub(crate) worktree: bool,
     pub(crate) verify: Option<VerificationLevel>,
     pub(crate) resume: Option<String>,
@@ -165,6 +166,7 @@ pub(crate) fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
     let mut model = None;
     let mut read_only = false;
     let mut ask = false;
+    let mut context_mode = false;
     let mut worktree = false;
     let mut verify = None;
     let mut resume = None;
@@ -194,6 +196,7 @@ pub(crate) fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
             "--conversation" => conversation = Some(next("--conversation")?),
             "--read-only" => read_only = true,
             "--ask" => ask = true,
+            "--context-mode" => context_mode = true,
             "--worktree" => worktree = true,
             "--verify" => {
                 let value = next("--verify")?;
@@ -220,6 +223,7 @@ pub(crate) fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
         system_prompt,
         read_only,
         ask,
+        context_mode,
         worktree,
         verify,
         resume,

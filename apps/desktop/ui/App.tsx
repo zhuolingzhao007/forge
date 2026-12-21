@@ -6,6 +6,7 @@ import { Sidebar } from "./src/components/Sidebar";
 import { ChatPanel } from "./src/components/chat/ChatPanel";
 import { Inspector } from "./src/components/inspector/Inspector";
 import { SettingsDialog } from "./src/components/SettingsDialog";
+import { DeleteTaskDialog } from "./src/components/DeleteTaskDialog";
 import { RunsView } from "./src/components/RunsView";
 import { TeamView } from "./src/components/team/TeamView";
 import { VerifyView } from "./src/components/VerifyView";
@@ -34,6 +35,7 @@ function App() {
         <If when={state.inspectorOpen()}><Inspector state={state} /></If>
       </View>
       <SettingsDialog state={state} />
+      <DeleteTaskDialog state={state} />
     </View>
   );
 }

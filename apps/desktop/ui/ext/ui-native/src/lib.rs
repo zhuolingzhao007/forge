@@ -9,7 +9,10 @@ use forge_observability::build_run_report;
 use forge_protocol::runtime::{PromptImage, SessionCreateParams, SessionPersistence};
 use forge_runtime::{PiRuntime, RuntimeOptions};
 use forge_store::NewEvent;
-use forge_tools::{ApprovalGate, ApprovalRequest, SessionToolRouter, ToolGateway, WritePolicy, TOOL_NAMES};
+use forge_tools::{
+    extend_context_tools, session_tool_names, ApprovalGate, ApprovalRequest, SessionToolRouter, ToolGateway,
+    WritePolicy, CONTEXT_MODE_INSTRUCTIONS,
+};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use serde_json::{json, Value};
@@ -21,7 +24,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod attachments;
 mod engineering;
+mod tasks;
 mod team;
+mod tool_retry;
 
 #[native_module("ui-native")]
 fn native(registry: &mut Registry) {
@@ -70,6 +75,7 @@ fn icon_body(name: &str) -> &'static str {
         "cpu" => r#"<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>"#,
         "database" => r#"<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>"#,
         "chevron-down" => r#"<path d="m6 9 6 6 6-6"/>"#,
+        "chevron-up" => r#"<path d="m18 15-6-6-6 6"/>"#,
         "chevron-right" => r#"<path d="m9 18 6-6-6-6"/>"#,
         "message-square" => r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#,
         "play" => r#"<polygon points="6 4 20 12 6 20 6 4"/>"#,
@@ -97,6 +103,7 @@ fn icon_body(name: &str) -> &'static str {
         "square" => r#"<rect width="14" height="14" x="5" y="5" rx="2"/>"#,
         "shield-check" => r#"<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>"#,
         "list" => r#"<path d="M3 12h.01M3 18h.01M3 6h.01M8 12h13M8 18h13M8 6h13"/>"#,
+        "trash-2" => r#"<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>"#,
         _ => r#"<circle cx="12" cy="12" r="10"/>"#,
     }
 }
@@ -142,6 +149,7 @@ mod ui_live;
 mod ui_settings;
 
 pub(crate) use handlers::*;
+pub(crate) use tasks::*;
 pub(crate) use ui_live::*;
 pub(crate) use ui_settings::*;
 
@@ -211,8 +219,14 @@ pub(crate) fn truncate_chars(s: &str, n: usize) -> String {
 
 pub(crate) fn summarize_args(name: &str, args: &Value) -> String {
     let s = |key: &str| args.get(key).and_then(|v| v.as_str()).unwrap_or("");
+    let arr = |key: &str| args.get(key).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let first_plus = |items: Vec<String>| match items.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, rest @ ..] => format!("{first} +{}", rest.len()),
+    };
     match name {
-        "read_file" | "write_file" | "edit_file" => {
+        "read_file" | "write_file" | "edit_file" | "get_file_outline" | "get_public_api" | "inspect_file" => {
             let path = s("path");
             if name == "edit_file" {
                 if let Some(n) = args.get("edits").and_then(|v| v.as_array()).map(|a| a.len()) {
@@ -220,6 +234,53 @@ pub(crate) fn summarize_args(name: &str, args: &Value) -> String {
                 }
             }
             path.to_string()
+        }
+        "read_files" => first_plus(
+            arr("paths")
+                .iter()
+                .filter_map(|p| p.get("path").and_then(|v| v.as_str()).map(str::to_string))
+                .collect(),
+        ),
+        "read_ranges" => first_plus(
+            arr("ranges")
+                .iter()
+                .filter_map(|r| {
+                    let path = r.get("path").and_then(|v| v.as_str())?;
+                    let start = r.get("start_line").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let end = r.get("end_line").and_then(|v| v.as_u64()).unwrap_or(0);
+                    Some(format!("{path}:{start}-{end}"))
+                })
+                .collect(),
+        ),
+        "query_json" => {
+            let path = s("path");
+            let query = s("query");
+            let pointer = s("pointer");
+            if !query.is_empty() {
+                format!("{path} · \"{query}\"")
+            } else if !pointer.is_empty() {
+                format!("{path} · {pointer}")
+            } else {
+                path.to_string()
+            }
+        }
+        "read_symbols" => {
+            let path = s("path");
+            let symbols: Vec<String> = arr("symbols")
+                .iter()
+                .filter_map(|v| v.as_str())
+                .map(str::to_string)
+                .collect();
+            if symbols.is_empty() {
+                path.to_string()
+            } else {
+                format!("{path} · {}", symbols.join(", "))
+            }
+        }
+        "read_reference" => {
+            let id = s("id");
+            let path = s("path");
+            if path.is_empty() { id.to_string() } else { format!("{id} · {path}") }
         }
         "search_code" => {
             let q = s("query");
@@ -232,12 +293,55 @@ pub(crate) fn summarize_args(name: &str, args: &Value) -> String {
         }
         "run_command" => {
             let prog = s("program");
-            let rest = args
-                .get("args")
-                .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" "))
-                .unwrap_or_default();
+            let rest = arr("args").iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" ");
             if rest.is_empty() { prog.into() } else { format!("{prog} {rest}") }
+        }
+        "codegraph_context" | "codegraph_impact" => s("symbol").to_string(),
+        "replace_symbol_body" => format!("{} · {}", s("path"), s("symbol")),
+        "engineering_context" => {
+            let symbols: Vec<String> = arr("symbols").iter().filter_map(|v| v.as_str()).map(str::to_string).collect();
+            let files: Vec<String> = arr("files").iter().filter_map(|v| v.as_str()).map(str::to_string).collect();
+            if !symbols.is_empty() {
+                symbols.join(", ")
+            } else if !files.is_empty() {
+                first_plus(files)
+            } else {
+                s("objective").to_string()
+            }
+        }
+        "ctx_execute" => {
+            let lang = s("language");
+            let intent = s("intent");
+            if !intent.is_empty() {
+                format!("{lang} · {intent}")
+            } else {
+                let code = s("code");
+                let first = code.lines().find(|line| !line.trim().is_empty()).unwrap_or("");
+                format!("{lang} · {}", truncate_chars(first.trim(), 60))
+            }
+        }
+        "ctx_batch" => {
+            let n = arr("commands").len();
+            let queries = arr("queries");
+            let q = queries.iter().filter_map(|v| v.as_str()).next().unwrap_or("");
+            if q.is_empty() { format!("{n} commands") } else { format!("{n} commands · \"{q}\"") }
+        }
+        "ctx_index" => {
+            let path = s("path");
+            if path.is_empty() { s("label").to_string() } else { path.to_string() }
+        }
+        "ctx_search" => {
+            let q = s("query");
+            let label = s("label");
+            if label.is_empty() { format!("\"{q}\"") } else { format!("\"{q}\" {label}") }
+        }
+        "ctx_stats" => "index summary".to_string(),
+        "ctx_purge" => {
+            if args.get("all").and_then(|v| v.as_bool()).unwrap_or(false) {
+                "all sources".to_string()
+            } else {
+                s("source").to_string()
+            }
         }
         "submit_result" => s("summary").to_string(),
         "submit_plan" => s("objective").to_string(),
@@ -357,6 +461,9 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                     settings.team_verify_level = Some(v.to_string());
                 }
             }
+            if let Some(v) = params.get("contextMode").and_then(|x| x.as_bool()) {
+                settings.context_mode = Some(v);
+            }
             save_ui_settings(&data_dir, &settings)?;
             let (models, providers) = load_models(&data_dir);
             Ok(json!({
@@ -412,6 +519,16 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             Ok(json!({"id": project.id, "name": project.name, "root": project.root}).to_string())
         }
         "/run" => start_run(&data_dir, &params),
+        "/tool/retry" => {
+            let data_dir = data_dir.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            tokio_rt().spawn(async move {
+                let res = tool_retry::retry_tool_route(&data_dir, &params).await;
+                let _ = tx.send(res);
+            });
+            rx.recv().map_err(|e| e.to_string())?
+        }
+        "/task/delete" => delete_task_route(&data_dir, &params),
         "/team/plan" => team::plan_team_route(&data_dir, &params),
         "/team/start" => team::start_team_route(&data_dir, &params),
         "/live" => Ok(json!({"runs": live_json(), "teams": team::teams_json()}).to_string()),

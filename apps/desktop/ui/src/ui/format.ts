@@ -75,6 +75,59 @@ export function outcomeLabel(outcome: string): string {
   }
 }
 
+export function toolLabel(name: string): string {
+  switch (name) {
+    case "read_file":
+    case "read_files":
+    case "read_ranges":
+    case "inspect_file":
+      return "读取";
+    case "write_file":
+      return "写入";
+    case "edit_file":
+    case "replace_symbol_body":
+      return "编辑";
+    case "search_code":
+      return "搜索";
+    case "list_files":
+      return "列出";
+    case "run_command":
+      return "运行命令";
+    case "query_json":
+      return "查询 JSON";
+    case "get_file_outline":
+    case "read_symbols":
+    case "get_public_api":
+      return "查看符号";
+    case "read_reference":
+      return "读取参考";
+    case "codegraph_context":
+    case "codegraph_impact":
+    case "engineering_context":
+      return "代码图";
+    case "submit_plan":
+      return "提交计划";
+    case "submit_result":
+      return "提交结果";
+    case "get_project_info":
+      return "项目信息";
+    case "ctx_execute":
+      return "运行脚本";
+    case "ctx_batch":
+      return "批量命令";
+    case "ctx_index":
+      return "建立索引";
+    case "ctx_search":
+      return "搜索索引";
+    case "ctx_stats":
+      return "索引统计";
+    case "ctx_purge":
+      return "清理索引";
+    default:
+      return "";
+  }
+}
+
 export function toolIcon(name: string): string {
   switch (name) {
     case "search_code": return "search";
@@ -86,6 +139,12 @@ export function toolIcon(name: string): string {
     case "submit_plan": return "list";
     case "submit_result": return "circle-check";
     case "get_project_info": return "folder";
+    case "ctx_index":
+    case "ctx_search":
+    case "ctx_stats":
+    case "ctx_purge": return "database";
+    case "ctx_execute":
+    case "ctx_batch": return "terminal";
     default: return "terminal";
   }
 }

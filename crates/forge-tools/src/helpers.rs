@@ -1,15 +1,18 @@
 use super::*;
 
-pub(crate) fn truncate_output(text: &str) -> String {
-    const LIMIT: usize = 8000;
-    if text.len() <= LIMIT {
+pub(crate) fn truncate_output_limit(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
         return text.to_string();
     }
-    let mut start = text.len() - LIMIT;
+    let mut start = text.len() - limit;
     while start < text.len() && !text.is_char_boundary(start) {
         start += 1;
     }
     format!("…{}", &text[start..])
+}
+
+pub(crate) fn truncate_output(text: &str) -> String {
+    truncate_output_limit(text, 8000)
 }
 
 pub(crate) fn truncate_utf8_bytes(text: &mut String, limit: usize) {
@@ -21,6 +24,14 @@ pub(crate) fn truncate_utf8_bytes(text: &mut String, limit: usize) {
         cut -= 1;
     }
     text.truncate(cut);
+}
+
+pub(crate) fn truncate_chars(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        text.to_string()
+    } else {
+        format!("{}…", text.chars().take(limit).collect::<String>())
+    }
 }
 
 pub(crate) fn read_text(path: &Path) -> Result<String, ToolFailure> {

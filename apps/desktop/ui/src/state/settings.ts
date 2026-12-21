@@ -10,6 +10,7 @@ export type SettingsPatch = {
   projectId?: string;
   teamMaxAgents?: number;
   teamVerifyLevel?: string;
+  contextMode?: boolean;
 };
 
 /** Bootstrap, persisted preferences, model catalogue and project switching. */
@@ -29,6 +30,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
   };
 
   let bootstrapped = false;
+  let contextModeSeq = 0;
 
   const refreshBootstrap = async () => {
     try {
@@ -152,6 +154,21 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
     setNotice(`已重新读取模型列表（${models().length} 个）`);
   };
 
+  const setContextMode = async (enabled: boolean) => {
+    const seq = ++contextModeSeq;
+    settings.update((s) => ({ ...s, contextMode: enabled }));
+    try {
+      const data = await api("/settings", { contextMode: enabled });
+      if (seq !== contextModeSeq) return;
+      if (data.settings) settings.set({ ...DEFAULT_SETTINGS, ...data.settings });
+      setNotice(enabled ? "Context Mode 已开启：大输出写入本地索引，模型只看到预览与搜索结果" : "Context Mode 已关闭");
+    } catch (err) {
+      if (seq !== contextModeSeq) return;
+      settings.update((s) => ({ ...s, contextMode: !enabled }));
+      setNotice("保存 Context Mode 失败: " + String(err));
+    }
+  };
+
   const setModel = (value: string) => {
     model.set(value);
     settings.update((s) => ({ ...s, model: value }));
@@ -203,7 +220,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
   };
 
   return {
-    refreshBootstrap, refreshRunLists, saveSettings, setModel, selectProject, openProject, openPath,
+    refreshBootstrap, refreshRunLists, saveSettings, setModel, setContextMode, selectProject, openProject, openPath,
     refreshModels, saveProvider, deleteProvider, importLegacyProviders, toggleTheme,
   };
 }

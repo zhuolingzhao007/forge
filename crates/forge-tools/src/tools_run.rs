@@ -1,56 +1,59 @@
 use super::*;
 use crate::helpers::*;
 
+pub(crate) struct CommandOutcome {
+    pub(crate) output: forge_environment::ProcessOutput,
+    pub(crate) timeout_secs: u64,
+    pub(crate) resource_wait_ms: u64,
+    pub(crate) resource_keys: Vec<String>,
+}
+
 impl ToolGateway {
-    pub(crate) async fn run_command(&self, args: Value, session_id: &str) -> Result<ToolExecuteResult, ToolFailure> {
-        let args: RunCommandArgs = serde_json::from_value(args)
-            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("run_command: {e}")))?;
-        if args.program.trim().is_empty() {
-            return Err(ToolFailure::new("INVALID_ARGS", "run_command requires a program"));
+    /// Shared checked-command pipeline: validation, probe guard, optional approval,
+    /// resource lease, supervised execution and timeout/spawn error mapping.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn run_checked_command(
+        &self,
+        tool: &str,
+        program: String,
+        args: Vec<String>,
+        cwd: PathBuf,
+        timeout_secs: u64,
+        session_id: &str,
+        approval_path: &str,
+        approval_summary: &str,
+        approval: bool,
+    ) -> Result<CommandOutcome, ToolFailure> {
+        if program.trim().is_empty() {
+            return Err(ToolFailure::new("INVALID_ARGS", format!("{tool} requires a program")));
         }
-        validate_command(&self.config, &args.program, &args.args)
+        validate_command(&self.config, &program, &args)
             .map_err(|reason| ToolFailure::new("INVALID_ARGS", reason))?;
-        if let Some(reason) = shared_cache_violation(&args.program, &args.args) {
+        if let Some(reason) = shared_cache_violation(&program, &args) {
             return Err(ToolFailure::new(
                 "PERMISSION_DENIED",
                 format!("refusing command that mutates shared toolchain caches: {reason}"),
             ));
         }
         if self.write_scope.is_some() {
-            if let Some(reason) = shell_edit_reason(&args.program, &args.args) {
+            if let Some(reason) = shell_edit_reason(&program, &args) {
                 return Err(ToolFailure::new(
                     "SCOPE_DENIED",
-                    format!(
-                        "run_command cannot modify files in a scoped task ({reason}); use edit_file/write_file instead"
-                    ),
+                    format!("{tool} cannot modify files in a scoped task ({reason}); use edit_file/write_file instead"),
                 ));
             }
         }
-        let cwd = match args.cwd.as_deref() {
-            Some(path) if !path.is_empty() => {
-                let resolved = self.resolve_existing(path)?;
-                if !resolved.is_dir() {
-                    return Err(ToolFailure::new("INVALID_ARGS", "run_command cwd must be a directory"));
-                }
-                resolved
-            }
-            _ => self.root.clone(),
-        };
-        let probe_key = format!("{} {} @{}", args.program, args.args.join(" "), cwd.display());
+        let probe_key = format!("{} {} @{}", program, args.join(" "), cwd.display());
         if let Ok(probes) = self.probes.lock() {
             if let forge_intelligence::ProbeDecision::Block { reason, .. } = probes.check(&probe_key) {
                 return Err(ToolFailure::new("PROBE_LIMIT", reason));
             }
         }
-        self.approve_write(
-            "run_command",
-            &cwd.strip_prefix(&self.root).unwrap_or(&cwd).to_string_lossy(),
-            &format!("run {} {}", args.program, args.args.join(" ")),
-        )
-        .await?;
-        let timeout_secs = args.timeout_seconds.unwrap_or(60).clamp(1, 600);
+        if approval {
+            self.approve_write(tool, approval_path, approval_summary).await?;
+        }
         let lease = if let Some(coordinator) = &self.resources {
-            let keys = coordinator.classify(&args.program, &args.args, &cwd);
+            let keys = coordinator.classify(&program, &args, &cwd);
             if keys.is_empty() {
                 None
             } else {
@@ -61,10 +64,9 @@ impl ToolGateway {
         };
         let resource_wait_ms = lease.as_ref().map(|l| l.wait_ms()).unwrap_or(0);
         let resource_keys = lease.as_ref().map(|l| l.keys().to_vec()).unwrap_or_default();
-        let program = args.program.clone();
         let spec = ProcessSpec {
-            program: args.program,
-            args: args.args,
+            program: program.clone(),
+            args,
             cwd,
             env: BTreeMap::new(),
             timeout_secs,
@@ -95,22 +97,98 @@ impl ToolGateway {
             }
         };
         record_probe(output.exit_code == Some(0));
-        let exit_code = output.exit_code;
-        let stdout = truncate_output(&output.stdout);
-        let stderr = truncate_output(&output.stderr);
-        let text = format!("exit_code: {:?}\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}", exit_code);
-        Ok(ToolExecuteResult::text(
-            text,
-            json!({
-                "exit_code": exit_code,
-                "stdout": stdout,
-                "stderr": stderr,
-                "timeout_seconds": timeout_secs,
-                "duration_ms": output.duration_ms,
-                "resource_wait_ms": resource_wait_ms,
-                "resources": resource_keys,
-            }),
-        ))
+        Ok(CommandOutcome { output, timeout_secs, resource_wait_ms, resource_keys })
+    }
+
+    pub(crate) async fn run_command(&self, args: Value, session_id: &str) -> Result<ToolExecuteResult, ToolFailure> {
+        let args: RunCommandArgs = serde_json::from_value(args)
+            .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("run_command: {e}")))?;
+        let cwd = match args.cwd.as_deref() {
+            Some(path) if !path.is_empty() => {
+                let resolved = self.resolve_existing(path)?;
+                if !resolved.is_dir() {
+                    return Err(ToolFailure::new("INVALID_ARGS", "run_command cwd must be a directory"));
+                }
+                resolved
+            }
+            _ => self.root.clone(),
+        };
+        let approval_path = cwd.strip_prefix(&self.root).unwrap_or(&cwd).to_string_lossy().into_owned();
+        let cmd_label = format!("{} {}", args.program, args.args.join(" "));
+        let timeout_secs = args.timeout_seconds.unwrap_or(60).clamp(1, 600);
+        let summary = format!("run {cmd_label}");
+        let outcome = self
+            .run_checked_command(
+                "run_command",
+                args.program,
+                args.args,
+                cwd,
+                timeout_secs,
+                session_id,
+                &approval_path,
+                &summary,
+                true,
+            )
+            .await?;
+        let exit_code = outcome.output.exit_code;
+        let duration_ms = outcome.output.duration_ms;
+        let full_stdout = outcome.output.stdout;
+        let full_stderr = outcome.output.stderr;
+        let combined = format!("$ {cmd_label}\n--- stdout ---\n{full_stdout}\n--- stderr ---\n{full_stderr}");
+        let mut stdout = truncate_output(&full_stdout);
+        let mut stderr = truncate_output(&full_stderr);
+        let mut context_note: Option<String> = None;
+        let mut context_meta: Option<forge_store::ContextSourceRecord> = None;
+        let mut context_indexed = false;
+        if self.context_mode
+            && combined.len() > crate::tools_context::CONTEXT_OUTPUT_CAP
+            && (!full_stdout.trim().is_empty() || !full_stderr.trim().is_empty())
+        {
+            let label = format!("run_command: {}", crate::helpers::truncate_chars(&cmd_label, 80));
+            let tail_out = truncate_output_limit(&full_stdout, crate::tools_context::CONTEXT_COMMAND_PREVIEW_BYTES);
+            let tail_err = truncate_output_limit(&full_stderr, crate::tools_context::CONTEXT_COMMAND_PREVIEW_BYTES);
+            match self.index_context_text(&label, "command", &combined, tail_out.len() + tail_err.len()) {
+                Ok(source) => {
+                    stdout = tail_out;
+                    stderr = tail_err;
+                    context_indexed = true;
+                    context_note = Some(format!(
+                        "[context-mode] full output {} B indexed as \"{}\" ({} chunks, source {}); only a short tail preview is in context. Use ctx_search to query the full output.",
+                        source.bytes, source.label, source.chunks, source.id
+                    ));
+                    context_meta = Some(source);
+                }
+                Err(err) => {
+                    context_note = Some(format!("[context-mode] failed to index output: {}", err.message));
+                }
+            }
+        }
+        let mut text = format!("exit_code: {:?}\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}", exit_code);
+        if let Some(note) = &context_note {
+            text = format!("{note}\n{text}");
+        }
+        let mut meta = serde_json::Map::new();
+        meta.insert("exit_code".into(), json!(exit_code));
+        if !context_indexed {
+            meta.insert("stdout".into(), json!(stdout));
+            meta.insert("stderr".into(), json!(stderr));
+        }
+        meta.insert("timeout_seconds".into(), json!(outcome.timeout_secs));
+        meta.insert("duration_ms".into(), json!(duration_ms));
+        meta.insert("resource_wait_ms".into(), json!(outcome.resource_wait_ms));
+        meta.insert("resources".into(), json!(outcome.resource_keys));
+        if let Some(source) = context_meta {
+            meta.insert(
+                "context".into(),
+                json!({
+                    "sourceId": source.id,
+                    "label": source.label,
+                    "chunks": source.chunks,
+                    "bytes": source.bytes,
+                }),
+            );
+        }
+        Ok(ToolExecuteResult::text(text, Value::Object(meta)))
     }
 
     pub(crate) fn submit_plan(&self, args: Value) -> ToolExecuteResult {
@@ -272,6 +350,9 @@ impl ToolGateway {
             .map_err(|e| ToolFailure::new("NOT_FOUND", format!("cannot resolve {raw}: {e}")))?;
         if !resolved.starts_with(&self.root) {
             return Err(ToolFailure::new("PERMISSION_DENIED", "path is outside the workspace root"));
+        }
+        if resolved.components().any(|c| c.as_os_str() == ".git") {
+            return Err(ToolFailure::new("PERMISSION_DENIED", ".git is protected"));
         }
         Ok(resolved)
     }

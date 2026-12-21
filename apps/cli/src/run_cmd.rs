@@ -201,6 +201,8 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         ToolGateway::new(&workspace_root, policy_from_flags(args.read_only, args.ask))
             .map_err(|e| e.to_string())?
             .with_storage(forge.storage.clone(), Some(run.id.clone()))
+            .with_context_mode(args.context_mode)
+            .with_context_scope(project_root.to_string_lossy().into_owned())
             .with_environment(
                 environment.config,
                 environment.references,
@@ -247,11 +249,14 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     if !conversation_context.is_empty() {
         base_prompt = format!("Conversation history (oldest to newest):\n{conversation_context}\n\n{base_prompt}");
     }
+    if args.context_mode {
+        base_prompt = format!("{base_prompt}\n\n{}", forge_tools::CONTEXT_MODE_INSTRUCTIONS);
+    }
     let agent_skills = agent_revision
         .as_ref()
         .map(|r| r.skills.all())
         .filter(|v| !v.is_empty());
-    let session_tools: Vec<String> = match &agent_revision {
+    let mut session_tools: Vec<String> = match &agent_revision {
         Some(rev) => {
             let resolution = forge_application::resolve_agent_tools(rev, TOOL_NAMES);
             for warning in &resolution.warnings {
@@ -261,6 +266,10 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         }
         None => TOOL_NAMES.iter().map(|s| s.to_string()).collect(),
     };
+    if args.context_mode {
+        let allow_exec = session_tools.iter().any(|name| name == "run_command");
+        forge_tools::extend_context_tools(&mut session_tools, allow_exec);
+    }
     let session_skills = agent_skills.clone().unwrap_or_default();
     let assembled_system_prompt = build_context(
         "implement",
@@ -324,6 +333,7 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     let manifest_policy = json!({
         "read_only": args.read_only,
         "ask": args.ask,
+        "context_mode": args.context_mode,
         "worktree": args.worktree,
         "verify": args.verify.map(|v| v.as_str()),
         "resume": args.resume.is_some(),

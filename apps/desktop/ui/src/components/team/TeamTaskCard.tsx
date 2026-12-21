@@ -3,6 +3,8 @@ import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import type { TeamTaskState } from "../../types";
 import { depTone, formatDuration, formatTokens, teamTaskLabel, teamTaskTone, toolIcon } from "../../ui/format";
+import { ActivityDots } from "../../ui/activity";
+import { MarkdownText } from "../../ui/markdown";
 import { Chip } from "../../ui/primitives";
 import { TeamApprovalCard } from "./TeamApprovalCard";
 
@@ -145,22 +147,21 @@ export function TeamTaskCard(props: {
           </If>
 
           <If when={active()}>
-            <If when={displayText() === "" && (t().tools || []).length === 0}>
-              <Text class="text-[13px] text-muted-foreground" style={{ lineHeight: 21.5 }}>
-                Agent 正在处理任务…
-                <Text class="text-primary animate-pulse">▍</Text>
-              </Text>
+            <If when={displayText() === ""}>
+              <View class="flex-row items-center gap-1.5">
+                <Text class="text-[13px] text-muted-foreground" style={{ lineHeight: 21.5 }}>
+                  {status() === "waiting_approval" ? "等待你的确认" : "Agent 正在处理任务"}
+                </Text>
+                <ActivityDots />
+              </View>
             </If>
             <If when={displayText() !== ""}>
-              <Text class="text-[12.5px] text-foreground" style={{ lineHeight: 20 }}>
-                {displayText()}
-                <Text class="text-primary animate-pulse">▍</Text>
-              </Text>
+              <MarkdownText text={displayText} streaming={() => active()} />
             </If>
           </If>
           <If when={!active()}>
             <If when={displayText() !== ""}>
-              <Text class="text-[12.5px] text-foreground" style={{ lineHeight: 20 }}>{displayText()}</Text>
+              <MarkdownText text={displayText} />
             </If>
             <If when={status() === "succeeded" && displayText() === ""}>
               <Text class="text-[12px] text-muted-foreground">任务已完成（无摘要）</Text>

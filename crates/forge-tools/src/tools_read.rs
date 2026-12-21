@@ -11,6 +11,26 @@ impl ToolGateway {
         if meta.len() > MAX_READ_BYTES {
             return Err(ToolFailure::new("TOO_LARGE", format!("file exceeds {MAX_READ_BYTES} bytes")));
         }
+        if self.context_mode
+            && args.offset.is_none()
+            && args.limit.is_none()
+            && meta.len() > crate::tools_context::CONTEXT_READ_CAP_BYTES
+        {
+            let rel = self.relative(&resolved);
+            let exec_hint = if self.write_scope.is_some() {
+                ""
+            } else {
+                ", or ctx_execute to extract only what you need"
+            };
+            return Err(ToolFailure::new(
+                "CONTEXT_MODE",
+                format!(
+                    "Context Mode: {rel} is {} bytes (over the {} B full-read cap). Use ctx_index {{\"path\":\"{rel}\"}} then ctx_search{exec_hint}; read_ranges or read_file with offset/limit is still allowed.",
+                    meta.len(),
+                    crate::tools_context::CONTEXT_READ_CAP_BYTES
+                ),
+            ));
+        }
         let text = read_text(&resolved)?;
         let rel = self.relative(&resolved);
         let full_hash = hash_text(&text);

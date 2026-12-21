@@ -16,6 +16,7 @@ pub(crate) async fn run_team_background(
     verify_level: Option<VerificationLevel>,
     model: Option<(String, String)>,
     started_at: i64,
+    context_mode: bool,
 ) {
     let runtime = match shared_runtime(&data_dir).await {
         Ok(rt) => rt,
@@ -41,6 +42,7 @@ pub(crate) async fn run_team_background(
     let runtime_c = runtime.clone();
     let project_id_c = project_id.clone();
     let model_c = model.clone();
+    let context_mode_c = context_mode;
     let executor: Arc<dyn TaskExecutor> = Arc::new(AsyncFnExecutor(move |task: Task| {
         let forge = forge_c.clone();
         let data_dir = data_dir_c.clone();
@@ -56,6 +58,7 @@ pub(crate) async fn run_team_background(
         let model = model_c.clone();
         let policy_mode = policy_mode.clone();
         let project_id = project_id_c.clone();
+        let context_mode = context_mode_c;
         async move {
             execute_team_task(
                 forge,
@@ -69,6 +72,7 @@ pub(crate) async fn run_team_background(
                 model,
                 policy_mode,
                 project_id,
+                context_mode,
             )
             .await
         }
@@ -281,6 +285,7 @@ pub(crate) async fn execute_team_task(
     model: Option<(String, String)>,
     policy_mode: String,
     project_id: String,
+    context_mode: bool,
 ) -> TaskStatus {
     let task_id = task.id.to_string();
     let started_at = now_ms();
@@ -345,7 +350,12 @@ pub(crate) async fn execute_team_task(
     };
     let task_root = worktree.clone().unwrap_or_else(|| root.clone());
     let gateway = match ToolGateway::new(&task_root, policy)
-        .map(|g| g.with_storage(forge.storage.clone(), Some(RunId::from(run_id.as_str()))).with_write_scope(task.scope.write.clone()))
+        .map(|g| {
+            g.with_storage(forge.storage.clone(), Some(RunId::from(run_id.as_str())))
+                .with_write_scope(task.scope.write.clone())
+                .with_context_mode(context_mode)
+                .with_context_scope(root.to_string_lossy().into_owned())
+        })
     {
         Ok(g) => Arc::new(g),
         Err(err) => {
@@ -389,13 +399,16 @@ pub(crate) async fn execute_team_task(
     } else {
         "a multi-agent team sharing one workspace"
     };
+    let base_instructions = format!(
+        "You are a Forge worker agent in {workspace_kind}. Read files before editing and pass the sha256 from read_file as expected_hash. Other agents may edit other files at the same time: only write files inside your write scope. You must actually modify files with write_file or edit_file when the task requires changes; finishing without any successful edit fails the task. Never paste whole minified data files into context. Keep changes minimal and report a concise summary.{}",
+        if context_mode {
+            format!("\n\n{CONTEXT_MODE_INSTRUCTIONS}")
+        } else {
+            String::new()
+        }
+    );
     let mut items = vec![
-        ContextItem::new(
-            "base-instructions",
-            "instruction",
-            format!("You are a Forge worker agent in {workspace_kind}. Read files before editing and pass the sha256 from read_file as expected_hash. Other agents may edit other files at the same time: only write files inside your write scope. You must actually modify files with write_file or edit_file when the task requires changes; finishing without any successful edit fails the task. Never paste whole minified data files into context. Keep changes minimal and report a concise summary."),
-            100, 1.0, true,
-        ),
+        ContextItem::new("base-instructions", "instruction", base_instructions, 100, 1.0, true),
         ContextItem::new(
             "task",
             "objective",
@@ -453,7 +466,13 @@ pub(crate) async fn execute_team_task(
             system_prompt,
             model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
             skills: vec![],
-            tools: TOOL_NAMES.iter().map(|s| s.to_string()).collect(),
+            tools: {
+                let mut tools = session_tool_names(false);
+                if context_mode {
+                    extend_context_tools(&mut tools, false);
+                }
+                tools
+            },
             persistence: Some(SessionPersistence {
                 mode: "persistent".into(),
                 directory: Some(session_dir.to_string_lossy().into_owned()),

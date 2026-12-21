@@ -1,7 +1,7 @@
 import { api } from "../api";
 import { attachmentMetaOf, attachmentPayloadOf } from "../lib/attachments";
 import { emptyTurn, turnFromDetail } from "../lib/turns";
-import type { RunDetail } from "../types";
+import type { RunDetail, TaskRow } from "../types";
 import type { StoreCore } from "./core";
 
 type ChatDeps = {
@@ -15,7 +15,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   const {
     runs, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, live,
     attachments, nav, setNotice, teamRunning, anyBusy, modelSpec, applyDetail, resetThread, clearRunDetail,
-    teamRun, teamRunId,
+    teamRun, teamRunId, pendingDelete, deleteBusy, deleteError, settings,
   } = core;
 
   let turnSeq = 0;
@@ -58,19 +58,26 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     }
   };
 
-  const loadRun = async (runId: string) => {
+  /** Loads a whole task: every run in its conversation thread, oldest first. */
+  const loadRun = async (taskId: string) => {
     if (anyBusy()) return;
-    selectedRun.set(runId);
-    nav.set("chat");
     live.set(null);
     try {
-      const detail = (await api("/events", { run_id: runId })) as RunDetail;
-      if (detail.team) {
-        teamRun.set(detail.team);
-        teamRunId.set(runId);
-        applyDetail(detail);
-        currentRun.set(runId);
-        currentPrompt.set(detail.run?.request || "");
+      const group = runs()
+        .filter((r) => (r.threadId || r.id) === taskId)
+        .sort((a, b) => a.createdAt - b.createdAt);
+      const runIds = group.length > 0 ? group.map((r) => r.id) : [taskId];
+      const details = await Promise.all(runIds.map((id) => api("/events", { run_id: id }) as Promise<RunDetail>));
+      const latest = details[details.length - 1];
+      const latestId = runIds[runIds.length - 1];
+      selectedRun.set(latestId);
+      nav.set("chat");
+      if (latest.team) {
+        teamRun.set(latest.team);
+        teamRunId.set(latestId);
+        applyDetail(latest);
+        currentRun.set(latestId);
+        currentPrompt.set(latest.run?.request || "");
         turns.set([]);
         threadId.set(null);
         nav.set("team");
@@ -79,12 +86,11 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       }
       teamRun.set(null);
       teamRunId.set(null);
-      const turn = turnFromDetail(detail, "");
-      turns.set([turn]);
-      applyDetail(detail);
-      currentRun.set(runId);
-      currentPrompt.set(turn.prompt);
-      threadId.set(detail.threadId || runId);
+      const loadedTurns = details.map((d) => turnFromDetail(d, ""));
+      turns.set(loadedTurns);
+      applyDetail(latest);
+      currentPrompt.set(latest.run?.request || loadedTurns[loadedTurns.length - 1]?.prompt || "");
+      threadId.set(taskId);
       setNotice("");
     } catch (err) {
       setNotice("读取运行失败: " + String(err));
@@ -122,11 +128,13 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         prompt,
         model: modelSpec(),
         threadId: tid || undefined,
+        contextMode: settings().contextMode,
         attachments: pendingAtts.map(attachmentPayloadOf),
       });
+      const runThread = res.threadId || res.runId;
       currentRun.set(res.runId);
       selectedRun.set(res.runId);
-      threadId.set(res.threadId);
+      threadId.set(runThread);
       deps.clearAttachments();
       runs.update((list) => [
         {
@@ -137,6 +145,8 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
           strategy: "focused",
           request: prompt,
           createdAt: Date.now(),
+          updatedAt: Date.now(),
+          threadId: runThread,
         },
         ...list,
       ]);
@@ -182,5 +192,90 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     setNotice("描述你要完成的任务，发送即可开始");
   };
 
-  return { loadRun, finishRun, send, retry, cancel, newTask };
+  const askDeleteTask = (task: TaskRow) => {
+    deleteError.set("");
+    pendingDelete.set(task);
+  };
+
+  const cancelDeleteTask = () => {
+    if (deleteBusy()) return;
+    pendingDelete.set(null);
+    deleteError.set("");
+  };
+
+  const confirmDeleteTask = async () => {
+    const task = pendingDelete();
+    if (!task || deleteBusy()) return;
+    deleteBusy.set(true);
+    deleteError.set("");
+    try {
+      await api("/task/delete", { taskId: task.id });
+      const ids = new Set(runs().filter((r) => (r.threadId || r.id) === task.id).map((r) => r.id));
+      const sel = selectedRun();
+      const wasSelected = (sel !== null && ids.has(sel)) || threadId() === task.id || teamRunId() === task.id;
+      runs.update((list) => list.filter((r) => !ids.has(r.id)));
+      if (wasSelected) {
+        teamRun.set(null);
+        teamRunId.set(null);
+        resetThread();
+        deps.clearAttachments();
+        draft.set("");
+        nav.set("chat");
+      }
+      await deps.refreshRunLists();
+      pendingDelete.set(null);
+      setNotice("已删除任务");
+    } catch (err) {
+      deleteError.set(String(err));
+    } finally {
+      deleteBusy.set(false);
+    }
+  };
+
+  const retryTool = async (turnId: string, runId: string, callId: string): Promise<boolean> => {
+    try {
+      const res = await api("/tool/retry", { runId, callId });
+      const item = res.toolCall;
+      if (!item) throw new Error("empty response");
+      const state = item.success ? "done" : "failed";
+      turns.update((list) =>
+        list.map((t) => {
+          if (t.id !== turnId) return t;
+          const tools = t.tools.map((tool) =>
+            tool.key === callId
+              ? {
+                  ...tool,
+                  name: item.name || tool.name,
+                  arg: item.argSummary || tool.arg,
+                  state,
+                  durationMs: item.durationMs || 0,
+                  output: item.output || "",
+                  diff: item.diff || "",
+                  error: item.error || "",
+                }
+              : tool
+          );
+          const diffs: string[] = [];
+          for (const tool of tools) {
+            if (tool.diff && !diffs.includes(tool.diff)) diffs.push(tool.diff);
+          }
+          let files = t.files;
+          if (item.success && (item.name === "write_file" || item.name === "edit_file") && item.path) {
+            if (!files.some((f) => f.path === item.path)) files = [...files, { path: item.path, tool: item.name }];
+          }
+          return { ...t, tools, diffs, files };
+        })
+      );
+      setNotice(state === "done" ? `已重试 ${item.name}：成功` : `已重试 ${item.name}：仍然失败`);
+      return state === "done";
+    } catch (err) {
+      setNotice("重试失败: " + String(err));
+      return false;
+    }
+  };
+
+  return {
+    loadRun, finishRun, send, retry, cancel, newTask,
+    askDeleteTask, cancelDeleteTask, confirmDeleteTask, retryTool,
+  };
 }

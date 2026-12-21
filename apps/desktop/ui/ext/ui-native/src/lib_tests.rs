@@ -11,6 +11,43 @@
         assert_eq!(summarize_args("search_code", &json!({"query": "fn main", "path": "src"})), "\"fn main\" src");
         assert_eq!(summarize_args("list_files", &json!({})), ".");
         assert_eq!(summarize_args("run_command", &json!({"program": "cargo", "args": ["test"]})), "cargo test");
+        assert_eq!(
+            summarize_args("read_files", &json!({"paths": [{"path": "a.rs"}, {"path": "b.rs"}]})),
+            "a.rs +1"
+        );
+        assert_eq!(
+            summarize_args("read_ranges", &json!({"ranges": [{"path": "a.rs", "start_line": 10, "end_line": 20}]})),
+            "a.rs:10-20"
+        );
+        assert_eq!(
+            summarize_args("query_json", &json!({"path": "data.json", "query": "orders"})),
+            "data.json · \"orders\""
+        );
+        assert_eq!(
+            summarize_args("read_symbols", &json!({"path": "lib.rs", "symbols": ["foo", "bar"]})),
+            "lib.rs · foo, bar"
+        );
+        assert_eq!(summarize_args("codegraph_context", &json!({"symbol": "login"})), "login");
+        assert_eq!(
+            summarize_args("read_reference", &json!({"id": "sanguo", "path": "src/game.ts"})),
+            "sanguo · src/game.ts"
+        );
+        assert_eq!(
+            summarize_args("ctx_execute", &json!({"language": "shell", "code": "printf hi"})),
+            "shell · printf hi"
+        );
+        assert_eq!(
+            summarize_args("ctx_execute", &json!({"language": "python", "code": "print(1)", "intent": "count rows"})),
+            "python · count rows"
+        );
+        assert_eq!(
+            summarize_args("ctx_batch", &json!({"commands": ["a", "b"], "queries": ["cache miss"]})),
+            "2 commands · \"cache miss\""
+        );
+        assert_eq!(summarize_args("ctx_index", &json!({"path": "large.log"})), "large.log");
+        assert_eq!(summarize_args("ctx_index", &json!({"text": "x", "label": "note"})), "note");
+        assert_eq!(summarize_args("ctx_search", &json!({"query": "needle", "label": "log"})), "\"needle\" log");
+        assert_eq!(summarize_args("ctx_purge", &json!({"all": true})), "all sources");
     }
 
     #[test]
@@ -20,6 +57,7 @@
         assert!(folder.contains("stroke=\"currentColor\""));
         assert!(folder.contains("<path"));
         assert!(icon_markup("does-not-exist").contains("<circle"));
+        assert!(icon_markup("trash-2").contains("<line"));
     }
 
     #[test]
@@ -33,6 +71,7 @@
             theme: Some("dark".into()),
             team_max_agents: Some(4),
             team_verify_level: Some("L2".into()),
+            context_mode: Some(true),
         };
         save_ui_settings(&dir, &settings).unwrap();
         let loaded = load_ui_settings(&dir);
@@ -42,11 +81,13 @@
         assert_eq!(loaded.theme.as_deref(), Some("dark"));
         assert_eq!(loaded.team_max_agents, Some(4));
         assert_eq!(loaded.team_verify_level.as_deref(), Some("L2"));
+        assert_eq!(loaded.context_mode, Some(true));
         let json = settings_json(&loaded);
         assert_eq!(json["model"], "magpie::anyrouter/claude-opus-5-5[1M]");
         assert_eq!(json["approvalPolicy"], "ask");
         assert_eq!(json["teamMaxAgents"], 4);
         assert_eq!(json["teamVerifyLevel"], "L2");
+        assert_eq!(json["contextMode"], true);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

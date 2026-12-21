@@ -2,14 +2,14 @@ import { Scroll, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState, NavPage } from "../store";
 import { relativeTime, statusLabel, strategyLabel } from "../ui/format";
-import { Btn, StatusDot } from "../ui/primitives";
+import { Btn, IconBtn, StatusDot } from "../ui/primitives";
 
 type NavItem = { id: NavPage; label: string; icon: string };
 const NAV_GROUPS: { label?: string; items: NavItem[] }[] = [
   {
     items: [
       { id: "chat", label: "对话", icon: "message-square" },
-      { id: "runs", label: "运行", icon: "play" },
+      { id: "runs", label: "任务", icon: "play" },
       { id: "team", label: "团队", icon: "git-branch" },
       { id: "verify", label: "验证", icon: "circle-check" },
       { id: "knowledge", label: "知识", icon: "book-open" },
@@ -78,37 +78,52 @@ export function Sidebar(props: { state: AppState }) {
       </View>
 
       <View class="flex-row items-center justify-between px-[9px] pt-1.5 pb-0.5">
-        <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 600 }}>最近运行</Text>
-        <Text class="text-faint" style={{ fontSize: 11, fontWeight: 600 }}>{String(s.filteredRuns().length)}</Text>
+        <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 600 }}>最近任务</Text>
+        <Text class="text-faint" style={{ fontSize: 11, fontWeight: 600 }}>{String(s.filteredTasks().length)}</Text>
       </View>
 
       <Scroll class="flex-1" style={{ minHeight: 0 }}>
-        <View class="flex-col gap-[1px]">
-          <If when={s.filteredRuns().length === 0}>
-            <Text class="text-[12px] text-muted-foreground p-2">还没有运行记录，发送一个任务开始使用。</Text>
+        <View class="flex-col gap-[2px]">
+          <If when={s.filteredTasks().length === 0}>
+            <Text class="text-[12px] text-muted-foreground p-2">还没有对话任务，发送一个任务开始使用。</Text>
           </If>
-          <Each of={s.filteredRuns()} key={(r) => r.id}>
-            {(run) => (
+          <Each of={s.filteredTasks()} key={(t) => t.id}>
+            {(task) => (
               <View
                 class={
-                  "flex-col gap-[2px] w-full rounded-[8px] px-[9px] py-2 transition duration-150 active:scale-[0.98] " +
-                  (s.selectedRun() === run().id
-                    ? "bg-surface border border-border"
-                    : "border border-transparent hover:bg-surface")
+                  "flex-row items-start w-full rounded-[8px] border transition duration-150 " +
+                  (s.selectedRun() === task().latestRunId
+                    ? "bg-surface border-border"
+                    : "border-transparent hover:bg-surface")
                 }
-                role="button"
-                accessibilityLabel={run().request}
-                onPress={() => void s.loadRun(run().id)}
               >
-                <View class="flex-row items-center gap-1.5">
-                  <StatusDot status={run().status} />
-                  <Text class="text-[12.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>
-                    {run().request}
+                <View
+                  class="flex-1 flex-col gap-[2px] px-[9px] py-2 transition duration-150 active:scale-[0.98]"
+                  style={{ minWidth: 0 }}
+                  role="button"
+                  accessibilityLabel={task().title}
+                  onPress={() => void s.loadRun(task().id)}
+                >
+                  <View class="flex-row items-center gap-1.5">
+                    <StatusDot status={task().status} />
+                    <Text class="text-[12.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>
+                      {task().title}
+                    </Text>
+                  </View>
+                  <Text class="text-[11.5px] text-muted-foreground pl-3 truncate">
+                    {statusLabel(task().status)} · {strategyLabel(task().strategy)} · {task().runCount > 1 ? `${task().runCount} 轮 · ` : ""}{relativeTime(task().updatedAt)}
                   </Text>
                 </View>
-                <Text class="text-[11.5px] text-muted-foreground pl-3 truncate">
-                  {statusLabel(run().status)} · {strategyLabel(run().strategy)} · {relativeTime(run().createdAt)}
-                </Text>
+                <View style={{ paddingTop: 6, paddingRight: 4, flexShrink: 0 }}>
+                  <IconBtn
+                    variant="icon-danger"
+                    name="trash-2"
+                    label={`删除任务 ${task().title}`}
+                    size={13}
+                    onPress={() => s.askDeleteTask(task())}
+                    testID={"task-delete-" + task().id}
+                  />
+                </View>
               </View>
             )}
           </Each>

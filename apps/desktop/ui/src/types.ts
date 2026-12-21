@@ -8,6 +8,23 @@ export type RunRow = {
   strategy: string;
   request: string;
   createdAt: number;
+  updatedAt?: number;
+  threadId?: string;
+};
+
+/** One conversation task: a thread grouping all runs created by follow-ups/retries. */
+export type TaskRow = {
+  id: string;
+  title: string;
+  projectId: string;
+  project: string;
+  status: string;
+  strategy: string;
+  createdAt: number;
+  updatedAt: number;
+  runIds: string[];
+  latestRunId: string;
+  runCount: number;
 };
 
 export type ModelInfo = { provider: string; id: string; name: string };
@@ -46,6 +63,7 @@ export type UiSettings = {
   theme: string | null;
   teamMaxAgents: number;
   teamVerifyLevel: string;
+  contextMode: boolean;
 };
 
 export type AttachmentKind = "image" | "file";

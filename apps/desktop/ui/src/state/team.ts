@@ -10,7 +10,7 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
   const {
     runs, project, teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun,
     teamRunId, selectedRun, nav, notice, setNotice, teamRunning, modelSpec, applyDetail, resetTeam,
-    clearRunState,
+    clearRunState, settings,
   } = core;
 
   let teamFinishing = false;
@@ -82,6 +82,7 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
         maxAgents: Number(teamMaxAgents()) || 2,
         verifyLevel: teamVerifyLevel() === "none" ? null : teamVerifyLevel(),
         model: modelSpec(),
+        contextMode: settings().contextMode,
       });
       teamRunId.set(res.runId);
       teamRun.set(res.team as TeamRunState);

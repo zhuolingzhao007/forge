@@ -40,6 +40,8 @@ Source tools:
 
 `read_file` / `read_reference` deduplicate identical, unchanged reads within a session (a short `[unchanged read]` notice carrying the whole-file `sha256`); pass `force: true` to re-read the text. `read_file` metadata includes BLAKE3 `sha256`; edits require that exact `expected_hash`.
 
+Context Mode (opt-in): when Rust requests `ctx_execute`, `ctx_batch`, `ctx_index`, `ctx_search`, `ctx_stats`, `ctx_purge`, the Pi runtime exposes matching schemas from the same `TOOL_SCHEMAS` allowlist and forwards them over the existing `tool.execute` bridge; no wire format changed. All policy, approval, indexing and search live in Rust (`crates/forge-tools/src/tools_context.rs`, `forge-store` migration `0022`); see `docs/CONTEXT_MODE.md`.
+
 Persistence: `persistence.mode = "persistent"` uses Pi `SessionManager.create/continueRecent` in `directory`; `session.restore` forces restore from the recent session file. Rust stores the session file mapping in `agent_sessions`. `forge team` may reuse one persistent Pi session per worker slot across tasks (stable system prompt + dynamic task prompt).
 
 Deferred from the full design: `session.restore` over RPC, `session.compact`, `session.setModel`, `context.request`, `session.compacted`.

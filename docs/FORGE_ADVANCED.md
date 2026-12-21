@@ -254,7 +254,7 @@ and `evaluator.toml` (never copied into the workspace; commands receive
   **11 passed, 0 failed** (includes engineering route JSON-shape test).
 - `pnpm build:runtime` clean; `pnpm --filter @forge/pi-runtime test`: **5 passed, 0 failed**.
 - `cd apps/desktop/ui && nsh check`: **No type errors** (ui-native + nsh-shadcn build OK).
-- Tool parity: `TOOL_NAMES` 21 == runtime `TOOL_SCHEMAS` 21 (`engineering_context`, `replace_symbol_body` added).
+- Tool parity: `TOOL_NAMES` 21 == base runtime `TOOL_SCHEMAS` 21 (`engineering_context`, `replace_symbol_body` added); Context Mode adds 6 opt-in `ctx_*` schemas in both Rust (`CONTEXT_TOOL_NAMES`) and `runtime/pi/src/context-tools.ts` (see `docs/CONTEXT_MODE.md`).
 - CLI smoke: `forge fabric capture/diff/read/verify/gc`, `forge evaluate prepare`,
   `forge evaluate fixture` (baseline fails acceptance with exit 1, candidate passes
   with exit 0), `forge evaluate compare` returns decision `Promote` for a faster

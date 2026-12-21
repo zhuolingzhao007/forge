@@ -1,0 +1,409 @@
+use super::*;
+use forge_store::Storage;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+fn temp_root(tag: &str) -> PathBuf {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("forge-context-tools-{tag}-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.canonicalize().unwrap()
+}
+
+fn params(name: &str, args: Value) -> ToolExecuteParams {
+    ToolExecuteParams {
+        session_id: "s".into(),
+        invocation_id: "i".into(),
+        tool_call_id: "c".into(),
+        name: name.into(),
+        arguments: args,
+    }
+}
+
+fn context_gateway(root: &Path, policy: WritePolicy) -> (ToolGateway, Arc<Storage>) {
+    let storage = Arc::new(Storage::open_in_memory().unwrap());
+    let gateway = ToolGateway::new(root, policy)
+        .unwrap()
+        .with_storage(storage.clone(), None)
+        .with_context_mode(true);
+    (gateway, storage)
+}
+
+fn text_of(result: &ToolExecuteResult) -> String {
+    result
+        .content
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn error_code(result: &ToolExecuteResult) -> String {
+    result.error.as_ref().map(|err| err.code.clone()).unwrap_or_default()
+}
+
+#[test]
+fn session_tool_names_adds_context_tools_only_when_enabled() {
+    let off = session_tool_names(false);
+    assert!(!off.iter().any(|name| name.starts_with("ctx_")));
+    let on = session_tool_names(true);
+    for name in CONTEXT_TOOL_NAMES {
+        assert!(on.iter().any(|existing| existing == name), "missing {name}");
+    }
+    assert_eq!(on.len(), TOOL_NAMES.len() + CONTEXT_TOOL_NAMES.len());
+    let mut restricted = vec!["read_file".to_string(), "search_code".to_string()];
+    extend_context_tools(&mut restricted, false);
+    assert!(restricted.contains(&"ctx_index".to_string()));
+    assert!(restricted.contains(&"ctx_search".to_string()));
+    assert!(restricted.contains(&"ctx_stats".to_string()));
+    assert!(!restricted.contains(&"ctx_execute".to_string()));
+    assert!(!restricted.contains(&"ctx_batch".to_string()));
+    assert!(!restricted.contains(&"ctx_purge".to_string()));
+    let mut allowed = vec!["read_file".to_string(), "run_command".to_string()];
+    extend_context_tools(&mut allowed, true);
+    for name in CONTEXT_TOOL_NAMES {
+        assert!(allowed.contains(&name.to_string()));
+    }
+}
+
+#[tokio::test]
+async fn context_tools_disabled_by_default_and_index_search_purge_roundtrip() {
+    let root = temp_root("index");
+    let mut body = String::new();
+    for line in 1..=600 {
+        body.push_str(&format!("row {line:04} filler content for chunking\n"));
+    }
+    body.push_str("the unique needle-marker sits near the end\n");
+    std::fs::write(root.join("large.log"), &body).unwrap();
+
+    // Default gateway: ctx_* calls are rejected.
+    let disabled = ToolGateway::new(&root, WritePolicy::Allow)
+        .unwrap()
+        .with_storage(Arc::new(Storage::open_in_memory().unwrap()), None);
+    let denied = disabled.execute(params("ctx_stats", json!({}))).await;
+    assert!(!denied.success);
+    assert_eq!(error_code(&denied), "CONTEXT_MODE_DISABLED");
+
+    let (gateway, _storage) = context_gateway(&root, WritePolicy::Allow);
+    let indexed = gateway.execute(params("ctx_index", json!({"path": "large.log"}))).await;
+    assert!(indexed.success, "{}", text_of(&indexed));
+    let source_id = indexed.metadata["sourceId"].as_str().unwrap().to_string();
+    assert!(indexed.metadata["chunks"].as_u64().unwrap() >= 2);
+    assert!(text_of(&indexed).contains("indexed \"large.log\""));
+
+    let found = gateway
+        .execute(params("ctx_search", json!({"query": "needle-marker", "label": "large.log"})))
+        .await;
+    assert!(found.success, "{}", text_of(&found));
+    let found_text = text_of(&found);
+    assert!(found_text.contains("needle-marker"), "{found_text}");
+    assert!(found_text.contains("large.log"));
+    assert_eq!(found.metadata["matches"].as_u64().unwrap(), 1);
+
+    let stats = gateway.execute(params("ctx_stats", json!({}))).await;
+    assert!(stats.success);
+    assert!(text_of(&stats).contains("Indexed: 1 source(s)"));
+    assert_eq!(stats.metadata["sourceCount"].as_u64().unwrap(), 1);
+
+    // Label mismatch returns no matches without failing.
+    let miss = gateway
+        .execute(params("ctx_search", json!({"query": "needle-marker", "label": "other.log"})))
+        .await;
+    assert!(miss.success);
+    assert!(text_of(&miss).contains("no matches"));
+
+    // Inline text indexing.
+    let inline = gateway
+        .execute(params("ctx_index", json!({"text": "inline zebra value", "label": "note.txt"})))
+        .await;
+    assert!(inline.success, "{}", text_of(&inline));
+    let zebra = gateway.execute(params("ctx_search", json!({"query": "zebra"}))).await;
+    assert!(text_of(&zebra).contains("inline zebra value"));
+
+    // Purge one source by id, then everything.
+    let purged = gateway.execute(params("ctx_purge", json!({"source": source_id}))).await;
+    assert!(purged.success);
+    assert_eq!(purged.metadata["sources"].as_u64().unwrap(), 1);
+    assert!(gateway
+        .execute(params("ctx_search", json!({"query": "needle-marker"})))
+        .await
+        .content[0]
+        .text
+        .contains("no matches"));
+    assert!(gateway.execute(params("ctx_search", json!({"query": "zebra"}))).await.success);
+
+    let purged_all = gateway.execute(params("ctx_purge", json!({"all": true}))).await;
+    assert!(purged_all.success);
+    assert_eq!(purged_all.metadata["sources"].as_u64().unwrap(), 1);
+    let empty = gateway.execute(params("ctx_stats", json!({}))).await;
+    assert!(text_of(&empty).contains("No indexed sources yet"));
+
+    let bad = gateway.execute(params("ctx_purge", json!({}))).await;
+    assert!(!bad.success);
+    assert_eq!(error_code(&bad), "INVALID_ARGS");
+
+    // Path confinement still applies to ctx_index.
+    let escape = gateway.execute(params("ctx_index", json!({"path": "../outside.txt"}))).await;
+    assert!(!escape.success);
+    assert_eq!(error_code(&escape), "PERMISSION_DENIED");
+    #[cfg(unix)]
+    {
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/config"), "secret").unwrap();
+        std::os::unix::fs::symlink(root.join(".git/config"), root.join("git-link")).unwrap();
+        let git_escape = gateway.execute(params("ctx_index", json!({"path": "git-link"}))).await;
+        assert!(!git_escape.success);
+        assert_eq!(error_code(&git_escape), "PERMISSION_DENIED");
+    }
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn ctx_tools_require_storage_and_respect_policy_and_scope() {
+    let root = temp_root("policy");
+    let no_storage = ToolGateway::new(&root, WritePolicy::Allow)
+        .unwrap()
+        .with_context_mode(true);
+    let missing = no_storage.execute(params("ctx_index", json!({"text": "x"}))).await;
+    assert!(!missing.success);
+    assert_eq!(error_code(&missing), "STORE_ERROR");
+
+    let (read_only, _storage) = context_gateway(&root, WritePolicy::Deny);
+    let denied = read_only
+        .execute(params("ctx_execute", json!({"language": "shell", "code": "printf hi"})))
+        .await;
+    assert!(!denied.success);
+    assert_eq!(error_code(&denied), "PERMISSION_DENIED");
+    let idx_allowed = read_only.execute(params("ctx_index", json!({"text": "readonly index"}))).await;
+    assert!(idx_allowed.success);
+    let purge_denied = read_only.execute(params("ctx_purge", json!({"all": true}))).await;
+    assert!(!purge_denied.success);
+    assert_eq!(error_code(&purge_denied), "PERMISSION_DENIED");
+    let purge_allowed = read_only.execute(params("ctx_purge", json!({}))).await;
+    assert!(!purge_allowed.success);
+    assert_eq!(error_code(&purge_allowed), "INVALID_ARGS");
+
+    let storage = Arc::new(Storage::open_in_memory().unwrap());
+    let scoped = ToolGateway::new(&root, WritePolicy::Allow)
+        .unwrap()
+        .with_storage(storage, None)
+        .with_context_mode(true)
+        .with_write_scope(vec!["allowed/**".into()]);
+    let blocked = scoped
+        .execute(params("ctx_execute", json!({"language": "shell", "code": "sed -i s/a/b/ src/app.ts"})))
+        .await;
+    assert!(!blocked.success);
+    assert_eq!(error_code(&blocked), "SCOPE_DENIED");
+    let batch_blocked = scoped
+        .execute(params("ctx_batch", json!({"commands": ["cp /tmp/x src/app.ts"], "queries": ["x"]})))
+        .await;
+    assert!(!batch_blocked.success);
+    assert_eq!(error_code(&batch_blocked), "SCOPE_DENIED");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+struct RecordingGate {
+    seen: std::sync::Mutex<Vec<ApprovalRequest>>,
+}
+
+#[async_trait]
+impl ApprovalGate for RecordingGate {
+    async fn approve(&self, request: &ApprovalRequest) -> bool {
+        self.seen.lock().unwrap().push(request.clone());
+        true
+    }
+}
+
+#[tokio::test]
+async fn ctx_approval_requests_include_script_and_commands() {
+    let root = temp_root("approval");
+    let storage = Arc::new(Storage::open_in_memory().unwrap());
+    let gate = Arc::new(RecordingGate { seen: std::sync::Mutex::new(Vec::new()) });
+    let gateway = ToolGateway::new(&root, WritePolicy::Ask(gate.clone()))
+        .unwrap()
+        .with_storage(storage.clone(), None)
+        .with_context_mode(true)
+        .with_context_scope("custom-scope");
+    let executed = gateway
+        .execute(params("ctx_execute", json!({"language": "shell", "code": "printf approval-visible-code"})))
+        .await;
+    assert!(executed.success, "{}", text_of(&executed));
+    let batched = gateway
+        .execute(params(
+            "ctx_batch",
+            json!({"commands": ["printf first-command", "printf second-command"], "queries": ["first-command"]}),
+        ))
+        .await;
+    assert!(batched.success, "{}", text_of(&batched));
+    let seen = gate.seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert!(seen[0].summary.contains("approval-visible-code"), "{}", seen[0].summary);
+    assert!(seen[1].summary.contains("first-command"), "{}", seen[1].summary);
+    assert!(seen[1].summary.contains("second-command"), "{}", seen[1].summary);
+    let stored = storage.list_context_sources("custom-scope", 10).unwrap();
+    assert!(!stored.is_empty());
+    assert!(storage.list_context_sources(&root.to_string_lossy(), 10).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn ctx_execute_small_and_large_output_indexing() {
+    let root = temp_root("execute");
+    let (gateway, _storage) = context_gateway(&root, WritePolicy::Allow);
+
+    let small = gateway
+        .execute(params("ctx_execute", json!({"language": "shell", "code": "printf 'small-ok'"})))
+        .await;
+    assert!(small.success, "{}", text_of(&small));
+    let small_text = text_of(&small);
+    assert!(small_text.contains("small-ok"), "{small_text}");
+    assert!(small.metadata["context"]["sourceId"].is_string());
+    let hit = gateway.execute(params("ctx_search", json!({"query": "small-ok"}))).await;
+    assert!(text_of(&hit).contains("small-ok"));
+
+    let script = "i=0; while [ $i -lt 700 ]; do echo \"row-$i-padding-padding-padding\"; i=$((i+1)); done; echo tail-marker-699";
+    let large = gateway
+        .execute(params("ctx_execute", json!({"language": "shell", "code": script, "intent": "large scan"})))
+        .await;
+    assert!(large.success, "{}", text_of(&large));
+    let large_text = text_of(&large);
+    assert!(!large_text.contains("tail-marker-699"), "preview should be bounded");
+    assert!(large_text.contains("output") && large_text.contains("indexed as"), "{large_text}");
+    assert!(large.metadata["context"]["label"].as_str().unwrap().contains("large scan"));
+    let tail = gateway.execute(params("ctx_search", json!({"query": "tail-marker-699"}))).await;
+    assert!(text_of(&tail).contains("tail-marker-699"), "{}", text_of(&tail));
+
+    let failed = gateway
+        .execute(params("ctx_execute", json!({"language": "shell", "code": "printf 'bad' >&2; exit 3"})))
+        .await;
+    assert!(failed.success);
+    assert!(text_of(&failed).contains("exit 3"));
+    assert!(text_of(&failed).contains("bad"));
+
+    let unsupported = gateway
+        .execute(params("ctx_execute", json!({"language": "cobol", "code": "x"})))
+        .await;
+    assert!(!unsupported.success);
+    assert_eq!(error_code(&unsupported), "INVALID_ARGS");
+
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn ctx_batch_runs_commands_indexes_and_returns_matches() {
+    let root = temp_root("batch");
+    let (gateway, _storage) = context_gateway(&root, WritePolicy::Allow);
+    let result = gateway
+        .execute(params(
+            "ctx_batch",
+            json!({
+                "commands": ["printf 'one cache miss\\n'", "printf 'two feature commit\\n'"],
+                "queries": ["cache miss", "feature commit"]
+            }),
+        ))
+        .await;
+    assert!(result.success, "{}", text_of(&result));
+    let text = text_of(&result);
+    assert!(text.contains("one cache miss"), "{text}");
+    assert!(text.contains("two feature commit"), "{text}");
+    assert_eq!(result.metadata["commands"].as_u64().unwrap(), 2);
+    assert!(result.metadata["exitCodes"].as_array().unwrap().iter().all(|v| v == 0));
+
+    let no_match = gateway
+        .execute(params(
+            "ctx_batch",
+            json!({"commands": ["printf 'alpha\\n'"], "queries": ["missing-token"]}),
+        ))
+        .await;
+    assert!(no_match.success);
+    assert!(text_of(&no_match).contains("(no matches)"));
+
+    // Command text itself is not indexed as content (only stdout/stderr/errors are).
+    let echo_guard = gateway
+        .execute(params(
+            "ctx_batch",
+            json!({"commands": ["true command-only-token"], "queries": ["command-only-token"]}),
+        ))
+        .await;
+    assert!(echo_guard.success, "{}", text_of(&echo_guard));
+    assert!(text_of(&echo_guard).contains("(no matches)"), "{}", text_of(&echo_guard));
+
+    // Non-zero exit is reported in the body/metadata even when no query matches it.
+    let failing = gateway
+        .execute(params(
+            "ctx_batch",
+            json!({"commands": ["printf 'ok line\\n'", "printf 'boom-line\\n'; exit 4"], "queries": ["ok line"]}),
+        ))
+        .await;
+    assert!(failing.success, "{}", text_of(&failing));
+    let fail_text = text_of(&failing);
+    assert!(fail_text.contains("1 non-zero/failed"), "{fail_text}");
+    assert!(fail_text.contains("exit 4"), "{fail_text}");
+    assert_eq!(failing.metadata["failures"].as_array().unwrap().len(), 1);
+
+    let too_many_queries = gateway
+        .execute(params(
+            "ctx_batch",
+            json!({"commands": ["printf x"], "queries": (0..13).map(|i| format!("q{i}")).collect::<Vec<_>>()}),
+        ))
+        .await;
+    assert!(!too_many_queries.success);
+    assert_eq!(error_code(&too_many_queries), "INVALID_ARGS");
+
+    let empty = gateway
+        .execute(params("ctx_batch", json!({"commands": [], "queries": ["q"]})))
+        .await;
+    assert!(!empty.success);
+    assert_eq!(error_code(&empty), "INVALID_ARGS");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn context_mode_blocks_large_full_read_and_indexes_large_run_command() {
+    let root = temp_root("reads");
+    let mut big = String::new();
+    for line in 1..=900 {
+        big.push_str(&format!("line {line:04} abcdefghijklmnopqrstuvwxyz\n"));
+    }
+    big.push_str("needle-mid-900 present only in the full file\n");
+    std::fs::write(root.join("big.txt"), &big).unwrap();
+    assert!(big.len() > 16_384);
+
+    let (gateway, _storage) = context_gateway(&root, WritePolicy::Allow);
+    let rejected = gateway.execute(params("read_file", json!({"path": "big.txt"}))).await;
+    assert!(!rejected.success);
+    assert_eq!(error_code(&rejected), "CONTEXT_MODE");
+    assert!(rejected.error.unwrap().message.contains("ctx_index"));
+
+    let ranged = gateway
+        .execute(params("read_file", json!({"path": "big.txt", "offset": 1, "limit": 5})))
+        .await;
+    assert!(ranged.success);
+
+    // Context Mode off keeps the old full-file read behavior.
+    let plain = ToolGateway::new(&root, WritePolicy::Allow).unwrap();
+    assert!(plain.execute(params("read_file", json!({"path": "big.txt"}))).await.success);
+
+    let script = "i=0; while [ $i -lt 500 ]; do echo \"logline-$i-padding-padding-padding-padding\"; if [ $i -eq 250 ]; then echo middle-needle-250; fi; i=$((i+1)); done";
+    let ran = gateway
+        .execute(params("run_command", json!({"program": "sh", "args": ["-c", script]})))
+        .await;
+    assert!(ran.success, "{}", text_of(&ran));
+    let ran_text = text_of(&ran);
+    assert!(ran_text.contains("[context-mode] full output"), "{ran_text}");
+    assert!(!ran_text.contains("middle-needle-250"), "tail preview should not include the middle marker");
+    assert!(ran.metadata["context"]["sourceId"].is_string());
+    assert!(ran.metadata.get("stdout").is_none(), "indexed output must not duplicate stdout in metadata");
+    assert!(ran.metadata.get("stderr").is_none(), "indexed output must not duplicate stderr in metadata");
+    let hit = gateway.execute(params("ctx_search", json!({"query": "middle-needle-250"}))).await;
+    assert!(text_of(&hit).contains("middle-needle-250"), "{}", text_of(&hit));
+
+    // Context Mode off: run_command keeps truncating without indexing.
+    let plain_ran = plain
+        .execute(params("run_command", json!({"program": "sh", "args": ["-c", script]})))
+        .await;
+    assert!(plain_ran.success);
+    assert!(plain_ran.metadata.get("context").is_none());
+    let _ = std::fs::remove_dir_all(root);
+}

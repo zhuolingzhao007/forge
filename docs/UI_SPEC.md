@@ -4,15 +4,15 @@
 A local AI software engineering workbench: one window to pick a project, describe a task, watch a capable agent work, approve risky actions, inspect the diff and verification evidence, and revisit run history. No terminal required for the main loop.
 
 ## Layout (1280x800 baseline)
-- **Top bar (48px)**: Forge mark · Project selector (folder picker) · Model selector (provider / model, default "Auto") · Runtime status dot · Settings.
-- **Left sidebar (248px)**: primary nav (对话 / 运行 / 团队 / 验证 / 知识) + recent runs with status dot and relative time.
+- **Top bar (48px)**: Forge mark · Project selector (folder picker) · Model selector (provider / model, default "Auto") · Context Mode toggle · Runtime status dot · Settings.
+- **Left sidebar (248px)**: primary nav (对话 / 任务 / 团队 / 验证 / 知识) + recent tasks with status dot, relative time, round count and delete action.
 - **Center workbench**:
   - Thread header: task title, run status pill, strategy chip.
   - Scrollable conversation (max content width 820px): user message, agent message stream, collapsible tool-call rows, diff summary card, verification card, approval card, error block.
   - Composer pinned to bottom: attachment strip (when files/images are pending), auto-growing multiline input (min 44px, max 160px, internal scroll beyond), attach buttons (file / image / clipboard image), send button, hint "Enter 发送 · Shift+Enter 换行", model/strategy context.
 - **Right inspector (320px, collapsible)**: current run summary, steps/todos, changed files, verification results, metrics (wall time, spans, tokens/cost, tool calls).
 - **Settings dialog (760px, four tabs)**: 通用 (theme, approval policy), 模型与供应商 (provider select, credential/base URL status, default model, refresh models), 团队默认 (max parallel agents, default verification level), 数据与关于 (data dir / project root / Pi config paths with "在访达中打开", app version, shortcuts).
-- **Design prototypes** (`design/`): `prototype.html` (baseline workbench), `prototype-settings.html` (four-tab settings dialog), `prototype-attachments.html` (composer attachment strip, pickers and sent-message chips).
+- **Design prototypes** (`design/`): `prototype.html` (baseline workbench), `prototype-settings.html` (four-tab settings dialog), `prototype-attachments.html` (composer attachment strip, pickers and sent-message chips), `prototype-tools.html` (grouped tool-call timeline and one-task-per-conversation sidebar), `prototype-markdown-tools.html` (NSH TextView Markdown rendering + default-collapsed live tool strip + retry).
 
 ## Visual system
 - 8px spacing grid, radius 8/12px, 1px hairline borders, subtle elevation only for popovers/modals.
@@ -25,20 +25,23 @@ A local AI software engineering workbench: one window to pick a project, describ
 1. Open project → pick folder → project persisted, recent runs filtered.
 2. Type task → Enter (without Shift) sends; Shift+Enter newline; while running Send becomes Stop.
 3. Streaming text renders incrementally in the scrollable thread; auto-scroll unless user scrolled up.
-4. Tool calls render as compact one-line rows, expandable to args/output.
+4. Assistant replies render Markdown through NSH `TextView` (streaming + caret while running, code block language label + Copy action, lists/tables/alerts). Tool calls default to one collapsed activity strip per turn: while closed it shows the live current tool + wrapped status chips (done/failed/running), click opens the full trace rows with expandable error / diff / output; failures highlight in red but never auto-expand, and failed tools offer a retry action.
 5. Write operations ask for approval when policy is Ask; approval card shows path + summary + diff preview.
 6. Result states always show evidence: changed files, verification outcome, and what was NOT verified.
 7. Errors show cause + next action (Retry / Open settings / View log); never raw JSON by default; raw events/metrics live under "诊断" disclosure.
 8. Model selector lists configured providers/models from Pi config; choosing one is remembered for the next run.
+9. Top-bar **Context Mode** toggle persists `contextMode` in `ui-settings.json` (default off), sends it with `/run`, and shows a `Context Mode` chip in the composer while active. When on, chat and team workers expose the native `ctx_*` tools, reject large full-file reads, and index large outputs locally (see `docs/CONTEXT_MODE.md`).
 
 ## Status in the current NSH build
 - Model selector popover (searchable, grouped by provider) with selection persisted across restarts in `$FORGE_DATA_DIR/ui-settings.json`; Settings dialog edits default model, theme, approval policy (`allow` / `ask` / `readonly`), and team defaults (max parallel agents, final verification level), all persisted in the same file.
 - Settings dialog is split into four tabs (通用 / 模型与供应商 / 团队默认 / 数据与关于); it shows provider credential status (read-only; Pi owns `~/.pi/agent/auth.json`), model count/base URL, data & project paths with Finder reveal, app version and shortcuts.
 - Auto-growing multiline composer (max 160px); Enter sends, Shift+Enter inserts a newline; Send becomes Stop while running.
 - **Chat attachments**: 添加文件 (`Picker.pickFiles`), 添加图片 (`Picker.pickImages`, max 1600px JPEG/PNG) and 粘贴图片 (`Clipboard.readImage`). Up to 5 attachments per message, 4 MB each, 8 MB total. Pending items show a thumbnail (images) or file tile with remove; sent messages show compact attachment chips, and history keeps name/type/size. On send, Rust stages copies under `$FORGE_DATA_DIR/attachments/<runId>/`, inlines UTF-8 text/code files as a `<file>` block (up to 128 KB; longer text is truncated to 128 KB with the full copy saved), and passes images to the Pi runtime as base64 image content (`session.prompt.images`). Binary files (PDF, archives, …) are saved and noted by path only; their bytes are not extracted or inlined.
-- Conversation continuations reuse the persisted Pi session (`threadId`), so follow-up messages keep prior context.
+- Conversation continuations reuse the persisted Pi session (`threadId`), so follow-up messages keep prior context. Runs store `thread_id` (migration 0021) and the sidebar / 任务 page group runs by thread into one task (first request as title, latest run status, "N 轮" badge); opening a task loads every run in the thread as turns.
+- Task deletion: each task row (sidebar and 任务 page) has a trash action with a confirmation dialog. `POST /task/delete {taskId}` blocks live tasks and otherwise removes all runs of the thread, their owned rows (`tasks`/`attempts`/`tool_calls`/`events`/`verification_results`/`observations`/spans/…), and the Pi session/attachment directories; deleting the selected task resets the chat view.
 - Approval policy `ask` blocks write/run tools and shows an inline approval card; `readonly` denies them.
-- Tool rows expand to output; write/edit diffs show in a 修改摘要 card; verification results show inline and in the 验证 page.
+- Tool calls use `ToolStrip` + `ToolRow`: default collapsed per turn; closed state shows live `正在执行 <tool> · <arg>` + progress while running, or `已执行 N 个工具 · X 失败 · 耗时` when done, with wrapped tool chips (click chip opens its row). Expanded trace rows expand to error/diff/output; edit/write diffs render inline (per-turn 修改摘要 card remains). Failed historical calls expose `重试` on the chip and in the row detail via `POST /tool/retry {runId, callId}` (re-runs stored args through ToolGateway with current WritePolicy, updates the tool_calls row + `tool.retry` event; `ask` policy returns a clear message instead of bypassing approval).
+- Assistant Markdown is rendered by `ui/markdown.tsx` wrapping `TextView` from `nsh/base`; `TeamTaskCard` uses the same renderer for worker output. Verification results show inline and in the 验证 page.
 - Verification page runs L1–L5 verification and records results; 知识 page lists/adds project knowledge and experiences; 运行 page lists history; 团队 page shows submitted plans; 诊断 disclosure hides raw events/spans.
 - The Pi runtime process is shared across runs and the SQLite store is cached per data dir for faster follow-up runs.
 

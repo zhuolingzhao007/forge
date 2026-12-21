@@ -17,11 +17,29 @@ use std::time::Instant;
 
 mod helpers;
 mod tools_codegraph;
+mod tools_context;
 mod tools_read;
 mod tools_run;
 mod tools_write;
 
 use helpers::*;
+pub use tools_context::{
+    extend_context_tools, CONTEXT_EXEC_TOOL_NAMES, CONTEXT_MODE_INSTRUCTIONS, CONTEXT_READ_TOOL_NAMES,
+    CONTEXT_TOOL_NAMES,
+};
+
+/// Tool names exposed to a Pi session; Context Mode appends its ctx_* toolset.
+pub fn session_tool_names(context_mode: bool) -> Vec<String> {
+    let mut names: Vec<String> = TOOL_NAMES.iter().map(|s| s.to_string()).collect();
+    if context_mode {
+        for name in CONTEXT_TOOL_NAMES {
+            if !names.iter().any(|existing| existing == name) {
+                names.push((*name).to_string());
+            }
+        }
+    }
+    names
+}
 
 pub const TOOL_NAMES: &[&str] = &[
     "read_file",
@@ -176,6 +194,8 @@ pub struct ToolGateway {
     resources: Option<Arc<ResourceCoordinator>>,
     references: Option<ReferenceRegistry>,
     config: ProjectConfig,
+    context_mode: bool,
+    context_scope_path: String,
     read_ledger: Mutex<HashMap<String, String>>,
     probes: Mutex<forge_intelligence::ProbeManager>,
     codegraph: Arc<dyn forge_codegraph::CodeGraphProvider>,
@@ -353,6 +373,7 @@ struct EditArgs {
 impl ToolGateway {
     pub fn new(root: impl AsRef<Path>, policy: WritePolicy) -> Result<Self, forge_domain::ForgeError> {
         let root = root.as_ref().canonicalize()?;
+        let context_scope_path = root.to_string_lossy().into_owned();
         Ok(Self {
             root,
             policy,
@@ -363,6 +384,8 @@ impl ToolGateway {
             resources: None,
             references: None,
             config: ProjectConfig::default(),
+            context_mode: false,
+            context_scope_path,
             read_ledger: Mutex::new(HashMap::new()),
             probes: Mutex::new(forge_intelligence::ProbeManager::default()),
             codegraph: Arc::new(forge_codegraph::LocalCodeGraphProvider::new()),
@@ -404,11 +427,30 @@ impl ToolGateway {
         self
     }
 
+    /// Enables Context Mode: ctx_* tools, large-read rejection and large-output indexing.
+    pub fn with_context_mode(mut self, enabled: bool) -> Self {
+        self.context_mode = enabled;
+        self
+    }
+
+    /// Shares the context index across isolated worktrees of one project.
+    pub fn with_context_scope(mut self, scope: impl Into<String>) -> Self {
+        self.context_scope_path = scope.into();
+        self
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
 
     async fn execute_inner(&self, name: &str, args: Value, session_id: &str) -> ToolExecuteResult {
+        if name.starts_with("ctx_") && !self.context_mode {
+            return ToolFailure::new(
+                "CONTEXT_MODE_DISABLED",
+                "Context Mode is disabled for this run; enable it first",
+            )
+            .into_result();
+        }
         let outcome = match name {
             "read_file" => self.read_file(args, session_id),
             "inspect_file" => self.inspect_file(args),
@@ -428,6 +470,12 @@ impl ToolGateway {
             "edit_file" => self.edit_file(args, session_id).await,
             "replace_symbol_body" => self.replace_symbol_body(args, session_id).await,
             "run_command" => self.run_command(args, session_id).await,
+            "ctx_execute" => self.ctx_execute(args, session_id).await,
+            "ctx_batch" => self.ctx_batch(args, session_id).await,
+            "ctx_index" => self.ctx_index(args),
+            "ctx_search" => self.ctx_search(args),
+            "ctx_stats" => self.ctx_stats(),
+            "ctx_purge" => self.ctx_purge(args).await,
             "get_project_info" => Ok(self.project_info()),
             "submit_plan" => Ok(self.submit_plan(args)),
             "submit_result" => Ok(self.submit_result(args)),
@@ -437,6 +485,12 @@ impl ToolGateway {
             Ok(result) => result,
             Err(failure) => failure.into_result(),
         }
+    }
+
+    /// Executes a tool without recording a span or tool_call row (used when retrying an
+    /// existing persisted tool call).
+    pub async fn execute_direct(&self, name: &str, arguments: Value, session_id: &str) -> ToolExecuteResult {
+        self.execute_inner(name, arguments, session_id).await
     }
 }
 
@@ -545,3 +599,7 @@ mod engineering_context_tool_tests;
 #[cfg(test)]
 #[path = "semantic_edit_tool_tests.rs"]
 mod semantic_edit_tool_tests;
+
+#[cfg(test)]
+#[path = "context_tool_tests.rs"]
+mod context_tool_tests;

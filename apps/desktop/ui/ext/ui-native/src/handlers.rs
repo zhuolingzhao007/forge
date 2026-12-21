@@ -13,6 +13,10 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         let id = m.get("id")?.as_str()?.to_string();
         Some((provider, id))
     });
+    let context_mode = params
+        .get("contextMode")
+        .and_then(|v| v.as_bool())
+        .unwrap_or_else(|| load_ui_settings(data_dir).context_mode.unwrap_or(false));
     let forge = forge_for(data_dir)?;
     let project = forge.projects.open_project(&workspace).map_err(|e| e.to_string())?;
     let mut run = forge
@@ -21,6 +25,16 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         .map_err(|e| e.to_string())?;
     forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
     let run_id = run.id.to_string();
+    let thread_id = params
+        .get("threadId")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| run_id.clone());
+    if let Err(err) = forge.storage.set_run_thread_id(&run_id, &thread_id) {
+        let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+        return Err(err.to_string());
+    }
     let staged = match attachments::stage_attachments(data_dir, &run_id, &incoming) {
         Ok(staged) => staged,
         Err(err) => {
@@ -29,12 +43,6 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         }
     };
     let model_prompt = format!("{prompt}{}", staged.suffix);
-    let thread_id = params
-        .get("threadId")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| run_id.clone());
     let session_id = format!("session-{thread_id}");
     let session_dir = data_dir.join("sessions").join(&session_id);
     let restore = has_session_files(&session_dir);
@@ -77,6 +85,7 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
             restore,
             images_c,
             attachment_meta_c,
+            context_mode,
         )
         .await;
     });
@@ -96,6 +105,7 @@ pub(crate) async fn run_agent_background(
     restore: bool,
     images: Vec<PromptImage>,
     attachment_meta: Vec<Value>,
+    context_mode: bool,
 ) {
     let result: Result<RunStatus, String> = async {
         let forge = forge_for(&data_dir)?;
@@ -107,19 +117,21 @@ pub(crate) async fn run_agent_background(
         let gateway = Arc::new(
             ToolGateway::new(&workspace, policy)
                 .map_err(|e| e.to_string())?
-                .with_storage(forge.storage.clone(), Some(forge_domain::RunId::from(run_id.as_str()))),
+                .with_storage(forge.storage.clone(), Some(forge_domain::RunId::from(run_id.as_str())))
+                .with_context_mode(context_mode),
         );
         tool_router().register(&session_id, gateway);
         let runtime = shared_runtime(&data_dir).await?;
         let invocation_id = format!("invocation-{run_id}");
         let registry = SkillRegistry::load_dir(&resources_dir().join("skills")).unwrap_or_default();
+        const BASE_INSTRUCTIONS: &str = "You are Forge's coding agent. Read files before editing; read_file returns a `[metadata]` JSON line whose `sha256` field (BLAKE3, whole file) must be passed verbatim as expected_hash to edit_file/write_file. Never compute hashes externally. Never modify source files through run_command (no python/sed heredocs, redirection or tee): always use edit_file/write_file so write scope, conflict checks and the edit journal apply. Stay inside the workspace. Be efficient: search first and read only relevant line ranges with read_file offset/limit; implement the change and run tests instead of reading unrelated files. Do not stop until the requested task is complete. Keep answers concise.";
+        let base_instructions = if context_mode {
+            format!("{BASE_INSTRUCTIONS}\n\n{CONTEXT_MODE_INSTRUCTIONS}")
+        } else {
+            BASE_INSTRUCTIONS.to_string()
+        };
         let mut items = vec![
-            ContextItem::new(
-                "base-instructions",
-                "instruction",
-                "You are Forge's coding agent. Read files before editing; read_file returns a `[metadata]` JSON line whose `sha256` field (BLAKE3, whole file) must be passed verbatim as expected_hash to edit_file/write_file. Never compute hashes externally. Never modify source files through run_command (no python/sed heredocs, redirection or tee): always use edit_file/write_file so write scope, conflict checks and the edit journal apply. Stay inside the workspace. Be efficient: search first and read only relevant line ranges with read_file offset/limit; implement the change and run tests instead of reading unrelated files. Do not stop until the requested task is complete. Keep answers concise.",
-                100, 1.0, true,
-            ),
+            ContextItem::new("base-instructions", "instruction", base_instructions, 100, 1.0, true),
             ContextItem::new("objective", "objective", prompt.clone(), 90, 1.0, true),
         ];
         for skill in registry.select_for_phase("implement").into_iter().take(2) {
@@ -144,7 +156,7 @@ pub(crate) async fn run_agent_background(
                 system_prompt,
                 model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
                 skills: vec![],
-                tools: TOOL_NAMES.iter().map(|s| s.to_string()).collect(),
+                tools: session_tool_names(context_mode),
                 persistence: Some(SessionPersistence {
                     mode: "persistent".into(),
                     directory: Some(session_dir.to_string_lossy().into_owned()),
@@ -319,21 +331,50 @@ pub(crate) async fn run_agent_background(
     }
 }
 
-pub(crate) fn list_runs_json(forge: &Forge) -> Result<Vec<Value>, String> {
-    let projects = forge.projects.list().map_err(|e| e.to_string())?;
-    let mut runs = Vec::new();
-    for project in projects {
-        for run in forge.runs.list_runs(Some(project.id.as_str()), 100).map_err(|e| e.to_string())? {
-            runs.push(json!({
-                "id": run.id, "projectId": project.id, "project": project.name, "status": run.status.as_str(),
-                "strategy": run.strategy.as_str(), "request": run.request,
-                "createdAt": run.created_at,
-            }));
-        }
-    }
-    runs.sort_by(|a, b| b["createdAt"].as_i64().unwrap_or(0).cmp(&a["createdAt"].as_i64().unwrap_or(0)));
-    runs.truncate(100);
-    Ok(runs)
+/// Shared projection of a persisted tool call row for `/events` and `/tool/retry`.
+pub(crate) fn tool_call_json(call: &forge_store::ToolCallRecord) -> Value {
+    let args: Value = serde_json::from_str(&call.arguments_json).unwrap_or(Value::Null);
+    let result: Value = serde_json::from_str(&call.result_json).unwrap_or(Value::Null);
+    let output = result
+        .get("content")
+        .and_then(|c| c.as_array())
+        .and_then(|a| a.first())
+        .and_then(|x| x.get("text"))
+        .and_then(|t| t.as_str())
+        .unwrap_or("")
+        .to_string();
+    let diff = result
+        .get("metadata")
+        .and_then(|m| m.get("diff"))
+        .and_then(|d| d.as_str())
+        .unwrap_or("")
+        .to_string();
+    let meta_path = result
+        .get("metadata")
+        .and_then(|m| m.get("path"))
+        .and_then(|p| p.as_str())
+        .map(str::to_string);
+    let arg_path = args.get("path").and_then(|p| p.as_str()).map(str::to_string);
+    let path = meta_path.or(arg_path);
+    let error = result
+        .get("error")
+        .and_then(|e| e.get("message"))
+        .and_then(|m| m.as_str())
+        .unwrap_or("")
+        .to_string();
+    json!({
+        "id": call.id,
+        "name": call.name,
+        "argSummary": summarize_args(&call.name, &args),
+        "args": args,
+        "success": call.success,
+        "durationMs": call.duration_ms,
+        "createdAt": call.created_at,
+        "output": truncate_chars(&output, 1500),
+        "diff": truncate_chars(&diff, 4000),
+        "path": path,
+        "error": error,
+    })
 }
 
 pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String> {
@@ -356,10 +397,8 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
                 if let Some(t) = v.get("text").and_then(|x| x.as_str()) {
                     transcript = t.to_string();
                 }
-                if let Some(s) = v.get("sessionId").and_then(|x| x.as_str()) {
-                    if let Some(rest) = s.strip_prefix("session-") {
-                        thread_id = Some(rest.to_string());
-                    }
+                if let Some(tid) = transcript_thread_id(&v) {
+                    thread_id = Some(tid);
                 }
                 if let Some(u) = v.get("usage") {
                     usage = Some(u.clone());
@@ -379,55 +418,15 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
     let mut seen_files: HashSet<String> = HashSet::new();
     let mut tool_calls: Vec<Value> = Vec::new();
     for call in &calls {
-        let args: Value = serde_json::from_str(&call.arguments_json).unwrap_or(Value::Null);
-        let result: Value = serde_json::from_str(&call.result_json).unwrap_or(Value::Null);
-        let output = result
-            .get("content")
-            .and_then(|c| c.as_array())
-            .and_then(|a| a.first())
-            .and_then(|x| x.get("text"))
-            .and_then(|t| t.as_str())
-            .unwrap_or("")
-            .to_string();
-        let diff = result
-            .get("metadata")
-            .and_then(|m| m.get("diff"))
-            .and_then(|d| d.as_str())
-            .unwrap_or("")
-            .to_string();
-        let meta_path = result
-            .get("metadata")
-            .and_then(|m| m.get("path"))
-            .and_then(|p| p.as_str())
-            .map(str::to_string);
-        let arg_path = args.get("path").and_then(|p| p.as_str()).map(str::to_string);
-        let path = meta_path.clone().or(arg_path);
-        let error = result
-            .get("error")
-            .and_then(|e| e.get("message"))
-            .and_then(|m| m.as_str())
-            .unwrap_or("")
-            .to_string();
+        let item = tool_call_json(call);
         if call.success && matches!(call.name.as_str(), "write_file" | "edit_file") {
-            if let Some(path) = &path {
-                if seen_files.insert(path.clone()) {
+            if let Some(path) = item.get("path").and_then(|p| p.as_str()) {
+                if seen_files.insert(path.to_string()) {
                     files.push(json!({"path": path, "tool": call.name}));
                 }
             }
         }
-        tool_calls.push(json!({
-            "id": call.id,
-            "name": call.name,
-            "argSummary": summarize_args(&call.name, &args),
-            "args": args,
-            "success": call.success,
-            "durationMs": call.duration_ms,
-            "createdAt": call.created_at,
-            "output": truncate_chars(&output, 1500),
-            "diff": truncate_chars(&diff, 4000),
-            "path": path,
-            "error": error,
-        }));
+        tool_calls.push(item);
     }
 
     let verification: Vec<Value> = verification_raw

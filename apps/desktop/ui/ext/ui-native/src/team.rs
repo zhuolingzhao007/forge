@@ -11,7 +11,7 @@ use forge_domain::{
 use forge_execution::{AsyncFnExecutor, SchedulerConfig, SchedulerHandle, TaskExecutor};
 use forge_protocol::runtime::{SessionCreateParams, SessionPersistence};
 use forge_store::NewEvent;
-use forge_tools::{ToolGateway, WritePolicy, TOOL_NAMES};
+use forge_tools::{ToolGateway, WritePolicy};
 use forge_workspace::WorkspaceManager;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -43,6 +43,7 @@ pub(crate) fn plan_team_route(data_dir: &Path, params: &Value) -> Result<String,
         .map_err(|e| e.to_string())?;
     forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
     let run_id = run.id.to_string();
+    forge.storage.set_run_thread_id(&run_id, &run_id).map_err(|e| e.to_string())?;
     let session_id = format!("session-{run_id}");
     insert_live_run(&run_id, session_id, run_id.clone(), "正在生成团队计划…");
     let data_dir_c = data_dir.to_path_buf();
@@ -316,6 +317,10 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         .map(|s| VerificationLevel::parse(s).ok_or(format!("无效的验证级别: {s}")))
         .transpose()?;
     let model = parse_model_param(params);
+    let context_mode = params
+        .get("contextMode")
+        .and_then(|v| v.as_bool())
+        .unwrap_or_else(|| load_ui_settings(data_dir).context_mode.unwrap_or(false));
     let forge = forge_for(data_dir)?;
     let root = PathBuf::from(workspace);
     let root = root.canonicalize().map_err(|e| format!("无法打开工作区: {e}"))?;
@@ -338,6 +343,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         .map_err(|e| e.to_string())?;
     forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
     let run_id = run.id.to_string();
+    forge.storage.set_run_thread_id(&run_id, &run_id).map_err(|e| e.to_string())?;
     let project_id = project.id.to_string();
     let model_label = model.as_ref().map(|(p, id)| format!("{p}/{id}")).unwrap_or_default();
 
@@ -530,6 +536,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             verify_level,
             model,
             started_at,
+            context_mode,
         )
         .await;
     });

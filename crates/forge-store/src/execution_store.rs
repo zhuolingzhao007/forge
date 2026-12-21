@@ -23,6 +23,22 @@ impl Storage {
         Ok(())
     }
 
+    /// Updates a persisted tool call after an explicit retry, keeping its id/position/arguments.
+    pub fn update_tool_call_result(
+        &self,
+        id: &str,
+        result_json: &str,
+        success: bool,
+        duration_ms: i64,
+    ) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE tool_calls SET result_json=?2, success=?3, duration_ms=?4 WHERE id=?1",
+            params![id, result_json, success as i64, duration_ms],
+        )?;
+        Ok(changed > 0)
+    }
+
     pub fn insert_verification_result(&self, record: &VerificationResultRecord) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(

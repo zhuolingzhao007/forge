@@ -1,5 +1,6 @@
 import { signal } from "nsh";
 import { parseModelValue } from "../lib/models";
+import { groupTasks } from "../lib/tasks";
 import type {
   ChatAttachment,
   ChatTurn,
@@ -16,6 +17,7 @@ import type {
   RunMeta,
   RunPlan,
   RunRow,
+  TaskRow,
   TeamPlan,
   TeamRunState,
   UiSettings,
@@ -32,6 +34,7 @@ export const DEFAULT_SETTINGS: UiSettings = {
   theme: null,
   teamMaxAgents: 2,
   teamVerifyLevel: "none",
+  contextMode: false,
 };
 
 /** Shared reactive state and derived selectors used by every store slice. */
@@ -75,6 +78,9 @@ export function createCore() {
   const verifyBusy = signal(false);
   const verifyResult = signal<VerificationItem | null>(null);
   const expandedTools = signal<Record<string, boolean>>({});
+  const pendingDelete = signal<TaskRow | null>(null);
+  const deleteBusy = signal(false);
+  const deleteError = signal("");
   // Multi-agent team state
   const teamGoal = signal("");
   const teamPlanning = signal(false);
@@ -105,6 +111,9 @@ export function createCore() {
     if (!p) return runs();
     return runs().filter((r) => r.projectId === p.id);
   };
+
+  /** Runs grouped into conversation tasks (one task per thread). */
+  const filteredTasks = () => groupTasks(filteredRuns());
 
   /** Clears detail signals for the current run without touching the turn list. */
   const clearRunDetail = (keepVerifyResult = false) => {
@@ -156,8 +165,9 @@ export function createCore() {
     threadId, currentPrompt, turns, live, events, files, report, verification, plan, runMeta, usage,
     settingsOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav, inspectorOpen, notice, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
+    pendingDelete, deleteBusy, deleteError,
     teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun, teamRunId,
-    setNotice, teamRunning, anyBusy, modelSpec, filteredRuns, clearRunDetail, clearRunState, resetThread, applyDetail, resetTeam,
+    setNotice, teamRunning, anyBusy, modelSpec, filteredRuns, filteredTasks, clearRunDetail, clearRunState, resetThread, applyDetail, resetTeam,
   };
 }
 

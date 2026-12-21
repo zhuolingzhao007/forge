@@ -44,6 +44,9 @@ export function ChatComposer(props: { s: AppState; inputRef: Signal<InputRef | u
           <IconBtn name="clipboard" label="粘贴图片" size={15} onPress={() => void s.pasteImage()} testID="attach-clipboard" />
           <View class="bg-border" style={{ width: 1, height: 18, marginLeft: 2, marginRight: 2, flexShrink: 0 }} />
           <Chip label={approvalPolicyLabel(s.settings().approvalPolicy)} />
+          <If when={s.settings().contextMode}>
+            <Chip label="Context Mode" tone="accent" />
+          </If>
           <Chip label="Enter 发送 · Shift+Enter 换行" />
           <View class="flex-1" />
           <If

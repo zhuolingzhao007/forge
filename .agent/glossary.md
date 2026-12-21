@@ -18,3 +18,4 @@
 | ChangeSet | 每个任务从 edit 日志推导的 created/modified/deleted 文件集与合作指纹 | crates/forge-workspace/src/changeset.rs |
 | Worktree Pool | 复用 idle slot 的 git worktree 池（`git reset --hard` + `git clean -fd`） | crates/forge-workspace |
 | Retro | `forge retro <run-id>` 从持久化事件生成候选经验，需人工 approve/reject | crates/forge-knowledge |
+| Context Mode | 原生上下文精简模式：opt-in 开启 `ctx_*` 工具，把大输出/文件/日志索引到本地 SQLite（workspace scope），模型只拿预览与搜索结果（`docs/CONTEXT_MODE.md`） | crates/forge-tools/src/tools_context.rs |

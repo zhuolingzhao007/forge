@@ -206,6 +206,7 @@ pub(crate) struct TeamArgs {
     pub(crate) model: Option<String>,
     pub(crate) read_only: bool,
     pub(crate) ask: bool,
+    pub(crate) context_mode: bool,
     pub(crate) verify: Option<VerificationLevel>,
     pub(crate) verify_nodes: Option<VerificationLevel>,
     pub(crate) mission: Option<String>,
@@ -230,6 +231,7 @@ pub(crate) fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
     let mut model = None;
     let mut read_only = false;
     let mut ask = false;
+    let mut context_mode = false;
     let mut verify = None;
     let mut verify_nodes = None;
     let mut mission = None;
@@ -253,6 +255,7 @@ pub(crate) fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
             "--model" => model = Some(next("--model")?),
             "--read-only" => read_only = true,
             "--ask" => ask = true,
+            "--context-mode" => context_mode = true,
             "--mission" => mission = Some(next("--mission")?),
             "--team" => team = Some(next("--team")?),
             "--team-instance" => team_instance = Some(next("--team-instance")?),
@@ -281,6 +284,7 @@ pub(crate) fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
         model,
         read_only,
         ask,
+        context_mode,
         verify,
         verify_nodes,
         mission,

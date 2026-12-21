@@ -169,22 +169,26 @@ export function createAppState() {
     inspectorOpen: core.inspectorOpen, notice: core.notice, backendOk: core.backendOk,
     knowledgeItems: core.knowledgeItems, experiences: core.experiences, knowledgeBusy: core.knowledgeBusy,
     verifyBusy: core.verifyBusy, verifyResult: core.verifyResult, expandedTools: core.expandedTools,
+    pendingDelete: core.pendingDelete, deleteBusy: core.deleteBusy, deleteError: core.deleteError,
     teamGoal: core.teamGoal, teamPlanning: core.teamPlanning, teamPlan: core.teamPlan,
     teamMaxAgents: core.teamMaxAgents, teamVerifyLevel: core.teamVerifyLevel, teamRun: core.teamRun,
     teamRunId: core.teamRunId,
     // selectors
-    teamRunning: core.teamRunning, anyBusy: core.anyBusy, filteredRuns: core.filteredRuns, modelSpec: core.modelSpec,
+    teamRunning: core.teamRunning, anyBusy: core.anyBusy, filteredTasks: core.filteredTasks, modelSpec: core.modelSpec,
     // team
     generateTeamPlan: team.generateTeamPlan, usePlanForTeam: team.usePlanForTeam, startTeam: team.startTeam,
     cancelTeam: team.cancelTeam, resetTeamForm: team.resetTeamForm,
     // settings & projects
     refreshBootstrap: settings.refreshBootstrap, saveSettings: settings.saveSettings, setModel: settings.setModel,
+    setContextMode: settings.setContextMode,
     selectProject: settings.selectProject, openProject: settings.openProject, openPath: settings.openPath,
     refreshModels: settings.refreshModels, saveProvider: settings.saveProvider,
     deleteProvider: settings.deleteProvider, importLegacyProviders: settings.importLegacyProviders,
     toggleTheme: settings.toggleTheme,
     // chat
     loadRun: chat.loadRun, send: chat.send, retry: chat.retry, cancel: chat.cancel, newTask: chat.newTask,
+    askDeleteTask: chat.askDeleteTask, cancelDeleteTask: chat.cancelDeleteTask, confirmDeleteTask: chat.confirmDeleteTask,
+    retryTool: chat.retryTool,
     // attachments
     pickFiles: attachments.pickFiles, pickImages: attachments.pickImages, pasteImage: attachments.pasteImage,
     removeAttachment: attachments.removeAttachment,

@@ -7,6 +7,8 @@ use thiserror::Error;
 mod agents;
 mod artifacts;
 mod collaboration;
+mod context_mode;
+pub use context_mode::{ContextChunkRecord, ContextSourceRecord, ContextStats};
 mod conversations;
 mod evolution;
 mod fabric;
@@ -48,6 +50,8 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0018_virtual_workspace", include_str!("../../../migrations/0018_virtual_workspace.sql")),
     ("0019_evolution", include_str!("../../../migrations/0019_evolution.sql")),
     ("0020_lab", include_str!("../../../migrations/0020_lab.sql")),
+    ("0021_run_threads", include_str!("../../../migrations/0021_run_threads.sql")),
+    ("0022_context_mode", include_str!("../../../migrations/0022_context_mode.sql")),
 ];
 
 pub struct Storage {

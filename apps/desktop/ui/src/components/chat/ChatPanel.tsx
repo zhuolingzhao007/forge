@@ -52,7 +52,7 @@ export function ChatPanel(props: { state: AppState }) {
 
   const title = () => {
     const list = s.turns();
-    if (list.length > 0) return list[list.length - 1].prompt;
+    if (list.length > 0) return list[0].prompt;
     if (s.runMeta() && s.runMeta()!.request) return s.runMeta()!.request || "新任务";
     return "新任务";
   };

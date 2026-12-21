@@ -51,6 +51,7 @@ run options:
   --provider P --model M model override (default: remembered UI model from ui-settings.json, else first available Pi model)
   --read-only            deny write/edit/command tools
   --ask                  ask for approval before every write/edit/command
+  --context-mode         keep large output out of context: expose ctx_* tools, index big output locally
   --worktree             run in a fresh detached git worktree (kept after run)
   --verify LEVEL         run verification after agent completion (L1..L5)
   --resume SESSION_ID    resume a persisted Pi session
@@ -67,7 +68,7 @@ team options:
   --mission MISSION_ID   auto-record handoff for failed/pending tasks
   --verify-nodes LEVEL   add per-task Verification DAG nodes (L1..L5)
   --resource KEY=CAP     resource capacity (repeatable; defaults: heavy_build=1, light_tests=4, llm_sessions=4, worktrees=3)
-  plus --workspace/--data-dir/--runtime-dir/--provider/--model/--read-only/--ask/--verify
+  plus --workspace/--data-dir/--runtime-dir/--provider/--model/--read-only/--ask/--context-mode/--verify
 
 verify options:
   --workspace DIR | --level L1..L5 | --changed PATH (repeatable) | --no-cache";

@@ -283,6 +283,9 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         };
         team_tools.sort();
         team_tools.dedup();
+        if args.context_mode {
+            forge_tools::extend_context_tools(&mut team_tools, false);
+        }
         let team_skill_ids: Vec<String> = stable_skills.iter().map(|(id, _)| id.clone()).collect();
         let team_policy = json!({
             "kind": "team",
@@ -290,6 +293,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             "resources": args.resources,
             "read_only": args.read_only,
             "ask": args.ask,
+            "context_mode": args.context_mode,
             "verify": args.verify.map(|v| v.as_str()),
             "verify_nodes": args.verify_nodes.map(|v| v.as_str()),
             "team": args.team,
@@ -327,6 +331,11 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         &stable_skills,
         &knowledge_fragment,
     );
+    let stable_system_prompt = if args.context_mode {
+        format!("{stable_system_prompt}\n\n{}", forge_tools::CONTEXT_MODE_INSTRUCTIONS)
+    } else {
+        stable_system_prompt
+    };
     let progress_policy = progress_policy(&env_config.progress);
     let worker_policy = worker_pool_policy(&env_config.execution);
     let facts_path = data_dir.join("runs").join(run_id.as_str()).join("facts.json");
@@ -354,7 +363,9 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         .map(|c| format!("{} {}", c.program, c.args.join(" ")))
         .collect();
     let reference_lines: Vec<String> = env_config.references.iter().map(|r| format!("{}: {}", r.id, r.path)).collect();
+    let context_mode_enabled = args.context_mode;
     let executor: Arc<dyn forge_execution::TaskExecutor> = Arc::new(forge_execution::AsyncFnExecutor(move |task: Task| {
+            let context_mode = context_mode_enabled;
             let rt = rt.clone();
             let router = router_c.clone();
             let storage = storage.clone();
@@ -549,6 +560,8 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     .map(|g| {
                         g.with_storage(storage.clone(), Some(run_id.clone()))
                             .with_write_scope(task.scope.write.clone())
+                            .with_context_mode(context_mode)
+                            .with_context_scope(root.to_string_lossy().into_owned())
                             .with_environment(
                                 env_config.clone(),
                                 env_references.clone(),
@@ -606,10 +619,13 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 } else {
                     format!("Task {task_id}\n\n{agent_preamble}{pack_text}")
                 };
-                let session_tools: Vec<String> = agent_ctx
+                let mut session_tools: Vec<String> = agent_ctx
                     .as_ref()
                     .map(|ctx| ctx.tools.clone())
                     .unwrap_or_else(|| TOOL_NAMES.iter().map(|s| s.to_string()).collect());
+                if context_mode {
+                    forge_tools::extend_context_tools(&mut session_tools, false);
+                }
                 if !reuse_existing {
                     let _ = rt.close_session(&session_id).await;
                     if let Ok(mut set) = live_sessions.lock() {

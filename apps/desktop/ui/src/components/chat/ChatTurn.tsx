@@ -11,10 +11,12 @@ import type {
   VerificationItem,
 } from "../../types";
 import { AttachmentChip } from "../../ui/attachments";
+import { ActivityDots } from "../../ui/activity";
 import { DiffCard, VerificationCard } from "../../ui/cards";
+import { MarkdownText } from "../../ui/markdown";
 import { Btn, Chip } from "../../ui/primitives";
 import { PlanCard } from "./PlanCard";
-import { ToolRow } from "./ToolRow";
+import { ToolStrip } from "./ToolStrip";
 
 function toUiTool(t: LiveTool, i: number): UiTool {
   return {
@@ -77,6 +79,12 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
   };
   const error = () => (isLive() && s.live() ? s.live()!.error : t().error);
   const pending = () => (isLive() && s.live() ? s.live()!.pendingApproval : t().pendingApproval);
+  const statusText = () => {
+    if (pending() !== null) return "等待你的确认";
+    const live = s.live();
+    const raw = (live && live.status) || "正在理解任务并检查项目";
+    return raw.replace(/…+$/, "").replace(/\.\.\.$/, "").trim() || "正在处理";
+  };
   const isExpanded = (key: string) => !!s.expandedTools()[key];
   const toggleTool = (key: string) => {
     s.expandedTools.update((m) => ({ ...m, [key]: !m[key] }));
@@ -141,32 +149,29 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
             </View>
           </If>
 
-          <If when={text() === "" && running() && tools().length === 0}>
-            <Text class="text-[13px] text-muted-foreground" style={{ lineHeight: 21.5 }}>
-              正在理解任务并检查项目…
-              <Text class="text-primary animate-pulse">▍</Text>
-            </Text>
+          <If when={text() === "" && running()}>
+            <View class="flex-row items-center gap-1.5">
+              <Text class="text-[13px] text-muted-foreground" style={{ lineHeight: 21.5 }}>{statusText()}</Text>
+              <ActivityDots />
+            </View>
           </If>
 
           <If when={text() !== ""}>
-            <Text class="text-[13px] text-foreground" style={{ lineHeight: 21.5 }}>
-              {text()}
-              <Text class="text-primary animate-pulse">{running() ? "▍" : ""}</Text>
-            </Text>
+            <MarkdownText text={text} streaming={running} />
           </If>
 
-          <Each of={tools()} key={(tool, i) => t().id + ":" + tool.key + ":" + i}>
-            {(tool, i) => {
-              const k = () => t().id + ":" + tool().key + ":" + String(i());
-              return (
-                <ToolRow
-                  tool={() => tool()}
-                  expanded={() => isExpanded(k())}
-                  onToggle={() => toggleTool(k())}
-                />
-              );
+          <ToolStrip
+            turnId={() => t().id}
+            tools={() => tools()}
+            running={running}
+            canRetry={() => !isLive() && !!t().runId}
+            expanded={(k) => isExpanded(k)}
+            onToggle={(k) => toggleTool(k)}
+            onRetry={(callId) => {
+              const runId = t().runId;
+              return runId ? s.retryTool(t().id, runId, callId) : Promise.resolve(false);
             }}
-          </Each>
+          />
 
           <If when={t().plan !== null}>
             <PlanCard

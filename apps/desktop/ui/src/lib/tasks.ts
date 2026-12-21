@@ -1,0 +1,32 @@
+import type { RunRow, TaskRow } from "../types";
+
+/** Groups runs into tasks by conversation thread; threadless runs are single-run tasks. */
+export function groupTasks(runs: RunRow[]): TaskRow[] {
+  const groups = new Map<string, RunRow[]>();
+  for (const run of runs) {
+    const key = run.threadId || run.id;
+    const list = groups.get(key);
+    if (list) list.push(run);
+    else groups.set(key, [run]);
+  }
+  const tasks: TaskRow[] = [];
+  for (const [id, list] of groups) {
+    const ordered = list.slice().sort((a, b) => a.createdAt - b.createdAt);
+    const first = ordered[0];
+    const latest = ordered[ordered.length - 1];
+    tasks.push({
+      id,
+      title: first.request,
+      projectId: latest.projectId,
+      project: latest.project,
+      status: latest.status,
+      strategy: latest.strategy,
+      createdAt: first.createdAt,
+      updatedAt: latest.updatedAt || latest.createdAt,
+      runIds: ordered.map((r) => r.id),
+      latestRunId: latest.id,
+      runCount: ordered.length,
+    });
+  }
+  return tasks.sort((a, b) => b.updatedAt - a.updatedAt);
+}

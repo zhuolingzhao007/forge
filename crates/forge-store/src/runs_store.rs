@@ -125,6 +125,83 @@ impl Storage {
         Ok(rows)
     }
 
+    /// Runs with their effective task/thread id (`thread_id` falls back to the run id).
+    pub fn list_runs_with_thread(
+        &self,
+        project_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<(Run, String)>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let sql = if project_id.is_some() {
+            "SELECT id, project_id, request, strategy, status, risk, base_revision, plan_revision, created_at, updated_at, COALESCE(thread_id, id) FROM runs WHERE project_id=?1 ORDER BY created_at DESC LIMIT ?2"
+        } else {
+            "SELECT id, project_id, request, strategy, status, risk, base_revision, plan_revision, created_at, updated_at, COALESCE(thread_id, id) FROM runs ORDER BY created_at DESC LIMIT ?1"
+        };
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<(Run, String)> {
+            Ok((map_run(row)?, row.get(10)?))
+        };
+        let mut stmt = conn.prepare(sql)?;
+        let rows = if let Some(pid) = project_id {
+            stmt.query_map(params![pid, limit as i64], map_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            stmt.query_map(params![limit as i64], map_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        Ok(rows)
+    }
+
+    /// Associates a run with its conversation thread (a task groups runs sharing a thread).
+    pub fn set_run_thread_id(&self, run_id: &str, thread_id: &str) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE runs SET thread_id=?2 WHERE id=?1",
+            params![run_id, thread_id],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes runs and every row owned by them in one transaction.
+    pub fn delete_runs(&self, ids: &[String]) -> Result<usize, StorageError> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let mut deleted = 0;
+        for id in ids {
+            tx.execute(
+                "DELETE FROM task_dependencies WHERE task_id IN (SELECT id FROM tasks WHERE run_id=?1) OR dependency_id IN (SELECT id FROM tasks WHERE run_id=?1)",
+                params![id],
+            )?;
+            tx.execute(
+                "DELETE FROM attempts WHERE task_id IN (SELECT id FROM tasks WHERE run_id=?1)",
+                params![id],
+            )?;
+            for sql in [
+                "DELETE FROM tasks WHERE run_id=?1",
+                "DELETE FROM tool_calls WHERE run_id=?1",
+                "DELETE FROM verification_results WHERE run_id=?1",
+                "DELETE FROM approvals WHERE run_id=?1",
+                "DELETE FROM agent_sessions WHERE run_id=?1",
+                "DELETE FROM plan_revisions WHERE run_id=?1",
+                "DELETE FROM checkpoints WHERE run_id=?1",
+                "DELETE FROM edit_journal WHERE run_id=?1",
+                "DELETE FROM execution_spans WHERE run_id=?1",
+                "DELETE FROM mission_handoffs WHERE run_id=?1",
+                "DELETE FROM execution_manifests WHERE run_id=?1",
+                "DELETE FROM opportunity_observations WHERE observation_id IN (SELECT id FROM observations WHERE run_id=?1)",
+                "DELETE FROM observations WHERE run_id=?1",
+                "DELETE FROM events WHERE run_id=?1",
+            ] {
+                tx.execute(sql, params![id])?;
+            }
+            deleted += tx.execute("DELETE FROM runs WHERE id=?1", params![id])?;
+        }
+        tx.commit()?;
+        Ok(deleted)
+    }
+
     pub fn save_task(&self, task: &Task) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         let config = serde_json::json!({
@@ -270,3 +347,7 @@ impl Storage {
         Ok(seq.unwrap_or(0))
     }
 }
+
+#[cfg(test)]
+#[path = "runs_store_tests.rs"]
+mod tests;

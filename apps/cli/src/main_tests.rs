@@ -29,6 +29,22 @@
     }
 
     #[test]
+    fn run_and_team_args_parse_context_mode() {
+        let args = parse_run_args(vec!["--context-mode".into(), "do it".into()]).unwrap();
+        assert!(args.context_mode);
+        assert!(!parse_run_args(vec!["do it".into()]).unwrap().context_mode);
+        let team = crate::team_run::parse_team_args(vec![
+            "--plan".into(),
+            "plan.json".into(),
+            "--context-mode".into(),
+        ])
+        .unwrap();
+        assert!(team.context_mode);
+        let team_off = crate::team_run::parse_team_args(vec!["--plan".into(), "plan.json".into()]).unwrap();
+        assert!(!team_off.context_mode);
+    }
+
+    #[test]
     fn resolves_remembered_model_and_honors_explicit_override() {
         let dir = temp_data_dir("model");
         std::fs::write(

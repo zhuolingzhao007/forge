@@ -29,6 +29,7 @@ cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh check  # NSH Rust app ty
 ```bash
 forge run [--workspace DIR] [options] <prompt>
   --read-only | --ask | --worktree | --verify L1..L5
+  --context-mode               # expose ctx_* tools, index large output locally (see docs/CONTEXT_MODE.md)
   --resume SESSION_ID          # continue a persisted Pi session (history restored)
   --provider P --model M       # default: remembered model in ui-settings.json, else first available Pi model
   --agent ID                   # use a registered agent's instructions, model policy, skills and tools
@@ -44,7 +45,7 @@ forge observations collect <run-id>|analyze <run-id>|list   # deterministic exec
 forge evaluate fixture <fixture-dir> --workspace DIR | prepare <fixture-dir> <dir> | compare <samples.json> ...
 forge team list|create|inspect|update|instantiate|temporary|instances|add-member|remove-member|replace-member|save-template|recommend ...
 forge team post|board|ask|answer|inbox|consume|handoff ...   # blackboard, durable mailbox, question resolver, handoffs
-forge team --plan plan.json [--team TEAM_ID|--team-instance ID] [--max-agents N] [--resource KEY=CAP] [--verify L2] [--read-only|--ask]
+forge team --plan plan.json [--team TEAM_ID|--team-instance ID] [--max-agents N] [--resource KEY=CAP] [--verify L2] [--read-only|--ask] [--context-mode]
 forge verify [--workspace DIR] [--level L1..L5] [--changed PATH] [--no-cache]
 forge runs | forge snapshot --json
 forge knowledge add --kind fact --title T --content C | forge knowledge list | forge knowledge effectiveness
@@ -81,6 +82,10 @@ Tasks default to the shared workspace. Set `"isolation": "worktree"` for indepen
 `read_file` (500-line default chunks with `nextOffset`, capped at 16000 chars per chunk, duplicate-read dedup notice with `force` override), `inspect_file`, `read_files`, `read_ranges`, `query_json`, `get_file_outline`, `read_symbols`, `get_public_api`, `read_reference`, `codegraph_context` (symbol definition, signature, consumers, dependencies, tests and related symbols in one call), `codegraph_impact` (transitive affected files + tests), `engineering_context` (multi-symbol or file-based Engineering Graph context with shared token budget, metadata/freshness/limitations and missing-symbol reporting), `replace_symbol_body` (semantic body replacement with hash guard/scope/approval/journal), `list_files`, `search_code`, `write_file`, `edit_file` (blake3 `expected_hash` conflict guard + unified diff), `run_command` (program+args, no shell string, timeout 1–600s, output truncated, env filtered, denied in read-only mode, deterministic argument constraints, shared-cache mutation guard, resource leases, supervised process group + journal), `get_project_info`.
 
 Team workers for `implement` tasks fail if they finish without any successful `write_file`/`edit_file` call, so a worker cannot claim success by only summarizing a plan. A worker's `submit_result` with `status: "blocked"` or `"failed"` also overrides a clean exit and marks the task `blocked`/`failed`. Identical failing commands are blocked after 3 failures until an edit resets the probe ledger; workers with no source edit after a configurable number of model requests are aborted.
+
+### Context Mode (opt-in, native)
+
+Enable with the top-bar **Context Mode** toggle (`ui-settings.json` `contextMode`) or `--context-mode` on `forge run` / `forge team`. Extra tools `ctx_execute`, `ctx_batch`, `ctx_index`, `ctx_search`, `ctx_stats`, `ctx_purge` route through the same Rust `ToolGateway` and Pi tool bridge as every other tool, and large output/files/logs are indexed into a local per-workspace SQLite store (migration `0022_context_mode`) while only bounded previews or search hits return to the model. Full-file `read_file` over 16 KB is rejected with guidance in this mode and large `run_command` output is indexed automatically. Details, policy/approval behavior and limits: [`docs/CONTEXT_MODE.md`](docs/CONTEXT_MODE.md).
 
 ### Execution Engine 2.0
 

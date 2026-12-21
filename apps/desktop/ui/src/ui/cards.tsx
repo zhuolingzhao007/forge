@@ -1,36 +1,15 @@
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
+import { diffLineClass, parseDiffLines } from "../lib/diff";
 import type { VerificationItem } from "../types";
 import { formatDuration, outcomeLabel } from "./format";
 import { Chip } from "./primitives";
 
 export function DiffCard(props: { diffs: () => string[]; fileCount: () => number }) {
-  const lines = () => {
-    const out: { text: string; kind: string }[] = [];
-    for (const diff of props.diffs()) {
-      for (const raw of diff.split("\n")) {
-        if (raw.startsWith("---") || raw.startsWith("+++") || raw.startsWith("diff --git") || raw.startsWith("index ")) continue;
-        if (raw.startsWith("@@")) {
-          out.push({ text: raw, kind: "hunk" });
-        } else if (raw.startsWith("+")) {
-          out.push({ text: raw, kind: "add" });
-        } else if (raw.startsWith("-")) {
-          out.push({ text: raw, kind: "del" });
-        } else {
-          out.push({ text: raw, kind: "ctx" });
-        }
-      }
-    }
-    return out;
-  };
+  const lines = () => props.diffs().flatMap((diff) => parseDiffLines(diff));
   const shown = () => lines().slice(0, 14);
   const rest = () => Math.max(0, lines().length - 14);
-  const lineCls = (kind: string) => {
-    if (kind === "add") return "text-success";
-    if (kind === "del") return "text-danger";
-    if (kind === "hunk") return "text-accent";
-    return "text-muted-foreground";
-  };
+  const lineCls = (kind: string) => diffLineClass(kind as "add" | "del" | "hunk" | "ctx");
   return (
     <View class="flex-col my-2.5 rounded-[10px] border border-border bg-surface overflow-hidden">
       <View class="flex-row items-center gap-2 border-b border-border px-3 py-[9px]">

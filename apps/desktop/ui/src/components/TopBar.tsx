@@ -232,6 +232,21 @@ export function TopBar(props: { state: AppState }) {
 
       <ProjectPopover state={s} open={projectOpen} setOpen={projectOpen.set} />
       <ModelPopover state={s} open={modelOpen} setOpen={modelOpen.set} />
+      <View
+        class={
+          "flex-row items-center gap-1.5 h-[30px] rounded-[8px] border px-2.5 transition duration-150 active:scale-[0.98] " +
+          (s.settings().contextMode
+            ? "border-primary bg-accent-weak text-accent"
+            : "border-border bg-surface text-muted-foreground hover:border-border-strong hover:bg-surface-2")
+        }
+        role="button"
+        accessibilityLabel="切换 Context Mode：大输出转存本地索引，减少上下文占用"
+        testID="context-mode-toggle"
+        onPress={() => void s.setContextMode(!s.settings().contextMode)}
+      >
+        <Icon name="database" size={13} />
+        <Text class="text-[12px]" style={{ fontWeight: 550 }}>Context Mode</Text>
+      </View>
 
       <View class="flex-1" />
 

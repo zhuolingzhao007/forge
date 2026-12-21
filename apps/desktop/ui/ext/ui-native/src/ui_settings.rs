@@ -12,6 +12,7 @@ pub(crate) struct UiSettings {
     pub(crate) theme: Option<String>,
     pub(crate) team_max_agents: Option<u8>,
     pub(crate) team_verify_level: Option<String>,
+    pub(crate) context_mode: Option<bool>,
 }
 
 pub(crate) fn settings_path(data_dir: &Path) -> PathBuf {
@@ -36,6 +37,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
         .filter(|n| (1..=8).contains(n))
         .map(|n| n as u8);
     let team_verify_level = s("teamVerifyLevel").filter(|v| valid_verify_level(v));
+    let context_mode = v.get("contextMode").and_then(|x| x.as_bool());
     UiSettings {
         model: s("model"),
         project_id: s("projectId"),
@@ -43,6 +45,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
         theme: s("theme"),
         team_max_agents,
         team_verify_level,
+        context_mode,
     }
 }
 
@@ -67,6 +70,9 @@ pub(crate) fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result
     if let Some(level) = &settings.team_verify_level {
         obj.insert("teamVerifyLevel".into(), Value::String(level.clone()));
     }
+    if let Some(context_mode) = settings.context_mode {
+        obj.insert("contextMode".into(), json!(context_mode));
+    }
     std::fs::write(settings_path(data_dir), Value::Object(obj).to_string()).map_err(|e| e.to_string())
 }
 
@@ -78,6 +84,7 @@ pub(crate) fn settings_json(settings: &UiSettings) -> Value {
         "theme": settings.theme,
         "teamMaxAgents": settings.team_max_agents.unwrap_or(2),
         "teamVerifyLevel": settings.team_verify_level.clone().filter(|v| valid_verify_level(v)).unwrap_or_else(|| "none".into()),
+        "contextMode": settings.context_mode.unwrap_or(false),
     })
 }
 
