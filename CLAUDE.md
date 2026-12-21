@@ -27,6 +27,7 @@ Forge：local-first 软件工程 agent 平台，由 NSH 桌面工作台（TSX + 
   - `./target/debug/forge snapshot --data-dir /tmp/forge-check --json` → 输出 `{"projects":[],"runs":[],"sequence":0}`
   - 注意：需先 `pnpm build:runtime` 生成 `runtime/pi/dist/main.js`
 - 桌面 UI 启动：`cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh run .`
+  - 重启用 `scripts/restart-ui.sh`（launchd 托管、带 `--auto-reload`）。不要在正在运行的 app 的 agent 里直接 kill `nsh run` 或 `launchctl remove` 当前宿主——那会连带杀掉 agent 自己，后面的启动步骤就不会执行。
   - 启动后连接 dev server `ws://127.0.0.1:8791/ws`，窗口显示 Forge 工作台；TSX 改动热更新，Rust 改动自动重建重启
   - 该环境已验证可启动并连接；无 HTTP 健康检查地址
 - UI 类型检查：`cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh check`（已验证）
