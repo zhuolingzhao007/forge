@@ -303,3 +303,68 @@
             assert_eq!(service.active_config(kind, target, GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID).unwrap().unwrap()["version"], 1);
         }
     }
+
+    /// The autonomous cycle turns aggregated observations into approval-gated
+    /// knowledge proposals, never promotes by itself, and never repeats a kind.
+    #[test]
+    fn auto_evolve_proposes_each_kind_once_and_needs_a_human_to_promote() {
+        let (storage, _registry, service) = setup();
+        let now = now_millis();
+        let project = forge_domain::Project {
+            id: forge_domain::ProjectId::from("auto-evo"),
+            name: "auto".into(),
+            root: "/tmp/auto-evo".into(),
+            created_at: now,
+            updated_at: now,
+        };
+        storage.upsert_project(&project).unwrap();
+        for index in 0..2 {
+            let run = forge_domain::Run {
+                id: forge_domain::RunId::new(),
+                project_id: project.id.clone(),
+                request: "auto".into(),
+                strategy: forge_domain::ExecutionStrategy::Focused,
+                status: forge_domain::RunStatus::Completed,
+                risk: forge_domain::RiskLevel::Low,
+                base_revision: None,
+                plan_revision: 0,
+                created_at: now,
+                updated_at: now,
+            };
+            storage.insert_run(&run).unwrap();
+            storage
+                .insert_observation(&forge_domain::Observation {
+                    id: forge_domain::ObservationId::new(),
+                    kind: forge_domain::ObservationKind::RepeatedCommand,
+                    run_id: run.id.clone(),
+                    task_id: None,
+                    attempt_id: None,
+                    agent_instance_id: None,
+                    agent_genome: None,
+                    subject: json!({"message": "same command ran twice"}),
+                    fingerprint: ContentId::from_bytes(format!("auto-cmd-{index}").as_bytes()),
+                    context: json!({}),
+                    metrics: json!({"estimated_ms": 900}),
+                    evidence: vec![],
+                    severity: forge_domain::ObservationSeverity::Medium,
+                    created_at: now,
+                })
+                .unwrap();
+        }
+
+        let report = service.auto_evolve(&AutoEvolutionPolicy::default()).unwrap();
+        assert_eq!(report.created_proposals.len(), 1);
+        let proposal = &report.created_proposals[0];
+        assert_eq!(proposal.target_kind, EvolutionTargetKind::Knowledge);
+        assert_eq!(proposal.status, "awaiting_approval");
+        assert_eq!(proposal.proposed_change["auto_key"], json!("repeated_command"));
+        assert_eq!(proposal.proposed_change["title"], json!("复用重复命令的结果"));
+
+        service
+            .promote(proposal.id.as_str(), Some("tester"), GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)
+            .unwrap();
+
+        let second = service.auto_evolve(&AutoEvolutionPolicy::default()).unwrap();
+        assert!(second.created_proposals.is_empty());
+        assert_eq!(second.open_opportunities, 0);
+    }

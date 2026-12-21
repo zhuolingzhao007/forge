@@ -238,3 +238,42 @@ pub fn default_target_for_kind(kind: ObservationKind) -> EvolutionTargetKind {
         }
     }
 }
+
+/// Thresholds for the autonomous evolution cycle (`scan → propose`). The
+/// cycle never promotes anything by itself: generated proposals stop at
+/// `awaiting_approval` and require an explicit human approval.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AutoEvolutionPolicy {
+    /// Minimum aggregated confidence for an opportunity group to become a proposal.
+    pub min_confidence: f32,
+    /// Minimum total occurrence count for an opportunity group.
+    pub min_occurrences: u32,
+    /// Upper bound on proposals created by one cycle.
+    pub max_proposals: usize,
+}
+
+impl Default for AutoEvolutionPolicy {
+    fn default() -> Self {
+        // `forge-store` scores confidence as `0.4 + 0.12*ru_ns + 0.03*severity`,
+        // so two medium-severity hits in one run land at 0.58: 0.55 lets repeated
+        // waste become a proposal while a single hit stays below the bar.
+        Self { min_confidence: 0.55, min_occurrences: 2, max_proposals: 4 }
+    }
+}
+
+/// Outcome of one autonomous `scan → propose` cycle. The generated proposals
+/// carry an `auto_key` in `proposed_change` so repeated cycles never duplicate
+/// the same lesson.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AutoEvolutionReport {
+    pub scanned_opportunities: usize,
+    pub open_opportunities: usize,
+    pub created_proposals: Vec<EvolutionProposal>,
+    pub skipped_kinds: Vec<String>,
+}
+
+impl AutoEvolutionReport {
+    pub fn created_count(&self) -> usize {
+        self.created_proposals.len()
+    }
+}

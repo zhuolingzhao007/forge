@@ -11,7 +11,7 @@ use forge_evaluation::{
 };
 use forge_store::Storage;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -137,6 +137,29 @@ fn config_kind_supported(kind: EvolutionTargetKind) -> bool {
     )
 }
 
+/// Deterministic lesson text for an observation kind. The autonomous cycle can
+/// only propose text, so every kind maps to a fixed, reviewable rule.
+fn auto_rule(kind: &str) -> (String, String) {
+    match kind {
+        "repeated_command" => (
+            "复用重复命令的结果".to_string(),
+            "相同命令（相同参数与工作目录）已经执行过时，直接复用上一次的输出或缓存结果；确实需要重跑时，先说明旧结果为什么不可用。".to_string(),
+        ),
+        "repeated_file_read" => (
+            "同一文件不重复整读".to_string(),
+            "仍在上下文里的文件不要再次整读；需要更多内容时用 read_ranges / inspect_file 取相关片段，或先说明为什么需要重读。".to_string(),
+        ),
+        "repeated_diagnostic" => (
+            "相同诊断结论不重复推导".to_string(),
+            "同一构建或测试诊断已经处理过时，直接沿用结论，不要为了确认同一件事重跑同一组检查。".to_string(),
+        ),
+        other => (
+            format!("减少 {other} 类重复开销"),
+            format!("`{other}` 类观测反复出现，说明执行路径里有可复用的重复工作；先查已有结果或结论，确认不可用再重做。"),
+        ),
+    }
+}
+
 impl EvolutionService {
     pub fn new(storage: Arc<Storage>, data_dir: impl Into<PathBuf>) -> Self {
         Self { storage, data_dir: data_dir.into() }
@@ -172,6 +195,132 @@ impl EvolutionService {
     /// re-analyzing historical runs (used on run completion).
     pub fn aggregate_opportunities(&self) -> Result<Vec<ImprovementOpportunity>, ForgeError> {
         Ok(self.storage.aggregate_opportunities()?)
+    }
+
+    /// One autonomous cycle: refresh opportunities from stored observations,
+    /// then turn the strongest open groups into approval-gated knowledge
+    /// proposals. Nothing is promoted here; `awaiting_approval` requires an
+    /// explicit `promote` call with an approver.
+    pub fn auto_evolve(&self, policy: &AutoEvolutionPolicy) -> Result<AutoEvolutionReport, ForgeError> {
+        let opportunities = self.scan_opportunities()?;
+        self.auto_propose(&opportunities, policy)
+    }
+
+    /// Convert already-aggregated open opportunities into at most
+    /// `policy.max_proposals` knowledge proposals. Groups are keyed by
+    /// observation kind, so a kind that already has an auto proposal (any
+    /// status, including `rejected`) is never proposed again.
+    pub fn auto_propose(
+        &self,
+        opportunities: &[ImprovementOpportunity],
+        policy: &AutoEvolutionPolicy,
+    ) -> Result<AutoEvolutionReport, ForgeError> {
+        struct Group {
+            category: String,
+            kind: String,
+            opportunity_ids: Vec<String>,
+            top: ImprovementOpportunity,
+            occurrences: u32,
+            distinct_runs: u32,
+            confidence: f32,
+        }
+
+        let mut handled: BTreeSet<String> = self
+            .storage
+            .list_evolution_proposals(1_000)?
+            .iter()
+            .filter_map(|p| {
+                p.proposed_change
+                    .get("auto_key")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+            })
+            .collect();
+
+        let open: Vec<&ImprovementOpportunity> = opportunities
+            .iter()
+            .filter(|o| o.status == OpportunityStatus::Open)
+            .collect();
+        let mut groups: BTreeMap<String, Group> = BTreeMap::new();
+        for opp in &open {
+            let entry = groups.entry(opp.observation_kind.clone()).or_insert_with(|| Group {
+                category: opp.category.clone(),
+                kind: opp.observation_kind.clone(),
+                opportunity_ids: Vec::new(),
+                top: (*opp).clone(),
+                occurrences: 0,
+                distinct_runs: 0,
+                confidence: 0.0,
+            });
+            entry.occurrences = entry.occurrences.saturating_add(opp.occurrence_count);
+            entry.distinct_runs = entry.distinct_runs.max(opp.distinct_runs);
+            entry.confidence = entry.confidence.max(opp.confidence);
+            if opp.occurrence_count as f32 * opp.confidence > entry.top.occurrence_count as f32 * entry.top.confidence {
+                entry.top = (*opp).clone();
+            }
+            entry.opportunity_ids.push(opp.id.to_string());
+        }
+
+        let mut candidates = Vec::new();
+        let mut skipped_kinds = Vec::new();
+        for group in groups.into_values() {
+            let passes = group.occurrences >= policy.min_occurrences
+                && group.confidence >= policy.min_confidence;
+            if passes && !handled.contains(&group.kind) {
+                candidates.push(group);
+            } else {
+                skipped_kinds.push(group.kind);
+            }
+        }
+        candidates.sort_by(|a, b| {
+            let left = b.occurrences as f32 * b.confidence;
+            let right = a.occurrences as f32 * a.confidence;
+            left.partial_cmp(&right).unwrap_or(std::cmp::Ordering::Equal)
+        });
+        let limit = policy.max_proposals.max(1);
+        if candidates.len() > limit {
+            skipped_kinds.extend(candidates.drain(limit..).map(|g| g.kind));
+        }
+
+        let now = now_millis();
+        let mut created_proposals = Vec::new();
+        for group in candidates {
+            let (title, rule) = auto_rule(&group.kind);
+            let hypothesis = format!(
+                "{} 类观测在 {} 次运行中累计出现 {} 次（置信度 {:.2}），提炼为一条可复用经验以减少重复开销。",
+                group.kind, group.distinct_runs, group.occurrences, group.confidence
+            );
+            let scope = json!({
+                "category": group.category,
+                "observation_kind": group.kind,
+                "opportunities": group.opportunity_ids,
+                "occurrences": group.occurrences,
+                "distinct_runs": group.distinct_runs,
+            });
+            let proposal = self.insert_knowledge_proposal(
+                Some(group.top.id.as_str()),
+                &title,
+                &rule,
+                scope,
+                &hypothesis,
+                Some(&group.kind),
+                "awaiting_approval",
+            )?;
+            for id in &group.opportunity_ids {
+                let _ = self
+                    .storage
+                    .set_opportunity_status(id, OpportunityStatus::Accepted, now);
+            }
+            handled.insert(group.kind.clone());
+            created_proposals.push(proposal);
+        }
+
+        Ok(AutoEvolutionReport {
+            scanned_opportunities: opportunities.len(),
+            open_opportunities: open.len(),
+            created_proposals,
+            skipped_kinds,
+        })
     }
 
     pub fn list_opportunities(&self, limit: usize) -> Result<Vec<ImprovementOpportunity>, ForgeError> {
@@ -356,7 +505,46 @@ impl EvolutionService {
         if let Some(opp_id) = opportunity_id {
             self.get_opportunity(opp_id)?;
         }
+        self.insert_knowledge_proposal(
+            opportunity_id,
+            title,
+            rule,
+            scope,
+            hypothesis,
+            None,
+            "candidate",
+        )
+    }
+
+    /// Insert an experience proposal. `auto_key` marks proposals produced by
+    /// the autonomous cycle so later cycles never duplicate the same lesson.
+    #[allow(clippy::too_many_arguments)]
+    fn insert_knowledge_proposal(
+        &self,
+        opportunity_id: Option<&str>,
+        title: &str,
+        rule: &str,
+        scope: Value,
+        hypothesis: &str,
+        auto_key: Option<&str>,
+        status: &str,
+    ) -> Result<EvolutionProposal, ForgeError> {
+        if title.trim().is_empty() || rule.trim().is_empty() || hypothesis.trim().is_empty() {
+            return Err(ForgeError::InvalidInput("title, rule and hypothesis are required".into()));
+        }
+        if let Some(opp_id) = opportunity_id {
+            self.get_opportunity(opp_id)?;
+        }
         let now = now_millis();
+        let mut proposed_change = json!({
+            "kind": "experience",
+            "title": title.trim(),
+            "rule": rule.trim(),
+            "scope": scope,
+        });
+        if let Some(key) = auto_key {
+            proposed_change["auto_key"] = json!(key);
+        }
         let proposal = EvolutionProposal {
             id: EvolutionProposalId::new(),
             opportunity_id: opportunity_id.map(OpportunityId::from),
@@ -365,14 +553,9 @@ impl EvolutionService {
             baseline_revision: None,
             candidate_revision: None,
             hypothesis: hypothesis.trim().to_string(),
-            proposed_change: json!({
-                "kind": "experience",
-                "title": title.trim(),
-                "rule": rule.trim(),
-                "scope": scope,
-            }),
+            proposed_change,
             risk: "low".into(),
-            status: "candidate".into(),
+            status: status.to_string(),
             revision: 1,
             created_at: now,
             updated_at: now,

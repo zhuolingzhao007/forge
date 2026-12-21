@@ -15,6 +15,9 @@ import type {
   WorkspaceLayer,
 } from "../types";
 
+/** Local-first app: the person at the machine is the approver of every promotion. */
+const LOCAL_APPROVER = "本地用户";
+
 /** State and actions for Fabric workspace, Graph, Evolution Center and Lab. */
 export function createEngineering(core: StoreCore) {
   const snapshots = signal<FabricSnapshot[]>([]);
@@ -189,11 +192,26 @@ export function createEngineering(core: StoreCore) {
     }
   };
 
-  const promoteProposal = async (proposalId: string, approvedBy: string) => {
+  const autoEvolve = async () => {
     if (evolutionBusy()) return;
     evolutionBusy.set(true);
     try {
-      await api("/evolution/promote", { proposal_id: proposalId, approved_by: approvedBy });
+      const res = await api("/evolution/auto_evolve", {});
+      const created = res.report?.created_proposals?.length ?? 0;
+      core.setNotice(created > 0 ? "自动进化生成 " + String(created) + " 个待审批候选" : "自动进化：暂无可提炼的新经验");
+      await loadEvolution();
+    } catch (err) {
+      core.setNotice("自动进化失败: " + String(err));
+    } finally {
+      evolutionBusy.set(false);
+    }
+  };
+
+  const promoteProposal = async (proposalId: string) => {
+    if (evolutionBusy()) return;
+    evolutionBusy.set(true);
+    try {
+      await api("/evolution/promote", { proposal_id: proposalId, approved_by: LOCAL_APPROVER });
       core.setNotice("已提升 proposal " + proposalId.slice(0, 8));
       await loadEvolution();
     } catch (err) {
@@ -217,14 +235,14 @@ export function createEngineering(core: StoreCore) {
     }
   };
 
-  const rollbackTarget = async (targetKind: string, targetId: string, approvedBy: string) => {
+  const rollbackTarget = async (targetKind: string, targetId: string) => {
     if (evolutionBusy()) return;
     evolutionBusy.set(true);
     try {
       await api("/evolution/rollback", {
         target_kind: targetKind,
         target_id: targetId,
-        approved_by: approvedBy,
+        approved_by: LOCAL_APPROVER,
       });
       core.setNotice("已回滚 " + targetKind + ":" + targetId);
       await loadEvolution();
@@ -252,11 +270,11 @@ export function createEngineering(core: StoreCore) {
     }
   };
 
-  const promoteBundle = async (bundleId: string, approvedBy: string) => {
+  const promoteBundle = async (bundleId: string) => {
     if (labBusy()) return;
     labBusy.set(true);
     try {
-      await api("/lab/promote", { bundle_id: bundleId, approved_by: approvedBy });
+      await api("/lab/promote", { bundle_id: bundleId, approved_by: LOCAL_APPROVER });
       core.setNotice("已批准发布 " + bundleId.slice(0, 8));
       await loadLab();
     } catch (err) {
@@ -266,11 +284,11 @@ export function createEngineering(core: StoreCore) {
     }
   };
 
-  const rollbackBundle = async (target: string, approvedBy: string) => {
+  const rollbackBundle = async (target: string) => {
     if (labBusy()) return;
     labBusy.set(true);
     try {
-      await api("/lab/rollback", { target, approved_by: approvedBy });
+      await api("/lab/rollback", { target, approved_by: LOCAL_APPROVER });
       core.setNotice("已回滚发布 " + target);
       await loadLab();
     } catch (err) {
@@ -286,7 +304,7 @@ export function createEngineering(core: StoreCore) {
     opportunities, proposals, experiments, activeRevisions, promotions, evolutionBusy,
     labOpportunities, labProposals, labCandidates, labBundles, labActive, labBusy,
     loadFabric, forkLayer, selectLayer, writeLayerFile, materializeLayer, runGraphContext,
-    loadEvolution, scanOpportunities, promoteProposal, rejectProposal, rollbackTarget,
+    loadEvolution, scanOpportunities, autoEvolve, promoteProposal, rejectProposal, rollbackTarget,
     loadLab, promoteBundle, rollbackBundle,
   };
 }

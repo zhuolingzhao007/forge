@@ -1,14 +1,12 @@
-import { effect, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { effect, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import { relativeTime } from "../ui/format";
 import { PageHeader, PageScroll, PageView } from "../ui/page";
-import { Btn, Chip, inputClass } from "../ui/primitives";
+import { Btn, Chip } from "../ui/primitives";
 
 export function LabView(props: { state: AppState }) {
   const s = props.state;
-  const approver = signal("local-user");
   effect(() => {
     if (s.nav() === "lab") void s.loadLab();
   });
@@ -16,17 +14,6 @@ export function LabView(props: { state: AppState }) {
     <PageView>
       <PageHeader title="实验室" sub={`${s.labCandidates().length} 个候选 · ${s.labBundles().length} 个运行时包`}>
         <View style={{ flex: 1 }} />
-        <View style={{ width: 150 }}>
-          <Input
-            value={approver()}
-            onChange={(e) => approver.set(e.value)}
-            placeholder="审批人"
-            accessibilityLabel="审批人"
-            testID="lab-approver"
-            class={inputClass}
-            style={{ height: 30 }}
-          />
-        </View>
         <Btn variant="pill" onPress={() => void s.loadLab()} testID="lab-refresh">
           <Icon name="refresh-cw" size={13} />
           <Text class="text-[12px]">刷新</Text>
@@ -102,8 +89,8 @@ export function LabView(props: { state: AppState }) {
                   </Text>
                   <Btn
                     variant="pill"
-                    disabled={s.labBusy() || ptr().previous_revision === null || ptr().previous_revision === undefined || approver().trim() === ""}
-                    onPress={() => void s.rollbackBundle(ptr().target_id, approver())}
+                    disabled={s.labBusy() || ptr().previous_revision === null || ptr().previous_revision === undefined}
+                    onPress={() => void s.rollbackBundle(ptr().target_id)}
                     testID={"lab-rollback-" + ptr().target_id}
                   >
                     <Text class="text-[12px]">回滚</Text>
@@ -132,8 +119,8 @@ export function LabView(props: { state: AppState }) {
                   <If when={bundle().status === "candidate"}>
                     <Btn
                       variant="primary"
-                      disabled={s.labBusy() || approver().trim() === ""}
-                      onPress={() => void s.promoteBundle(bundle().id, approver())}
+                      disabled={s.labBusy()}
+                      onPress={() => void s.promoteBundle(bundle().id)}
                       testID={"lab-promote-" + bundle().id}
                     >
                       <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>批准发布</Text>

@@ -160,6 +160,27 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             };
             Ok(json!({"opportunities": opportunities}).to_string())
         }
+        "/evolution/auto_evolve" => {
+            let policy = forge_domain::AutoEvolutionPolicy {
+                min_confidence: params
+                    .get("min_confidence")
+                    .and_then(|v| v.as_f64())
+                    .map(|v| v as f32)
+                    .unwrap_or(forge_domain::AutoEvolutionPolicy::default().min_confidence),
+                min_occurrences: params
+                    .get("min_occurrences")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as u32)
+                    .unwrap_or(forge_domain::AutoEvolutionPolicy::default().min_occurrences),
+                max_proposals: params
+                    .get("max_proposals")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as usize)
+                    .unwrap_or(forge_domain::AutoEvolutionPolicy::default().max_proposals),
+            };
+            let report = forge.evolution().auto_evolve(&policy).map_err(|e| e.to_string())?;
+            Ok(json!({"report": report}).to_string())
+        }
         "/evolution/proposals" => {
             let limit = limit_param(params, 50, 500);
             let proposals = forge.evolution().list_proposals(limit).map_err(|e| e.to_string())?;

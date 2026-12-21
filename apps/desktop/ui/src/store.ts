@@ -217,6 +217,7 @@ export function createAppState() {
     selectLayer: engineering.selectLayer, writeLayerFile: engineering.writeLayerFile,
     materializeLayer: engineering.materializeLayer, runGraphContext: engineering.runGraphContext,
     loadEvolution: engineering.loadEvolution, scanOpportunities: engineering.scanOpportunities,
+    autoEvolve: engineering.autoEvolve,
     promoteProposal: engineering.promoteProposal, rejectProposal: engineering.rejectProposal,
     rollbackTarget: engineering.rollbackTarget, loadLab: engineering.loadLab,
     promoteBundle: engineering.promoteBundle, rollbackBundle: engineering.rollbackBundle,

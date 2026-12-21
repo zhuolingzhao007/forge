@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 const EVOLUTION_USAGE: &str = "usage:
   forge evolution scan [--data-dir DIR] [--json]
+  forge evolution auto [--min-confidence F] [--min-occurrences N] [--max-proposals N] [--data-dir DIR] [--json]
   forge evolution opportunities [--limit N] [--data-dir DIR] [--json]
   forge evolution proposal create --target-kind KIND [--target-id ID] [--opportunity ID] --hypothesis TEXT [--change JSON] [--risk LEVEL] [--data-dir DIR] [--json]
   forge evolution propose-agent <agent-id> --hypothesis TEXT --mutation JSON [--opportunity ID] [--data-dir DIR] [--json]
@@ -45,6 +46,7 @@ pub fn cmd_evolution(args: Vec<String>) -> Result<i32, String> {
     let rest = args[1..].to_vec();
     match sub {
         "scan" => evolution_scan(rest),
+        "auto" => evolution_auto(rest),
         "opportunities" => evolution_opportunities(rest),
         "proposal" => evolution_proposal(rest),
         "propose-agent" => evolution_propose_candidate(rest, true),
@@ -86,8 +88,55 @@ fn evolution_scan(args: Vec<String>) -> Result<i32, String> {
     Ok(0)
 }
 
-fn print_opportunities(list: &[forge_domain::ImprovementOpportunity]) {
-    for o in list {
+fn evolution_auto(args: Vec<String>) -> Result<i32, String> {
+    let mut data_dir = default_data_dir();
+    let mut as_json = false;
+    let mut policy = forge_domain::AutoEvolutionPolicy::default();
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
+            "--json" => as_json = true,
+            "--min-confidence" => {
+                policy.min_confidence = iter.next().ok_or("missing value for --min-confidence")?.parse().map_err(|_| "invalid --min-confidence".to_string())?
+            }
+            "--min-occurrences" => {
+                policy.min_occurrences = iter.next().ok_or("missing value for --min-occurrences")?.parse().map_err(|_| "invalid --min-occurrences".to_string())?
+            }
+            "--max-proposals" => {
+                policy.max_proposals = iter.next().ok_or("missing value for --max-proposals")?.parse().map_err(|_| "invalid --max-proposals".to_string())?
+            }
+            other => return Err(format!("unknown evolution auto option: {other}")),
+        }
+    }
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let report = forge.evolution().auto_evolve(&policy).map_err(|e| e.to_string())?;
+    if as_json {
+        print_json(&report)?;
+    } else {
+        println!(
+            "scanned={} open={} created={}",
+            report.scanned_opportunities,
+            report.open_opportunities,
+            report.created_proposals.len()
+        );
+        for proposal in &report.created_proposals {
+            println!(
+                "{}\t{}\t{}\t{}",
+                proposal.id,
+                proposal.target_kind.as_str(),
+                proposal.status,
+                proposal.hypothesis
+            );
+        }
+        if !report.skipped_kinds.is_empty() {
+            println!("skipped: {}", report.skipped_kinds.join(", "));
+        }
+    }
+    Ok(0)
+}
+
+fn print_opportunities(list: &[forge_domain::ImprovementOpportunity]) {    for o in list {
         println!(
             "{}\t{}\t{}\tocc={}\truns={}\tconfidence={:.2}\tstatus={}",
             o.id, o.category, o.observation_kind, o.occurrence_count, o.distinct_runs, o.confidence, o.status.as_str()
