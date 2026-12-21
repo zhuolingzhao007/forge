@@ -25,11 +25,17 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
     });
     let settings = load_ui_settings(data_dir);
     let context_mode = settings.context_mode.unwrap_or(false);
-    let thinking_level = settings
+    let default_thinking = settings
         .thinking_level
         .clone()
         .filter(|v| valid_thinking_level(v))
         .unwrap_or_else(|| "medium".into());
+    let thinking_level = params
+        .get("thinkingLevel")
+        .and_then(|v| v.as_str())
+        .map(|v| if valid_thinking_level(v) { Ok(v.to_string()) } else { Err(format!("无效的思考程度: {v}")) })
+        .transpose()?
+        .unwrap_or(default_thinking);
     let requested_policy = params
         .get("approvalPolicy")
         .and_then(|v| v.as_str())
@@ -133,6 +139,7 @@ pub(crate) async fn run_agent_background(
     thinking_level: String,
     approval_policy: String,
 ) {
+    let requested_model = model.clone();
     let result: Result<RunStatus, String> = async {
         let forge = forge_for(&data_dir)?;
         let policy = match approval_policy.as_str() {
@@ -181,7 +188,7 @@ pub(crate) async fn run_agent_background(
                 cwd: workspace.to_string_lossy().into_owned(),
                 system_prompt,
                 model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
-                thinking_level: Some(thinking_level),
+                thinking_level: Some(thinking_level.clone()),
                 skills: vec![],
                 tools: session_tool_names(context_mode),
                 persistence: Some(SessionPersistence {
@@ -339,6 +346,8 @@ pub(crate) async fn run_agent_background(
             "error": snapshot_error,
             "attachments": attachment_meta,
             "approvalPolicy": approval_policy,
+            "thinkingLevel": thinking_level,
+            "modelRef": requested_model.map(|(provider, id)| json!({"provider": provider, "id": id})),
         });
         let _ = forge.storage.append_event(NewEvent {
             project_id: Some(project_id.clone()),
@@ -417,6 +426,8 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
     let mut transcript_error: Option<String> = None;
     let mut usage: Option<Value> = None;
     let mut model = String::new();
+    let mut model_ref: Option<Value> = None;
+    let mut thinking_level: Option<String> = None;
     let mut thread_id: Option<String> = None;
     let mut attachments: Vec<Value> = Vec::new();
     for event in &events {
@@ -433,6 +444,12 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
                 }
                 if let Some(m) = v.get("model").and_then(|x| x.as_str()) {
                     model = m.to_string();
+                }
+                if let Some(mr) = v.get("modelRef").filter(|x| x.is_object()) {
+                    model_ref = Some(mr.clone());
+                }
+                if let Some(t) = v.get("thinkingLevel").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                    thinking_level = Some(t.to_string());
                 }
                 if let Some(arr) = v.get("attachments").and_then(|x| x.as_array()) {
                     attachments = arr.clone();
@@ -491,6 +508,10 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
         .or_else(|| thread_id.clone())
         .unwrap_or_else(|| run_id.to_string());
     let approval_policy = load_thread_policy(&forge.data_dir, &policy_thread);
+    let default_thinking = load_ui_settings(&forge.data_dir)
+        .thinking_level
+        .filter(|v| valid_thinking_level(v))
+        .unwrap_or_else(|| "medium".into());
     let team_value = team::team_detail_json(forge, run_id, &events, &verification);
     let event_list: Vec<Value> = events
         .iter()
@@ -510,6 +531,8 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
         "threadId": thread_id,
         "usage": usage,
         "model": model,
+        "modelRef": model_ref,
+        "thinkingLevel": thinking_level.unwrap_or(default_thinking),
         "approvalPolicy": approval_policy,
     })
     .to_string())

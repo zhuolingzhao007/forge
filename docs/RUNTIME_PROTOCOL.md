@@ -44,7 +44,7 @@ Context Mode (opt-in): when Rust requests `ctx_execute`, `ctx_batch`, `ctx_index
 
 Persistence: `persistence.mode = "persistent"` uses Pi `SessionManager.create/continueRecent` in `directory`; `session.restore` forces restore from the recent session file. Rust stores the session file mapping in `agent_sessions`. `forge team` may reuse one persistent Pi session per worker slot across tasks (stable system prompt + dynamic task prompt).
 
-Reasoning effort: optional `session.create.thinkingLevel` accepts `off | minimal | low | medium | high | xhigh` (any other value is rejected with JSON-RPC `-32602`). When omitted Pi uses its default `medium`; Pi clamps the requested level to the model's `thinkingLevelMap`/capabilities. Forge passes the global `ui-settings.json` `thinkingLevel` (default `medium`) for desktop chat, team planner/workers and CLI sessions.
+Reasoning effort: optional `session.create.thinkingLevel` accepts `off | minimal | low | medium | high | xhigh` (any other value is rejected with JSON-RPC `-32602`). When omitted Pi uses its default `medium`; Pi clamps the requested level to the model's `thinkingLevelMap`/capabilities. Desktop chat passes the per-conversation choice from `/run {thinkingLevel}` (defaulting to `ui-settings.json` `thinkingLevel`); team planner/workers and CLI sessions use the saved default (CLI explicitly falls back to `medium`).
 
 Deferred from the full design: `session.restore` over RPC, `session.compact`, `session.setModel`, `context.request`, `session.compacted`.
 

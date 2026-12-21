@@ -289,6 +289,8 @@ export type RunDetail = {
   threadId: string | null;
   usage: Usage | null;
   model: string;
+  modelRef?: { provider: string; id: string } | null;
+  thinkingLevel?: string;
   approvalPolicy?: string;
 };
 

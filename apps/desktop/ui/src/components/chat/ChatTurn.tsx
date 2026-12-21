@@ -164,13 +164,8 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
             turnId={() => t().id}
             tools={() => tools()}
             running={running}
-            canRetry={() => !isLive() && !!t().runId}
             expanded={(k) => isExpanded(k)}
             onToggle={(k) => toggleTool(k)}
-            onRetry={(callId) => {
-              const runId = t().runId;
-              return runId ? s.retryTool(t().id, runId, callId) : Promise.resolve(false);
-            }}
           />
 
           <If when={t().plan !== null}>

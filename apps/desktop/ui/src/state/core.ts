@@ -49,6 +49,8 @@ export function createCore() {
   const model = signal("auto");
   /** Approval policy of the current conversation thread (not global). */
   const approvalPolicy = signal("allow");
+  /** Reasoning effort of the current conversation (not global). */
+  const thinkingLevel = signal("medium");
   const draft = signal("");
   const busy = signal(false);
   const currentRun = signal<string | null>(null);
@@ -144,6 +146,8 @@ export function createCore() {
     threadId.set(null);
     currentPrompt.set("");
     approvalPolicy.set("allow");
+    model.set(settings().model || "auto");
+    thinkingLevel.set(settings().thinkingLevel || "medium");
     clearRunState();
   };
 
@@ -167,7 +171,7 @@ export function createCore() {
   };
 
   return {
-    projects, runs, models, providers, settings, project, model, approvalPolicy, draft, busy, currentRun, selectedRun,
+    projects, runs, models, providers, settings, project, model, approvalPolicy, thinkingLevel, draft, busy, currentRun, selectedRun,
     threadId, currentPrompt, turns, live, events, files, report, verification, plan, runMeta, usage,
     settingsOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav, inspectorOpen, notice, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,

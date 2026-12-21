@@ -30,9 +30,9 @@ export function SettingsDialog(props: { state: AppState }) {
     }
     if (wasOpen) return;
     wasOpen = true;
-    const mv = s.model();
+    const mv = s.settings().model || s.model() || "auto";
     draft.provider.set(resolveProviderId(mv, s.providers()));
-    draft.defaultModel.set(mv || "auto");
+    draft.defaultModel.set(mv);
     draft.thinkingLevel.set(s.settings().thinkingLevel || "medium");
     draft.contextMode.set(s.settings().contextMode);
     draft.shortcutHints.set(s.settings().showShortcutHints);

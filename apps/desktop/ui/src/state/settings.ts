@@ -17,9 +17,9 @@ export type SettingsPatch = {
 /** Bootstrap, persisted preferences, model catalogue and project switching. */
 export function createSettings(core: StoreCore, deps: { clearAttachments: () => void }) {
   const {
-    projects, runs, models, providers, settings, project, model, dataDir, appVersion, piDir, legacyPiDir,
-    modelConfigError, backendOk, teamMaxAgents, teamVerifyLevel, live, currentRun, setNotice, anyBusy,
-    resetThread, resetTeam,
+    projects, runs, models, providers, settings, project, model, thinkingLevel, dataDir, appVersion, piDir, legacyPiDir,
+    modelConfigError, backendOk, teamMaxAgents, teamVerifyLevel, live, currentRun, turns, threadId, busy,
+    setNotice, anyBusy, resetThread, resetTeam,
   } = core;
 
   const applyCatalog = (data: any) => {
@@ -31,7 +31,6 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
   };
 
   let bootstrapped = false;
-  let thinkingSeq = 0;
   let settingsQueue: Promise<unknown> = Promise.resolve();
   const writeSettings = (payload: Record<string, unknown>): Promise<any> => {
     const next = settingsQueue.then(
@@ -57,6 +56,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
       if (!bootstrapped) {
         bootstrapped = true;
         model.set(nextSettings.model || "auto");
+        thinkingLevel.set(nextSettings.thinkingLevel || "medium");
         teamMaxAgents.set(String(nextSettings.teamMaxAgents || 2));
         teamVerifyLevel.set(nextSettings.teamVerifyLevel || "none");
         if (nextSettings.theme === "light" || nextSettings.theme === "dark") {
@@ -91,7 +91,9 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
       if (data.settings) {
         const next: UiSettings = { ...DEFAULT_SETTINGS, ...data.settings };
         settings.set(next);
-        if (patch.model !== undefined) model.set(next.model || "auto");
+        const freshConversation = turns().length === 0 && !threadId() && !busy();
+        if (patch.model !== undefined && freshConversation) model.set(next.model || "auto");
+        if (patch.thinkingLevel !== undefined && freshConversation) thinkingLevel.set(next.thinkingLevel || "medium");
         if (patch.teamMaxAgents !== undefined) teamMaxAgents.set(String(next.teamMaxAgents || 2));
         if (patch.teamVerifyLevel !== undefined) teamVerifyLevel.set(next.teamVerifyLevel || "none");
         if (patch.theme === "light" || patch.theme === "dark") setColorScheme(patch.theme);
@@ -164,26 +166,12 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
     setNotice(`已重新读取模型列表（${models().length} 个）`);
   };
 
-  const setThinkingLevel = async (value: string) => {
-    const prev = settings().thinkingLevel;
-    if (value === prev) return;
-    const seq = ++thinkingSeq;
-    settings.update((s) => ({ ...s, thinkingLevel: value }));
-    try {
-      const data = await writeSettings({ thinkingLevel: value });
-      if (seq !== thinkingSeq) return;
-      if (data.settings) settings.set({ ...DEFAULT_SETTINGS, ...data.settings });
-    } catch (err) {
-      if (seq !== thinkingSeq) return;
-      settings.update((s) => ({ ...s, thinkingLevel: prev }));
-      setNotice("保存思考程度失败: " + String(err));
-    }
+  const setThinkingLevel = (value: string) => {
+    thinkingLevel.set(value);
   };
 
   const setModel = (value: string) => {
     model.set(value);
-    settings.update((s) => ({ ...s, model: value }));
-    void saveSettings({ model: value });
   };
 
   const selectProject = (p: Project) => {

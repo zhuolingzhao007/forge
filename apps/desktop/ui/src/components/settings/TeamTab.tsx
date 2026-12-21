@@ -9,7 +9,7 @@ import { Divider, InfoBox, Section } from "./parts";
 export function TeamTab(props: { s: AppState; draft: SettingsDraft }) {
   const s = props.s;
   const d = props.draft;
-  const modelDisplay = () => modelLabel(s.model(), s.models());
+  const modelDisplay = () => modelLabel(s.settings().model || "auto", s.models());
   const thinkingDisplay = () => thinkingLevelLabel(s.settings().thinkingLevel);
 
   return (

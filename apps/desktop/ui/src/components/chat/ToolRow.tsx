@@ -3,7 +3,6 @@ import { Icon } from "ui-native";
 import { diffLineClass, parseDiffLines } from "../../lib/diff";
 import type { UiTool } from "../../types";
 import { formatDuration, toolIcon, toolLabel } from "../../ui/format";
-import { Btn } from "../../ui/primitives";
 
 type ToolView = UiTool;
 
@@ -16,15 +15,12 @@ function outputPreview(text: string): string {
   return lines.slice(0, OUTPUT_LIMIT).join("\n") + `\n… 其余 ${lines.length - OUTPUT_LIMIT} 行`;
 }
 
-/** Compact tool-call row inside a ToolStrip, expandable to error/diff/output with retry on failure. */
+/** Compact tool-call row inside a ToolStrip, expandable to error/diff/output. */
 export function ToolRow(props: {
   tool: () => ToolView;
   first: () => boolean;
   expanded: () => boolean;
   onToggle: () => void;
-  canRetry: () => boolean;
-  retrying: () => boolean;
-  onRetry: () => void;
 }) {
   const t = () => props.tool();
   const failed = () => t().state === "failed";
@@ -68,15 +64,7 @@ export function ToolRow(props: {
               </View>
             </If>
             <View class="flex-1" />
-            <If when={props.retrying()}>
-              <View class="flex-row items-center gap-1" style={{ flexShrink: 0 }}>
-                <View class="animate-spin text-primary">
-                  <Icon name="loader-circle" size={11} />
-                </View>
-                <Text class="text-[11px] text-primary">重试中</Text>
-              </View>
-            </If>
-            <If when={!props.retrying() && running()}>
+            <If when={running()}>
               <View class="flex-row items-center gap-1" style={{ flexShrink: 0 }}>
                 <View class="animate-spin text-muted-foreground">
                   <Icon name="loader-circle" size={11} />
@@ -84,7 +72,7 @@ export function ToolRow(props: {
                 <Text class="text-[11px] text-muted-foreground">执行中</Text>
               </View>
             </If>
-            <If when={!props.retrying() && done()}>
+            <If when={done()}>
               <View class="flex-row items-center gap-1" style={{ flexShrink: 0 }}>
                 <View class="text-success">
                   <Icon name="check" size={11} />
@@ -94,7 +82,7 @@ export function ToolRow(props: {
                 </Text>
               </View>
             </If>
-            <If when={!props.retrying() && failed()}>
+            <If when={failed()}>
               <View class="flex-row items-center gap-1" style={{ flexShrink: 0 }}>
                 <View class="text-danger">
                   <Icon name="circle-alert" size={11} />
@@ -128,19 +116,6 @@ export function ToolRow(props: {
                 <View class="rounded-[8px] border border-danger bg-danger-weak px-2.5 py-2">
                   <Text class="font-mono text-[11px] text-danger" style={{ lineHeight: 17 }}>{t().error}</Text>
                 </View>
-              </View>
-            </If>
-            <If when={failed() && props.canRetry()}>
-              <View class="flex-row items-center gap-2">
-                <Btn variant="pill" onPress={() => props.onRetry()} disabled={props.retrying()} testID={"tool-retry-" + t().key}>
-                  <View class={props.retrying() ? "animate-spin" : ""}>
-                    <Icon name="refresh-cw" size={12} />
-                  </View>
-                  <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>
-                    {props.retrying() ? "重试中…" : "重试"}
-                  </Text>
-                </Btn>
-                <Text class="text-[11px] text-faint">重新执行该工具调用</Text>
               </View>
             </If>
             <If when={t().diff !== ""}>

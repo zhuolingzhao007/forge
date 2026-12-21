@@ -14,7 +14,7 @@ export function TeamSetup(props: { s: AppState }) {
   const planOpen = signal(false);
   const plan = () => s.teamPlan();
   const tasks = () => (plan() ? plan()!.tasks : []);
-  const modelDisplay = () => modelLabel(s.model(), s.models());
+  const modelDisplay = () => modelLabel(s.settings().model || "auto", s.models());
 
   return (
     <View class="flex-col gap-3">

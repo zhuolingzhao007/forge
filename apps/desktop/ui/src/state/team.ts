@@ -1,4 +1,5 @@
 import { api } from "../api";
+import { parseModelValue } from "../lib/models";
 import { normalizeTeamPlan } from "../lib/teamPlan";
 import type { RunDetail, RunPlan, TeamPlan, TeamRunState } from "../types";
 import type { StoreCore } from "./core";
@@ -8,10 +9,11 @@ type TeamDeps = { requestPoll: () => void; refreshRunLists: () => Promise<void> 
 /** Multi-agent team page state transitions and run polling lifecycle. */
 export function createTeam(core: StoreCore, deps: TeamDeps) {
   const {
-    runs, project, teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun,
-    teamRunId, teamApprovalPolicy, selectedRun, nav, notice, setNotice, teamRunning, modelSpec, applyDetail, resetTeam,
+    runs, project, settings, teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun,
+    teamRunId, teamApprovalPolicy, selectedRun, nav, notice, setNotice, teamRunning, applyDetail, resetTeam,
     clearRunState,
   } = core;
+  const teamModelSpec = () => parseModelValue(settings().model || "auto");
 
   let teamFinishing = false;
 
@@ -30,7 +32,7 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
     teamPlanning.set(true);
     setNotice("");
     try {
-      const res = await api("/team/plan", { workspace: p.root, prompt: goal, model: modelSpec() });
+      const res = await api("/team/plan", { workspace: p.root, prompt: goal, model: teamModelSpec() });
       const plan = normalizeTeamPlan(res.plan);
       if (!plan || plan.tasks.length === 0) {
         setNotice("规划结果没有有效任务，请重试");
@@ -82,7 +84,7 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
         plan: draftPlan,
         maxAgents: Number(teamMaxAgents()) || 2,
         verifyLevel: teamVerifyLevel() === "none" ? null : teamVerifyLevel(),
-        model: modelSpec(),
+        model: teamModelSpec(),
         approvalPolicy: teamApprovalPolicy(),
       });
       teamRunId.set(res.runId);

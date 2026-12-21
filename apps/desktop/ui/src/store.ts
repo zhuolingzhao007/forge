@@ -159,7 +159,7 @@ export function createAppState() {
   return {
     // signals
     projects: core.projects, runs: core.runs, models: core.models, providers: core.providers,
-    settings: core.settings, project: core.project, model: core.model, approvalPolicy: core.approvalPolicy, draft: core.draft, busy: core.busy,
+    settings: core.settings, project: core.project, model: core.model, thinkingLevel: core.thinkingLevel, approvalPolicy: core.approvalPolicy, draft: core.draft, busy: core.busy,
     currentRun: core.currentRun, selectedRun: core.selectedRun, threadId: core.threadId,
     currentPrompt: core.currentPrompt, turns: core.turns, live: core.live, events: core.events,
     files: core.files, report: core.report, verification: core.verification, plan: core.plan,
@@ -189,7 +189,6 @@ export function createAppState() {
     loadRun: chat.loadRun, send: chat.send, retry: chat.retry, cancel: chat.cancel, newTask: chat.newTask,
     setApprovalPolicy: chat.setApprovalPolicy,
     askDeleteTask: chat.askDeleteTask, cancelDeleteTask: chat.cancelDeleteTask, confirmDeleteTask: chat.confirmDeleteTask,
-    retryTool: chat.retryTool,
     // attachments
     pickFiles: attachments.pickFiles, pickImages: attachments.pickImages,
     handlePaste: attachments.handlePaste, pasteClipboard: attachments.pasteClipboard,

@@ -14,27 +14,14 @@ export function ToolStrip(props: {
   turnId: () => string;
   tools: () => UiTool[];
   running: () => boolean;
-  canRetry: () => boolean;
   expanded: (key: string) => boolean;
   onToggle: (key: string) => void;
-  onRetry: (callId: string) => Promise<boolean>;
 }) {
   const open = signal(false);
-  const retrying = signal<string | null>(null);
   const doneCount = () => props.tools().filter((tool) => tool.state === "done").length;
   const failedCount = () => props.tools().filter((tool) => tool.state === "failed").length;
   const runningTool = () => props.tools().find((tool) => tool.state === "running");
   const totalMs = () => props.tools().reduce((sum, tool) => sum + (tool.durationMs || 0), 0);
-
-  const triggerRetry = async (tool: UiTool) => {
-    if (!props.canRetry() || retrying() !== null || tool.state !== "failed") return;
-    retrying.set(tool.key);
-    try {
-      await props.onRetry(tool.key);
-    } finally {
-      retrying.set(null);
-    }
-  };
 
   return (
     <If when={props.tools().length > 0}>
@@ -113,16 +100,12 @@ export function ToolStrip(props: {
             <Each of={props.tools()} key={(tool, index) => props.turnId() + ":" + tool.key + ":" + index}>
               {(tool, index) => {
                 const key = () => toolKey(props.turnId(), tool(), index());
-                const isRetrying = () => retrying() === tool().key;
                 return (
                   <ToolRow
                     tool={() => tool()}
                     first={() => index() === 0}
                     expanded={() => props.expanded(key())}
                     onToggle={() => props.onToggle(key())}
-                    canRetry={() => props.canRetry()}
-                    retrying={isRetrying}
-                    onRetry={() => void triggerRetry(tool())}
                   />
                 );
               }}

@@ -130,6 +130,49 @@
             &json!({"workspace": root.to_string_lossy(), "prompt": "hi", "threadId": "../escape"}),
         );
         assert!(err.is_err());
+        let err = start_run(
+            &data_dir,
+            &json!({"workspace": root.to_string_lossy(), "prompt": "hi", "thinkingLevel": "max"}),
+        );
+        assert!(err.is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn events_expose_conversation_model_and_thinking() {
+        let base = std::env::temp_dir().join(format!("forge-events-model-{}", now_ms()));
+        let root = base.join("project");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let forge = forge_for(&data_dir).unwrap();
+        let project = forge.projects.open_project(&root).unwrap();
+        let run = forge
+            .runs
+            .create_run(&project.id, "model restore", ExecutionStrategy::Focused, RiskLevel::Low, None)
+            .unwrap();
+        forge.storage.set_run_thread_id(run.id.as_str(), run.id.as_str()).unwrap();
+        forge
+            .storage
+            .append_event(NewEvent {
+                project_id: Some(project.id.to_string()),
+                run_id: Some(run.id.to_string()),
+                task_id: None,
+                attempt_id: None,
+                event_type: "agent.transcript".into(),
+                payload_json: json!({
+                    "text": "ok",
+                    "sessionId": format!("session-{}", run.id),
+                    "threadId": run.id.to_string(),
+                    "modelRef": {"provider": "magpie", "id": "workbuddy-ai/deepseek-v4.1-flash"},
+                    "thinkingLevel": "high",
+                })
+                .to_string(),
+            })
+            .unwrap();
+        let detail: Value = serde_json::from_str(&events_json(&forge, run.id.as_str()).unwrap()).unwrap();
+        assert_eq!(detail["modelRef"]["provider"], "magpie");
+        assert_eq!(detail["modelRef"]["id"], "workbuddy-ai/deepseek-v4.1-flash");
+        assert_eq!(detail["thinkingLevel"], "high");
         let _ = std::fs::remove_dir_all(&base);
     }
 

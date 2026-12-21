@@ -7,12 +7,16 @@ import { MAX_ATTACHMENT_BYTES } from "../../state/attachments";
 import { PendingAttachmentTile } from "../../ui/attachments";
 import { Btn, Chip, IconBtn } from "../../ui/primitives";
 import { ApprovalPolicyPopover } from "../ApprovalPolicyPopover";
+import { ModelPopover } from "../ModelPopover";
 import { ProjectPopover } from "../ProjectPopover";
+import { ThinkingPopover } from "../ThinkingPopover";
 
-/** Pinned chat composer: project + per-conversation policy, paste previews, auto-growing input and send/stop. */
+/** Pinned chat composer: project/model/thinking/policy for this conversation, paste previews and send/stop. */
 export function ChatComposer(props: { s: AppState; inputRef: Signal<InputRef | undefined>; onSend: () => void }) {
   const s = props.s;
   const projectOpen = signal(false);
+  const modelOpen = signal(false);
+  const thinkingOpen = signal(false);
   const policyOpen = signal(false);
 
   const insertPastedText = (text: string) => {
@@ -62,7 +66,20 @@ export function ChatComposer(props: { s: AppState; inputRef: Signal<InputRef | u
             style={{ minHeight: 34, maxHeight: 180, paddingVertical: 2, paddingHorizontal: 0, lineHeight: 21.5 }}
           />
         </View>
-        <View class="flex-row items-center gap-1 border-t border-border px-3 py-2">
+        <View class="flex-row flex-wrap items-center gap-1.5 border-t border-border px-3 pt-2 pb-1.5">
+          <ProjectPopover state={s} open={projectOpen} setOpen={projectOpen.set} />
+          <ModelPopover state={s} open={modelOpen} setOpen={modelOpen.set} disabled={s.anyBusy()} />
+          <ThinkingPopover state={s} open={thinkingOpen} setOpen={thinkingOpen.set} disabled={s.anyBusy()} />
+          <ApprovalPolicyPopover
+            value={s.approvalPolicy()}
+            onChange={(v) => void s.setApprovalPolicy(v)}
+            open={policyOpen}
+            setOpen={policyOpen.set}
+            disabled={s.anyBusy()}
+            testID="composer-approval-policy"
+          />
+        </View>
+        <View class="flex-row items-center gap-1 px-3 pb-2 pt-0.5">
           <IconBtn name="paperclip" label="添加文件" size={15} onPress={() => void s.pickFiles()} testID="attach-file" />
           <IconBtn name="image" label="添加图片" size={15} onPress={() => void s.pickImages()} testID="attach-image" />
           <IconBtn
@@ -71,16 +88,6 @@ export function ChatComposer(props: { s: AppState; inputRef: Signal<InputRef | u
             size={15}
             onPress={() => void s.pasteClipboard(insertPastedText)}
             testID="attach-clipboard"
-          />
-          <View class="bg-border" style={{ width: 1, height: 18, marginLeft: 2, marginRight: 3, flexShrink: 0 }} />
-          <ProjectPopover state={s} open={projectOpen} setOpen={projectOpen.set} variant="composer" />
-          <ApprovalPolicyPopover
-            value={s.approvalPolicy()}
-            onChange={(v) => void s.setApprovalPolicy(v)}
-            open={policyOpen}
-            setOpen={policyOpen.set}
-            disabled={s.anyBusy()}
-            testID="composer-approval-policy"
           />
           <If when={s.settings().showShortcutHints}>
             <View class="pl-1.5">

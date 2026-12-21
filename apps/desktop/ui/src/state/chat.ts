@@ -17,6 +17,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     runs, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, live,
     attachments, nav, setNotice, teamRunning, anyBusy, modelSpec, applyDetail, resetThread, clearRunDetail,
     teamRun, teamRunId, pendingDelete, deleteBusy, deleteError, approvalPolicy, teamApprovalPolicy,
+    model, thinkingLevel, settings,
   } = core;
 
   let turnSeq = 0;
@@ -29,6 +30,10 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     try {
       const detail = (await api("/events", { run_id: rid })) as RunDetail;
       if (detail.approvalPolicy) approvalPolicy.set(detail.approvalPolicy);
+      if (detail.modelRef && detail.modelRef.provider && detail.modelRef.id) {
+        model.set(detail.modelRef.provider + "::" + detail.modelRef.id);
+      }
+      if (detail.thinkingLevel) thinkingLevel.set(detail.thinkingLevel);
       const fallbackPrompt = currentPrompt();
       const turn = turnFromDetail(detail, fallbackPrompt);
       turns.update((list) => {
@@ -78,6 +83,8 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       if (latest.team) {
         teamApprovalPolicy.set(latest.approvalPolicy || "allow");
         approvalPolicy.set("allow");
+        model.set(settings().model || "auto");
+        thinkingLevel.set(settings().thinkingLevel || "medium");
         teamRun.set(latest.team);
         teamRunId.set(latestId);
         applyDetail(latest);
@@ -91,6 +98,12 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       }
       approvalPolicy.set(latest.approvalPolicy || "allow");
       teamApprovalPolicy.set("allow");
+      model.set(
+        latest.modelRef && latest.modelRef.provider && latest.modelRef.id
+          ? latest.modelRef.provider + "::" + latest.modelRef.id
+          : "auto",
+      );
+      thinkingLevel.set(latest.thinkingLevel || settings().thinkingLevel || "medium");
       teamRun.set(null);
       teamRunId.set(null);
       const loadedTurns = details.map((d) => turnFromDetail(d, ""));
@@ -136,6 +149,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         model: modelSpec(),
         threadId: tid || undefined,
         approvalPolicy: approvalPolicy(),
+        thinkingLevel: thinkingLevel(),
         attachments: pendingAtts.map(attachmentPayloadOf),
       });
       const runThread = res.threadId || res.runId;
@@ -257,50 +271,8 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     }
   };
 
-  const retryTool = async (turnId: string, runId: string, callId: string): Promise<boolean> => {
-    try {
-      const res = await api("/tool/retry", { runId, callId });
-      const item = res.toolCall;
-      if (!item) throw new Error("empty response");
-      const state = item.success ? "done" : "failed";
-      turns.update((list) =>
-        list.map((t) => {
-          if (t.id !== turnId) return t;
-          const tools = t.tools.map((tool) =>
-            tool.key === callId
-              ? {
-                  ...tool,
-                  name: item.name || tool.name,
-                  arg: item.argSummary || tool.arg,
-                  state,
-                  durationMs: item.durationMs || 0,
-                  output: item.output || "",
-                  diff: item.diff || "",
-                  error: item.error || "",
-                }
-              : tool
-          );
-          const diffs: string[] = [];
-          for (const tool of tools) {
-            if (tool.diff && !diffs.includes(tool.diff)) diffs.push(tool.diff);
-          }
-          let files = t.files;
-          if (item.success && (item.name === "write_file" || item.name === "edit_file") && item.path) {
-            if (!files.some((f) => f.path === item.path)) files = [...files, { path: item.path, tool: item.name }];
-          }
-          return { ...t, tools, diffs, files };
-        })
-      );
-      setNotice(state === "done" ? `已重试 ${item.name}：成功` : `已重试 ${item.name}：仍然失败`);
-      return state === "done";
-    } catch (err) {
-      setNotice("重试失败: " + String(err));
-      return false;
-    }
-  };
-
   return {
     loadRun, finishRun, send, retry, cancel, newTask, setApprovalPolicy,
-    askDeleteTask, cancelDeleteTask, confirmDeleteTask, retryTool,
+    askDeleteTask, cancelDeleteTask, confirmDeleteTask,
   };
 }
