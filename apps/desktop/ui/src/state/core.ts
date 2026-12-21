@@ -20,6 +20,7 @@ import type {
   TaskRow,
   TeamPlan,
   TeamRunState,
+  ToolCallItem,
   UiSettings,
   Usage,
   VerificationItem,
@@ -60,9 +61,8 @@ export function createCore() {
   const turns = signal<ChatTurn[]>([]);
   const live = signal<LiveRun | null>(null);
   const events = signal<EventItem[]>([]);
+  const toolCalls = signal<ToolCallItem[]>([]);
   const files = signal<FileItem[]>([]);
-  /** Selected changed file by task/thread id; task switching keeps each choice. */
-  const selectedFiles = signal<Record<string, string>>({});
   const report = signal<Report | null>(null);
   const verification = signal<VerificationItem[]>([]);
   const plan = signal<RunPlan | null>(null);
@@ -77,6 +77,23 @@ export function createCore() {
   const attachments = signal<ChatAttachment[]>([]);
   const nav = signal<NavPage>("chat");
   const inspectorOpen = signal(true);
+  /** Right panel tab: task overview or project file tree. */
+  const inspectorTab = signal<"overview" | "tree">("overview");
+  /** Workspace-relative file list for the project tree tab (null = not loaded yet). */
+  const projectTree = signal<string[] | null>(null);
+  const projectTreeBusy = signal(false);
+  const projectTreeError = signal("");
+  const projectTreeTruncated = signal(false);
+  /** Expanded folder paths in the project tree. */
+  const treeExpanded = signal<Record<string, boolean>>({});
+  /** File open in the in-app review overlay (path + optional change info). */
+  const reviewPath = signal<string | null>(null);
+  /** Full text of the file being reviewed; null while loading or unavailable. */
+  const reviewContent = signal<string | null>(null);
+  const reviewBinary = signal(false);
+  const reviewTruncated = signal(false);
+  const reviewError = signal("");
+  const reviewLoading = signal(false);
   const notice = signal("");
   const backendOk = signal(true);
   const knowledgeItems = signal<KnowledgeItem[]>([]);
@@ -120,19 +137,6 @@ export function createCore() {
   const anyBusy = () => busy() || teamRunning();
 
   const modelSpec = (): { provider: string; id: string } | null => parseModelValue(model());
-  const activeTaskKey = () => threadId() || selectedRun() || "";
-  const selectedFile = () => selectedFiles()[activeTaskKey()] || null;
-  const selectFile = (path: string | null) => {
-    const task = activeTaskKey();
-    if (!task) return;
-    selectedFiles.update((map) => {
-      const next = { ...map };
-      if (path) next[task] = path;
-      else delete next[task];
-      return next;
-    });
-  };
-
   const filteredRuns = () => {
     const p = project();
     if (!p) return runs();
@@ -145,6 +149,7 @@ export function createCore() {
   /** Clears detail signals for the current run without touching the turn list. */
   const clearRunDetail = (keepVerifyResult = false) => {
     events.set([]);
+    toolCalls.set([]);
     files.set([]);
     report.set(null);
     verification.set([]);
@@ -174,6 +179,7 @@ export function createCore() {
 
   const applyDetail = (detail: RunDetail) => {
     events.set(detail.events || []);
+    toolCalls.set(detail.toolCalls || []);
     files.set(detail.files || []);
     report.set(detail.report || null);
     verification.set(detail.verification || []);
@@ -197,8 +203,10 @@ export function createCore() {
 
   return {
     projects, runs, models, providers, settings, project, model, approvalPolicy, thinkingLevel, draft, busy, currentRun, selectedRun,
-    threadId, currentPrompt, turns, live, events, files, selectedFiles, selectedFile, selectFile, report, verification, plan, runMeta, usage,
-    settingsOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav, inspectorOpen, notice, backendOk,
+    threadId, currentPrompt, turns, live, events, toolCalls, files, report, verification, plan, runMeta, usage,
+    settingsOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav, inspectorOpen,
+    inspectorTab, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
+    reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
     pendingDelete, deleteBusy, deleteError,
     teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, teamSourceThread, teamSourceRun, teamApprovalPolicy,

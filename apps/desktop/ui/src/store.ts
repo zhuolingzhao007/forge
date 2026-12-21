@@ -3,9 +3,10 @@ import { createAttachments } from "./state/attachments";
 import { createChat } from "./state/chat";
 import { createCore, type NavPage } from "./state/core";
 import { createEngineering } from "./state/engineering";
+import { createFiles } from "./state/files";
 import { createSettings } from "./state/settings";
 import { createTeam } from "./state/team";
-import type { LiveRun, TeamRunState, VerificationItem } from "./types";
+import type { LiveRun, Project, TeamRunState, VerificationItem } from "./types";
 
 export type { NavPage };
 
@@ -35,6 +36,7 @@ export function createAppState() {
     loadRun: chat.loadRun,
   });
   const engineering = createEngineering(core);
+  const files = createFiles(core);
 
   let polling = false;
   async function pollLive() {
@@ -127,6 +129,21 @@ export function createAppState() {
     if (id === "lab") void engineering.loadLab();
   };
 
+  /** Switching projects invalidates the cached file tree and closes any file review. */
+  const selectProject = (p: Project) => {
+    const switching = core.project()?.id !== p.id && !core.anyBusy();
+    settings.selectProject(p);
+    if (switching) {
+      files.resetProjectTree();
+      files.closeFileReview();
+    }
+  };
+  const openProject = async () => {
+    files.resetProjectTree();
+    files.closeFileReview();
+    await settings.openProject();
+  };
+
   const runVerify = async (level: string) => {
     const p = core.project();
     if (!p || core.verifyBusy()) return;
@@ -165,12 +182,17 @@ export function createAppState() {
     projects: core.projects, runs: core.runs, models: core.models, providers: core.providers,
     settings: core.settings, project: core.project, model: core.model, thinkingLevel: core.thinkingLevel, approvalPolicy: core.approvalPolicy, draft: core.draft, busy: core.busy,
     currentRun: core.currentRun, selectedRun: core.selectedRun, threadId: core.threadId,
-    currentPrompt: core.currentPrompt, turns: core.turns, live: core.live, events: core.events,
-    files: core.files, selectedFiles: core.selectedFiles, selectedFile: core.selectedFile, report: core.report, verification: core.verification, plan: core.plan,
+    currentPrompt: core.currentPrompt, turns: core.turns, live: core.live, events: core.events, toolCalls: core.toolCalls,
+    files: core.files, report: core.report, verification: core.verification, plan: core.plan,
     runMeta: core.runMeta, usage: core.usage, settingsOpen: core.settingsOpen, dataDir: core.dataDir,
     appVersion: core.appVersion, piDir: core.piDir, legacyPiDir: core.legacyPiDir,
     modelConfigError: core.modelConfigError, attachments: core.attachments, nav: core.nav,
-    inspectorOpen: core.inspectorOpen, notice: core.notice, backendOk: core.backendOk,
+    inspectorOpen: core.inspectorOpen, inspectorTab: core.inspectorTab,
+    projectTree: core.projectTree, projectTreeBusy: core.projectTreeBusy, projectTreeError: core.projectTreeError,
+    projectTreeTruncated: core.projectTreeTruncated, treeExpanded: core.treeExpanded,
+    reviewPath: core.reviewPath, reviewContent: core.reviewContent, reviewBinary: core.reviewBinary,
+    reviewTruncated: core.reviewTruncated, reviewError: core.reviewError, reviewLoading: core.reviewLoading,
+    notice: core.notice, backendOk: core.backendOk,
     knowledgeItems: core.knowledgeItems, experiences: core.experiences, knowledgeBusy: core.knowledgeBusy,
     verifyBusy: core.verifyBusy, verifyResult: core.verifyResult, expandedTools: core.expandedTools,
     pendingDelete: core.pendingDelete, deleteBusy: core.deleteBusy, deleteError: core.deleteError,
@@ -180,14 +202,18 @@ export function createAppState() {
     teamModel: core.teamModel, teamThinkingLevel: core.teamThinkingLevel, teamAttachments: core.teamAttachments,
     // selectors
     teamRunning: core.teamRunning, anyBusy: core.anyBusy, filteredTasks: core.filteredTasks, modelSpec: core.modelSpec,
-    selectFile: core.selectFile,
     // team
     generateTeamPlan: team.generateTeamPlan, usePlanForTeam: team.usePlanForTeam, startTeam: team.startTeam,
     cancelTeam: team.cancelTeam, resetTeamForm: team.resetTeamForm, linkTeamRun: team.linkTeamRun,
     // settings & projects
     refreshBootstrap: settings.refreshBootstrap, saveSettings: settings.saveSettings, setModel: settings.setModel,
     setThinkingLevel: settings.setThinkingLevel,
-    selectProject: settings.selectProject, openProject: settings.openProject, openPath: settings.openPath,
+    selectProject, openProject, openPath: settings.openPath,
+    openProjectFile: settings.openProjectFile,
+    // project files & review overlay
+    selectInspectorTab: files.selectInspectorTab, loadProjectTree: files.loadProjectTree,
+    openFileReview: files.openFileReview, closeFileReview: files.closeFileReview,
+    openReviewInEditor: files.openReviewInEditor,
     refreshModels: settings.refreshModels, saveProvider: settings.saveProvider,
     deleteProvider: settings.deleteProvider, importLegacyProviders: settings.importLegacyProviders,
     toggleTheme: settings.toggleTheme,

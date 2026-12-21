@@ -17,7 +17,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     runs, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, live,
     attachments, nav, setNotice, teamRunning, anyBusy, modelSpec, applyDetail, resetThread, clearRunDetail,
     teamRun, teamRunId, pendingDelete, deleteBusy, deleteError, approvalPolicy, teamApprovalPolicy,
-    model, thinkingLevel, settings, files,
+    model, thinkingLevel, settings, files, toolCalls,
   } = core;
 
   let turnSeq = 0;
@@ -107,6 +107,12 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       thinkingLevel.set(latest.thinkingLevel || settings().thinkingLevel || "medium");
       turns.set(loadedTurns);
       applyDetail(latest);
+      // Keep tool calls from every run of the task so team-run diffs stay reviewable.
+      toolCalls.set(
+        Array.from(
+          new Map(details.flatMap((detail) => detail.toolCalls || []).map((c) => [c.id, c])).values(),
+        ),
+      );
       files.set(
         Array.from(
           new Map(

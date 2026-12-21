@@ -1,4 +1,4 @@
-import type { AttachmentMeta, ChangeItem, ChatTurn, RunDetail, UiTool } from "../types";
+import type { AttachmentMeta, ChangeItem, ChatTurn, RunDetail, ToolCallItem, UiTool } from "../types";
 
 export function emptyTurn(id: string, prompt: string, attachments: AttachmentMeta[] = []): ChatTurn {
   return {
@@ -23,9 +23,45 @@ export function emptyTurn(id: string, prompt: string, attachments: AttachmentMet
   };
 }
 
-export function turnFromDetail(detail: RunDetail, promptFallback: string): ChatTurn {
-  const run = detail.run;
-  const tools: UiTool[] = (detail.toolCalls || []).map((c) => ({
+/** Strips only the leading file headers (`diff --git`/`index`, then the `--- ` + `+++ ` pair) of a diff fragment. */
+function diffBody(diff: string): string {
+  const lines = diff.split("\n");
+  let i = 0;
+  while (i < lines.length && (lines[i].startsWith("diff --git") || lines[i].startsWith("index "))) i += 1;
+  if (i + 1 < lines.length && lines[i].startsWith("--- ") && lines[i + 1].startsWith("+++ ")) i += 2;
+  return lines.slice(i).join("\n");
+}
+
+/** One entry per file: edits are merged so a click shows the complete diff for that file. */
+export function mergeChanges(tools: UiTool[], files: { path: string; tool: string }[] = []): ChangeItem[] {
+  const changes: ChangeItem[] = [];
+  const byPath = new Map<string, ChangeItem>();
+  for (const tool of tools) {
+    if (!tool.path || !["write_file", "edit_file", "replace_symbol_body"].includes(tool.name)) continue;
+    const existing = byPath.get(tool.path);
+    if (existing) {
+      // Keep the first fragment's headers and append the rest body-only so the
+      // merged diff stays one file (a repeated `+++` would split the patch).
+      existing.diff = [existing.diff, diffBody(tool.diff)].filter(Boolean).join("\n");
+      existing.diffTruncated = existing.diffTruncated || tool.diffTruncated;
+      if (tool.name !== "write_file") existing.tool = "edit_file";
+    } else {
+      const item: ChangeItem = { path: tool.path, diff: tool.diff, tool: tool.name, diffTruncated: tool.diffTruncated };
+      byPath.set(tool.path, item);
+      changes.push(item);
+    }
+  }
+  for (const file of files) {
+    if (!file.path || byPath.has(file.path)) continue;
+    const item: ChangeItem = { path: file.path, diff: "", tool: file.tool };
+    byPath.set(file.path, item);
+    changes.push(item);
+  }
+  return changes;
+}
+
+export function uiToolsFromCalls(calls: ToolCallItem[]): UiTool[] {
+  return (calls || []).map((c) => ({
     key: c.id,
     name: c.name,
     arg: c.argSummary,
@@ -34,30 +70,15 @@ export function turnFromDetail(detail: RunDetail, promptFallback: string): ChatT
     durationMs: c.durationMs,
     output: c.output || "",
     diff: c.diff || "",
+    diffTruncated: c.diffTruncated === true,
     error: c.error || "",
   }));
-  // One entry per file: edits are merged so a click in the change card shows the
-  // complete diff for that file instead of a per-tool fragment.
-  const changes: ChangeItem[] = [];
-  const byPath = new Map<string, ChangeItem>();
-  for (const tool of tools) {
-    if (!tool.path || !["write_file", "edit_file", "replace_symbol_body"].includes(tool.name)) continue;
-    const existing = byPath.get(tool.path);
-    if (existing) {
-      existing.diff = [existing.diff, tool.diff].filter(Boolean).join("\n");
-      if (tool.name !== "write_file") existing.tool = "edit_file";
-    } else {
-      const item: ChangeItem = { path: tool.path, diff: tool.diff, tool: tool.name };
-      byPath.set(tool.path, item);
-      changes.push(item);
-    }
-  }
-  for (const file of detail.files || []) {
-    if (!file.path || byPath.has(file.path)) continue;
-    const item: ChangeItem = { path: file.path, diff: "", tool: file.tool };
-    byPath.set(file.path, item);
-    changes.push(item);
-  }
+}
+
+export function turnFromDetail(detail: RunDetail, promptFallback: string): ChatTurn {
+  const run = detail.run;
+  const tools = uiToolsFromCalls(detail.toolCalls || []);
+  const changes = mergeChanges(tools, detail.files || []);
   const verification = (detail.verification || []).length > 0
     ? detail.verification[detail.verification.length - 1]
     : null;
@@ -79,6 +100,7 @@ export function turnFromDetail(detail: RunDetail, promptFallback: string): ChatT
     elapsedMs,
     files: detail.files || [],
     changes,
+    skills: detail.skills || [],
     verification,
     report: detail.report || null,
     plan: detail.plan || null,

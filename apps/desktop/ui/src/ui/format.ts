@@ -29,6 +29,12 @@ export function formatTokens(n: number): string {
   return `${(n / 1_000_000).toFixed(2)}M`;
 }
 
+export function formatCost(usd: number): string {
+  if (!usd || usd <= 0) return "—";
+  if (usd < 0.01) return `$${usd.toFixed(4)}`;
+  return `$${usd.toFixed(2)}`;
+}
+
 export function formatBytes(n: number): string {
   if (!n || n <= 0) return "0 B";
   if (n < 1024) return `${n} B`;

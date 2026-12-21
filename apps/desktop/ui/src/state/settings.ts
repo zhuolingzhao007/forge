@@ -119,6 +119,14 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
     }
   };
 
+  /** Opens a workspace-relative changed file in its default editor; reports failures as a notice. */
+  const openProjectFile = async (relPath: string): Promise<void> => {
+    const root = project() ? project()!.root : "";
+    if (!root || !relPath) return;
+    const err = await openPath(root.replace(/\/+$/, "") + "/" + relPath.replace(/^\/+/, ""));
+    if (err) setNotice("打开文件失败: " + err);
+  };
+
   const saveProvider = async (input: ProviderInput): Promise<ProviderActionResult> => {
     try {
       const data = await writeSettings({
@@ -231,7 +239,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
   };
 
   return {
-    refreshBootstrap, refreshRunLists, saveSettings, setModel, setThinkingLevel, selectProject, openProject, openPath,
+    refreshBootstrap, refreshRunLists, saveSettings, setModel, setThinkingLevel, selectProject, openProject, openPath, openProjectFile,
     refreshModels, saveProvider, deleteProvider, importLegacyProviders, toggleTheme,
   };
 }

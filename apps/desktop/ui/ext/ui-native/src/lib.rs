@@ -24,6 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod attachments;
 mod engineering;
+mod files;
 mod tasks;
 mod team;
 mod tool_retry;
@@ -32,6 +33,12 @@ mod tool_retry;
 fn native(registry: &mut Registry) {
     registry.module::<ForgeApi>();
     registry.register::<Icon>();
+}
+
+/// `/open_path` may reveal the data dir or anything inside an opened project root
+/// (the root itself or a changed file within it). `target` must already be canonical.
+fn open_path_allowed(target: &Path, data_root: &Path, project_roots: &[PathBuf]) -> bool {
+    target == data_root || project_roots.iter().any(|root| target == root || target.starts_with(root))
 }
 
 pub(crate) fn now_ms() -> i64 {
@@ -498,16 +505,17 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             let path = params.get("path").and_then(|v| v.as_str()).ok_or("missing path")?;
             let target = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
             let data_root = std::fs::canonicalize(&data_dir).unwrap_or_else(|_| data_dir.clone());
-            let allowed = target == data_root || {
+            let project_roots: Vec<PathBuf> = {
                 let forge = forge_for(&data_dir)?;
                 forge
                     .projects
                     .list()
                     .map_err(|e| e.to_string())?
                     .iter()
-                    .any(|p| std::fs::canonicalize(&p.root).map(|r| r == target).unwrap_or(false))
+                    .filter_map(|p| std::fs::canonicalize(&p.root).ok())
+                    .collect()
             };
-            if !allowed {
+            if !open_path_allowed(&target, &data_root, &project_roots) {
                 return Err("path not allowed".into());
             }
             std::process::Command::new("open")
@@ -526,6 +534,8 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             let _ = save_ui_settings(&data_dir, &settings);
             Ok(json!({"id": project.id, "name": project.name, "root": project.root}).to_string())
         }
+        "/project/tree" => files::tree_route(&data_dir, &params),
+        "/file/content" => files::content_route(&data_dir, &params),
         "/run" => start_run(&data_dir, &params),
         "/tool/retry" => {
             let data_dir = data_dir.clone();
@@ -660,3 +670,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "files_tests.rs"]
+mod files_tests;

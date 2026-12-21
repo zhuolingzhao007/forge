@@ -429,3 +429,21 @@
         assert_eq!(allowed.metadata["exit_code"], 2, "an edit resets probe limits: {allowed:?}");
         let _ = std::fs::remove_dir_all(root);
     }
+
+    #[test]
+    fn workspace_files_skips_build_dirs_and_returns_sorted_relative_paths() {
+        let root = temp_root("workspace-files");
+        std::fs::create_dir_all(root.join("src/nested")).unwrap();
+        std::fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        std::fs::create_dir_all(root.join("target/debug")).unwrap();
+        std::fs::write(root.join("src/b.rs"), "b").unwrap();
+        std::fs::write(root.join("src/nested/a.ts"), "a").unwrap();
+        std::fs::write(root.join("README.md"), "# r").unwrap();
+        std::fs::write(root.join("image.png"), "x").unwrap();
+        std::fs::write(root.join("node_modules/pkg/index.js"), "x").unwrap();
+        std::fs::write(root.join("target/debug/app"), "x").unwrap();
+        let files = workspace_files(&root, 100);
+        assert_eq!(files, vec!["README.md", "src/b.rs", "src/nested/a.ts"]);
+        assert_eq!(workspace_files(&root, 1), vec!["README.md"]);
+        let _ = std::fs::remove_dir_all(root);
+    }

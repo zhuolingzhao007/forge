@@ -41,6 +41,19 @@ pub fn session_tool_names(context_mode: bool) -> Vec<String> {
     names
 }
 
+/// Workspace-relative text files under `root`, sorted, skipping the same
+/// directories and extensions the `list_files` tool skips. The desktop project
+/// tree reuses this so it shows what the agent can see. `root` is canonicalized
+/// so symlinked temp paths on macOS still strip cleanly.
+pub fn workspace_files(root: &Path, limit: usize) -> Vec<String> {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let mut files = Vec::new();
+    collect_files(&root, &root, &mut files);
+    files.sort();
+    files.truncate(limit);
+    files
+}
+
 pub const TOOL_NAMES: &[&str] = &[
     "read_file",
     "inspect_file",

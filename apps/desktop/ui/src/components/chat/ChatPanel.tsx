@@ -94,7 +94,7 @@ export function ChatPanel(props: { state: AppState }) {
         <Chip label={headerStatusLabel()} tone={statusTone(headerStatus())} />
         <IconBtn
           name="panel-left"
-          label="收起/展开检查器"
+          label="收起/展开任务概览"
           size={15}
           onPress={() => s.inspectorOpen.update((v) => !v)}
           testID="toggle-inspector"

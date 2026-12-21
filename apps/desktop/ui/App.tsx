@@ -5,6 +5,7 @@ import { TopBar } from "./src/components/TopBar";
 import { Sidebar } from "./src/components/Sidebar";
 import { ChatPanel } from "./src/components/chat/ChatPanel";
 import { Inspector } from "./src/components/inspector/Inspector";
+import { FileReview } from "./src/components/inspector/FileReview";
 import { SettingsDialog } from "./src/components/SettingsDialog";
 import { DeleteTaskDialog } from "./src/components/DeleteTaskDialog";
 import { RunsView } from "./src/components/RunsView";
@@ -36,6 +37,7 @@ function App() {
       </View>
       <SettingsDialog state={state} />
       <DeleteTaskDialog state={state} />
+      <FileReview s={state} />
     </View>
   );
 }

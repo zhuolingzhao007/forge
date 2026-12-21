@@ -137,6 +137,7 @@ export type ToolCallItem = {
   createdAt: number;
   output: string;
   diff: string;
+  diffTruncated?: boolean;
   path: string | null;
   error: string;
 };
@@ -291,6 +292,7 @@ export type RunDetail = {
   usage: Usage | null;
   model: string;
   modelRef?: { provider: string; id: string } | null;
+  skills?: string[];
   thinkingLevel?: string;
   approvalPolicy?: string;
 };
@@ -304,10 +306,11 @@ export type UiTool = {
   durationMs: number;
   output: string;
   diff: string;
+  diffTruncated?: boolean;
   error: string;
 };
 
-export type ChangeItem = { path: string; diff: string; tool: string };
+export type ChangeItem = { path: string; diff: string; tool: string; diffTruncated?: boolean };
 
 export type ChatTurn = {
   id: string;
@@ -323,6 +326,7 @@ export type ChatTurn = {
   elapsedMs: number;
   files: FileItem[];
   changes: ChangeItem[];
+  skills?: string[];
   verification: VerificationItem | null;
   report: Report | null;
   plan: RunPlan | null;

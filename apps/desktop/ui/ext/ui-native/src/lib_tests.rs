@@ -219,3 +219,17 @@
             assert!(handle.await.unwrap());
         });
     }
+
+    #[test]
+    fn open_path_allows_project_roots_and_files_but_not_outside() {
+        let root = Path::new("/tmp/forge-project");
+        let data = Path::new("/tmp/forge-data");
+        let roots = vec![root.to_path_buf()];
+        assert!(open_path_allowed(data, data, &roots));
+        assert!(open_path_allowed(root, data, &roots));
+        assert!(open_path_allowed(&root.join("src/lib.rs"), data, &roots));
+        assert!(!open_path_allowed(Path::new("/tmp/forge-project-other/x"), data, &roots));
+        assert!(!open_path_allowed(Path::new("/etc/passwd"), data, &roots));
+        // Prefix match must be path-component aware, not string-prefix.
+        assert!(!open_path_allowed(Path::new("/tmp/forge-project-evil/x"), data, &roots));
+    }

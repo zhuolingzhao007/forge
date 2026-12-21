@@ -188,6 +188,7 @@ pub(crate) async fn run_agent_background(
     let requested_model = model.clone();
     let generation = lease_guard.generation();
     let owner = lease_guard.owner().to_string();
+    let mut used_skills: Vec<String> = Vec::new();
     let result: Result<RunStatus, String> = async {
         let forge = forge_for(&data_dir)?;
         let recovery = forge.recovery();
@@ -217,6 +218,7 @@ pub(crate) async fn run_agent_background(
             ContextItem::new("objective", "objective", prompt.clone(), 90, 1.0, true),
         ];
         for skill in registry.select_for_phase("implement").into_iter().take(2) {
+            used_skills.push(skill.id.clone());
             items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 70, 0.9, false));
         }
         let knowledge = forge.knowledge();
@@ -449,6 +451,7 @@ pub(crate) async fn run_agent_background(
             "attachments": attachment_meta,
             "approvalPolicy": approval_policy,
             "thinkingLevel": thinking_level,
+            "skills": used_skills,
             "modelRef": requested_model.map(|(provider, id)| json!({"provider": provider, "id": id})),
         });
         let _ = forge.storage.append_event(NewEvent {
@@ -514,6 +517,7 @@ pub(crate) fn tool_call_json(call: &forge_store::ToolCallRecord) -> Value {
         .and_then(|m| m.as_str())
         .unwrap_or("")
         .to_string();
+    let diff_truncated = diff.chars().count() > 4000 || call.result_json.ends_with("…(truncated)");
     json!({
         "id": call.id,
         "name": call.name,
@@ -524,6 +528,7 @@ pub(crate) fn tool_call_json(call: &forge_store::ToolCallRecord) -> Value {
         "createdAt": call.created_at,
         "output": truncate_chars(&output, 1500),
         "diff": truncate_chars(&diff, 4000),
+        "diffTruncated": diff_truncated,
         "path": path,
         "error": error,
     })
@@ -545,6 +550,7 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
     let mut thinking_level: Option<String> = None;
     let mut thread_id: Option<String> = None;
     let mut attachments: Vec<Value> = Vec::new();
+    let mut skills: Vec<String> = Vec::new();
     for event in &events {
         if event.event_type == "agent.transcript" {
             if let Ok(v) = serde_json::from_str::<Value>(&event.payload_json) {
@@ -568,6 +574,9 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
                 }
                 if let Some(arr) = v.get("attachments").and_then(|x| x.as_array()) {
                     attachments = arr.clone();
+                }
+                if let Some(arr) = v.get("skills").and_then(|x| x.as_array()) {
+                    skills = arr.iter().filter_map(|s| s.as_str()).map(str::to_string).collect();
                 }
                 transcript_error = v.get("error").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
             }
@@ -647,6 +656,7 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
         "usage": usage,
         "model": model,
         "modelRef": model_ref,
+        "skills": skills,
         "thinkingLevel": thinking_level.unwrap_or(default_thinking),
         "approvalPolicy": approval_policy,
     })

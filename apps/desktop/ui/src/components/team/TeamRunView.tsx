@@ -124,13 +124,10 @@ export function TeamRunView(props: { s: AppState }) {
             <Each of={s.files()} key={(f) => f.path}>
               {(f) => (
                 <View
-                  class={
-                    "flex-row items-center gap-[7px] rounded-[6px] px-1.5 py-[4px] transition duration-150 " +
-                    (s.selectedFile() === f().path ? "bg-accent-weak" : "hover:bg-surface-2")
-                  }
+                  class="flex-row items-center gap-[7px] rounded-[6px] px-1.5 py-[4px] transition duration-150 hover:bg-surface-2"
                   role="button"
-                  accessibilityLabel={`查看文件 ${f().path}`}
-                  onPress={() => s.selectFile(f().path)}
+                  accessibilityLabel={`打开文件 ${f().path}`}
+                  onPress={() => void s.openProjectFile(f().path)}
                 >
                   <View class="rounded-[4px] bg-success-weak px-[5px] py-[1px]">
                     <Text class="text-success" style={{ fontSize: 10, fontWeight: 550 }}>
@@ -138,11 +135,6 @@ export function TeamRunView(props: { s: AppState }) {
                     </Text>
                   </View>
                   <Text class="font-mono text-[11.5px] text-foreground flex-1 truncate">{f().path}</Text>
-                  <If when={s.selectedFile() === f().path}>
-                    <View class="rounded-[4px] bg-accent-weak px-[5px] py-[1px]">
-                      <Text class="text-accent" style={{ fontSize: 10, fontWeight: 550 }}>已选</Text>
-                    </View>
-                  </If>
                 </View>
               )}
             </Each>
