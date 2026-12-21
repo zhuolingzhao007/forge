@@ -41,9 +41,10 @@ export function NoticeBar(props: { message: () => string }) {
 }
 
 /** Centered content column (820px by default) used inside scrollable pages. */
-export function PageContent(props: { maxWidth?: number; gap?: number; children?: JSX.Element }) {
+export function PageContent(props: { maxWidth?: number; gap?: number; selectable?: boolean; children?: JSX.Element }) {
   return (
     <View
+      selectable={props.selectable}
       class="flex-col"
       style={{
         width: "100%",

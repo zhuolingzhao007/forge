@@ -99,7 +99,7 @@ export function ChatPanel(props: { state: AppState }) {
         style={{ minHeight: 0 }}
         onScrollDragStart={() => autoScroll.set(false)}
       >
-        <PageContent gap={16}>
+        <PageContent gap={16} selectable={true}>
           <If when={s.turns().length === 0 && !s.busy() && s.teamRun() === null}>
             <View class="flex-col items-center gap-2.5 px-4" style={{ maxWidth: 560, alignSelf: "center", paddingTop: 56 }}>
               <Text class="text-[20px] text-foreground" style={{ fontWeight: 700, letterSpacing: -0.4 }}>

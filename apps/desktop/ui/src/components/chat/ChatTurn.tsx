@@ -14,6 +14,7 @@ import type {
 import { AttachmentChip } from "../../ui/attachments";
 import { ActivityDots } from "../../ui/activity";
 import { DiffCard, VerificationCard } from "../../ui/cards";
+import { CopyButton } from "../../ui/copy";
 import { MarkdownText } from "../../ui/markdown";
 import { Btn, Chip } from "../../ui/primitives";
 import { PlanCard } from "./PlanCard";
@@ -103,6 +104,8 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
         <View class="flex-1 flex-col" style={{ minWidth: 0 }}>
           <View class="flex-row items-center gap-1.5 mb-[3px]">
             <Text class="text-[11.5px] text-muted-foreground">你</Text>
+            <View style={{ flex: 1 }} />
+            <CopyButton text={prompt} testID={"copy-user-" + t().id} />
           </View>
           <View class="rounded-[10px] border border-border bg-surface px-3 py-[9px]">
             <Text class="text-[13px] text-foreground" style={{ lineHeight: 19.5 }}>{prompt()}</Text>
@@ -128,6 +131,10 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
           <View class="flex-row items-center gap-1.5 mb-[3px]">
             <Text class="text-[11.5px] text-muted-foreground">Forge</Text>
             <Chip label="Agent" />
+            <View style={{ flex: 1 }} />
+            <If when={text() !== ""}>
+              <CopyButton text={text} testID={"copy-assistant-" + t().id} />
+            </If>
           </View>
 
           <If when={error() !== null}>
