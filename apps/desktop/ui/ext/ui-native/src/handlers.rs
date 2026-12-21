@@ -110,7 +110,7 @@ pub(crate) async fn run_agent_background(
                 .with_storage(forge.storage.clone(), Some(forge_domain::RunId::from(run_id.as_str()))),
         );
         tool_router().register(&session_id, gateway);
-        let runtime = shared_runtime().await?;
+        let runtime = shared_runtime(&data_dir).await?;
         let invocation_id = format!("invocation-{run_id}");
         let registry = SkillRegistry::load_dir(&resources_dir().join("skills")).unwrap_or_default();
         let mut items = vec![

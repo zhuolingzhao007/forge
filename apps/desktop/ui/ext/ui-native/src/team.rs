@@ -83,7 +83,7 @@ async fn plan_team_worker(
                 .with_storage(forge.storage.clone(), Some(RunId::from(run_id))),
         );
         tool_router().register(&session_id, gateway);
-        let runtime = shared_runtime().await?;
+        let runtime = shared_runtime(data_dir).await?;
         let registry = SkillRegistry::load_dir(&resources_dir().join("skills")).unwrap_or_default();
         let mut items = vec![
             ContextItem::new(

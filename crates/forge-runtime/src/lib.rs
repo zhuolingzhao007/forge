@@ -1,7 +1,9 @@
+mod agent_config;
 mod client;
 pub mod mock;
 mod process;
 
+pub use agent_config::{ensure_agent_config, import_legacy_config, legacy_pi_agent_dir, provider_env_var};
 pub use client::{ClientError, RpcClient};
 pub use process::{PiRuntime, RuntimeOptions, ToolHandler};
 

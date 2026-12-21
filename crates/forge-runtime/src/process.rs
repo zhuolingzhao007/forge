@@ -15,6 +15,8 @@ pub trait ToolHandler: Send + Sync {
 
 pub struct RuntimeOptions {
     pub runtime_dir: PathBuf,
+    /// Forge-owned Pi configuration directory (models.json/auth.json).
+    pub agent_dir: PathBuf,
     pub tool_handler: Arc<dyn ToolHandler>,
     pub stderr_prefix: String,
 }
@@ -33,9 +35,13 @@ impl PiRuntime {
                 entry.display()
             )));
         }
+        if let Err(err) = crate::agent_config::ensure_agent_config(&options.agent_dir) {
+            eprintln!("[forge] provider config warning: {err}");
+        }
         let mut child = Command::new("node")
             .arg(&entry)
             .current_dir(&options.runtime_dir)
+            .env("PI_CODING_AGENT_DIR", &options.agent_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

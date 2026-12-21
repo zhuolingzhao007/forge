@@ -164,7 +164,8 @@ export function createAppState() {
     currentPrompt: core.currentPrompt, turns: core.turns, live: core.live, events: core.events,
     files: core.files, report: core.report, verification: core.verification, plan: core.plan,
     runMeta: core.runMeta, usage: core.usage, settingsOpen: core.settingsOpen, dataDir: core.dataDir,
-    appVersion: core.appVersion, piDir: core.piDir, attachments: core.attachments, nav: core.nav,
+    appVersion: core.appVersion, piDir: core.piDir, legacyPiDir: core.legacyPiDir,
+    modelConfigError: core.modelConfigError, attachments: core.attachments, nav: core.nav,
     inspectorOpen: core.inspectorOpen, notice: core.notice, backendOk: core.backendOk,
     knowledgeItems: core.knowledgeItems, experiences: core.experiences, knowledgeBusy: core.knowledgeBusy,
     verifyBusy: core.verifyBusy, verifyResult: core.verifyResult, expandedTools: core.expandedTools,
@@ -179,7 +180,9 @@ export function createAppState() {
     // settings & projects
     refreshBootstrap: settings.refreshBootstrap, saveSettings: settings.saveSettings, setModel: settings.setModel,
     selectProject: settings.selectProject, openProject: settings.openProject, openPath: settings.openPath,
-    refreshModels: settings.refreshModels, toggleTheme: settings.toggleTheme,
+    refreshModels: settings.refreshModels, saveProvider: settings.saveProvider,
+    deleteProvider: settings.deleteProvider, importLegacyProviders: settings.importLegacyProviders,
+    toggleTheme: settings.toggleTheme,
     // chat
     loadRun: chat.loadRun, send: chat.send, retry: chat.retry, cancel: chat.cancel, newTask: chat.newTask,
     // attachments

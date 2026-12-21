@@ -100,6 +100,7 @@ See `docs/FORGE_2_0.md` for the chapter/batch implementation map, CLI reference,
 - Team templates/instances/agent instances + dynamic membership/replacement/handoff (`forge team ...`), deterministic capability-based team selection (`forge team recommend`, incremental set-cover + bounded exhaustive search), durable mailbox/blackboard/question resolver (`forge team ask|answer|inbox|post|board`).
 - Local CodeGraph provider + `codegraph_context` / `codegraph_impact` tools and `forge codegraph` CLI.
 - Pluggable workspace backends (`Shared`, `NativeClone` APFS CoW with copy fallback, `GitWorktree`) with manifest snapshots and contract tests in `forge-workspace`.
+- Custom model providers: Forge owns `<data_dir>/pi/models.json` + `auth.json` (auto-migrates legacy `~/.pi/agent` on first use, moving literal keys into private `auth.json`); 设置 → 模型与供应商 supports add/edit/delete providers, model lists, API keys and merge-import of legacy config; provider config is shared by UI and CLI/Pi runtime (`PI_CODING_AGENT_DIR`).
 
 ### Forge Advanced Architecture (Round 1 foundation)
 

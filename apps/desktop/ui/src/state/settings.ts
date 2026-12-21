@@ -1,6 +1,6 @@
 import { colorScheme, setColorScheme } from "nsh";
 import { api } from "../api";
-import type { LiveRun, Project, UiSettings } from "../types";
+import type { LiveRun, Project, ProviderActionResult, ProviderInput, UiSettings } from "../types";
 import { DEFAULT_SETTINGS, type StoreCore } from "./core";
 
 export type SettingsPatch = {
@@ -15,9 +15,18 @@ export type SettingsPatch = {
 /** Bootstrap, persisted preferences, model catalogue and project switching. */
 export function createSettings(core: StoreCore, deps: { clearAttachments: () => void }) {
   const {
-    projects, runs, models, providers, settings, project, model, dataDir, appVersion, piDir, backendOk,
-    teamMaxAgents, teamVerifyLevel, live, currentRun, setNotice, anyBusy, resetThread, resetTeam,
+    projects, runs, models, providers, settings, project, model, dataDir, appVersion, piDir, legacyPiDir,
+    modelConfigError, backendOk, teamMaxAgents, teamVerifyLevel, live, currentRun, setNotice, anyBusy,
+    resetThread, resetTeam,
   } = core;
+
+  const applyCatalog = (data: any) => {
+    if (Array.isArray(data.models)) models.set(data.models);
+    if (Array.isArray(data.providers)) providers.set(data.providers);
+    if (data.modelConfigError !== undefined) modelConfigError.set(data.modelConfigError || null);
+    if (typeof data.piDir === "string" && data.piDir !== "") piDir.set(data.piDir);
+    if (typeof data.legacyPiDir === "string") legacyPiDir.set(data.legacyPiDir);
+  };
 
   let bootstrapped = false;
 
@@ -27,11 +36,9 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
       const nextProjects: Project[] = data.projects || [];
       projects.set(nextProjects);
       runs.set(data.runs || []);
-      models.set(data.models || []);
-      providers.set(data.providers || []);
+      applyCatalog(data);
       dataDir.set(data.dataDir || "");
       appVersion.set(data.appVersion || "");
-      piDir.set(data.piDir || "");
       backendOk.set(true);
       const nextSettings: UiSettings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
       settings.set(nextSettings);
@@ -68,6 +75,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
   const saveSettings = async (patch: SettingsPatch) => {
     try {
       const data = await api("/settings", patch);
+      applyCatalog(data);
       if (data.settings) {
         const next: UiSettings = { ...DEFAULT_SETTINGS, ...data.settings };
         settings.set(next);
@@ -88,6 +96,54 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
       return null;
     } catch (err) {
       return String(err);
+    }
+  };
+
+  const saveProvider = async (input: ProviderInput): Promise<ProviderActionResult> => {
+    try {
+      const data = await api("/settings", {
+        provider: {
+          id: input.id,
+          name: input.name,
+          baseUrl: input.baseUrl,
+          api: input.api,
+          apiKey: input.apiKey,
+          clearApiKey: input.clearApiKey,
+          models: input.models,
+        },
+      });
+      applyCatalog(data);
+      setNotice(`已保存 Provider ${input.id}`);
+      return { ok: true, message: `已保存 Provider ${input.id}` };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  };
+
+  const deleteProvider = async (id: string): Promise<ProviderActionResult> => {
+    try {
+      const data = await api("/settings", { deleteProvider: id });
+      applyCatalog(data);
+      setNotice(`已删除 Provider ${id}`);
+      return { ok: true, message: `已删除 Provider ${id}` };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  };
+
+  const importLegacyProviders = async (): Promise<ProviderActionResult> => {
+    try {
+      const data = await api("/providers/import", { merge: true });
+      applyCatalog(data);
+      const imported = Number(data.imported || 0);
+      const skipped = Number(data.skipped || 0);
+      const message = skipped > 0
+        ? `已导入 ${imported} 个 Provider，跳过已存在的 ${skipped} 个`
+        : `已导入 ${imported} 个 Provider`;
+      setNotice(message);
+      return { ok: true, message, imported, skipped };
+    } catch (err) {
+      return { ok: false, error: String(err) };
     }
   };
 
@@ -146,5 +202,8 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
     void saveSettings({ theme: next });
   };
 
-  return { refreshBootstrap, refreshRunLists, saveSettings, setModel, selectProject, openProject, openPath, refreshModels, toggleTheme };
+  return {
+    refreshBootstrap, refreshRunLists, saveSettings, setModel, selectProject, openProject, openPath,
+    refreshModels, saveProvider, deleteProvider, importLegacyProviders, toggleTheme,
+  };
 }

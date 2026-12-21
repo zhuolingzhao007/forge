@@ -62,6 +62,8 @@ export function createCore() {
   const dataDir = signal("");
   const appVersion = signal("");
   const piDir = signal("");
+  const legacyPiDir = signal("");
+  const modelConfigError = signal<string | null>(null);
   const attachments = signal<ChatAttachment[]>([]);
   const nav = signal<NavPage>("chat");
   const inspectorOpen = signal(true);
@@ -152,7 +154,7 @@ export function createCore() {
   return {
     projects, runs, models, providers, settings, project, model, draft, busy, currentRun, selectedRun,
     threadId, currentPrompt, turns, live, events, files, report, verification, plan, runMeta, usage,
-    settingsOpen, dataDir, appVersion, piDir, attachments, nav, inspectorOpen, notice, backendOk,
+    settingsOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav, inspectorOpen, notice, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
     teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun, teamRunId,
     setNotice, teamRunning, anyBusy, modelSpec, filteredRuns, clearRunDetail, clearRunState, resetThread, applyDetail, resetTeam,

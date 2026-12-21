@@ -154,12 +154,12 @@ pub(crate) fn tool_router() -> &'static Arc<SessionToolRouter> {
     ROUTER.get_or_init(|| Arc::new(SessionToolRouter::new()))
 }
 
-pub(crate) async fn shared_runtime() -> Result<Arc<PiRuntime>, String> {
-    static RT: OnceLock<tokio::sync::Mutex<Option<Arc<PiRuntime>>>> = OnceLock::new();
+pub(crate) async fn shared_runtime(data_dir: &Path) -> Result<Arc<PiRuntime>, String> {
+    static RT: OnceLock<tokio::sync::Mutex<Option<(PathBuf, Arc<PiRuntime>)>>> = OnceLock::new();
     let lock = RT.get_or_init(|| tokio::sync::Mutex::new(None));
     let mut guard = lock.lock().await;
-    if let Some(rt) = guard.as_ref() {
-        if rt.health().await.is_ok() {
+    if let Some((dir, rt)) = guard.as_ref() {
+        if dir == data_dir && rt.health().await.is_ok() {
             return Ok(rt.clone());
         }
     }
@@ -167,13 +167,14 @@ pub(crate) async fn shared_runtime() -> Result<Arc<PiRuntime>, String> {
     let runtime = Arc::new(
         PiRuntime::new(RuntimeOptions {
             runtime_dir: runtime_dir(),
+            agent_dir: forge_pi_dir(data_dir),
             tool_handler: tool_router().clone(),
             stderr_prefix: "pi".into(),
         })
         .map_err(|e| e.to_string())?,
     );
     runtime.initialize(env!("CARGO_PKG_VERSION")).await.map_err(|e| e.to_string())?;
-    *guard = Some(runtime.clone());
+    *guard = Some((data_dir.to_path_buf(), runtime.clone()));
     Ok(runtime)
 }
 
@@ -301,11 +302,13 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                 .map(|p| json!({"id": p.id, "name": p.name, "root": p.root, "updatedAt": p.updated_at}))
                 .collect();
             let runs = list_runs_json(&forge)?;
-            let (models, providers) = load_models();
+            let (models, providers) = load_models(&data_dir);
             let settings = load_ui_settings(&data_dir);
             Ok(json!({
                 "appVersion": env!("CARGO_PKG_VERSION"),
-                "piDir": pi_agent_dir().to_string_lossy(),
+                "piDir": forge_pi_dir(&data_dir).to_string_lossy(),
+                "legacyPiDir": legacy_pi_agent_dir().to_string_lossy(),
+                "modelConfigError": model_config_error(&data_dir),
                 "dataDir": data_dir,
                 "projects": projects,
                 "runs": runs,
@@ -318,6 +321,15 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         }
         "/settings" => {
             let mut settings = load_ui_settings(&data_dir);
+            if let Some(provider) = params.get("provider") {
+                save_provider(&data_dir, provider)?;
+            }
+            if let Some(id) = params.get("deleteProvider").and_then(|v| v.as_str()) {
+                delete_provider(&data_dir, id)?;
+                if settings.model.as_deref().map(|model| model.starts_with(&format!("{id}::"))).unwrap_or(false) {
+                    settings.model = None;
+                }
+            }
             if let Some(v) = params.get("model") {
                 settings.model = v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
             }
@@ -346,7 +358,27 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                 }
             }
             save_ui_settings(&data_dir, &settings)?;
-            Ok(json!({"settings": settings_json(&settings)}).to_string())
+            let (models, providers) = load_models(&data_dir);
+            Ok(json!({
+                "settings": settings_json(&settings),
+                "models": models_json(&models),
+                "providers": providers_json(&providers),
+                "piDir": forge_pi_dir(&data_dir).to_string_lossy(),
+                "modelConfigError": model_config_error(&data_dir),
+            }).to_string())
+        }
+        "/providers/import" => {
+            let merge = params.get("merge").and_then(|v| v.as_bool()).unwrap_or(false);
+            let (imported, skipped) = import_legacy_providers(&data_dir, merge)?;
+            let (models, providers) = load_models(&data_dir);
+            Ok(json!({
+                "imported": imported,
+                "skipped": skipped,
+                "models": models_json(&models),
+                "providers": providers_json(&providers),
+                "piDir": forge_pi_dir(&data_dir).to_string_lossy(),
+                "modelConfigError": model_config_error(&data_dir),
+            }).to_string())
         }
         "/open_path" => {
             let path = params.get("path").and_then(|v| v.as_str()).ok_or("missing path")?;

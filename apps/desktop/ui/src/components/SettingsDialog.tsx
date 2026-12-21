@@ -28,6 +28,8 @@ export function SettingsDialog(props: { state: AppState }) {
       wasOpen = false;
       return;
     }
+    if (wasOpen) return;
+    wasOpen = true;
     const mv = s.model();
     draft.provider.set(resolveProviderId(mv, s.providers()));
     draft.defaultModel.set(mv || "auto");
@@ -36,12 +38,9 @@ export function SettingsDialog(props: { state: AppState }) {
     draft.theme.set(savedTheme === "dark" || (savedTheme !== "light" && colorScheme() === "dark") ? "dark" : "light");
     draft.teamAgents.set(s.teamMaxAgents());
     draft.teamVerify.set(s.teamVerifyLevel());
-    if (!wasOpen) {
-      wasOpen = true;
-      tab.set("general");
-      draft.openErr.set("");
-      draft.modelHint.set("");
-    }
+    tab.set("general");
+    draft.openErr.set("");
+    draft.modelHint.set("");
   });
 
   const save = () => {

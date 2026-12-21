@@ -233,7 +233,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     }
 
     let router = Arc::new(SessionToolRouter::new());
-    let (runtime, pi_sdk_version) = start_runtime(args.runtime_dir.clone(), router.clone()).await?;
+    let (runtime, pi_sdk_version) = start_runtime(args.runtime_dir.clone(), args.data_dir.clone(), router.clone()).await?;
     let policy = policy_from_flags(args.read_only, args.ask);
     let model = resolve_run_model(args.provider.as_deref(), args.model.as_deref(), &args.data_dir)?;
 

@@ -208,7 +208,7 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
                 Some(environment.resources),
             ),
     );
-    let (runtime, pi_sdk_version) = start_runtime(args.runtime_dir.clone(), Arc::new(SharedGateway(gateway))).await?;
+    let (runtime, pi_sdk_version) = start_runtime(args.runtime_dir.clone(), args.data_dir.clone(), Arc::new(SharedGateway(gateway))).await?;
 
     let session_id = args
         .resume
@@ -709,10 +709,11 @@ pub(crate) fn collect_run_observations(forge: &Forge, run_id: &str) {
     }
 }
 
-pub(crate) async fn start_runtime(runtime_dir: PathBuf, handler: Arc<dyn ToolHandler>) -> Result<(Arc<PiRuntime>, String), String> {
+pub(crate) async fn start_runtime(runtime_dir: PathBuf, data_dir: PathBuf, handler: Arc<dyn ToolHandler>) -> Result<(Arc<PiRuntime>, String), String> {
     let runtime = Arc::new(
         PiRuntime::new(RuntimeOptions {
             runtime_dir,
+            agent_dir: data_dir.join("pi"),
             tool_handler: handler,
             stderr_prefix: "pi".into(),
         })

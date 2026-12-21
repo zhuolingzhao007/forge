@@ -16,8 +16,27 @@ export type ProviderInfo = {
   id: string;
   name: string;
   baseUrl: string;
+  api?: string;
   configured: boolean;
   modelCount: number;
+};
+
+export type ProviderInput = {
+  id: string;
+  name?: string;
+  baseUrl: string;
+  api?: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  models: (string | { id: string; name?: string })[];
+};
+
+export type ProviderActionResult = {
+  ok: boolean;
+  error?: string;
+  message?: string;
+  imported?: number;
+  skipped?: number;
 };
 
 export type UiSettings = {

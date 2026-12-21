@@ -17,7 +17,7 @@ pub(crate) async fn run_team_background(
     model: Option<(String, String)>,
     started_at: i64,
 ) {
-    let runtime = match shared_runtime().await {
+    let runtime = match shared_runtime(&data_dir).await {
         Ok(rt) => rt,
         Err(err) => {
             finalize_team_failure(&forge, &run_id, &err, started_at).await;

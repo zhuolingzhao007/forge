@@ -6,6 +6,7 @@ import {
   createAgentSession,
   createExtensionRuntime,
   defineTool,
+  getAgentDir,
   ModelRegistry,
   SessionManager,
   type AgentSession,
@@ -16,6 +17,7 @@ import { Type, type TSchema } from "typebox";
 import { RpcError, RpcPeer } from "./rpc.js";
 import { IdleWatchdog, resolveIdleTimeoutMs } from "./idle-watchdog.js";
 import { formatToolResultContent } from "./tool-result.js";
+import { syncProviderAuthEnv } from "./provider-auth.js";
 
 const sdkEntry = fileURLToPath(import.meta.resolve("@mariozechner/pi-coding-agent"));
 const sdkVersion: string = JSON.parse(
@@ -316,10 +318,22 @@ function requireString(params: any, key: string): string {
 
 export class PiRuntimeAdapter {
   private sessions = new Map<string, SessionRecord>();
-  private authStorage = AuthStorage.create();
-  private modelRegistry = ModelRegistry.create(this.authStorage);
+  private agentDir: string;
+  private authStorage: AuthStorage;
+  private modelRegistry: ModelRegistry;
 
-  constructor(private readonly peer: RpcPeer) {}
+  constructor(private readonly peer: RpcPeer) {
+    this.agentDir = getAgentDir();
+    syncProviderAuthEnv(this.agentDir);
+    this.authStorage = AuthStorage.create(join(this.agentDir, "auth.json"));
+    this.modelRegistry = ModelRegistry.create(this.authStorage, join(this.agentDir, "models.json"));
+  }
+
+  private reloadModels(): void {
+    syncProviderAuthEnv(this.agentDir);
+    this.authStorage.reload();
+    this.modelRegistry.refresh();
+  }
 
   async handle(method: string, params: any): Promise<unknown> {
     switch (method) {
@@ -329,8 +343,10 @@ export class PiRuntimeAdapter {
         return { ok: true, sessions: this.sessions.size };
       case "runtime.shutdown":
         return this.shutdown();
-      case "models.list":
+      case "models.list": {
+        this.reloadModels();
         return this.modelRegistry.getAvailable().map((m) => ({ provider: m.provider, id: m.id }));
+      }
       case "session.create":
         return this.createSession(params);
       case "session.restore":
@@ -373,6 +389,8 @@ export class PiRuntimeAdapter {
       }
     }
 
+    // Provider settings may have changed since this long-lived child started.
+    this.reloadModels();
     let model = undefined;
     if (params.model) {
       model = this.modelRegistry.find(params.model.provider, params.model.id);
@@ -382,7 +400,10 @@ export class PiRuntimeAdapter {
     } else {
       // Do not trust a stale defaultModel in settings.json; fall back to any usable model.
       model = this.modelRegistry.getAvailable()[0] ?? this.modelRegistry.getAll()[0];
-      if (!model) throw new RpcError(-32603, "no usable model configured in Pi");
+      if (!model) {
+        const configError = this.modelRegistry.getError();
+        throw new RpcError(-32603, `no usable model configured in Forge${configError ? `: ${configError}` : ""}`);
+      }
     }
 
     const record: SessionRecord = {
