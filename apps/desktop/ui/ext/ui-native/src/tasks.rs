@@ -12,7 +12,7 @@ pub(crate) fn transcript_thread_id(payload: &Value) -> Option<String> {
     session.strip_prefix("session-").filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-fn is_safe_id(id: &str) -> bool {
+pub(crate) fn is_safe_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
@@ -77,11 +77,16 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
         .storage
         .list_runs_with_thread(None, 100_000)
         .map_err(|e| e.to_string())?;
-    let ids: Vec<String> = entries
-        .into_iter()
-        .filter(|(run, thread_id)| run.id.as_str() == task_id || thread_id == task_id)
-        .map(|(run, _)| run.id.to_string())
-        .collect();
+    let mut ids: Vec<String> = Vec::new();
+    let mut thread_ids: Vec<String> = Vec::new();
+    for (run, thread_id) in entries {
+        if run.id.as_str() == task_id || thread_id == task_id {
+            ids.push(run.id.to_string());
+            if !thread_ids.contains(&thread_id) {
+                thread_ids.push(thread_id);
+            }
+        }
+    }
     if ids.is_empty() {
         return Err("任务不存在或已删除".into());
     }
@@ -118,12 +123,17 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
         release_approvals_for_run(id);
     }
 
-    // Best-effort cleanup of persisted Pi sessions and staged attachments.
+    // Best-effort cleanup of persisted Pi sessions, staged attachments and per-conversation policy.
     let sessions_dir = data_dir.join("sessions");
     let attachments_dir = data_dir.join("attachments");
-    for id in std::iter::once(task_id.to_string()).chain(ids.iter().cloned()) {
+    let policies_dir = data_dir.join("policies");
+    for id in std::iter::once(task_id.to_string())
+        .chain(ids.iter().cloned())
+        .chain(thread_ids.iter().cloned())
+    {
         remove_data_entry(&sessions_dir, &format!("session-{id}"));
         remove_data_entry(&attachments_dir, &id);
+        remove_data_entry(&policies_dir, &format!("{id}.json"));
     }
     Ok(json!({"ok": true, "deleted": deleted, "taskId": task_id}).to_string())
 }

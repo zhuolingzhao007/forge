@@ -56,6 +56,21 @@ pub(crate) fn remembered_model(data_dir: &Path) -> Option<(String, String)> {
     Some((provider.to_string(), id.to_string()))
 }
 
+/// Global UI setting: Context Mode applies to every run/team unless `--context-mode` is passed.
+pub(crate) fn remembered_context_mode(data_dir: &Path) -> bool {
+    let text = std::fs::read_to_string(data_dir.join("ui-settings.json")).unwrap_or_default();
+    let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    value.get("contextMode").and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+/// Global UI setting: reasoning effort for Pi sessions (`medium` is the Pi default).
+pub(crate) fn remembered_thinking_level(data_dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(data_dir.join("ui-settings.json")).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let raw = value.get("thinkingLevel")?.as_str()?;
+    matches!(raw, "off" | "minimal" | "low" | "medium" | "high" | "xhigh").then(|| raw.to_string())
+}
+
 pub(crate) async fn remove_task_worktree(project_root: &Path, worktree: &Option<PathBuf>, task_id: &str) {
     if let Some(wt) = worktree {
         if let Err(err) = WorkspaceManager::remove_worktree(project_root, wt, true).await {

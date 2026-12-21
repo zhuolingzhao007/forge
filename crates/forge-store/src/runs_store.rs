@@ -101,6 +101,18 @@ impl Storage {
         .map_err(Into::into)
     }
 
+    /// Effective conversation thread id for a run (stored thread_id, falling back to the run id).
+    pub fn get_run_thread_id(&self, id: &str) -> Result<Option<String>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT COALESCE(thread_id, id) FROM runs WHERE id=?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
     pub fn list_runs(&self, project_id: Option<&str>, limit: usize) -> Result<Vec<Run>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut rows = Vec::new();

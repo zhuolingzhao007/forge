@@ -7,7 +7,9 @@ export type SettingsTab = "general" | "models" | "team" | "data";
 export type SettingsDraft = {
   provider: Signal<string>;
   defaultModel: Signal<string>;
-  approval: Signal<string>;
+  thinkingLevel: Signal<string>;
+  contextMode: Signal<boolean>;
+  shortcutHints: Signal<boolean>;
   theme: Signal<string>;
   teamAgents: Signal<string>;
   teamVerify: Signal<string>;
@@ -20,7 +22,9 @@ export function createSettingsDraft(): SettingsDraft {
   return {
     provider: signal(""),
     defaultModel: signal("auto"),
-    approval: signal("allow"),
+    thinkingLevel: signal("medium"),
+    contextMode: signal(false),
+    shortcutHints: signal(false),
     theme: signal("light"),
     teamAgents: signal("2"),
     teamVerify: signal("none"),

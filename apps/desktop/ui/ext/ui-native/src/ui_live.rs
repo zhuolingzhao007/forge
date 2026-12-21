@@ -170,14 +170,6 @@ pub(crate) fn insert_live_run(run_id: &str, session_id: String, thread_id: Strin
     }
 }
 
-pub(crate) fn approval_policy_mode(data_dir: &Path) -> String {
-    match load_ui_settings(data_dir).approval_policy.as_deref() {
-        Some("readonly") => "readonly".into(),
-        Some("ask") => "ask".into(),
-        _ => "allow".into(),
-    }
-}
-
 pub(crate) fn live_json() -> Value {
     let map = live_map().lock().unwrap();
     let obj: serde_json::Map<String, Value> = map.iter().map(|(id, l)| (id.clone(), l.json())).collect();

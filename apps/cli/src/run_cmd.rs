@@ -98,6 +98,12 @@ pub(crate) fn build_context(
 
 pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     let mut args = parse_run_args(args)?;
+    if !args.context_mode {
+        args.context_mode = remembered_context_mode(&args.data_dir);
+    }
+    let thinking_level = Some(
+        remembered_thinking_level(&args.data_dir).unwrap_or_else(|| "medium".into()),
+    );
     let forge = Forge::open(&args.data_dir).map_err(|e| e.to_string())?;
     let agent_registry = forge.agents();
     let agent_revision = match &args.agent {
@@ -294,6 +300,7 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             cwd: workspace_root.to_string_lossy().into_owned(),
             system_prompt: assembled_system_prompt,
             model: model.clone(),
+            thinking_level: thinking_level.clone(),
             skills: session_skills,
             tools: session_tools,
             persistence: Some(SessionPersistence {

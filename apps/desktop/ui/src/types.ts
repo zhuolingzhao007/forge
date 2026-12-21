@@ -59,11 +59,12 @@ export type ProviderActionResult = {
 export type UiSettings = {
   model: string;
   projectId: string | null;
-  approvalPolicy: string;
   theme: string | null;
   teamMaxAgents: number;
   teamVerifyLevel: string;
   contextMode: boolean;
+  showShortcutHints: boolean;
+  thinkingLevel: string;
 };
 
 export type AttachmentKind = "image" | "file";
@@ -79,6 +80,8 @@ export type ChatAttachment = AttachmentMeta & {
   id: string;
   dataBase64: string;
   previewUrl?: string;
+  previewText?: string;
+  textChars?: number;
 };
 
 export type Usage = {
@@ -286,6 +289,7 @@ export type RunDetail = {
   threadId: string | null;
   usage: Usage | null;
   model: string;
+  approvalPolicy?: string;
 };
 
 export type UiTool = {

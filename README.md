@@ -85,7 +85,7 @@ Team workers for `implement` tasks fail if they finish without any successful `w
 
 ### Context Mode (opt-in, native)
 
-Enable with the top-bar **Context Mode** toggle (`ui-settings.json` `contextMode`) or `--context-mode` on `forge run` / `forge team`. Extra tools `ctx_execute`, `ctx_batch`, `ctx_index`, `ctx_search`, `ctx_stats`, `ctx_purge` route through the same Rust `ToolGateway` and Pi tool bridge as every other tool, and large output/files/logs are indexed into a local per-workspace SQLite store (migration `0022_context_mode`) while only bounded previews or search hits return to the model. Full-file `read_file` over 16 KB is rejected with guidance in this mode and large `run_command` output is indexed automatically. Details, policy/approval behavior and limits: [`docs/CONTEXT_MODE.md`](docs/CONTEXT_MODE.md).
+Enable globally in 设置 → 通用 (`ui-settings.json` `contextMode`) or with `--context-mode` on `forge run` / `forge team` (CLI also falls back to the remembered `ui-settings.json` value). Extra tools `ctx_execute`, `ctx_batch`, `ctx_index`, `ctx_search`, `ctx_stats`, `ctx_purge` route through the same Rust `ToolGateway` and Pi tool bridge as every other tool, and large output/files/logs are indexed into a local per-workspace SQLite store (migration `0022_context_mode`) while only bounded previews or search hits return to the model. Full-file `read_file` over 16 KB is rejected with guidance in this mode and large `run_command` output is indexed automatically. Details, policy/approval behavior and limits: [`docs/CONTEXT_MODE.md`](docs/CONTEXT_MODE.md).
 
 ### Execution Engine 2.0
 

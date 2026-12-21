@@ -19,6 +19,7 @@ import { IdleWatchdog, resolveIdleTimeoutMs } from "./idle-watchdog.js";
 import { formatToolResultContent } from "./tool-result.js";
 import { syncProviderAuthEnv } from "./provider-auth.js";
 import { CONTEXT_TOOL_SCHEMAS } from "./context-tools.js";
+import { parseThinkingLevel, type ThinkingLevel } from "./thinking.js";
 
 const sdkEntry = fileURLToPath(import.meta.resolve("@mariozechner/pi-coding-agent"));
 const sdkVersion: string = JSON.parse(
@@ -49,6 +50,7 @@ interface SessionCreateParams {
   cwd: string;
   systemPrompt: string;
   model?: { provider: string; id: string };
+  thinkingLevel?: string;
   skills?: string[];
   tools?: string[];
   persistence?: { mode: string; directory?: string; restore?: boolean };
@@ -390,6 +392,12 @@ export class PiRuntimeAdapter {
         throw new RpcError(-32602, `tool not allowed: ${tool}`);
       }
     }
+    let thinkingLevel: ThinkingLevel | undefined;
+    try {
+      thinkingLevel = parseThinkingLevel(params.thinkingLevel);
+    } catch (err) {
+      throw new RpcError(-32602, err instanceof Error ? err.message : String(err));
+    }
 
     // Provider settings may have changed since this long-lived child started.
     this.reloadModels();
@@ -448,6 +456,7 @@ export class PiRuntimeAdapter {
     const { session } = await createAgentSession({
       cwd,
       model,
+      thinkingLevel,
       authStorage: this.authStorage,
       modelRegistry: this.modelRegistry,
       sessionManager,

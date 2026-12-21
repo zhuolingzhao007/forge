@@ -1,53 +1,92 @@
-import { Text, View } from "nsh";
-import type { InputRef, Signal } from "nsh";
+import { signal, Text, View } from "nsh";
+import type { InputRef, PasteEvent, Signal } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
+import { MAX_ATTACHMENT_BYTES } from "../../state/attachments";
 import { PendingAttachmentTile } from "../../ui/attachments";
-import { approvalPolicyLabel } from "../../ui/format";
 import { Btn, Chip, IconBtn } from "../../ui/primitives";
+import { ApprovalPolicyPopover } from "../ApprovalPolicyPopover";
+import { ProjectPopover } from "../ProjectPopover";
 
-/** Pinned chat composer: pending attachments, auto-growing input and send/stop controls. */
+/** Pinned chat composer: project + per-conversation policy, paste previews, auto-growing input and send/stop. */
 export function ChatComposer(props: { s: AppState; inputRef: Signal<InputRef | undefined>; onSend: () => void }) {
   const s = props.s;
+  const projectOpen = signal(false);
+  const policyOpen = signal(false);
+
+  const insertPastedText = (text: string) => {
+    const ref = props.inputRef();
+    if (ref) ref.insertText(text);
+    else s.draft.update((v) => v + text);
+  };
+
+  const onPaste = (e: PasteEvent) => {
+    s.handlePaste(e, insertPastedText);
+  };
+
   return (
-    <View class="items-center" style={{ flexShrink: 0, paddingLeft: 16, paddingRight: 16, paddingTop: 10, paddingBottom: 14 }}>
+    <View class="items-center" style={{ flexShrink: 0, paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 14 }}>
       <View
-        class="flex-col gap-1.5 rounded-[12px] border border-border-strong bg-surface pl-3 pr-2 pt-2 pb-1.5 focus-within:border-primary"
-        style={{ width: "100%", maxWidth: 820, boxShadow: "0 1px 2px rgba(16,24,40,0.04)" }}
+        class="flex-col rounded-[16px] border border-border-strong bg-surface overflow-hidden transition duration-150 focus-within:border-primary"
+        style={{
+          width: "100%",
+          maxWidth: 840,
+          boxShadow: "0 10px 30px rgba(16,24,40,0.08), 0 1px 3px rgba(16,24,40,0.05)",
+        }}
       >
         <If when={s.attachments().length > 0}>
-          <View class="flex-row flex-wrap gap-1.5 pt-0.5">
+          <View class="flex-row flex-wrap gap-1.5 px-3.5 pt-3">
             <Each of={s.attachments()} key={(a) => a.id}>
               {(att) => <PendingAttachmentTile att={() => att()} onRemove={() => s.removeAttachment(att().id)} />}
             </Each>
           </View>
         </If>
-        <Input
-          ref={props.inputRef}
-          value={s.draft()}
-          onChange={(e) => s.draft.set(e.value)}
-          onSubmit={() => {
-            if (!s.busy()) props.onSend();
-          }}
-          placeholder="描述你要完成的任务… 例如：修复登录后状态丢失的问题"
-          accessibilityLabel="任务描述"
-          testID="composer-input"
-          multiline
-          submitBehavior="submit"
-          class="bg-transparent text-[13.5px] text-foreground placeholder:text-faint"
-          style={{ minHeight: 22, maxHeight: 160, paddingVertical: 2, paddingHorizontal: 0, lineHeight: 21 }}
-        />
-        <View class="flex-row items-center gap-1.5">
+        <View class="px-4 pt-3 pb-1">
+          <Input
+            ref={props.inputRef}
+            value={s.draft()}
+            onChange={(e) => s.draft.set(e.value)}
+            onSubmit={() => {
+              if (!s.busy()) props.onSend();
+            }}
+            onPaste={onPaste}
+            pasteBehavior="report"
+            pasteMaxSize={MAX_ATTACHMENT_BYTES}
+            placeholder="描述你要完成的任务… 例如：修复登录后状态丢失的问题"
+            accessibilityLabel="任务描述"
+            testID="composer-input"
+            multiline
+            submitBehavior="submit"
+            class="bg-transparent text-[13.5px] text-foreground placeholder:text-faint"
+            style={{ minHeight: 34, maxHeight: 180, paddingVertical: 2, paddingHorizontal: 0, lineHeight: 21.5 }}
+          />
+        </View>
+        <View class="flex-row items-center gap-1 border-t border-border px-3 py-2">
           <IconBtn name="paperclip" label="添加文件" size={15} onPress={() => void s.pickFiles()} testID="attach-file" />
           <IconBtn name="image" label="添加图片" size={15} onPress={() => void s.pickImages()} testID="attach-image" />
-          <IconBtn name="clipboard" label="粘贴图片" size={15} onPress={() => void s.pasteImage()} testID="attach-clipboard" />
-          <View class="bg-border" style={{ width: 1, height: 18, marginLeft: 2, marginRight: 2, flexShrink: 0 }} />
-          <Chip label={approvalPolicyLabel(s.settings().approvalPolicy)} />
-          <If when={s.settings().contextMode}>
-            <Chip label="Context Mode" tone="accent" />
+          <IconBtn
+            name="clipboard"
+            label="粘贴图片或大文本"
+            size={15}
+            onPress={() => void s.pasteClipboard(insertPastedText)}
+            testID="attach-clipboard"
+          />
+          <View class="bg-border" style={{ width: 1, height: 18, marginLeft: 2, marginRight: 3, flexShrink: 0 }} />
+          <ProjectPopover state={s} open={projectOpen} setOpen={projectOpen.set} variant="composer" />
+          <ApprovalPolicyPopover
+            value={s.approvalPolicy()}
+            onChange={(v) => void s.setApprovalPolicy(v)}
+            open={policyOpen}
+            setOpen={policyOpen.set}
+            disabled={s.anyBusy()}
+            testID="composer-approval-policy"
+          />
+          <If when={s.settings().showShortcutHints}>
+            <View class="pl-1.5">
+              <Chip label="Enter 发送 · Shift+Enter 换行" />
+            </View>
           </If>
-          <Chip label="Enter 发送 · Shift+Enter 换行" />
           <View class="flex-1" />
           <If
             when={s.busy()}

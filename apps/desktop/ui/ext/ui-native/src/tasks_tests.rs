@@ -56,6 +56,9 @@ fn list_groups_runs_and_delete_task_removes_thread() {
     std::fs::create_dir_all(&session_dir).unwrap();
     std::fs::create_dir_all(&attachment_dir).unwrap();
     std::fs::write(session_dir.join("state.json"), "{}").unwrap();
+    save_thread_policy(&data_dir, first.id.as_str(), "ask").unwrap();
+    let policy_path = data_dir.join("policies").join(format!("{}.json", first.id));
+    assert!(policy_path.exists());
 
     // A live run cannot be deleted; a stale terminal/unknown live state can.
     insert_live_run(second.id.as_str(), format!("session-{}", first.id), first.id.to_string(), "执行中");
@@ -71,6 +74,7 @@ fn list_groups_runs_and_delete_task_removes_thread() {
     assert!(forge.storage.get_run(other.id.as_str()).unwrap().is_some());
     assert!(!session_dir.exists());
     assert!(!attachment_dir.exists());
+    assert!(!policy_path.exists());
     assert!(delete_task_route(&data_dir, &json!({"taskId": first.id.as_str()})).is_err());
     assert!(delete_task_route(&data_dir, &json!({"taskId": "../escape"})).is_err());
     let _ = std::fs::remove_dir_all(&base);

@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import { AGENT_OPTIONS, TEAM_VERIFY_OPTIONS } from "../../lib/options";
 import type { AppState } from "../../store";
-import { approvalPolicyLabel, modelLabel } from "../../ui/format";
+import { modelLabel, thinkingLevelLabel } from "../../ui/format";
 import { Chip, Field, FormSelect } from "../../ui/primitives";
 import type { SettingsDraft } from "./draft";
 import { Divider, InfoBox, Section } from "./parts";
@@ -10,7 +10,7 @@ export function TeamTab(props: { s: AppState; draft: SettingsDraft }) {
   const s = props.s;
   const d = props.draft;
   const modelDisplay = () => modelLabel(s.model(), s.models());
-  const approvalLabel = () => approvalPolicyLabel(s.settings().approvalPolicy);
+  const thinkingDisplay = () => thinkingLevelLabel(s.settings().thinkingLevel);
 
   return (
     <View class="flex-col gap-4">
@@ -38,11 +38,11 @@ export function TeamTab(props: { s: AppState; draft: SettingsDraft }) {
       <Section title="当前上下文">
         <View class="flex-row items-center gap-1.5 flex-wrap">
           <Chip label={`模型 ${modelDisplay()}`} tone="accent" />
-          <Chip label={approvalLabel()} />
+          <Chip label={`思考 ${thinkingDisplay()}`} />
         </View>
         <InfoBox>
           <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
-            相同写入范围的任务会自动串行；验证等级越高耗时越长。团队运行中修改默认值不会影响正在执行的任务。
+            相同写入范围的任务会自动串行；验证等级越高耗时越长。团队运行中修改默认值不会影响正在执行的任务。审批策略在团队页按本次团队任务单独选择。
           </Text>
         </InfoBox>
       </Section>

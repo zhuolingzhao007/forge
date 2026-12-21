@@ -2,6 +2,7 @@ import { api } from "../api";
 import { attachmentMetaOf, attachmentPayloadOf } from "../lib/attachments";
 import { emptyTurn, turnFromDetail } from "../lib/turns";
 import type { RunDetail, TaskRow } from "../types";
+import { approvalPolicyLabel } from "../ui/format";
 import type { StoreCore } from "./core";
 
 type ChatDeps = {
@@ -15,17 +16,19 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   const {
     runs, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, live,
     attachments, nav, setNotice, teamRunning, anyBusy, modelSpec, applyDetail, resetThread, clearRunDetail,
-    teamRun, teamRunId, pendingDelete, deleteBusy, deleteError, settings,
+    teamRun, teamRunId, pendingDelete, deleteBusy, deleteError, approvalPolicy, teamApprovalPolicy,
   } = core;
 
   let turnSeq = 0;
   let finishing = false;
+  let policySeq = 0;
 
   const finishRun = async (rid: string) => {
     if (finishing) return;
     finishing = true;
     try {
       const detail = (await api("/events", { run_id: rid })) as RunDetail;
+      if (detail.approvalPolicy) approvalPolicy.set(detail.approvalPolicy);
       const fallbackPrompt = currentPrompt();
       const turn = turnFromDetail(detail, fallbackPrompt);
       turns.update((list) => {
@@ -73,6 +76,8 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       selectedRun.set(latestId);
       nav.set("chat");
       if (latest.team) {
+        teamApprovalPolicy.set(latest.approvalPolicy || "allow");
+        approvalPolicy.set("allow");
         teamRun.set(latest.team);
         teamRunId.set(latestId);
         applyDetail(latest);
@@ -84,6 +89,8 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         setNotice("");
         return;
       }
+      approvalPolicy.set(latest.approvalPolicy || "allow");
+      teamApprovalPolicy.set("allow");
       teamRun.set(null);
       teamRunId.set(null);
       const loadedTurns = details.map((d) => turnFromDetail(d, ""));
@@ -108,7 +115,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     }
     const p = project();
     if (!p) {
-      setNotice("请先点击顶部项目选择打开一个项目");
+      setNotice("请先在对话框中选择项目");
       return;
     }
     const tid = threadId();
@@ -128,7 +135,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         prompt,
         model: modelSpec(),
         threadId: tid || undefined,
-        contextMode: settings().contextMode,
+        approvalPolicy: approvalPolicy(),
         attachments: pendingAtts.map(attachmentPayloadOf),
       });
       const runThread = res.threadId || res.runId;
@@ -184,6 +191,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     if (!teamRunning()) {
       teamRun.set(null);
       teamRunId.set(null);
+      teamApprovalPolicy.set("allow");
     }
     resetThread();
     deps.clearAttachments();
@@ -232,6 +240,23 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     }
   };
 
+  const setApprovalPolicy = async (policy: string) => {
+    if (policy === approvalPolicy()) return;
+    const prev = approvalPolicy();
+    const tid = threadId();
+    const seq = ++policySeq;
+    approvalPolicy.set(policy);
+    try {
+      if (tid) await api("/thread/policy", { threadId: tid, policy });
+      if (seq !== policySeq || threadId() !== tid) return;
+      setNotice(`审批策略已切换为「${approvalPolicyLabel(policy)}」（仅本次对话）`);
+    } catch (err) {
+      if (seq !== policySeq || threadId() !== tid || approvalPolicy() !== policy) return;
+      approvalPolicy.set(prev);
+      setNotice("保存审批策略失败: " + String(err));
+    }
+  };
+
   const retryTool = async (turnId: string, runId: string, callId: string): Promise<boolean> => {
     try {
       const res = await api("/tool/retry", { runId, callId });
@@ -275,7 +300,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   };
 
   return {
-    loadRun, finishRun, send, retry, cancel, newTask,
+    loadRun, finishRun, send, retry, cancel, newTask, setApprovalPolicy,
     askDeleteTask, cancelDeleteTask, confirmDeleteTask, retryTool,
   };
 }

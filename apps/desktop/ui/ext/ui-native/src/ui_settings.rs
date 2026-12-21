@@ -1,26 +1,41 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// UI settings (remembered model, project, approval policy, theme)
+// UI settings (remembered model, project, theme, context mode, thinking level)
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct UiSettings {
     pub(crate) model: Option<String>,
     pub(crate) project_id: Option<String>,
-    pub(crate) approval_policy: Option<String>,
     pub(crate) theme: Option<String>,
     pub(crate) team_max_agents: Option<u8>,
     pub(crate) team_verify_level: Option<String>,
     pub(crate) context_mode: Option<bool>,
+    pub(crate) show_shortcut_hints: Option<bool>,
+    pub(crate) thinking_level: Option<String>,
 }
 
 pub(crate) fn settings_path(data_dir: &Path) -> PathBuf {
     data_dir.join("ui-settings.json")
 }
 
+/// Serializes ui-settings.json load-modify-write operations across routes.
+pub(crate) fn ui_settings_guard() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub(crate) fn valid_verify_level(v: &str) -> bool {
     matches!(v, "none" | "L1" | "L2" | "L3" | "L4" | "L5")
+}
+
+pub(crate) fn valid_approval_policy(v: &str) -> bool {
+    matches!(v, "allow" | "ask" | "readonly")
+}
+
+pub(crate) fn valid_thinking_level(v: &str) -> bool {
+    matches!(v, "off" | "minimal" | "low" | "medium" | "high" | "xhigh")
 }
 
 pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
@@ -38,14 +53,17 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
         .map(|n| n as u8);
     let team_verify_level = s("teamVerifyLevel").filter(|v| valid_verify_level(v));
     let context_mode = v.get("contextMode").and_then(|x| x.as_bool());
+    let show_shortcut_hints = v.get("showShortcutHints").and_then(|x| x.as_bool());
+    let thinking_level = s("thinkingLevel").filter(|v| valid_thinking_level(v));
     UiSettings {
         model: s("model"),
         project_id: s("projectId"),
-        approval_policy: s("approvalPolicy"),
         theme: s("theme"),
         team_max_agents,
         team_verify_level,
         context_mode,
+        show_shortcut_hints,
+        thinking_level,
     }
 }
 
@@ -57,9 +75,6 @@ pub(crate) fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result
     }
     if let Some(pid) = &settings.project_id {
         obj.insert("projectId".into(), Value::String(pid.clone()));
-    }
-    if let Some(policy) = &settings.approval_policy {
-        obj.insert("approvalPolicy".into(), Value::String(policy.clone()));
     }
     if let Some(theme) = &settings.theme {
         obj.insert("theme".into(), Value::String(theme.clone()));
@@ -73,19 +88,76 @@ pub(crate) fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result
     if let Some(context_mode) = settings.context_mode {
         obj.insert("contextMode".into(), json!(context_mode));
     }
-    std::fs::write(settings_path(data_dir), Value::Object(obj).to_string()).map_err(|e| e.to_string())
+    if let Some(show_shortcut_hints) = settings.show_shortcut_hints {
+        obj.insert("showShortcutHints".into(), json!(show_shortcut_hints));
+    }
+    if let Some(level) = &settings.thinking_level {
+        obj.insert("thinkingLevel".into(), Value::String(level.clone()));
+    }
+    let path = settings_path(data_dir);
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, Value::Object(obj).to_string()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
 pub(crate) fn settings_json(settings: &UiSettings) -> Value {
     json!({
         "model": settings.model.clone().unwrap_or_else(|| "auto".into()),
         "projectId": settings.project_id,
-        "approvalPolicy": settings.approval_policy.clone().unwrap_or_else(|| "allow".into()),
         "theme": settings.theme,
         "teamMaxAgents": settings.team_max_agents.unwrap_or(2),
         "teamVerifyLevel": settings.team_verify_level.clone().filter(|v| valid_verify_level(v)).unwrap_or_else(|| "none".into()),
         "contextMode": settings.context_mode.unwrap_or(false),
+        "showShortcutHints": settings.show_shortcut_hints.unwrap_or(false),
+        "thinkingLevel": settings.thinking_level.clone().filter(|v| valid_thinking_level(v)).unwrap_or_else(|| "medium".into()),
     })
+}
+
+// ---------------------------------------------------------------------------
+// Per-conversation approval policy (stored by thread id, not globally)
+// ---------------------------------------------------------------------------
+
+fn thread_policy_path(data_dir: &Path, thread_id: &str) -> Result<PathBuf, String> {
+    if !crate::tasks::is_safe_id(thread_id) {
+        return Err("invalid threadId".into());
+    }
+    Ok(data_dir.join("policies").join(format!("{thread_id}.json")))
+}
+
+pub(crate) fn load_thread_policy(data_dir: &Path, thread_id: &str) -> String {
+    let Ok(path) = thread_policy_path(data_dir, thread_id) else {
+        return "allow".into();
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return "allow".into();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return "allow".into();
+    };
+    value
+        .get("approvalPolicy")
+        .and_then(|v| v.as_str())
+        .filter(|v| valid_approval_policy(v))
+        .unwrap_or("allow")
+        .to_string()
+}
+
+pub(crate) fn save_thread_policy(data_dir: &Path, thread_id: &str, policy: &str) -> Result<(), String> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    if !valid_approval_policy(policy) {
+        return Err(format!("无效的审批策略: {policy}"));
+    }
+    let path = thread_policy_path(data_dir, thread_id)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_file_name(format!(
+        "{thread_id}.{}.{}.tmp",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&tmp, json!({"approvalPolicy": policy}).to_string()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------

@@ -80,6 +80,28 @@
     }
 
     #[test]
+    fn reads_remembered_context_mode_and_thinking_level() {
+        let dir = temp_data_dir("remembered-flags");
+        assert!(!remembered_context_mode(&dir));
+        assert_eq!(remembered_thinking_level(&dir), None);
+        std::fs::write(
+            dir.join("ui-settings.json"),
+            r#"{"contextMode":true,"thinkingLevel":"high"}"#,
+        )
+        .unwrap();
+        assert!(remembered_context_mode(&dir));
+        assert_eq!(remembered_thinking_level(&dir).as_deref(), Some("high"));
+        std::fs::write(
+            dir.join("ui-settings.json"),
+            r#"{"contextMode":"yes","thinkingLevel":"max"}"#,
+        )
+        .unwrap();
+        assert!(!remembered_context_mode(&dir));
+        assert_eq!(remembered_thinking_level(&dir), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn prefers_final_worker_turn_for_handoff_summary() {
         assert_eq!(pick_worker_summary(" final summary \n", "draft\nfinal summary", "completed"), "final summary");
         assert_eq!(pick_worker_summary("   ", "all text", "completed"), "all text");

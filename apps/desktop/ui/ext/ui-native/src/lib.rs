@@ -407,7 +407,10 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                 .collect();
             let runs = list_runs_json(&forge)?;
             let (models, providers) = load_models(&data_dir);
-            let settings = load_ui_settings(&data_dir);
+            let settings = {
+                let _guard = ui_settings_guard();
+                load_ui_settings(&data_dir)
+            };
             Ok(json!({
                 "appVersion": env!("CARGO_PKG_VERSION"),
                 "piDir": forge_pi_dir(&data_dir).to_string_lossy(),
@@ -424,6 +427,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             .to_string())
         }
         "/settings" => {
+            let _guard = ui_settings_guard();
             let mut settings = load_ui_settings(&data_dir);
             if let Some(provider) = params.get("provider") {
                 save_provider(&data_dir, provider)?;
@@ -436,11 +440,6 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             }
             if let Some(v) = params.get("model") {
                 settings.model = v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
-            }
-            if let Some(v) = params.get("approvalPolicy").and_then(|x| x.as_str()) {
-                if matches!(v, "allow" | "ask" | "readonly") {
-                    settings.approval_policy = Some(v.to_string());
-                }
             }
             if let Some(v) = params.get("projectId") {
                 settings.project_id = v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
@@ -463,6 +462,14 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             }
             if let Some(v) = params.get("contextMode").and_then(|x| x.as_bool()) {
                 settings.context_mode = Some(v);
+            }
+            if let Some(v) = params.get("showShortcutHints").and_then(|x| x.as_bool()) {
+                settings.show_shortcut_hints = Some(v);
+            }
+            if let Some(v) = params.get("thinkingLevel").and_then(|x| x.as_str()) {
+                if valid_thinking_level(v) {
+                    settings.thinking_level = Some(v.to_string());
+                }
             }
             save_ui_settings(&data_dir, &settings)?;
             let (models, providers) = load_models(&data_dir);
@@ -513,6 +520,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             let path = params.get("path").and_then(|v| v.as_str()).ok_or("missing path")?;
             let forge = forge_for(&data_dir)?;
             let project = forge.projects.open_project(path).map_err(|e| e.to_string())?;
+            let _guard = ui_settings_guard();
             let mut settings = load_ui_settings(&data_dir);
             settings.project_id = Some(project.id.to_string());
             let _ = save_ui_settings(&data_dir, &settings);
@@ -529,6 +537,12 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             rx.recv().map_err(|e| e.to_string())?
         }
         "/task/delete" => delete_task_route(&data_dir, &params),
+        "/thread/policy" => {
+            let thread_id = params.get("threadId").and_then(|v| v.as_str()).ok_or("missing threadId")?;
+            let policy = params.get("policy").and_then(|v| v.as_str()).ok_or("missing policy")?;
+            save_thread_policy(&data_dir, thread_id, policy)?;
+            Ok(json!({"ok": true, "policy": policy}).to_string())
+        }
         "/team/plan" => team::plan_team_route(&data_dir, &params),
         "/team/start" => team::start_team_route(&data_dir, &params),
         "/live" => Ok(json!({"runs": live_json(), "teams": team::teams_json()}).to_string()),

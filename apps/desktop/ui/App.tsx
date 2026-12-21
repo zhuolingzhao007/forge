@@ -41,7 +41,7 @@ function App() {
 }
 
 mount(() => (
-  <Window id="main">
+  <Window id="main" titleBar={{ style: "hidden", height: 52 }}>
     <App />
   </Window>
 ));

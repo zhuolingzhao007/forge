@@ -17,6 +17,8 @@ pub(crate) async fn run_team_background(
     model: Option<(String, String)>,
     started_at: i64,
     context_mode: bool,
+    policy_mode: String,
+    thinking_level: String,
 ) {
     let runtime = match shared_runtime(&data_dir).await {
         Ok(rt) => rt,
@@ -26,7 +28,6 @@ pub(crate) async fn run_team_background(
             return;
         }
     };
-    let policy_mode = approval_policy_mode(&data_dir);
     let internal_to_local: Arc<HashMap<String, String>> = Arc::new(
         local_to_internal
             .iter()
@@ -43,6 +44,8 @@ pub(crate) async fn run_team_background(
     let project_id_c = project_id.clone();
     let model_c = model.clone();
     let context_mode_c = context_mode;
+    let policy_mode_c = policy_mode;
+    let thinking_level_c = thinking_level;
     let executor: Arc<dyn TaskExecutor> = Arc::new(AsyncFnExecutor(move |task: Task| {
         let forge = forge_c.clone();
         let data_dir = data_dir_c.clone();
@@ -56,7 +59,8 @@ pub(crate) async fn run_team_background(
             .unwrap_or_else(|| task.id.to_string());
         let plan_objective = plan_objective.clone();
         let model = model_c.clone();
-        let policy_mode = policy_mode.clone();
+        let policy_mode = policy_mode_c.clone();
+        let thinking_level = thinking_level_c.clone();
         let project_id = project_id_c.clone();
         let context_mode = context_mode_c;
         async move {
@@ -73,6 +77,7 @@ pub(crate) async fn run_team_background(
                 policy_mode,
                 project_id,
                 context_mode,
+                thinking_level,
             )
             .await
         }
@@ -286,6 +291,7 @@ pub(crate) async fn execute_team_task(
     policy_mode: String,
     project_id: String,
     context_mode: bool,
+    thinking_level: String,
 ) -> TaskStatus {
     let task_id = task.id.to_string();
     let started_at = now_ms();
@@ -465,6 +471,7 @@ pub(crate) async fn execute_team_task(
             cwd: task_root.to_string_lossy().into_owned(),
             system_prompt,
             model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
+            thinking_level: Some(thinking_level),
             skills: vec![],
             tools: {
                 let mut tools = session_tool_names(false);

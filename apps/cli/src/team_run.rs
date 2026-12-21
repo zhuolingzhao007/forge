@@ -21,6 +21,12 @@ pub(crate) use helpers::*;
 
 pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     let mut args = parse_team_args(args)?;
+    if !args.context_mode {
+        args.context_mode = remembered_context_mode(&args.data_dir);
+    }
+    let thinking_level = Some(
+        remembered_thinking_level(&args.data_dir).unwrap_or_else(|| "medium".into()),
+    );
     let root = args.workspace.canonicalize().map_err(|e| format!("cannot open workspace: {e}"))?;
     let plan_text = std::fs::read_to_string(&args.plan_path).map_err(|e| format!("cannot read plan: {e}"))?;
     let plan: PlanFile = serde_json::from_str(&plan_text).map_err(|e| format!("invalid plan json: {e}"))?;
@@ -364,8 +370,10 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         .collect();
     let reference_lines: Vec<String> = env_config.references.iter().map(|r| format!("{}: {}", r.id, r.path)).collect();
     let context_mode_enabled = args.context_mode;
+    let thinking_level_c = thinking_level;
     let executor: Arc<dyn forge_execution::TaskExecutor> = Arc::new(forge_execution::AsyncFnExecutor(move |task: Task| {
             let context_mode = context_mode_enabled;
+            let thinking_level = thinking_level_c.clone();
             let rt = rt.clone();
             let router = router_c.clone();
             let storage = storage.clone();
@@ -639,6 +647,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                             cwd: task_root.to_string_lossy().into_owned(),
                             system_prompt: stable_system_prompt.clone(),
                             model: chosen_model,
+                            thinking_level: thinking_level.clone(),
                             skills: vec![],
                             tools: session_tools,
                             persistence: Some(SessionPersistence {

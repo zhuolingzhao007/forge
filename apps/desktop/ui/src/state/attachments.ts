@@ -3,9 +3,25 @@ import type { AttachmentKind, ChatAttachment } from "../types";
 import type { StoreCore } from "./core";
 
 const MAX_ATTACHMENTS = 5;
-const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
+export const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 const MAX_ATTACHMENTS_TOTAL = 8 * 1024 * 1024;
+const LARGE_PASTE_CHARS = 800;
+const LARGE_PASTE_LINES = 12;
 let attachmentSeq = 0;
+
+/** Text pasted into the composer becomes a text attachment when it is long or multi-line. */
+export function isLargePastedText(text: string): boolean {
+  return text.length >= LARGE_PASTE_CHARS || text.split("\n").length > LARGE_PASTE_LINES;
+}
+
+/** Bounded composer preview: first 4 lines, each capped at 180 chars, plus a remaining-lines marker. */
+export function buildTextPreview(text: string): string {
+  const lines = text.split("\n");
+  const shown = lines.slice(0, 4).map((line) => (line.length > 180 ? line.slice(0, 180) + "…" : line));
+  const rest = lines.length - shown.length;
+  if (rest > 0) shown.push(`… 其余 ${rest} 行`);
+  return shown.join("\n");
+}
 
 function isVisionImage(mime: string): boolean {
   return mime.startsWith("image/") && !mime.includes("svg");
@@ -58,14 +74,20 @@ export function createAttachments(core: StoreCore) {
     return "附件总大小不能超过 8 MB";
   };
 
-  /** Reads the file and validates limits synchronously before appending, so overlapping picks cannot exceed caps. */
+  /** Validates limits before reading bytes and again before appending, so overlapping picks/pastes cannot exceed caps. */
   const addPickedFile = async (file: File, rawName: string, mime: string, kind: AttachmentKind): Promise<"ok" | "skip" | "stop"> => {
-    const dataBase64 = await fileToBase64(file);
     const hit = limitHit(file.size);
     if (hit !== "ok") {
       const label = rawName || (kind === "image" ? "图片" : "文件");
       setNotice(limitMessage(hit, `${label} 超过 4 MB，已跳过`));
       return hit === "size" ? "skip" : "stop";
+    }
+    const dataBase64 = await fileToBase64(file);
+    const lateHit = limitHit(file.size);
+    if (lateHit !== "ok") {
+      const label = rawName || (kind === "image" ? "图片" : "文件");
+      setNotice(limitMessage(lateHit, `${label} 超过 4 MB，已跳过`));
+      return lateHit === "size" ? "skip" : "stop";
     }
     const previewUrl = kind === "image" ? URL.createObjectURL(file) : undefined;
     const id = ++attachmentSeq;
@@ -83,6 +105,80 @@ export function createAttachments(core: StoreCore) {
       },
     ]);
     return "ok";
+  };
+
+  const addTextAttachment = (text: string): boolean => {
+    const bytes = Buffer.byteLength(text, "utf8");
+    const hit = limitHit(bytes);
+    if (hit !== "ok") {
+      setNotice(limitMessage(hit, "粘贴文本超过 4 MB，无法添加"));
+      return false;
+    }
+    const id = ++attachmentSeq;
+    attachments.update((list) => [
+      ...list,
+      {
+        id: `att-${id}`,
+        name: `pasted-text-${id}.txt`,
+        kind: "file",
+        mimeType: "text/plain; charset=utf-8",
+        size: bytes,
+        dataBase64: Buffer.from(text, "utf8").toString("base64"),
+        previewText: buildTextPreview(text),
+        textChars: text.length,
+      },
+    ]);
+    return true;
+  };
+
+  const addPastedFiles = async (files: File[]) => {
+    let added = 0;
+    for (const file of files) {
+      const mime = file.type || "application/octet-stream";
+      const kind: AttachmentKind = isVisionImage(mime) ? "image" : "file";
+      const result = await addPickedFile(file, file.name, mime, kind);
+      if (result === "stop") break;
+      if (result === "ok") added += 1;
+    }
+    if (added > 0) setNotice(`已粘贴 ${added} 个附件`);
+  };
+
+  /** Native paste handler: files/images become attachments; large text becomes a text attachment. */
+  const handlePaste = (
+    event: { text: string; files: File[]; uris?: string[]; tooLarge?: { name: string; size: number }[] },
+    insertText: (text: string) => void,
+  ) => {
+    const text = event.text || "";
+    const files = event.files || [];
+    const uris = event.uris || [];
+    const tooLarge = event.tooLarge || [];
+    if (files.length === 0 && uris.length === 0 && tooLarge.length === 0 && text && !isLargePastedText(text)) {
+      insertText(text);
+      return;
+    }
+    if (anyBusy()) {
+      setNotice("任务执行中，暂不能添加附件或大文本");
+      return;
+    }
+    if (files.length > 0) {
+      void addPastedFiles(files);
+      return;
+    }
+    if (uris.length > 0) {
+      setNotice("暂不支持直接粘贴本地文件，请点击回形针添加");
+      return;
+    }
+    if (tooLarge.length > 0) {
+      setNotice(`${tooLarge[0].name} 超过 4 MB，无法添加`);
+      return;
+    }
+    if (text) {
+      if (isLargePastedText(text)) {
+        if (addTextAttachment(text)) setNotice(`已把粘贴的大文本添加为文本附件（${text.length} 字）`);
+        return;
+      }
+      insertText(text);
+    }
   };
 
   const pickFiles = async () => {
@@ -118,43 +214,58 @@ export function createAttachments(core: StoreCore) {
     }
   };
 
-  const pasteImage = async () => {
+  const pasteClipboard = async (insertText: (text: string) => void) => {
     if (anyBusy()) return;
     try {
       const img = await Clipboard.readImage();
-      if (!img) {
-        setNotice("剪贴板里没有图片");
+      if (img) {
+        if (attachments().length >= MAX_ATTACHMENTS) {
+          setNotice(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
+          return;
+        }
+        const res = await fetch(img.url);
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        const hit = limitHit(bytes.byteLength);
+        if (hit !== "ok") {
+          setNotice(limitMessage(hit, "剪贴板图片超过 4 MB，无法添加"));
+          return;
+        }
+        const mime = res.headers.get("content-type") || "image/png";
+        const id = ++attachmentSeq;
+        attachments.update((list) => [
+          ...list,
+          {
+            id: `att-${id}`,
+            name: `clipboard-${id}.png`,
+            kind: "image",
+            mimeType: mime,
+            size: bytes.byteLength,
+            dataBase64: Buffer.from(bytes).toString("base64"),
+            previewUrl: img.url,
+          },
+        ]);
+        setNotice("已粘贴剪贴板图片");
         return;
       }
-      if (attachments().length >= MAX_ATTACHMENTS) {
-        setNotice(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
-        return;
-      }
-      const res = await fetch(img.url);
-      const bytes = new Uint8Array(await res.arrayBuffer());
-      const hit = limitHit(bytes.byteLength);
-      if (hit !== "ok") {
-        setNotice(limitMessage(hit, "剪贴板图片超过 4 MB，无法添加"));
-        return;
-      }
-      const mime = res.headers.get("content-type") || "image/png";
-      const id = ++attachmentSeq;
-      attachments.update((list) => [
-        ...list,
-        {
-          id: `att-${id}`,
-          name: `clipboard-${id}.png`,
-          kind: "image",
-          mimeType: mime,
-          size: bytes.byteLength,
-          dataBase64: Buffer.from(bytes).toString("base64"),
-          previewUrl: img.url,
-        },
-      ]);
     } catch (err) {
       setNotice("读取剪贴板图片失败: " + String(err));
+      return;
+    }
+    try {
+      const text = await Clipboard.readText();
+      if (!text) {
+        setNotice("剪贴板里没有图片或文本");
+        return;
+      }
+      if (isLargePastedText(text)) {
+        if (addTextAttachment(text)) setNotice(`已把剪贴板大文本添加为文本附件（${text.length} 字）`);
+      } else {
+        insertText(text);
+      }
+    } catch (err) {
+      setNotice("读取剪贴板文本失败: " + String(err));
     }
   };
 
-  return { clearAttachments, removeAttachment, pickFiles, pickImages, pasteImage };
+  return { clearAttachments, removeAttachment, pickFiles, pickImages, handlePaste, pasteClipboard };
 }

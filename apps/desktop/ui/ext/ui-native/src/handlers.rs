@@ -8,15 +8,33 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         return Err("prompt is empty".into());
     }
     let prompt = if raw_prompt.is_empty() { "请查看并处理我上传的附件。".to_string() } else { raw_prompt };
+    let requested_thread = params
+        .get("threadId")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(thread_id) = &requested_thread {
+        if !crate::tasks::is_safe_id(thread_id) {
+            return Err("invalid threadId".into());
+        }
+    }
     let model = params.get("model").and_then(|m| {
         let provider = m.get("provider")?.as_str()?.to_string();
         let id = m.get("id")?.as_str()?.to_string();
         Some((provider, id))
     });
-    let context_mode = params
-        .get("contextMode")
-        .and_then(|v| v.as_bool())
-        .unwrap_or_else(|| load_ui_settings(data_dir).context_mode.unwrap_or(false));
+    let settings = load_ui_settings(data_dir);
+    let context_mode = settings.context_mode.unwrap_or(false);
+    let thinking_level = settings
+        .thinking_level
+        .clone()
+        .filter(|v| valid_thinking_level(v))
+        .unwrap_or_else(|| "medium".into());
+    let requested_policy = params
+        .get("approvalPolicy")
+        .and_then(|v| v.as_str())
+        .map(|p| if valid_approval_policy(p) { Ok(p.to_string()) } else { Err(format!("无效的审批策略: {p}")) })
+        .transpose()?;
     let forge = forge_for(data_dir)?;
     let project = forge.projects.open_project(&workspace).map_err(|e| e.to_string())?;
     let mut run = forge
@@ -25,16 +43,20 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         .map_err(|e| e.to_string())?;
     forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
     let run_id = run.id.to_string();
-    let thread_id = params
-        .get("threadId")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| run_id.clone());
+    let thread_id = requested_thread.unwrap_or_else(|| run_id.clone());
     if let Err(err) = forge.storage.set_run_thread_id(&run_id, &thread_id) {
         let _ = forge.runs.transition(&mut run, RunStatus::Failed);
         return Err(err.to_string());
     }
+    let approval_policy = if let Some(policy) = requested_policy {
+        if let Err(err) = save_thread_policy(data_dir, &thread_id, &policy) {
+            let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+            return Err(err);
+        }
+        policy
+    } else {
+        load_thread_policy(data_dir, &thread_id)
+    };
     let staged = match attachments::stage_attachments(data_dir, &run_id, &incoming) {
         Ok(staged) => staged,
         Err(err) => {
@@ -86,6 +108,8 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
             images_c,
             attachment_meta_c,
             context_mode,
+            thinking_level,
+            approval_policy,
         )
         .await;
     });
@@ -106,12 +130,14 @@ pub(crate) async fn run_agent_background(
     images: Vec<PromptImage>,
     attachment_meta: Vec<Value>,
     context_mode: bool,
+    thinking_level: String,
+    approval_policy: String,
 ) {
     let result: Result<RunStatus, String> = async {
         let forge = forge_for(&data_dir)?;
-        let policy = match load_ui_settings(&data_dir).approval_policy.as_deref() {
-            Some("readonly") => WritePolicy::Deny,
-            Some("ask") => WritePolicy::Ask(Arc::new(UiApprovalGate { run_id: run_id.clone(), task_id: None })),
+        let policy = match approval_policy.as_str() {
+            "readonly" => WritePolicy::Deny,
+            "ask" => WritePolicy::Ask(Arc::new(UiApprovalGate { run_id: run_id.clone(), task_id: None })),
             _ => WritePolicy::Allow,
         };
         let gateway = Arc::new(
@@ -155,6 +181,7 @@ pub(crate) async fn run_agent_background(
                 cwd: workspace.to_string_lossy().into_owned(),
                 system_prompt,
                 model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
+                thinking_level: Some(thinking_level),
                 skills: vec![],
                 tools: session_tool_names(context_mode),
                 persistence: Some(SessionPersistence {
@@ -311,6 +338,7 @@ pub(crate) async fn run_agent_background(
             "durationMs": duration_ms,
             "error": snapshot_error,
             "attachments": attachment_meta,
+            "approvalPolicy": approval_policy,
         });
         let _ = forge.storage.append_event(NewEvent {
             project_id: Some(project_id.clone()),
@@ -455,6 +483,14 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
         }),
         None => Value::Null,
     };
+    let policy_thread = forge
+        .storage
+        .get_run_thread_id(run_id)
+        .ok()
+        .flatten()
+        .or_else(|| thread_id.clone())
+        .unwrap_or_else(|| run_id.to_string());
+    let approval_policy = load_thread_policy(&forge.data_dir, &policy_thread);
     let team_value = team::team_detail_json(forge, run_id, &events, &verification);
     let event_list: Vec<Value> = events
         .iter()
@@ -474,6 +510,7 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
         "threadId": thread_id,
         "usage": usage,
         "model": model,
+        "approvalPolicy": approval_policy,
     })
     .to_string())
 }

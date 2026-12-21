@@ -159,7 +159,7 @@ export function createAppState() {
   return {
     // signals
     projects: core.projects, runs: core.runs, models: core.models, providers: core.providers,
-    settings: core.settings, project: core.project, model: core.model, draft: core.draft, busy: core.busy,
+    settings: core.settings, project: core.project, model: core.model, approvalPolicy: core.approvalPolicy, draft: core.draft, busy: core.busy,
     currentRun: core.currentRun, selectedRun: core.selectedRun, threadId: core.threadId,
     currentPrompt: core.currentPrompt, turns: core.turns, live: core.live, events: core.events,
     files: core.files, report: core.report, verification: core.verification, plan: core.plan,
@@ -172,7 +172,7 @@ export function createAppState() {
     pendingDelete: core.pendingDelete, deleteBusy: core.deleteBusy, deleteError: core.deleteError,
     teamGoal: core.teamGoal, teamPlanning: core.teamPlanning, teamPlan: core.teamPlan,
     teamMaxAgents: core.teamMaxAgents, teamVerifyLevel: core.teamVerifyLevel, teamRun: core.teamRun,
-    teamRunId: core.teamRunId,
+    teamRunId: core.teamRunId, teamApprovalPolicy: core.teamApprovalPolicy,
     // selectors
     teamRunning: core.teamRunning, anyBusy: core.anyBusy, filteredTasks: core.filteredTasks, modelSpec: core.modelSpec,
     // team
@@ -180,17 +180,19 @@ export function createAppState() {
     cancelTeam: team.cancelTeam, resetTeamForm: team.resetTeamForm,
     // settings & projects
     refreshBootstrap: settings.refreshBootstrap, saveSettings: settings.saveSettings, setModel: settings.setModel,
-    setContextMode: settings.setContextMode,
+    setThinkingLevel: settings.setThinkingLevel,
     selectProject: settings.selectProject, openProject: settings.openProject, openPath: settings.openPath,
     refreshModels: settings.refreshModels, saveProvider: settings.saveProvider,
     deleteProvider: settings.deleteProvider, importLegacyProviders: settings.importLegacyProviders,
     toggleTheme: settings.toggleTheme,
     // chat
     loadRun: chat.loadRun, send: chat.send, retry: chat.retry, cancel: chat.cancel, newTask: chat.newTask,
+    setApprovalPolicy: chat.setApprovalPolicy,
     askDeleteTask: chat.askDeleteTask, cancelDeleteTask: chat.cancelDeleteTask, confirmDeleteTask: chat.confirmDeleteTask,
     retryTool: chat.retryTool,
     // attachments
-    pickFiles: attachments.pickFiles, pickImages: attachments.pickImages, pasteImage: attachments.pasteImage,
+    pickFiles: attachments.pickFiles, pickImages: attachments.pickImages,
+    handlePaste: attachments.handlePaste, pasteClipboard: attachments.pasteClipboard,
     removeAttachment: attachments.removeAttachment,
     // engineering / evolution / lab
     snapshots: engineering.snapshots, layers: engineering.layers, selectedLayerId: engineering.selectedLayerId,

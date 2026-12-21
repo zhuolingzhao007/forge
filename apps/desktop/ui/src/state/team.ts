@@ -9,8 +9,8 @@ type TeamDeps = { requestPoll: () => void; refreshRunLists: () => Promise<void> 
 export function createTeam(core: StoreCore, deps: TeamDeps) {
   const {
     runs, project, teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun,
-    teamRunId, selectedRun, nav, notice, setNotice, teamRunning, modelSpec, applyDetail, resetTeam,
-    clearRunState, settings,
+    teamRunId, teamApprovalPolicy, selectedRun, nav, notice, setNotice, teamRunning, modelSpec, applyDetail, resetTeam,
+    clearRunState,
   } = core;
 
   let teamFinishing = false;
@@ -18,7 +18,7 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
   const generateTeamPlan = async () => {
     const p = project();
     if (!p) {
-      setNotice("请先点击顶部项目选择打开一个项目");
+      setNotice("请先在对话框或顶部选择项目");
       return;
     }
     const goal = teamGoal().trim();
@@ -58,6 +58,7 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
     teamPlan.set(plan);
     teamRun.set(null);
     teamRunId.set(null);
+    teamApprovalPolicy.set("allow");
     nav.set("team");
     setNotice(`已载入 ${plan.tasks.length} 个任务的计划，可调整参数后启动团队`);
   };
@@ -66,7 +67,7 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
     const p = project();
     const draftPlan = teamPlan();
     if (!p) {
-      setNotice("请先点击顶部项目选择打开一个项目");
+      setNotice("请先在对话框或顶部选择项目");
       return;
     }
     if (!draftPlan || draftPlan.tasks.length === 0) {
@@ -82,7 +83,7 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
         maxAgents: Number(teamMaxAgents()) || 2,
         verifyLevel: teamVerifyLevel() === "none" ? null : teamVerifyLevel(),
         model: modelSpec(),
-        contextMode: settings().contextMode,
+        approvalPolicy: teamApprovalPolicy(),
       });
       teamRunId.set(res.runId);
       teamRun.set(res.team as TeamRunState);

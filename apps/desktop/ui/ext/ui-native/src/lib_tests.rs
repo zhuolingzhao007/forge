@@ -67,27 +67,83 @@
         let settings = UiSettings {
             model: Some("magpie::anyrouter/claude-opus-5-5[1M]".into()),
             project_id: Some("project-1".into()),
-            approval_policy: Some("ask".into()),
             theme: Some("dark".into()),
             team_max_agents: Some(4),
             team_verify_level: Some("L2".into()),
             context_mode: Some(true),
+            show_shortcut_hints: Some(true),
+            thinking_level: Some("high".into()),
         };
         save_ui_settings(&dir, &settings).unwrap();
         let loaded = load_ui_settings(&dir);
         assert_eq!(loaded.model.as_deref(), Some("magpie::anyrouter/claude-opus-5-5[1M]"));
         assert_eq!(loaded.project_id.as_deref(), Some("project-1"));
-        assert_eq!(loaded.approval_policy.as_deref(), Some("ask"));
         assert_eq!(loaded.theme.as_deref(), Some("dark"));
         assert_eq!(loaded.team_max_agents, Some(4));
         assert_eq!(loaded.team_verify_level.as_deref(), Some("L2"));
         assert_eq!(loaded.context_mode, Some(true));
+        assert_eq!(loaded.show_shortcut_hints, Some(true));
+        assert_eq!(loaded.thinking_level.as_deref(), Some("high"));
         let json = settings_json(&loaded);
         assert_eq!(json["model"], "magpie::anyrouter/claude-opus-5-5[1M]");
-        assert_eq!(json["approvalPolicy"], "ask");
         assert_eq!(json["teamMaxAgents"], 4);
         assert_eq!(json["teamVerifyLevel"], "L2");
         assert_eq!(json["contextMode"], true);
+        assert_eq!(json["showShortcutHints"], true);
+        assert_eq!(json["thinkingLevel"], "high");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn events_policy_uses_persisted_thread_for_incomplete_run() {
+        let base = std::env::temp_dir().join(format!("forge-events-policy-{}", now_ms()));
+        let root = base.join("project");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let forge = forge_for(&data_dir).unwrap();
+        let project = forge.projects.open_project(&root).unwrap();
+        let first = forge
+            .runs
+            .create_run(&project.id, "first", ExecutionStrategy::Focused, RiskLevel::Low, None)
+            .unwrap();
+        let second = forge
+            .runs
+            .create_run(&project.id, "follow-up", ExecutionStrategy::Focused, RiskLevel::Low, None)
+            .unwrap();
+        forge.storage.set_run_thread_id(first.id.as_str(), first.id.as_str()).unwrap();
+        forge.storage.set_run_thread_id(second.id.as_str(), first.id.as_str()).unwrap();
+        save_thread_policy(&data_dir, first.id.as_str(), "readonly").unwrap();
+        // The second run has no agent.transcript event yet (in-flight / interrupted).
+        let detail: Value = serde_json::from_str(&events_json(&forge, second.id.as_str()).unwrap()).unwrap();
+        assert_eq!(detail["approvalPolicy"], "readonly");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn start_run_rejects_unsafe_thread_id() {
+        let base = std::env::temp_dir().join(format!("forge-start-run-thread-{}", now_ms()));
+        let root = base.join("project");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let err = start_run(
+            &data_dir,
+            &json!({"workspace": root.to_string_lossy(), "prompt": "hi", "threadId": "../escape"}),
+        );
+        assert!(err.is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn thread_policy_round_trip_and_validation() {
+        let dir = std::env::temp_dir().join(format!("forge-thread-policy-{}", now_ms()));
+        assert_eq!(load_thread_policy(&dir, "thread-1"), "allow");
+        save_thread_policy(&dir, "thread-1", "ask").unwrap();
+        assert_eq!(load_thread_policy(&dir, "thread-1"), "ask");
+        assert_eq!(load_thread_policy(&dir, "thread-2"), "allow");
+        assert!(save_thread_policy(&dir, "thread-1", "bogus").is_err());
+        assert!(save_thread_policy(&dir, "../escape", "ask").is_err());
+        save_thread_policy(&dir, "thread-1", "readonly").unwrap();
+        assert_eq!(load_thread_policy(&dir, "thread-1"), "readonly");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

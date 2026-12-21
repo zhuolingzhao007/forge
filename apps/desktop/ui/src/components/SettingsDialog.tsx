@@ -33,7 +33,9 @@ export function SettingsDialog(props: { state: AppState }) {
     const mv = s.model();
     draft.provider.set(resolveProviderId(mv, s.providers()));
     draft.defaultModel.set(mv || "auto");
-    draft.approval.set(s.settings().approvalPolicy || "allow");
+    draft.thinkingLevel.set(s.settings().thinkingLevel || "medium");
+    draft.contextMode.set(s.settings().contextMode);
+    draft.shortcutHints.set(s.settings().showShortcutHints);
     const savedTheme = s.settings().theme;
     draft.theme.set(savedTheme === "dark" || (savedTheme !== "light" && colorScheme() === "dark") ? "dark" : "light");
     draft.teamAgents.set(s.teamMaxAgents());
@@ -46,7 +48,9 @@ export function SettingsDialog(props: { state: AppState }) {
   const save = () => {
     void s.saveSettings({
       model: draft.defaultModel(),
-      approvalPolicy: draft.approval(),
+      thinkingLevel: draft.thinkingLevel(),
+      contextMode: draft.contextMode(),
+      showShortcutHints: draft.shortcutHints(),
       theme: draft.theme(),
       teamMaxAgents: Number(draft.teamAgents()) || 2,
       teamVerifyLevel: draft.teamVerify(),

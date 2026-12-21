@@ -6,10 +6,10 @@ It is implemented natively in Forge (Rust `ToolGateway` + Pi runtime tool schema
 
 ## Enabling
 
-- **Desktop UI**: toggle **Context Mode** in the top bar (`ui-settings.json`: `"contextMode": true`). The toggle applies to new single-run chats and team worker tasks; the composer shows a `Context Mode` chip while active. `/run` and `/team/start` accept a `contextMode` boolean override so a just-toggled value applies immediately.
+- **Desktop UI**: enable **Context Mode** in 设置 → 通用 (`ui-settings.json`: `"contextMode": true`). It is a global setting applied to every new chat, team worker task and historical tool retry; the top bar shows a read-only `Context Mode` badge while active. `/run` and `/team/start` always read the global setting (per-request `contextMode` overrides are ignored).
 - **CLI**:
-  - `forge run --context-mode ...`
-  - `forge team --context-mode --plan plan.json ...`
+  - `forge run --context-mode ...` (also defaults to the remembered `ui-settings.json` `contextMode` when the flag is omitted)
+  - `forge team --context-mode --plan plan.json ...` (same remembered default)
 - Off by default. Changing the toggle does not affect a run that is already executing.
 
 When enabled, the session tool list is `TOOL_NAMES + CONTEXT_TOOL_NAMES` (driven by Rust; the Pi runtime allowlist includes the ctx schemas), and the system prompt appends `CONTEXT_MODE_INSTRUCTIONS`. No runtime protocol wire fields changed.

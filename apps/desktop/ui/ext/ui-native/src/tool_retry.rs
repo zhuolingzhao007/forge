@@ -56,11 +56,16 @@ pub(crate) async fn retry_tool_with_forge(
         return Err("原工具参数为空，无法重试".into());
     }
 
+    let thread_id = forge
+        .storage
+        .get_run_thread_id(run_id)
+        .map_err(|e| e.to_string())?
+        .unwrap_or_else(|| run_id.to_string());
     let settings = load_ui_settings(data_dir);
-    let policy = match settings.approval_policy.as_deref() {
-        Some("readonly") => WritePolicy::Deny,
-        Some("ask") => {
-            return Err("当前审批策略为「每次写入前询问」，历史工具重试不会绕过审批；请改为自动允许后重试，或在对话中重新发送。".into())
+    let policy = match load_thread_policy(data_dir, &thread_id).as_str() {
+        "readonly" => WritePolicy::Deny,
+        "ask" => {
+            return Err("当前对话审批策略为「每次写入前询问」，历史工具重试不会绕过审批；请改为自动允许后重试，或在对话中重新发送。".into())
         }
         _ => WritePolicy::Allow,
     };

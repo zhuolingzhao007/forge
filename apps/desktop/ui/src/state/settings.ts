@@ -5,12 +5,13 @@ import { DEFAULT_SETTINGS, type StoreCore } from "./core";
 
 export type SettingsPatch = {
   model?: string;
-  approvalPolicy?: string;
   theme?: string;
   projectId?: string;
   teamMaxAgents?: number;
   teamVerifyLevel?: string;
   contextMode?: boolean;
+  showShortcutHints?: boolean;
+  thinkingLevel?: string;
 };
 
 /** Bootstrap, persisted preferences, model catalogue and project switching. */
@@ -30,7 +31,16 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
   };
 
   let bootstrapped = false;
-  let contextModeSeq = 0;
+  let thinkingSeq = 0;
+  let settingsQueue: Promise<unknown> = Promise.resolve();
+  const writeSettings = (payload: Record<string, unknown>): Promise<any> => {
+    const next = settingsQueue.then(
+      () => api("/settings", payload),
+      () => api("/settings", payload),
+    );
+    settingsQueue = next.catch(() => undefined);
+    return next;
+  };
 
   const refreshBootstrap = async () => {
     try {
@@ -76,7 +86,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
 
   const saveSettings = async (patch: SettingsPatch) => {
     try {
-      const data = await api("/settings", patch);
+      const data = await writeSettings(patch);
       applyCatalog(data);
       if (data.settings) {
         const next: UiSettings = { ...DEFAULT_SETTINGS, ...data.settings };
@@ -103,7 +113,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
 
   const saveProvider = async (input: ProviderInput): Promise<ProviderActionResult> => {
     try {
-      const data = await api("/settings", {
+      const data = await writeSettings({
         provider: {
           id: input.id,
           name: input.name,
@@ -124,7 +134,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
 
   const deleteProvider = async (id: string): Promise<ProviderActionResult> => {
     try {
-      const data = await api("/settings", { deleteProvider: id });
+      const data = await writeSettings({ deleteProvider: id });
       applyCatalog(data);
       setNotice(`已删除 Provider ${id}`);
       return { ok: true, message: `已删除 Provider ${id}` };
@@ -154,18 +164,19 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
     setNotice(`已重新读取模型列表（${models().length} 个）`);
   };
 
-  const setContextMode = async (enabled: boolean) => {
-    const seq = ++contextModeSeq;
-    settings.update((s) => ({ ...s, contextMode: enabled }));
+  const setThinkingLevel = async (value: string) => {
+    const prev = settings().thinkingLevel;
+    if (value === prev) return;
+    const seq = ++thinkingSeq;
+    settings.update((s) => ({ ...s, thinkingLevel: value }));
     try {
-      const data = await api("/settings", { contextMode: enabled });
-      if (seq !== contextModeSeq) return;
+      const data = await writeSettings({ thinkingLevel: value });
+      if (seq !== thinkingSeq) return;
       if (data.settings) settings.set({ ...DEFAULT_SETTINGS, ...data.settings });
-      setNotice(enabled ? "Context Mode 已开启：大输出写入本地索引，模型只看到预览与搜索结果" : "Context Mode 已关闭");
     } catch (err) {
-      if (seq !== contextModeSeq) return;
-      settings.update((s) => ({ ...s, contextMode: !enabled }));
-      setNotice("保存 Context Mode 失败: " + String(err));
+      if (seq !== thinkingSeq) return;
+      settings.update((s) => ({ ...s, thinkingLevel: prev }));
+      setNotice("保存思考程度失败: " + String(err));
     }
   };
 
@@ -176,7 +187,11 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
   };
 
   const selectProject = (p: Project) => {
-    if (anyBusy()) return;
+    if (project()?.id === p.id) return;
+    if (anyBusy()) {
+      setNotice("任务执行中，请等待完成后再切换项目");
+      return;
+    }
     project.set(p);
     resetThread();
     resetTeam();
@@ -220,7 +235,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
   };
 
   return {
-    refreshBootstrap, refreshRunLists, saveSettings, setModel, setContextMode, selectProject, openProject, openPath,
+    refreshBootstrap, refreshRunLists, saveSettings, setModel, setThinkingLevel, selectProject, openProject, openPath,
     refreshModels, saveProvider, deleteProvider, importLegacyProviders, toggleTheme,
   };
 }

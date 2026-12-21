@@ -111,6 +111,10 @@ async fn plan_team_worker(
             .map(|a| a.text)
             .unwrap_or_else(|_| "You are Forge's planning lead. Call submit_plan once.".into());
         let session_dir = data_dir.join("sessions").join(&session_id);
+        let thinking_level = load_ui_settings(data_dir)
+            .thinking_level
+            .filter(|v| valid_thinking_level(v))
+            .unwrap_or_else(|| "medium".into());
         let created = runtime
             .create_session(SessionCreateParams {
                 session_id: session_id.clone(),
@@ -118,6 +122,7 @@ async fn plan_team_worker(
                 cwd: root.to_string_lossy().into_owned(),
                 system_prompt,
                 model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
+                thinking_level: Some(thinking_level),
                 skills: vec![],
                 tools: vec![
                     "get_project_info".into(),
@@ -317,10 +322,17 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         .map(|s| VerificationLevel::parse(s).ok_or(format!("无效的验证级别: {s}")))
         .transpose()?;
     let model = parse_model_param(params);
-    let context_mode = params
-        .get("contextMode")
-        .and_then(|v| v.as_bool())
-        .unwrap_or_else(|| load_ui_settings(data_dir).context_mode.unwrap_or(false));
+    let settings = load_ui_settings(data_dir);
+    let context_mode = settings.context_mode.unwrap_or(false);
+    let thinking_level = settings
+        .thinking_level
+        .filter(|v| valid_thinking_level(v))
+        .unwrap_or_else(|| "medium".into());
+    let requested_policy = params
+        .get("approvalPolicy")
+        .and_then(|v| v.as_str())
+        .map(|p| if valid_approval_policy(p) { Ok(p.to_string()) } else { Err(format!("无效的审批策略: {p}")) })
+        .transpose()?;
     let forge = forge_for(data_dir)?;
     let root = PathBuf::from(workspace);
     let root = root.canonicalize().map_err(|e| format!("无法打开工作区: {e}"))?;
@@ -344,6 +356,11 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
     forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
     let run_id = run.id.to_string();
     forge.storage.set_run_thread_id(&run_id, &run_id).map_err(|e| e.to_string())?;
+    let approval_policy = requested_policy.unwrap_or_else(|| "allow".into());
+    if let Err(err) = save_thread_policy(data_dir, &run_id, &approval_policy) {
+        let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+        return Err(err);
+    }
     let project_id = project.id.to_string();
     let model_label = model.as_ref().map(|(p, id)| format!("{p}/{id}")).unwrap_or_default();
 
@@ -537,6 +554,8 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             model,
             started_at,
             context_mode,
+            approval_policy,
+            thinking_level,
         )
         .await;
     });

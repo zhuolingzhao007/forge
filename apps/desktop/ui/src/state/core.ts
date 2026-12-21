@@ -30,11 +30,12 @@ export type NavPage = "chat" | "runs" | "team" | "verify" | "knowledge" | "fabri
 export const DEFAULT_SETTINGS: UiSettings = {
   model: "auto",
   projectId: null,
-  approvalPolicy: "allow",
   theme: null,
   teamMaxAgents: 2,
   teamVerifyLevel: "none",
   contextMode: false,
+  showShortcutHints: false,
+  thinkingLevel: "medium",
 };
 
 /** Shared reactive state and derived selectors used by every store slice. */
@@ -46,6 +47,8 @@ export function createCore() {
   const settings = signal<UiSettings>(DEFAULT_SETTINGS);
   const project = signal<Project | null>(null);
   const model = signal("auto");
+  /** Approval policy of the current conversation thread (not global). */
+  const approvalPolicy = signal("allow");
   const draft = signal("");
   const busy = signal(false);
   const currentRun = signal<string | null>(null);
@@ -89,6 +92,7 @@ export function createCore() {
   const teamVerifyLevel = signal("none");
   const teamRun = signal<TeamRunState | null>(null);
   const teamRunId = signal<string | null>(null);
+  const teamApprovalPolicy = signal("allow");
 
   let noticeTimer: number | undefined = undefined;
   const setNotice = (msg: string) => {
@@ -139,6 +143,7 @@ export function createCore() {
     selectedRun.set(null);
     threadId.set(null);
     currentPrompt.set("");
+    approvalPolicy.set("allow");
     clearRunState();
   };
 
@@ -158,15 +163,16 @@ export function createCore() {
     teamPlan.set(null);
     teamRun.set(null);
     teamRunId.set(null);
+    teamApprovalPolicy.set("allow");
   };
 
   return {
-    projects, runs, models, providers, settings, project, model, draft, busy, currentRun, selectedRun,
+    projects, runs, models, providers, settings, project, model, approvalPolicy, draft, busy, currentRun, selectedRun,
     threadId, currentPrompt, turns, live, events, files, report, verification, plan, runMeta, usage,
     settingsOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav, inspectorOpen, notice, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
     pendingDelete, deleteBusy, deleteError,
-    teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun, teamRunId,
+    teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, teamApprovalPolicy,
     setNotice, teamRunning, anyBusy, modelSpec, filteredRuns, filteredTasks, clearRunDetail, clearRunState, resetThread, applyDetail, resetTeam,
   };
 }

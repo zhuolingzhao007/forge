@@ -10,7 +10,7 @@ Transport: UTF-8 NDJSON, one JSON-RPC 2.0 message per line. stdout is protocol-o
 | `runtime.health` | `{}` | `{ok, sessions}` |
 | `runtime.shutdown` | `{}` | `{ok}` then process exits |
 | `models.list` | `{}` | `[{provider, id}]` |
-| `session.create` | `{sessionId, workspaceId, cwd, systemPrompt, model?, skills?, tools}` | `{sessionId, model}` |
+| `session.create` | `{sessionId, workspaceId, cwd, systemPrompt, model?, thinkingLevel?, skills?, tools}` | `{sessionId, model}` |
 | `session.prompt` | `{sessionId, invocationId, message, images?: [{data, mimeType}]}` | `{accepted, invocationId}` (events follow; `images` are base64 image inputs) |
 | `session.abort` | `{sessionId}` | `{}` |
 | `session.close` | `{sessionId}` | `{closed}` |
@@ -43,6 +43,8 @@ Source tools:
 Context Mode (opt-in): when Rust requests `ctx_execute`, `ctx_batch`, `ctx_index`, `ctx_search`, `ctx_stats`, `ctx_purge`, the Pi runtime exposes matching schemas from the same `TOOL_SCHEMAS` allowlist and forwards them over the existing `tool.execute` bridge; no wire format changed. All policy, approval, indexing and search live in Rust (`crates/forge-tools/src/tools_context.rs`, `forge-store` migration `0022`); see `docs/CONTEXT_MODE.md`.
 
 Persistence: `persistence.mode = "persistent"` uses Pi `SessionManager.create/continueRecent` in `directory`; `session.restore` forces restore from the recent session file. Rust stores the session file mapping in `agent_sessions`. `forge team` may reuse one persistent Pi session per worker slot across tasks (stable system prompt + dynamic task prompt).
+
+Reasoning effort: optional `session.create.thinkingLevel` accepts `off | minimal | low | medium | high | xhigh` (any other value is rejected with JSON-RPC `-32602`). When omitted Pi uses its default `medium`; Pi clamps the requested level to the model's `thinkingLevelMap`/capabilities. Forge passes the global `ui-settings.json` `thinkingLevel` (default `medium`) for desktop chat, team planner/workers and CLI sessions.
 
 Deferred from the full design: `session.restore` over RPC, `session.compact`, `session.setModel`, `context.request`, `session.compacted`.
 

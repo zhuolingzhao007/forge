@@ -1,4 +1,5 @@
 import { findModel } from "../lib/models";
+import { THINKING_LEVELS } from "../lib/options";
 import type { ModelInfo } from "../types";
 
 export function relativeTime(ts: number): string {
@@ -184,6 +185,11 @@ export function approvalPolicyLabel(policy: string | undefined): string {
   if (policy === "ask") return "每次写入前询问";
   if (policy === "readonly") return "只读模式";
   return "项目内自动允许写入";
+}
+
+export function thinkingLevelLabel(level: string | undefined): string {
+  const found = THINKING_LEVELS.find((item) => item.value === level);
+  return found ? found.short : "中";
 }
 
 export function isActiveStatus(status: string): boolean {

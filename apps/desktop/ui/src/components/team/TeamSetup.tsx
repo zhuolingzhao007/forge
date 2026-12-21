@@ -1,26 +1,27 @@
-import { Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import { AGENT_OPTIONS, TEAM_VERIFY_OPTIONS } from "../../lib/options";
 import type { AppState } from "../../store";
-import { approvalPolicyLabel, modelLabel } from "../../ui/format";
+import { modelLabel } from "../../ui/format";
 import { Btn, Chip, FormSelect, inputClass } from "../../ui/primitives";
+import { ApprovalPolicyPopover } from "../ApprovalPolicyPopover";
 import { TeamPlanPreview } from "./TeamPlanPreview";
 
 /** 团队任务设置：目标输入、计划生成/审阅与执行参数。 */
 export function TeamSetup(props: { s: AppState }) {
   const s = props.s;
+  const planOpen = signal(false);
   const plan = () => s.teamPlan();
   const tasks = () => (plan() ? plan()!.tasks : []);
   const modelDisplay = () => modelLabel(s.model(), s.models());
-  const approvalLabel = () => approvalPolicyLabel(s.settings().approvalPolicy);
 
   return (
     <View class="flex-col gap-3">
       <If when={s.project() === null}>
         <View class="items-center pt-16">
           <Text class="text-[15px] text-foreground" style={{ fontWeight: 600 }}>还没有打开项目</Text>
-          <Text class="text-[13px] text-muted-foreground pt-1.5">先在顶部选择项目，再让团队拆分任务并行执行。</Text>
+          <Text class="text-[13px] text-muted-foreground pt-1.5">先在对话框或顶部选择项目，再让团队拆分任务并行执行。</Text>
         </View>
       </If>
 
@@ -120,7 +121,13 @@ export function TeamSetup(props: { s: AppState }) {
                 <Text class="text-[11.5px] text-muted-foreground">当前模型与审批策略</Text>
                 <View class="flex-row items-center gap-1.5 flex-wrap">
                   <Chip label={modelDisplay()} />
-                  <Chip label={approvalLabel()} />
+                  <ApprovalPolicyPopover
+                    value={s.teamApprovalPolicy()}
+                    onChange={(v) => s.teamApprovalPolicy.set(v)}
+                    open={planOpen}
+                    setOpen={planOpen.set}
+                    testID="team-approval-policy"
+                  />
                 </View>
               </View>
             </View>

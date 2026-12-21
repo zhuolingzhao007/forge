@@ -83,9 +83,7 @@ async fn retry_respects_readonly_policy_without_overwriting_error() {
         created_at: now_ms(),
     };
     forge.storage.insert_tool_call(&call).unwrap();
-    let mut settings = UiSettings::default();
-    settings.approval_policy = Some("readonly".into());
-    save_ui_settings(&data_dir, &settings).unwrap();
+    save_thread_policy(&data_dir, run.id.as_str(), "readonly").unwrap();
 
     let result = retry_tool_with_forge(forge.clone(), &data_dir, &json!({"runId": run.id.as_str(), "callId": call.id})).await;
     assert!(result.is_err());

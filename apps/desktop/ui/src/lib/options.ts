@@ -22,8 +22,25 @@ export const TEAM_VERIFY_OPTIONS: SelectOption[] = [
   ...VERIFY_LEVELS.map(({ value, title }) => ({ value, title })),
 ];
 
-export const APPROVAL_POLICY_OPTIONS: SelectOption[] = [
-  { value: "allow", title: "项目内写入自动允许（当前）" },
-  { value: "ask", title: "每次写入前询问" },
-  { value: "readonly", title: "只读模式" },
+export const THINKING_LEVELS = [
+  { value: "off", title: "关闭（不思考）", short: "关闭" },
+  { value: "minimal", title: "极低（minimal）", short: "极低" },
+  { value: "low", title: "低（low）", short: "低" },
+  { value: "medium", title: "中（默认 · medium）", short: "中" },
+  { value: "high", title: "高（high）", short: "高" },
+  { value: "xhigh", title: "最高（Max · xhigh）", short: "最高" },
+];
+
+export const THINKING_LEVEL_OPTIONS: SelectOption[] = THINKING_LEVELS.map(({ value, title }) => ({ value, title }));
+
+export type ApprovalPolicyOption = {
+  value: string;
+  label: string;
+  description: string;
+};
+
+export const APPROVAL_POLICY_OPTIONS: ApprovalPolicyOption[] = [
+  { value: "allow", label: "项目内自动允许写入", description: "读写文件与执行命令不再询问（仅本次对话）" },
+  { value: "ask", label: "每次写入前询问", description: "写入文件或执行命令前显示审批卡片" },
+  { value: "readonly", label: "只读模式", description: "禁止写入文件与执行命令" },
 ];

@@ -2,6 +2,7 @@ import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import { modelValue } from "../../lib/models";
+import { THINKING_LEVEL_OPTIONS } from "../../lib/options";
 import type { AppState } from "../../store";
 import { Btn, Chip, Field, FormSelect, inputClass } from "../../ui/primitives";
 import type { SettingsDraft } from "./draft";
@@ -398,7 +399,7 @@ export function ModelsTab(props: { s: AppState; draft: SettingsDraft }) {
         </If>
       </Section>
       <Divider />
-      <Section title="默认模型" description="新对话和新团队任务会默认使用这个模型；也可以在顶部模型选择器临时切换。">
+      <Section title="默认模型" description="新对话和新团队任务会默认使用这个模型与思考程度；也可以直接在顶部切换。">
         <Field label="模型">
           <FormSelect
             value={d.defaultModel()}
@@ -408,8 +409,24 @@ export function ModelsTab(props: { s: AppState; draft: SettingsDraft }) {
             testID="settings-default-model"
           />
         </Field>
+        <Field label="思考程度（Reasoning Effort）">
+          <FormSelect
+            value={d.thinkingLevel()}
+            items={THINKING_LEVEL_OPTIONS}
+            onChange={(v) => d.thinkingLevel.set(v)}
+            accessibilityLabel="思考程度"
+            testID="settings-thinking-level"
+          />
+        </Field>
         <InfoBox>
-          <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>{authHint()}</Text>
+          <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
+            {authHint()}
+          </Text>
+        </InfoBox>
+        <InfoBox>
+          <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
+            默认是「中（medium）」（Pi SDK 默认值）。模型不支持所选档位时由 Pi 按模型能力自动调整到可用档位（例如只声明 low / high / off 的模型，中会落到高）；对桌面端对话、团队任务与 CLI 生效。
+          </Text>
         </InfoBox>
       </Section>
     </View>
