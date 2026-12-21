@@ -29,7 +29,7 @@ nsh package --target web     # or ios, android, macos, linux, windows
 ```
 
 `nsh` describes the crate's exports with a small program of the crate and builds the app's hosts with it linked in.
-TSX edits are hot updates; Rust edits rebuild and restart the app. The first build writes the crate's TypeScript declarations into
+TSX edits are hot updates; Rust edits rebuild while the app keeps running and are applied in place (do not restart the host for code changes; `scripts/restart-ui.sh --force` is only for a stuck host). The first build writes the crate's TypeScript declarations into
 `.nsh/types/ui-native.d.ts`, doc comments included.
 
 A function or a member runs the way its Rust signature says: one that is not `async` runs inside the TSX call and

@@ -251,6 +251,15 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             let candidates = forge.lab().list_candidates(limit_param(params, 50, 200)).map_err(|e| e.to_string())?;
             Ok(json!({"candidates": candidates}).to_string())
         }
+        "/lab/candidate/create" => {
+            let snapshot = str_param(params, "snapshot_id").ok_or("missing snapshot_id")?;
+            let project = str_param(params, "project_id");
+            let candidate = forge
+                .lab()
+                .create_candidate(project.as_deref(), &snapshot, None)
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"candidate": candidate}).to_string())
+        }
         "/lab/releases" => {
             let target = str_param(params, "target");
             let bundles = forge.lab().list_bundles(target, limit_param(params, 50, 200)).map_err(|e| e.to_string())?;

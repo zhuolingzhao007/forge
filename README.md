@@ -247,5 +247,5 @@ Note: storage layer still uses `rusqlite` (not SQLx); UUIDs are v4 string IDs. S
 - UI is TSX + `nsh-shadcn` (`apps/desktop/ui`), Rust bridge in `ext/ui-native`.
 - Start dev host with the cached Cargo fork so builds reuse `~/.cargo/targets`:
   `cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh run .`
-- TSX edits hot-reload in place; do not restart the host for UI changes.
+- TSX edits hot-reload in place; Rust edits rebuild while the app keeps running and are applied in place. Do not restart the host for code changes: `scripts/restart-ui.sh` only triggers an in-place rebuild when a host is alive and launches one when it is not.
 - Layered components: `src/store.ts` (composition root), `src/state/` (reactive slices), `src/lib/` (pure helpers), `src/ui/` (primitives/page layout/format), `src/api.ts`, `src/types.ts`, page shells in `src/components/` (`TopBar`, `Sidebar`, `RunsView`, `VerifyView`, `KnowledgeView`, `SettingsDialog.tsx`) and feature groups `src/components/{chat,inspector,settings,team}/`.

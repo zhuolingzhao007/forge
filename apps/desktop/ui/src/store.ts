@@ -210,7 +210,6 @@ export function createAppState() {
     opportunities: engineering.opportunities, proposals: engineering.proposals,
     experiments: engineering.experiments, activeRevisions: engineering.activeRevisions,
     promotions: engineering.promotions, evolutionBusy: engineering.evolutionBusy,
-    labOpportunities: engineering.labOpportunities, labProposals: engineering.labProposals,
     labCandidates: engineering.labCandidates, labBundles: engineering.labBundles,
     labActive: engineering.labActive, labBusy: engineering.labBusy,
     loadFabric: engineering.loadFabric, forkLayer: engineering.forkLayer,
@@ -220,6 +219,7 @@ export function createAppState() {
     autoEvolve: engineering.autoEvolve,
     promoteProposal: engineering.promoteProposal, rejectProposal: engineering.rejectProposal,
     rollbackTarget: engineering.rollbackTarget, loadLab: engineering.loadLab,
+    createLabCandidate: engineering.createLabCandidate,
     promoteBundle: engineering.promoteBundle, rollbackBundle: engineering.rollbackBundle,
     // approvals, navigation, knowledge, verification
     approve, selectNav, loadKnowledge, addKnowledge, runVerify,

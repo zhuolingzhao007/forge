@@ -27,8 +27,7 @@ Forge：local-first 软件工程 agent 平台，由 NSH 桌面工作台（TSX + 
   - `./target/debug/forge snapshot --data-dir /tmp/forge-check --json` → 输出 `{"projects":[],"runs":[],"sequence":0}`
   - 注意：需先 `pnpm build:runtime` 生成 `runtime/pi/dist/main.js`
 - 桌面 UI 启动：`cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh run .`
-  - 重启用 `scripts/restart-ui.sh`（launchd 托管、带 `--auto-reload`）。不要在正在运行的 app 的 agent 里直接 kill `nsh run` 或 `launchctl remove` 当前宿主——那会连带杀掉 agent 自己，后面的启动步骤就不会执行。
-  - 启动后连接 dev server `ws://127.0.0.1:8791/ws`，窗口显示 Forge 工作台；TSX 改动热更新，Rust 改动自动重建重启
+  - 代码更新不需要重启宿主：`--auto-reload` 会在宿主运行时原地重建 Rust/TSX（日志：`the app's Rust code changed: building it while the app runs`），窗口不会关闭。`scripts/restart-ui.sh` 在已有 dev host 时只触发原地重建，没有宿主时才用 launchd 后台拉起；不要为更新代码去 kill `nsh run` / `launchctl remove` 当前宿主（会连带杀掉 app 内的 agent，重启步骤也可能执行不到）。只有宿主卡死时才用 `scripts/restart-ui.sh --force`。
   - 该环境已验证可启动并连接；无 HTTP 健康检查地址
 - UI 类型检查：`cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh check`（已验证）
 - 已知不可用：`nsh test` 无头测试运行器在本机会一直挂起超时（README 已记录，`apps/desktop/ui/App.test.tsx` 因此未纳入 test-command）

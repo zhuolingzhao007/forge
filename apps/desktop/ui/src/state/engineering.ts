@@ -38,8 +38,6 @@ export function createEngineering(core: StoreCore) {
   const promotions = signal<PromotionRecord[]>([]);
   const evolutionBusy = signal(false);
 
-  const labOpportunities = signal<EvolutionOpportunity[]>([]);
-  const labProposals = signal<EvolutionProposal[]>([]);
   const labCandidates = signal<LabCandidate[]>([]);
   const labBundles = signal<RuntimeBundle[]>([]);
   const labActive = signal<ActiveRevision[]>([]);
@@ -255,18 +253,35 @@ export function createEngineering(core: StoreCore) {
 
   const loadLab = async () => {
     try {
-      const [improvements, candidates, releases] = await Promise.all([
-        api("/lab/improvements", { limit: 100 }),
+      const [candidates, releases] = await Promise.all([
         api("/lab/candidates", { limit: 100 }),
         api("/lab/releases", { limit: 100 }),
       ]);
-      labOpportunities.set(improvements.opportunities || []);
-      labProposals.set(improvements.proposals || []);
       labCandidates.set(candidates.candidates || []);
       labBundles.set(releases.bundles || []);
       labActive.set(releases.active || []);
     } catch (err) {
       core.setNotice("读取实验室失败: " + String(err));
+    }
+  };
+
+  const createLabCandidate = async () => {
+    if (labBusy()) return;
+    labBusy.set(true);
+    try {
+      const snapshots = await api("/fabric/snapshots", { project_id: projectId(), limit: 1 });
+      const latest = (snapshots.snapshots || [])[0];
+      if (!latest) {
+        core.setNotice("还没有快照：先运行一次任务，再回实验室建候选");
+        return;
+      }
+      const res = await api("/lab/candidate/create", { project_id: projectId(), snapshot_id: latest.id });
+      core.setNotice("已从快照 " + String(latest.id).slice(0, 8) + " 创建候选，下一步在终端构建它");
+      if (res.candidate) await loadLab();
+    } catch (err) {
+      core.setNotice("创建实验室候选失败: " + String(err));
+    } finally {
+      labBusy.set(false);
     }
   };
 
@@ -302,10 +317,10 @@ export function createEngineering(core: StoreCore) {
     snapshots, layers, selectedLayerId, layerDiff, fabricBusy,
     graphSymbols, graphDepth, graphContext, graphBusy,
     opportunities, proposals, experiments, activeRevisions, promotions, evolutionBusy,
-    labOpportunities, labProposals, labCandidates, labBundles, labActive, labBusy,
+    labCandidates, labBundles, labActive, labBusy,
     loadFabric, forkLayer, selectLayer, writeLayerFile, materializeLayer, runGraphContext,
     loadEvolution, scanOpportunities, autoEvolve, promoteProposal, rejectProposal, rollbackTarget,
-    loadLab, promoteBundle, rollbackBundle,
+    loadLab, createLabCandidate, promoteBundle, rollbackBundle,
   };
 }
 
