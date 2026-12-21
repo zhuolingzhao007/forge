@@ -137,14 +137,9 @@ export function createCore() {
   const anyBusy = () => busy() || teamRunning();
 
   const modelSpec = (): { provider: string; id: string } | null => parseModelValue(model());
-  const filteredRuns = () => {
-    const p = project();
-    if (!p) return runs();
-    return runs().filter((r) => r.projectId === p.id);
-  };
 
-  /** Runs grouped into conversation tasks (one task per thread). */
-  const filteredTasks = () => groupTasks(filteredRuns());
+  /** Recent tasks across every project (one task per thread), so switching projects keeps history visible. */
+  const filteredTasks = () => groupTasks(runs());
 
   /** Clears detail signals for the current run without touching the turn list. */
   const clearRunDetail = (keepVerifyResult = false) => {
@@ -211,7 +206,7 @@ export function createCore() {
     pendingDelete, deleteBusy, deleteError,
     teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, teamSourceThread, teamSourceRun, teamApprovalPolicy,
     teamModel, teamThinkingLevel, teamAttachments,
-    setNotice, teamRunning, anyBusy, modelSpec, filteredRuns, filteredTasks, clearRunDetail, clearRunState, resetThread, applyDetail, resetTeam,
+    setNotice, teamRunning, anyBusy, modelSpec, filteredTasks, clearRunDetail, clearRunState, resetThread, applyDetail, resetTeam,
   };
 }
 

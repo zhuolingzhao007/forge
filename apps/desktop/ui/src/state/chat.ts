@@ -1,7 +1,7 @@
 import { api } from "../api";
 import { attachmentMetaOf, attachmentPayloadOf } from "../lib/attachments";
 import { emptyTurn, turnFromDetail } from "../lib/turns";
-import type { RunDetail, TaskRow } from "../types";
+import type { Project, RunDetail, TaskRow } from "../types";
 import { approvalPolicyLabel } from "../ui/format";
 import type { StoreCore } from "./core";
 
@@ -9,12 +9,13 @@ type ChatDeps = {
   clearAttachments: () => void;
   requestPoll: () => void;
   refreshRunLists: () => Promise<void>;
+  selectProject: (p: Project) => void;
 };
 
 /** Single-run chat lifecycle: sending, finishing, cancelling, loading history. */
 export function createChat(core: StoreCore, deps: ChatDeps) {
   const {
-    runs, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, live,
+    runs, projects, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, live,
     attachments, nav, setNotice, teamRunning, anyBusy, modelSpec, applyDetail, resetThread, clearRunDetail,
     teamRun, teamRunId, pendingDelete, deleteBusy, deleteError, approvalPolicy, teamApprovalPolicy,
     model, thinkingLevel, settings, files, toolCalls,
@@ -78,6 +79,11 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       const runIds = group.length > 0 ? group.map((r) => r.id) : [taskId];
       const details = await Promise.all(runIds.map((id) => api("/events", { run_id: id }) as Promise<RunDetail>));
       const latest = details[details.length - 1];
+      // Sidebar lists tasks from every project: opening one follows its project so
+      // the composer model/project chips and follow-up workspace stay consistent.
+      const taskProjectId = latest.run?.projectId || group[0]?.projectId;
+      const taskProject = projects().find((p) => p.id === taskProjectId);
+      if (taskProject && taskProject.id !== project()?.id) deps.selectProject(taskProject);
       const latestId = runIds[runIds.length - 1];
       selectedRun.set(latestId);
       nav.set("chat");

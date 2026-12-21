@@ -1,7 +1,7 @@
 import { Scroll, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState, NavPage } from "../store";
-import { relativeTime, statusLabel, strategyLabel } from "../ui/format";
+import { relativeTime, statusLabel } from "../ui/format";
 import { Btn, IconBtn, StatusDot } from "../ui/primitives";
 
 type NavItem = { id: NavPage; label: string; icon: string };
@@ -111,7 +111,7 @@ export function Sidebar(props: { state: AppState }) {
                     </Text>
                   </View>
                   <Text class="text-[11.5px] text-muted-foreground pl-3 truncate">
-                    {statusLabel(task().status)} · {strategyLabel(task().strategy)} · {task().runCount > 1 ? `${task().runCount} 轮 · ` : ""}{relativeTime(task().updatedAt)}
+                    {task().project} · {statusLabel(task().status)} · {task().runCount > 1 ? `${task().runCount} 轮 · ` : ""}{relativeTime(task().updatedAt)}
                   </Text>
                 </View>
                 <View style={{ paddingTop: 6, paddingRight: 4, flexShrink: 0 }}>

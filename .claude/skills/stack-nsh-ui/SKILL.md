@@ -29,6 +29,12 @@ description: 本项目 NSH 桌面 UI（apps/desktop/ui 的 TSX + nsh-shadcn 与 
 4. 验证：`cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh check`；需要看界面时 `PATH="$HOME/.cargo/bin:$PATH" nsh run .`（TSX 热更新，Rust 改动会重建重启）
 5. 改 UI 测试时更新 `App.test.tsx`（当前测试断言窗口文本包含 "Forge" 与 "任务对话"）
 
+### 用 NSH base 组件做 diff / 只读代码查看
+1. API 以 `apps/desktop/ui/.nsh/types/nsh/base.d.ts` 为准：先 grep `interface XxxProps` / `export declare const Xxx`，再查本 skill 与 `docs/UI_SPEC.md`；**不要读 `~/.cargo/registry` 下的 `nsh-base`/`nsh-core` crate 源码**（确需核对边界行为时只读单个相关函数，读完即停）。
+2. `DiffView`（`nsh/base`）：`patch` 接 unified diff（`--- path\n+++ path\n@@ … @@`，兼容 `git diff` 格式；设置了 `oldValue`/`newValue` 时不用 `patch`）、`oldValue`/`newValue`、`language`、`layout`（默认并排，统一视图用 `"unified"`）、`inline`（`"wordAlt"`/`"word"`/`"char"`/`"none"`）、`contextLines`（默认 3）；`ref: DiffViewRef` 有 `hunks()`、`stats()`、`goToHunk(i)`、`expand()`、`collapseAll()`。
+3. `Editor`（`nsh/base`）：`value`、`readOnly`、`language`（名称/扩展名/文件名均可）、`decorations`；`ref: EditorRef` 有 `value()`、`setValue`、`scrollToLine(line)`。
+4. `EditorDecoration`：`range` 为 `{ start: EditorPosition, end: EditorPosition }`（`line` 从 0，`column` 为行内 UTF-16 code unit 偏移）；`lineClass` 作用于 range 覆盖行的整行背景，`gutter` 在行号前标色条，`overviewRuler` 在右侧概览条标记；空 range 表示两行边界（删除行）。
+
 ### 给 Rust bridge 加路由
 1. `ext/ui-native/src/lib.rs`：`handle` 的 `match route` 加分支 → 解析 body JSON → 调 `Forge::open(&default_data_dir())` 的已有服务或新服务
 2. 错误用 `Err(String)` 返回，前端 `api()` 会 reject 到 `try/catch`
@@ -56,3 +62,5 @@ description: 本项目 NSH 桌面 UI（apps/desktop/ui 的 TSX + nsh-shadcn 与 
 
 ## 经验规则（由 /retro 根据实际运行自动追加，每条注明日期和依据）
 - [2026-12-21 ×1] 仅 macOS 原生宿主（`nsh run .`），没有 web 目标：`ext/ui-native` 依赖 tokio/SQLite 无法编译到 wasm，不要用 `nsh run --target web` 或为 web 端改兼容；端到端验证用 `nsh run .` + `nsh test --attach`（`docs/UI_SPEC.md` 已写明）。来源：thunder 会话（用户确认「有 macOS 端、没有 web 端」）
+- [2026-12-21 ×1] NSH base 组件（DiffView/Editor/Dialog 等）API 先查 `.nsh/types/nsh/base.d.ts` + 本 skill + `docs/UI_SPEC.md`；不要读 `~/.cargo/registry` 的 `nsh-*` crate 源码；派审查/探索子 agent 时同样写明来源与调用次数上限。来源：thunder 5fc39434（review:nsh 跑 51 分钟、319 次 Bash + 56 次 Read 大量翻 crate 源码未收敛；用户「为什么会去看nsh的源码？让你看文档，看skill就知道怎么用」）
+- [2026-12-21 ×1] 界面截图验证：先裁到目标窗口并压到 ≤1000px 宽 / ≤150KB 再 Read，迭代中不要反复读全屏大图（单张 base64 300–900KB）。来源：thunder 5fc39434（77 张截图共 29.7MB base64，上下文 92 万 token，用户「700kde 会话内容？你在干什么」）

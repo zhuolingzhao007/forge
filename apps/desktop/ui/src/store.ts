@@ -24,10 +24,22 @@ export function createAppState() {
   const requestPoll = () => {
     void pollLive();
   };
+  const engineering = createEngineering(core);
+  const files = createFiles(core);
+  /** Switching projects invalidates the cached file tree and closes any file review. */
+  const selectProject = (p: Project) => {
+    const switching = core.project()?.id !== p.id && !core.anyBusy();
+    settings.selectProject(p);
+    if (switching) {
+      files.resetProjectTree();
+      files.closeFileReview();
+    }
+  };
   const chat = createChat(core, {
     clearAttachments: attachments.clearAttachments,
     requestPoll,
     refreshRunLists: settings.refreshRunLists,
+    selectProject,
   });
   const team = createTeam(core, {
     clearTeamAttachments,
@@ -35,8 +47,6 @@ export function createAppState() {
     refreshRunLists: settings.refreshRunLists,
     loadRun: chat.loadRun,
   });
-  const engineering = createEngineering(core);
-  const files = createFiles(core);
 
   let polling = false;
   async function pollLive() {
@@ -129,15 +139,6 @@ export function createAppState() {
     if (id === "lab") void engineering.loadLab();
   };
 
-  /** Switching projects invalidates the cached file tree and closes any file review. */
-  const selectProject = (p: Project) => {
-    const switching = core.project()?.id !== p.id && !core.anyBusy();
-    settings.selectProject(p);
-    if (switching) {
-      files.resetProjectTree();
-      files.closeFileReview();
-    }
-  };
   const openProject = async () => {
     files.resetProjectTree();
     files.closeFileReview();

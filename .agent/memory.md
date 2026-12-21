@@ -51,7 +51,10 @@
 - [2026-12-21 ×1] NSH 改完先看 dev server 日志确认重建（`✓ Built App.tsx` + 新的 build/connected），再截图验证；只截窗口用 `screencapture -x -l<windowID>`（CGWindowList 取 ID，host 重启后 ID 会变；本机 python3 无 Quartz，用 `swift -e` CoreGraphics）。来源：thunder 30550167（「好像没有任何变化哎」）
 - [2026-12-21 ×1] 桌面会话策略与思考程度：审批策略按对话 thread 持久化在 `$FORGE_DATA_DIR/policies/<threadId>.json`（`/run`、`/team/start` 接收 `approvalPolicy`，`/thread/policy` 更新，`/events` 返回，删除任务清理策略文件）；项目、模型、思考程度、审批策略选择器全部放在共享 `Composer` 底部一行（无边框紧凑 chips）且仅作用于当前对话：模型/思考不写全局默认（设置 → 模型与供应商只配置新对话默认值），`/run` 接收 `thinkingLevel` 并写入 transcript，`/events` 返回 `modelRef`/`thinkingLevel` 供重新打开任务时恢复；新对话/切换项目时重置为设置默认值；团队 composer 复用同一组件（`TeamComposer`，teamGoal/teamAttachments/teamModel/teamThinkingLevel/teamApprovalPolicy），`/team/plan`、`/team/start` 接收 `attachments`、`thinkingLevel`、`model` 并把图片与文本后缀传给 planner 与每个 worker；团队与 CLI 使用保存的默认思考程度。粘贴大文本只保留前 2 行 × 80 字预览 + 总字数/行数；图片缩略图 96×68。窗口为隐藏系统标题栏 + 自绘顶栏（`desktop={{ windowDrag: true }}`，左侧 `Math.max(titleBar().left, 78) + 12` 避让 macOS 交通灯），顶栏只保留品牌、Context Mode 状态、运行时状态、主题与设置。来源：桌面需求调整 + 独立 review + 对话内选择器调整 + 共享 Composer 原型与实现
 
+- [2026-12-21 ×1] NSH base 组件（DiffView/Editor/Dialog 等）API 先查 `.nsh/types/nsh/base.d.ts`（`interface XxxProps` / `export declare const Xxx`）与 `.claude/skills/stack-nsh-ui/SKILL.md`，不要读 `~/.cargo/registry` 下的 `nsh-*` crate 源码；派审查/探索子 agent 也要写明依据来源与调用次数上限（≤15–20 次或 ≤15 分钟）。来源：thunder 5fc39434（review workflow 3 个 agent 中 2 个跑 51 分钟未收敛，用户质问「让你看文档，看skill就知道怎么用」）
+
 ## 用户对本项目的偏好
 
-- [2026-12-21 ×1] 界面改动靠热更新，不要重启 `nsh run`（用户会实时看界面）；截图只截 Forge 窗口本身，不要全屏/其他窗口。来源：thunder 30550167（「这个是热更新的，不需要你重启」「截图时只截取这个 Forge 的截图」）
+- [2026-12-21 ×2] 界面改动靠热更新，不要重启 `nsh run`（用户会实时看界面）；截图只截 Forge 窗口本身，不要全屏/其他窗口；Read 前先裁到目标窗口并压到 ≤1000px 宽 / ≤150KB，迭代中不要反复读全屏/大图。来源：thunder 30550167（「这个是热更新的，不需要你重启」「截图时只截取这个 Forge 的截图」）+ 5fc39434（77 张截图 29.7MB base64 → 上下文 92 万 token、单次响应等 45 分钟，用户「700kde 会话内容？你在干什么」）
+- [2026-12-21 ×1] 一次列出多条问题时，先用编号逐条复述全部问题（一行一条、不合并）再动手，不要长时间静默探索。来源：thunder 5fc39434（被中断并追问「我让你改的是哪几个问题？直接回复」）
 
