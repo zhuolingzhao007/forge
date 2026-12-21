@@ -9,6 +9,7 @@ type TeamDeps = {
   clearTeamAttachments: () => void;
   requestPoll: () => void;
   refreshRunLists: () => Promise<void>;
+  loadRun: (taskId: string) => Promise<void>;
 };
 
 /** Multi-agent team page state transitions and run polling lifecycle. */
@@ -16,7 +17,7 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
   const {
     runs, project, teamModel, teamThinkingLevel, teamAttachments, teamGoal, teamPlanning, teamPlan,
     teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, teamApprovalPolicy, selectedRun, nav, notice,
-    setNotice, teamRunning, applyDetail, resetTeam, clearRunState,
+    setNotice, teamRunning, applyDetail, resetTeam, clearRunDetail, clearRunState, threadId, live,
   } = core;
   const teamModelSpec = () => parseModelValue(teamModel() || "auto");
 
@@ -53,6 +54,9 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
         teamRun.set(null);
         teamRunId.set(null);
         selectedRun.set(null);
+        // A fresh plan generated from the Team page starts a new task. Plans
+        // handed off from Chat use usePlanForTeam and keep their source thread.
+        threadId.set(null);
         setNotice("团队计划已生成，可审阅后启动");
         nav.set("team");
       }
@@ -90,6 +94,8 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
     if (teamRunning()) return;
     setNotice("");
     try {
+      const activeThread = threadId();
+      const sourceRun = selectedRun();
       const res = await api("/team/start", {
         workspace: p.root,
         plan: draftPlan,
@@ -98,12 +104,18 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
         model: teamModelSpec(),
         thinkingLevel: teamThinkingLevel(),
         approvalPolicy: teamApprovalPolicy(),
+        threadId: activeThread || undefined,
+        sourceRunId: sourceRun || undefined,
         attachments: teamAttachments().map(attachmentPayloadOf),
       });
       teamRunId.set(res.runId);
       teamRun.set(res.team as TeamRunState);
-      clearRunState();
+      // Keep the source conversation turns: the team run is another stage of
+      // the same task, not a replacement task.
+      live.set(null);
+      clearRunDetail();
       selectedRun.set(res.runId);
+      threadId.set(res.threadId || activeThread || res.runId);
       runs.update((list) => [
         {
           id: res.runId,
@@ -113,11 +125,12 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
           strategy: res.strategy || "parallel",
           request: res.request || `团队任务：${draftPlan.objective || "团队任务"}`,
           createdAt: Date.now(),
+          threadId: res.threadId || activeThread || res.runId,
         },
         ...list,
       ]);
       deps.clearTeamAttachments();
-      nav.set("team");
+      nav.set("chat");
       deps.requestPoll();
     } catch (err) {
       setNotice("启动团队失败: " + String(err));
@@ -141,8 +154,24 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
     deps.clearTeamAttachments();
     clearRunState(true);
     selectedRun.set(null);
+    threadId.set(null);
     nav.set("team");
     setNotice("");
+  };
+
+  const linkTeamRun = async (targetTaskId: string) => {
+    const rid = teamRunId() || teamRun()?.runId;
+    if (!rid || !targetTaskId || teamRunning()) return;
+    try {
+      await api("/team/link", { runId: rid, threadId: targetTaskId });
+      threadId.set(targetTaskId);
+      await deps.refreshRunLists();
+      await deps.loadRun(targetTaskId);
+      nav.set("chat");
+      setNotice("已将团队任务归并到对话任务");
+    } catch (err) {
+      setNotice("归并团队任务失败: " + String(err));
+    }
   };
 
   const finishTeamRun = async (rid: string) => {
@@ -162,5 +191,5 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
     }
   };
 
-  return { generateTeamPlan, usePlanForTeam, startTeam, cancelTeam, resetTeamForm, finishTeamRun };
+  return { generateTeamPlan, usePlanForTeam, startTeam, cancelTeam, resetTeamForm, linkTeamRun, finishTeamRun };
 }

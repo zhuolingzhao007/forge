@@ -22,30 +22,26 @@ pub(crate) fn is_safe_id(id: &str) -> bool {
 
 /// Lists recent runs with their effective task/thread id for sidebar grouping.
 pub(crate) fn list_runs_json(forge: &Forge) -> Result<Vec<Value>, String> {
-    let projects = forge.projects.list().map_err(|e| e.to_string())?;
-    let mut runs = Vec::new();
-    for project in projects {
-        let entries = forge
-            .storage
-            .list_runs_with_thread(Some(project.id.as_str()), 200)
-            .map_err(|e| e.to_string())?;
-        for (run, thread_id) in entries {
-            runs.push(json!({
+    let entries = forge
+        .storage
+        .list_recent_runs_with_project(200)
+        .map_err(|e| e.to_string())?;
+    Ok(entries
+        .into_iter()
+        .map(|(run, thread_id, project)| {
+            json!({
                 "id": run.id,
-                "projectId": project.id,
-                "project": project.name,
+                "projectId": run.project_id,
+                "project": project,
                 "status": run.status.as_str(),
                 "strategy": run.strategy.as_str(),
                 "request": run.request,
                 "createdAt": run.created_at,
                 "updatedAt": run.updated_at,
                 "threadId": thread_id,
-            }));
-        }
-    }
-    runs.sort_by(|a, b| b["createdAt"].as_i64().unwrap_or(0).cmp(&a["createdAt"].as_i64().unwrap_or(0)));
-    runs.truncate(200);
-    Ok(runs)
+            })
+        })
+        .collect())
 }
 
 fn remove_data_entry(dir: &Path, name: &str) {
@@ -75,16 +71,14 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
     let forge = forge_for(data_dir)?;
     let entries = forge
         .storage
-        .list_runs_with_thread(None, 100_000)
+        .list_runs_for_task(task_id, 100_000)
         .map_err(|e| e.to_string())?;
     let mut ids: Vec<String> = Vec::new();
     let mut thread_ids: Vec<String> = Vec::new();
     for (run, thread_id) in entries {
-        if run.id.as_str() == task_id || thread_id == task_id {
-            ids.push(run.id.to_string());
-            if !thread_ids.contains(&thread_id) {
-                thread_ids.push(thread_id);
-            }
+        ids.push(run.id.to_string());
+        if !thread_ids.contains(&thread_id) {
+            thread_ids.push(thread_id);
         }
     }
     if ids.is_empty() {

@@ -32,6 +32,7 @@ export function createAppState() {
     clearTeamAttachments,
     requestPoll,
     refreshRunLists: settings.refreshRunLists,
+    loadRun: chat.loadRun,
   });
   const engineering = createEngineering(core);
 
@@ -165,7 +166,7 @@ export function createAppState() {
     settings: core.settings, project: core.project, model: core.model, thinkingLevel: core.thinkingLevel, approvalPolicy: core.approvalPolicy, draft: core.draft, busy: core.busy,
     currentRun: core.currentRun, selectedRun: core.selectedRun, threadId: core.threadId,
     currentPrompt: core.currentPrompt, turns: core.turns, live: core.live, events: core.events,
-    files: core.files, report: core.report, verification: core.verification, plan: core.plan,
+    files: core.files, selectedFiles: core.selectedFiles, selectedFile: core.selectedFile, report: core.report, verification: core.verification, plan: core.plan,
     runMeta: core.runMeta, usage: core.usage, settingsOpen: core.settingsOpen, dataDir: core.dataDir,
     appVersion: core.appVersion, piDir: core.piDir, legacyPiDir: core.legacyPiDir,
     modelConfigError: core.modelConfigError, attachments: core.attachments, nav: core.nav,
@@ -179,9 +180,10 @@ export function createAppState() {
     teamModel: core.teamModel, teamThinkingLevel: core.teamThinkingLevel, teamAttachments: core.teamAttachments,
     // selectors
     teamRunning: core.teamRunning, anyBusy: core.anyBusy, filteredTasks: core.filteredTasks, modelSpec: core.modelSpec,
+    selectFile: core.selectFile,
     // team
     generateTeamPlan: team.generateTeamPlan, usePlanForTeam: team.usePlanForTeam, startTeam: team.startTeam,
-    cancelTeam: team.cancelTeam, resetTeamForm: team.resetTeamForm,
+    cancelTeam: team.cancelTeam, resetTeamForm: team.resetTeamForm, linkTeamRun: team.linkTeamRun,
     // settings & projects
     refreshBootstrap: settings.refreshBootstrap, saveSettings: settings.saveSettings, setModel: settings.setModel,
     setThinkingLevel: settings.setThinkingLevel,

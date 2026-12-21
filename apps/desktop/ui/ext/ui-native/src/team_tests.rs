@@ -1,6 +1,16 @@
     use super::*;
 
     #[test]
+    fn team_run_can_join_the_source_conversation_thread() {
+        assert_eq!(team_thread_id(&json!({}), "run-1").unwrap(), "run-1");
+        assert_eq!(
+            team_thread_id(&json!({"threadId": "thread-42"}), "run-1").unwrap(),
+            "thread-42"
+        );
+        assert!(team_thread_id(&json!({"threadId": "../escape"}), "run-1").is_err());
+    }
+
+    #[test]
     fn plan_route_rejects_bad_thinking_level_and_too_many_attachments() {
         let dir = std::env::temp_dir().join(format!("forge-team-plan-input-{}", now_ms()));
         let err = plan_team_route(

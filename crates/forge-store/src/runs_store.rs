@@ -163,6 +163,45 @@ impl Storage {
         Ok(rows)
     }
 
+    /// Recent runs across all projects, with their effective thread id and project
+    /// name. One query avoids the per-project N+1 scan used by the sidebar.
+    pub fn list_recent_runs_with_project(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(Run, String, String)>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT r.id, r.project_id, r.request, r.strategy, r.status, r.risk, r.base_revision, r.plan_revision, r.created_at, r.updated_at, COALESCE(r.thread_id, r.id), p.name
+             FROM runs r JOIN projects p ON p.id = r.project_id
+             ORDER BY r.created_at DESC, r.id DESC LIMIT ?1",
+        )?;
+        let rows = stmt
+            .query_map(params![limit as i64], |row| {
+                Ok((map_run(row)?, row.get(10)?, row.get(11)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Runs belonging to one task/conversation thread. Uses the thread index
+    /// instead of loading recent runs and filtering in memory.
+    pub fn list_runs_for_task(
+        &self,
+        task_id: &str,
+        limit: usize,
+    ) -> Result<Vec<(Run, String)>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, project_id, request, strategy, status, risk, base_revision, plan_revision, created_at, updated_at, COALESCE(thread_id, id)
+             FROM runs WHERE id=?1 OR thread_id=?1
+             ORDER BY created_at DESC, id DESC LIMIT ?2",
+        )?;
+        let rows = stmt
+            .query_map(params![task_id, limit as i64], |row| Ok((map_run(row)?, row.get(10)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     /// Associates a run with its conversation thread (a task groups runs sharing a thread).
     pub fn set_run_thread_id(&self, run_id: &str, thread_id: &str) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();

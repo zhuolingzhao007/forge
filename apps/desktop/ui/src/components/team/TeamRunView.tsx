@@ -3,7 +3,7 @@ import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import type { TeamRunState, TeamTaskState, VerificationItem } from "../../types";
 import { formatDuration, statusLabel, statusTone } from "../../ui/format";
-import { Chip } from "../../ui/primitives";
+import { Btn, Chip } from "../../ui/primitives";
 import { VerificationCard } from "../../ui/cards";
 import { TeamTaskCard } from "./TeamTaskCard";
 
@@ -21,6 +21,10 @@ export function TeamRunView(props: { s: AppState }) {
   };
   const statusCls = () => statusTone(tr().status);
   const taskKey = (task: TeamTaskState) => tr().runId + ":" + (task.taskId || task.localId);
+  const linkCandidates = () => {
+    const rid = s.teamRunId() || tr().runId;
+    return s.filteredTasks().filter((task) => !task.runIds.includes(rid));
+  };
   const collapsed = signal<Record<string, boolean>>({});
   const toggle = (key: string) => collapsed.update((m) => ({ ...m, [key]: !m[key] }));
 
@@ -70,6 +74,27 @@ export function TeamRunView(props: { s: AppState }) {
         </If>
       </View>
 
+      <If when={!tr().running && linkCandidates().length > 0}>
+        <View class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3">
+          <Text class="text-[11.5px] text-muted-foreground">
+            这是一个独立团队任务，可归并到已有对话，后续继续在原任务中查看和执行：
+          </Text>
+          <View class="flex-row flex-wrap gap-1.5">
+            <Each of={linkCandidates()} key={(task) => task.id}>
+              {(task) => (
+                <Btn
+                  variant="pill"
+                  onPress={() => void s.linkTeamRun(task().id)}
+                  testID={"team-link-" + task().id}
+                >
+                  <Text class="text-[11.5px] text-foreground">归并到「{task().title}」</Text>
+                </Btn>
+              )}
+            </Each>
+          </View>
+        </View>
+      </If>
+
       <Each of={tasks()} key={(task) => taskKey(task)}>
         {(task) => {
           const key = () => taskKey(task());
@@ -98,13 +123,26 @@ export function TeamRunView(props: { s: AppState }) {
           <View class="flex-col px-3.5 py-2">
             <Each of={s.files()} key={(f) => f.path}>
               {(f) => (
-                <View class="flex-row items-center gap-[7px] py-[4px]">
+                <View
+                  class={
+                    "flex-row items-center gap-[7px] rounded-[6px] px-1.5 py-[4px] transition duration-150 " +
+                    (s.selectedFile() === f().path ? "bg-accent-weak" : "hover:bg-surface-2")
+                  }
+                  role="button"
+                  accessibilityLabel={`查看文件 ${f().path}`}
+                  onPress={() => s.selectFile(f().path)}
+                >
                   <View class="rounded-[4px] bg-success-weak px-[5px] py-[1px]">
                     <Text class="text-success" style={{ fontSize: 10, fontWeight: 550 }}>
                       {f().tool === "write_file" ? "A" : "M"}
                     </Text>
                   </View>
                   <Text class="font-mono text-[11.5px] text-foreground flex-1 truncate">{f().path}</Text>
+                  <If when={s.selectedFile() === f().path}>
+                    <View class="rounded-[4px] bg-accent-weak px-[5px] py-[1px]">
+                      <Text class="text-accent" style={{ fontSize: 10, fontWeight: 550 }}>已选</Text>
+                    </View>
+                  </If>
                 </View>
               )}
             </Each>

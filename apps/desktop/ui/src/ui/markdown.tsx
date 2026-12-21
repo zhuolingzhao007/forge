@@ -26,6 +26,12 @@ const MARKDOWN_CLASSES = {
   rule: "border-border",
 };
 
+/**
+ * NSH reads HTML inside Markdown by default (`html: true`). Model output is
+ * untrusted, so keep raw HTML rendered as plain text unless a caller opts in.
+ */
+const MODEL_MARKDOWN_OPTIONS = { html: false } as const;
+
 function StreamingCaret() {
   return (
     <View
@@ -49,7 +55,7 @@ export function MarkdownText(props: { text: () => string; streaming?: () => bool
   return (
     <TextView
       markdown={props.text()}
-      options={{ streaming: streaming() }}
+      options={{ streaming: streaming(), ...MODEL_MARKDOWN_OPTIONS }}
       streamingCaret={streaming() ? <StreamingCaret /> : undefined}
       selectable={true}
       class={"gap-2.5 text-[13px] text-foreground " + (props.class || "")}

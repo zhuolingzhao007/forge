@@ -342,7 +342,19 @@ async fn plan_team_worker(
 // Route: /team/start (parallel worker team)
 // ---------------------------------------------------------------------------
 
+fn team_thread_id(params: &Value, run_id: &str) -> Result<String, String> {
+    let Some(thread_id) = params.get("threadId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) else {
+        return Ok(run_id.to_string());
+    };
+    if !crate::tasks::is_safe_id(thread_id) {
+        return Err("invalid threadId".into());
+    }
+    Ok(thread_id.to_string())
+}
+
 pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String, String> {
+    // Validate before creating a run so an invalid thread cannot leave an orphan run.
+    let requested_thread = team_thread_id(params, "")?;
     let workspace = params.get("workspace").and_then(|v| v.as_str()).ok_or("missing workspace")?;
     let plan_value = params.get("plan").ok_or("missing plan")?;
     let spec = parse_plan(plan_value)?;
@@ -394,9 +406,10 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         .map_err(|e| e.to_string())?;
     forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
     let run_id = run.id.to_string();
-    forge.storage.set_run_thread_id(&run_id, &run_id).map_err(|e| e.to_string())?;
+    let thread_id = if requested_thread.is_empty() { run_id.clone() } else { requested_thread };
+    forge.storage.set_run_thread_id(&run_id, &thread_id).map_err(|e| e.to_string())?;
     let approval_policy = requested_policy.unwrap_or_else(|| "allow".into());
-    if let Err(err) = save_thread_policy(data_dir, &run_id, &approval_policy) {
+    if let Err(err) = save_thread_policy(data_dir, &thread_id, &approval_policy) {
         let _ = forge.runs.transition(&mut run, RunStatus::Failed);
         return Err(err);
     }
@@ -612,6 +625,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
 
     Ok(json!({
         "runId": run_id,
+        "threadId": thread_id,
         "request": request,
         "strategy": strategy.as_str(),
         "team": initial_team_json,

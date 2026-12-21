@@ -47,6 +47,68 @@ fn thread_ids_group_runs_and_fall_back_to_run_id() {
 }
 
 #[test]
+fn recent_runs_and_task_queries_scope_in_sql() {
+    let storage = Storage::open_in_memory().unwrap();
+    let mut p1 = sample_project("p1");
+    p1.name = "Alpha".into();
+    let mut p2 = sample_project("p2");
+    p2.name = "Beta".into();
+    storage.upsert_project(&p1).unwrap();
+    storage.upsert_project(&p2).unwrap();
+    let mut r1 = sample_run("r1", "p1");
+    r1.created_at = 10;
+    let mut r2 = sample_run("r2", "p1");
+    r2.created_at = 20;
+    let mut r3 = sample_run("r3", "p2");
+    r3.created_at = 30;
+    let mut noise = sample_run("noise", "p2");
+    noise.created_at = 40;
+    for run in [&r1, &r2, &r3, &noise] {
+        storage.insert_run(run).unwrap();
+    }
+    storage.set_run_thread_id("r1", "r1").unwrap();
+    storage.set_run_thread_id("r2", "r1").unwrap();
+    storage.set_run_thread_id("r3", "r3").unwrap();
+    storage.set_run_thread_id("noise", "noise").unwrap();
+
+    let recent = storage.list_recent_runs_with_project(3).unwrap();
+    assert_eq!(
+        recent.iter().map(|(run, _, _)| run.id.as_str()).collect::<Vec<_>>(),
+        vec!["noise", "r3", "r2"]
+    );
+    assert_eq!(recent[0].2, "Beta");
+    assert_eq!(recent[2].2, "Alpha");
+
+    let task = storage.list_runs_for_task("r1", 10).unwrap();
+    assert_eq!(
+        task.iter().map(|(run, tid)| (run.id.as_str(), tid.as_str())).collect::<Vec<_>>(),
+        vec![("r2", "r1"), ("r1", "r1")]
+    );
+    assert_eq!(storage.list_runs_for_task("r3", 10).unwrap().len(), 1);
+}
+
+#[test]
+fn task_and_recent_queries_fall_back_to_run_id_for_threadless_runs() {
+    let storage = Storage::open_in_memory().unwrap();
+    let project = sample_project("p1");
+    storage.upsert_project(&project).unwrap();
+    storage.insert_run(&sample_run("solo", "p1")).unwrap();
+
+    let recent = storage.list_recent_runs_with_project(10).unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].0.id.as_str(), "solo");
+    assert_eq!(recent[0].1, "solo");
+    assert_eq!(recent[0].2, "demo");
+
+    let task = storage.list_runs_for_task("solo", 10).unwrap();
+    assert_eq!(task.len(), 1);
+    assert_eq!(task[0].0.id.as_str(), "solo");
+    assert_eq!(task[0].1, "solo");
+
+    assert!(storage.list_runs_for_task("missing", 10).unwrap().is_empty());
+}
+
+#[test]
 fn delete_runs_removes_owned_rows_and_keeps_other_runs() {
     let storage = Storage::open_in_memory().unwrap();
     let project = sample_project("p1");

@@ -5,6 +5,7 @@ import { statusLabel, statusTone, strategyLabel } from "../../ui/format";
 import { NoticeBar, PageContent, PageHeader, PageView } from "../../ui/page";
 import { Btn, Chip, IconBtn } from "../../ui/primitives";
 import { Composer } from "../Composer";
+import { TeamRunView } from "../team/TeamRunView";
 import { ChatTurn } from "./ChatTurn";
 
 const SUGGESTIONS = [
@@ -37,6 +38,11 @@ export function ChatPanel(props: { state: AppState }) {
       lv.text.length;
       lv.tools.length;
     }
+    const team = s.teamRun();
+    if (team) {
+      team.status;
+      team.tasks.length;
+    }
     if (autoScroll()) scrollRef()?.scrollToEnd({ animated: false });
   });
 
@@ -53,6 +59,8 @@ export function ChatPanel(props: { state: AppState }) {
   const title = () => {
     const list = s.turns();
     if (list.length > 0) return list[0].prompt;
+    const team = s.teamRun();
+    if (team && team.objective) return team.objective;
     if (s.runMeta() && s.runMeta()!.request) return s.runMeta()!.request || "新任务";
     return "新任务";
   };
@@ -92,7 +100,7 @@ export function ChatPanel(props: { state: AppState }) {
         onScrollDragStart={() => autoScroll.set(false)}
       >
         <PageContent gap={16}>
-          <If when={s.turns().length === 0 && !s.busy()}>
+          <If when={s.turns().length === 0 && !s.busy() && s.teamRun() === null}>
             <View class="flex-col items-center gap-2.5 px-4" style={{ maxWidth: 560, alignSelf: "center", paddingTop: 56 }}>
               <Text class="text-[20px] text-foreground" style={{ fontWeight: 700, letterSpacing: -0.4 }}>
                 今天想让 Forge 做什么？
@@ -115,6 +123,10 @@ export function ChatPanel(props: { state: AppState }) {
           <Each of={s.turns()} key={(t) => t.id}>
             {(turn) => <ChatTurn s={s} turn={() => turn()} />}
           </Each>
+
+          <If when={s.teamRun() !== null}>
+            <TeamRunView s={s} />
+          </If>
         </PageContent>
       </Scroll>
 

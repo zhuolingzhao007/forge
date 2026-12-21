@@ -1,7 +1,7 @@
 import type { FileItem, LiveRun, Report, RunMeta, TeamRunState, Usage, VerificationItem } from "../../types";
 import { outcomeLabel } from "../../ui/format";
 
-export type StepState = "done" | "active" | "pending" | "fail";
+export type StepState = "done" | "active" | "pending" | "fail" | "skipped";
 export type InspectorStep = { label: string; state: StepState };
 
 export type InspectorInput = {
@@ -60,8 +60,12 @@ function latestVerification(input: InspectorInput): VerificationItem | null {
   return list.length > 0 ? list[list.length - 1] : null;
 }
 
-function verifyStep(v: VerificationItem | null, waitingLabel: string): InspectorStep {
-  if (!v) return { label: waitingLabel, state: "pending" };
+function verifyStep(v: VerificationItem | null, configured: boolean, waitingLabel: string): InspectorStep {
+  if (!v) {
+    return configured
+      ? { label: waitingLabel, state: "pending" }
+      : { label: "未配置验证", state: "skipped" };
+  }
   if (v.outcome === "passed") return { label: `${v.level} 验证通过`, state: "done" };
   if (v.outcome === "failed") return { label: `${v.level} 验证失败`, state: "fail" };
   return { label: `${v.level} 验证${outcomeLabel(v.outcome)}`, state: "pending" };
@@ -82,7 +86,7 @@ function deriveSteps(input: InspectorInput, files: FileItem[]): InspectorStep[] 
       label: filesCount > 0 ? `修改 ${filesCount} 个文件` : anyRunningTask ? "正在修改文件" : "修改文件",
       state: filesCount > 0 ? "done" : anyRunningTask ? "active" : "pending",
     };
-    return [taskStep, modStep, verifyStep(latestVerification(input), tr.running ? "等待运行验证" : "运行验证")];
+    return [taskStep, modStep, verifyStep(latestVerification(input), tr.verifyLevel !== null, tr.running ? "等待运行验证" : "运行验证")];
   }
 
   const lv = input.live;
@@ -113,7 +117,7 @@ function deriveSteps(input: InspectorInput, files: FileItem[]): InspectorStep[] 
   return [
     { label: busy && tools.length === 0 ? "正在理解任务与检查项目" : "探索相关代码", state: exploreState },
     { label: filesCount > 0 ? `修改 ${filesCount} 个文件` : modifiedCell === "active" ? "正在修改文件" : "修改文件", state: modifiedCell },
-    verifyStep(latestVerification(input), busy ? "等待运行验证" : "运行验证"),
+    verifyStep(latestVerification(input), true, busy ? "等待运行验证" : "运行验证"),
   ];
 }
 

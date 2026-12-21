@@ -38,7 +38,9 @@ function StepRow(props: { step: () => InspectorStep }) {
               ? "bg-danger border border-danger"
               : props.step().state === "active"
                 ? "bg-accent-weak border border-primary"
-                : "border-[1.5px] border-border-strong")
+                : props.step().state === "skipped"
+                  ? "border border-dashed border-border-strong"
+                  : "border-[1.5px] border-border-strong")
         }
         style={{ width: 16, height: 16, flexShrink: 0 }}
       >
@@ -55,11 +57,18 @@ function StepRow(props: { step: () => InspectorStep }) {
         <If when={props.step().state === "active"}>
           <View class="rounded-full bg-primary" style={{ width: 6, height: 6 }} />
         </If>
+        <If when={props.step().state === "skipped"}>
+          <Text class="text-faint" style={{ fontSize: 10, lineHeight: 10 }}>–</Text>
+        </If>
       </View>
       <Text
         class={
           "text-[12.5px] flex-1 truncate " +
-          (props.step().state === "pending" ? "text-faint" : props.step().state === "fail" ? "text-danger" : "text-foreground")
+          (props.step().state === "pending" || props.step().state === "skipped"
+            ? "text-faint"
+            : props.step().state === "fail"
+              ? "text-danger"
+              : "text-foreground")
         }
       >
         {props.step().label}
@@ -116,13 +125,26 @@ export function Inspector(props: { state: AppState }) {
             </If>
             <Each of={model().files} key={(f) => f.path}>
               {(f) => (
-                <View class="flex-row items-center gap-[7px] py-[5px]">
+                <View
+                  class={
+                    "flex-row items-center gap-[7px] rounded-[6px] px-1.5 py-[5px] transition duration-150 " +
+                    (s.selectedFile() === f().path ? "bg-accent-weak" : "hover:bg-surface-2")
+                  }
+                  role="button"
+                  accessibilityLabel={`查看文件 ${f().path}`}
+                  onPress={() => s.selectFile(f().path)}
+                >
                   <View class="rounded-[4px] bg-success-weak px-[5px] py-[1px]">
                     <Text class="text-success" style={{ fontSize: 10, fontWeight: 550 }}>
                       {f().tool === "write_file" ? "A" : "M"}
                     </Text>
                   </View>
                   <Text class="font-mono text-[11.5px] text-foreground flex-1 truncate">{f().path}</Text>
+                  <If when={s.selectedFile() === f().path}>
+                    <View class="rounded-[4px] bg-accent-weak px-[5px] py-[1px]">
+                      <Text class="text-accent" style={{ fontSize: 10, fontWeight: 550 }}>已选</Text>
+                    </View>
+                  </If>
                 </View>
               )}
             </Each>

@@ -17,7 +17,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     runs, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, live,
     attachments, nav, setNotice, teamRunning, anyBusy, modelSpec, applyDetail, resetThread, clearRunDetail,
     teamRun, teamRunId, pendingDelete, deleteBusy, deleteError, approvalPolicy, teamApprovalPolicy,
-    model, thinkingLevel, settings,
+    model, thinkingLevel, settings, files,
   } = core;
 
   let turnSeq = 0;
@@ -80,35 +80,40 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       const latestId = runIds[runIds.length - 1];
       selectedRun.set(latestId);
       nav.set("chat");
-      if (latest.team) {
-        teamApprovalPolicy.set(latest.approvalPolicy || "allow");
-        approvalPolicy.set("allow");
-        model.set(settings().model || "auto");
-        thinkingLevel.set(settings().thinkingLevel || "medium");
-        teamRun.set(latest.team);
-        teamRunId.set(latestId);
-        applyDetail(latest);
-        currentRun.set(latestId);
-        currentPrompt.set(latest.run?.request || "");
-        turns.set([]);
-        threadId.set(null);
-        nav.set("team");
-        setNotice("");
-        return;
+
+      // A task can contain ordinary chat runs and one or more team runs. Keep
+      // both in the timeline instead of treating a team run as another task.
+      const entries = details.map((detail, index) => ({ detail, id: runIds[index] }));
+      const teamEntry = entries.filter((entry) => entry.detail.team !== null).pop();
+      const chatEntries = entries.filter((entry) => entry.detail.team === null);
+      const loadedTurns = chatEntries.map((entry) => turnFromDetail(entry.detail, ""));
+      if (teamEntry?.detail.team) {
+        teamRun.set(teamEntry.detail.team);
+        teamRunId.set(teamEntry.id);
+        teamApprovalPolicy.set(teamEntry.detail.approvalPolicy || "allow");
+      } else {
+        teamRun.set(null);
+        teamRunId.set(null);
+        teamApprovalPolicy.set("allow");
       }
-      approvalPolicy.set(latest.approvalPolicy || "allow");
-      teamApprovalPolicy.set("allow");
+      const lastChat = chatEntries[chatEntries.length - 1];
+      approvalPolicy.set(lastChat?.detail.approvalPolicy || latest.approvalPolicy || "allow");
       model.set(
         latest.modelRef && latest.modelRef.provider && latest.modelRef.id
           ? latest.modelRef.provider + "::" + latest.modelRef.id
-          : "auto",
+          : settings().model || "auto",
       );
       thinkingLevel.set(latest.thinkingLevel || settings().thinkingLevel || "medium");
-      teamRun.set(null);
-      teamRunId.set(null);
-      const loadedTurns = details.map((d) => turnFromDetail(d, ""));
       turns.set(loadedTurns);
       applyDetail(latest);
+      files.set(
+        Array.from(
+          new Map(
+            details.flatMap((detail) => detail.files || []).map((file) => [file.path, file]),
+          ).values(),
+        ),
+      );
+      currentRun.set(latestId);
       currentPrompt.set(latest.run?.request || loadedTurns[loadedTurns.length - 1]?.prompt || "");
       threadId.set(taskId);
       setNotice("");

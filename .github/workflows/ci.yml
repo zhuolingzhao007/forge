@@ -33,3 +33,28 @@ jobs:
             echo "::warning::此 PR 修改了验收测试，需人工审核"
             exit 1
           fi
+
+  runtime:
+    name: Pi Runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # pnpm 必须先于 setup-node 安装，否则无法启用 pnpm store 缓存
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install
+        run: pnpm install --frozen-lockfile
+      - name: Build Pi runtime
+        run: |
+          pnpm build:runtime
+          # forge doctor 依赖该入口文件，构建后确认产物存在
+          test -f runtime/pi/dist/main.js
+      - name: Test Pi runtime
+        run: pnpm --filter @forge/pi-runtime test

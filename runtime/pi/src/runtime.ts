@@ -19,6 +19,7 @@ import { IdleWatchdog, resolveIdleTimeoutMs } from "./idle-watchdog.js";
 import { formatToolResultContent } from "./tool-result.js";
 import { syncProviderAuthEnv } from "./provider-auth.js";
 import { CONTEXT_TOOL_SCHEMAS } from "./context-tools.js";
+import { ModelConfigStampCache } from "./model-config.js";
 import { parseThinkingLevel, type ThinkingLevel } from "./thinking.js";
 
 const sdkEntry = fileURLToPath(import.meta.resolve("@mariozechner/pi-coding-agent"));
@@ -325,18 +326,23 @@ export class PiRuntimeAdapter {
   private agentDir: string;
   private authStorage: AuthStorage;
   private modelRegistry: ModelRegistry;
+  private modelConfigCache: ModelConfigStampCache;
 
   constructor(private readonly peer: RpcPeer) {
     this.agentDir = getAgentDir();
     syncProviderAuthEnv(this.agentDir);
     this.authStorage = AuthStorage.create(join(this.agentDir, "auth.json"));
     this.modelRegistry = ModelRegistry.create(this.authStorage, join(this.agentDir, "models.json"));
+    this.modelConfigCache = new ModelConfigStampCache(this.agentDir);
   }
 
   private reloadModels(): void {
+    const stamp = this.modelConfigCache.pendingChange();
+    if (stamp === undefined) return;
     syncProviderAuthEnv(this.agentDir);
     this.authStorage.reload();
     this.modelRegistry.refresh();
+    this.modelConfigCache.commit(stamp);
   }
 
   async handle(method: string, params: any): Promise<unknown> {

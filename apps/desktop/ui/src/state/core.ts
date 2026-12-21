@@ -61,6 +61,8 @@ export function createCore() {
   const live = signal<LiveRun | null>(null);
   const events = signal<EventItem[]>([]);
   const files = signal<FileItem[]>([]);
+  /** Selected changed file by task/thread id; task switching keeps each choice. */
+  const selectedFiles = signal<Record<string, string>>({});
   const report = signal<Report | null>(null);
   const verification = signal<VerificationItem[]>([]);
   const plan = signal<RunPlan | null>(null);
@@ -114,6 +116,18 @@ export function createCore() {
   const anyBusy = () => busy() || teamRunning();
 
   const modelSpec = (): { provider: string; id: string } | null => parseModelValue(model());
+  const activeTaskKey = () => threadId() || selectedRun() || "";
+  const selectedFile = () => selectedFiles()[activeTaskKey()] || null;
+  const selectFile = (path: string | null) => {
+    const task = activeTaskKey();
+    if (!task) return;
+    selectedFiles.update((map) => {
+      const next = { ...map };
+      if (path) next[task] = path;
+      else delete next[task];
+      return next;
+    });
+  };
 
   const filteredRuns = () => {
     const p = project();
@@ -177,7 +191,7 @@ export function createCore() {
 
   return {
     projects, runs, models, providers, settings, project, model, approvalPolicy, thinkingLevel, draft, busy, currentRun, selectedRun,
-    threadId, currentPrompt, turns, live, events, files, report, verification, plan, runMeta, usage,
+    threadId, currentPrompt, turns, live, events, files, selectedFiles, selectedFile, selectFile, report, verification, plan, runMeta, usage,
     settingsOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav, inspectorOpen, notice, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
     pendingDelete, deleteBusy, deleteError,
