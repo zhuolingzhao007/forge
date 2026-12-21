@@ -19,7 +19,7 @@ Transport: UTF-8 NDJSON, one JSON-RPC 2.0 message per line. stdout is protocol-o
 
 Request: `tool.execute {sessionId, invocationId, toolCallId, name, arguments}` → `{success, content: [{type:"text", text}], error?: {code, message}, metadata}`. Pi exposes `details` to the UI only, so non-empty `metadata` is also appended to the model-visible text as a `\n\n[metadata] {...}` line (e.g. `read_file`'s BLAKE3 `sha256`).
 
-Notifications: `agent.started`, `agent.textDelta {sequence, text}`, `agent.toolStarted`, `agent.toolFinished`, `agent.usage {usage?, timing}`, `agent.completed`, `agent.failed {error}`, `agent.aborted`.
+Notifications: `agent.started`, `agent.textDelta {sequence, text}`, `agent.thinkingDelta {sequence, text}`, `agent.toolStarted`, `agent.toolFinished`, `agent.usage {usage?, timing}`, `agent.completed`, `agent.failed {error}`, `agent.aborted`.
 
 `agent.usage.timing` carries exact per-request metrics when available: `requestId`, `model {provider, id} | null`, `startedAt` (epoch ms), `firstTokenMs | null`, `generationMs | null`, `totalMs`, `stopReason | null`, `toolCallCount`, `inputTokens | null`, `outputTokens | null`, `cacheReadTokens | null`, `cacheWriteTokens | null`, `reasoningTokens | null`, and `outputBreakdown {toolCallTokens, codeTokens, explanationTokens, otherTokens}` (estimated chars/4). Timing starts at the SDK `message_start` event and first token at the first content delta; fields the SDK does not expose stay `null` rather than being fabricated.
 

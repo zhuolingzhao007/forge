@@ -102,6 +102,12 @@ export type LiveTool = {
   durationMs: number;
 };
 
+/** Chronological piece of one assistant turn: reply text, reasoning, or a tool call. */
+export type TurnSegment =
+  | { type: "text"; text: string }
+  | { type: "thinking"; text: string }
+  | { type: "tool"; toolCallId?: string | null; name?: string; arg?: string; state?: string; durationMs?: number };
+
 export type PendingApproval = {
   id: string;
   tool: string;
@@ -113,6 +119,7 @@ export type LiveRun = {
   running: boolean;
   status: string;
   text: string;
+  segments?: TurnSegment[];
   tools: LiveTool[];
   error: string | null;
   usage: Usage;
@@ -129,6 +136,7 @@ export type EventItem = { seq: number; type: string; createdAt: number };
 
 export type ToolCallItem = {
   id: string;
+  toolCallId?: string | null;
   name: string;
   argSummary: string;
   args: any;
@@ -288,6 +296,7 @@ export type RunDetail = {
   team: TeamRunState | null;
   attachments: AttachmentMeta[];
   transcript: string;
+  segments?: TurnSegment[];
   threadId: string | null;
   usage: Usage | null;
   model: string;
@@ -312,6 +321,12 @@ export type UiTool = {
 
 export type ChangeItem = { path: string; diff: string; tool: string; diffTruncated?: boolean };
 
+/** Display block of an assistant turn, in chronological order (adjacent tools share one trace). */
+export type ChatBlock =
+  | { kind: "text"; text: string }
+  | { kind: "thinking"; text: string }
+  | { kind: "tools"; tools: UiTool[] };
+
 export type ChatTurn = {
   id: string;
   prompt: string;
@@ -319,6 +334,7 @@ export type ChatTurn = {
   live: boolean;
   text: string;
   tools: UiTool[];
+  blocks: ChatBlock[];
   running: boolean;
   status: string;
   error: string | null;

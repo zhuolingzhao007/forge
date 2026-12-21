@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PiRuntimeAdapter } from "../dist/runtime.js";
+
+function adapterWithEvents() {
+  const events = [];
+  const runtime = new PiRuntimeAdapter({
+    notify(method, params) {
+      events.push({ method, params });
+    },
+    request: async () => ({}),
+  });
+  return { runtime, events };
+}
+
+test("forwards thinking deltas as agent.thinkingDelta alongside text deltas", () => {
+  const { runtime, events } = adapterWithEvents();
+  const record = {
+    id: "s1",
+    invocationId: "inv-1",
+    sequence: 0,
+    watchdog: { touch() {} },
+  };
+  runtime.onSessionEvent(record, {
+    type: "message_update",
+    assistantMessageEvent: { type: "thinking_delta", delta: "考虑" },
+  });
+  runtime.onSessionEvent(record, {
+    type: "message_update",
+    assistantMessageEvent: { type: "text_delta", delta: "答案" },
+  });
+  assert.equal(events.length, 2);
+  assert.deepEqual(events[0], {
+    method: "agent.thinkingDelta",
+    params: { sessionId: "s1", invocationId: "inv-1", sequence: 0, text: "考虑" },
+  });
+  assert.deepEqual(events[1], {
+    method: "agent.textDelta",
+    params: { sessionId: "s1", invocationId: "inv-1", sequence: 1, text: "答案" },
+  });
+});

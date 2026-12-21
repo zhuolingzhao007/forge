@@ -213,7 +213,11 @@ async fn plan_team_worker(
                 match event.method.as_str() {
                     "agent.textDelta" => {
                         let text = event_field(params, "text").to_string();
-                        update_live(run_id, |l| l.text.push_str(&text));
+                        update_live(run_id, |l| l.push_text(&text));
+                    }
+                    "agent.thinkingDelta" => {
+                        let text = event_field(params, "text").to_string();
+                        update_live(run_id, |l| l.push_thinking(&text));
                     }
                     "agent.toolStarted" => {
                         let id = event_field(params, "toolCallId").to_string();
@@ -221,7 +225,7 @@ async fn plan_team_worker(
                         let args = params.get("arguments").cloned().unwrap_or(Value::Null);
                         let arg = summarize_args(&name, &args);
                         update_live(run_id, |l| {
-                            l.tools.push(LiveTool {
+                            l.push_tool(LiveTool {
                                 id,
                                 name: name.clone(),
                                 arg,
@@ -301,12 +305,15 @@ async fn plan_team_worker(
     }
 
     let duration_ms = (now_ms() - started).max(0);
-    let (text, usage, model_label, live_err) = live_map()
+    let (text, segments, usage, model_label, live_err) = live_map()
         .lock()
         .ok()
         .and_then(|map| map.get(run_id).cloned())
-        .map(|l| (l.text, l.usage, l.model, l.error))
-        .unwrap_or((String::new(), TokenUsage::default(), String::new(), None));
+        .map(|l| {
+            let segments = l.segments_json();
+            (l.text, segments, l.usage, l.model, l.error)
+        })
+        .unwrap_or((String::new(), Vec::new(), TokenUsage::default(), String::new(), None));
     let error_message = outcome.as_ref().err().cloned().or(live_err);
     update_live(run_id, |l| {
         l.running = false;
@@ -320,7 +327,7 @@ async fn plan_team_worker(
         }
     });
     let payload = json!({
-        "text": text, "sessionId": session_id, "threadId": run_id, "model": model_label,
+        "text": text, "segments": segments, "sessionId": session_id, "threadId": run_id, "model": model_label,
         "usage": usage.json(), "durationMs": duration_ms, "error": error_message,
     });
     let _ = forge.storage.append_event(NewEvent {

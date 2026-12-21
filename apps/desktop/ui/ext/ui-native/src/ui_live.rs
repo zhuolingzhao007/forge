@@ -23,6 +23,33 @@ impl LiveTool {
     }
 }
 
+/// Chronological assistant output: reply text, reasoning, or a tool call (index into `tools`).
+#[derive(Clone)]
+pub(crate) enum LiveSegment {
+    Text(String),
+    Thinking(String),
+    Tool(usize),
+}
+
+impl LiveSegment {
+    fn json(&self, tools: &[LiveTool]) -> Option<Value> {
+        match self {
+            LiveSegment::Text(text) => Some(json!({"type": "text", "text": text})),
+            LiveSegment::Thinking(text) => Some(json!({"type": "thinking", "text": text})),
+            LiveSegment::Tool(index) => tools.get(*index).map(|tool| {
+                json!({
+                    "type": "tool",
+                    "toolCallId": tool.id,
+                    "name": tool.name,
+                    "arg": tool.arg,
+                    "state": tool.state,
+                    "durationMs": tool.duration_ms,
+                })
+            }),
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct TokenUsage {
     pub(crate) input: u64,
@@ -100,6 +127,7 @@ pub(crate) struct LiveRun {
     pub(crate) running: bool,
     pub(crate) status: String,
     pub(crate) text: String,
+    pub(crate) segments: Vec<LiveSegment>,
     pub(crate) tools: Vec<LiveTool>,
     pub(crate) error: Option<String>,
     pub(crate) usage: TokenUsage,
@@ -117,6 +145,7 @@ impl LiveRun {
             running: true,
             status: "正在启动 Agent…".into(),
             text: String::new(),
+            segments: Vec::new(),
             tools: Vec::new(),
             error: None,
             usage: TokenUsage::default(),
@@ -129,12 +158,49 @@ impl LiveRun {
         }
     }
 
+    /// Appends a reply delta, coalescing consecutive text into one chronological segment.
+    pub(crate) fn push_text(&mut self, delta: &str) {
+        if delta.is_empty() {
+            return;
+        }
+        self.text.push_str(delta);
+        match self.segments.last_mut() {
+            Some(LiveSegment::Text(text)) => text.push_str(delta),
+            _ => self.segments.push(LiveSegment::Text(delta.to_string())),
+        }
+    }
+
+    /// Appends a reasoning delta, coalescing consecutive thinking into one segment.
+    pub(crate) fn push_thinking(&mut self, delta: &str) {
+        if delta.is_empty() {
+            return;
+        }
+        match self.segments.last_mut() {
+            Some(LiveSegment::Thinking(text)) => text.push_str(delta),
+            _ => self.segments.push(LiveSegment::Thinking(delta.to_string())),
+        }
+    }
+
+    pub(crate) fn push_tool(&mut self, tool: LiveTool) {
+        self.segments.push(LiveSegment::Tool(self.tools.len()));
+        self.tools.push(tool);
+    }
+
+    /// Chronological segments serialized with each tool's current state.
+    pub(crate) fn segments_json(&self) -> Vec<Value> {
+        self.segments
+            .iter()
+            .filter_map(|segment| segment.json(&self.tools))
+            .collect()
+    }
+
     pub(crate) fn json(&self) -> Value {
         let elapsed = self.finished_at.unwrap_or_else(now_ms) - self.started_at;
         json!({
             "running": self.running,
             "status": self.status,
             "text": self.text,
+            "segments": self.segments_json(),
             "tools": self.tools.iter().map(|t| t.json()).collect::<Vec<_>>(),
             "error": self.error,
             "usage": self.usage.json(),

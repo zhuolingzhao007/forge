@@ -47,6 +47,10 @@ export function ChatPanel(props: { state: AppState }) {
       // track streaming changes so the thread follows the tail
       lv.text.length;
       lv.tools.length;
+      const segments = lv.segments || [];
+      for (const seg of segments) {
+        if (seg.type !== "tool") seg.text.length;
+      }
     }
     const team = s.teamRun();
     if (team) {

@@ -13,12 +13,12 @@ import { formatDuration } from "../../ui/format";
 import { Chip } from "../../ui/primitives";
 import { ToolRow } from "./ToolRow";
 
-function traceKey(turnId: string): string {
-  return turnId + ":trace";
+function traceKey(scope: string): string {
+  return scope + ":trace";
 }
 
-function groupKey(turnId: string, kind: ToolKind): string {
-  return turnId + ":group:" + kind;
+function groupKey(scope: string, kind: ToolKind): string {
+  return scope + ":group:" + kind;
 }
 
 /**
@@ -27,14 +27,14 @@ function groupKey(turnId: string, kind: ToolKind): string {
  * outcome reads like a report instead of a flat tool log.
  */
 export function ToolStrip(props: {
-  turnId: () => string;
+  scope: () => string;
   tools: () => UiTool[];
   running: () => boolean;
   expanded: (key: string) => boolean | undefined;
   onExpandedChange: (key: string, value: boolean) => void;
 }) {
-  const open = () => !!props.expanded(traceKey(props.turnId()));
-  const toggle = () => props.onExpandedChange(traceKey(props.turnId()), !open());
+  const open = () => !!props.expanded(traceKey(props.scope()));
+  const toggle = () => props.onExpandedChange(traceKey(props.scope()), !open());
   const doneCount = () => props.tools().filter((tool) => tool.state === "done").length;
   const failedCount = () => props.tools().filter((tool) => tool.state === "failed").length;
   const totalMs = () => props.tools().reduce((sum, tool) => sum + (tool.durationMs || 0), 0);
@@ -60,7 +60,7 @@ export function ToolStrip(props: {
           class="flex-row items-center gap-2 px-3 py-[8px] transition duration-150 hover:bg-surface-2"
           role="button"
           accessibilityLabel={open() ? "收起执行过程" : "展开执行过程"}
-          testID={"tool-strip-" + props.turnId()}
+          testID={"tool-strip-" + props.scope()}
           onPress={toggle}
         >
           <View class="items-center justify-center" style={{ width: 16, height: 16, flexShrink: 0 }}>
@@ -123,7 +123,7 @@ export function ToolStrip(props: {
                 const g = () => group();
                 const hasRunning = () => g().tools.some((tool) => tool.state === "running");
                 const isOpen = () => {
-                  const explicit = props.expanded(groupKey(props.turnId(), g().kind));
+                  const explicit = props.expanded(groupKey(props.scope(), g().kind));
                   if (explicit !== undefined) return explicit;
                   return g().kind === "edit" || g().kind === "command" || (props.running() && hasRunning());
                 };
@@ -134,7 +134,7 @@ export function ToolStrip(props: {
                       role="button"
                       accessibilityLabel={(isOpen() ? "收起" : "展开") + g().label + "步骤"}
                       onPress={() =>
-                        props.onExpandedChange(groupKey(props.turnId(), g().kind), !isOpen())
+                        props.onExpandedChange(groupKey(props.scope(), g().kind), !isOpen())
                       }
                     >
                       <View class="text-muted-foreground">
@@ -154,10 +154,10 @@ export function ToolStrip(props: {
                     <If when={isOpen()}>
                       <Each
                         of={g().tools}
-                        key={(tool, index) => props.turnId() + ":" + tool.key + ":" + index}
+                        key={(tool, index) => props.scope() + ":" + tool.key + ":" + index}
                       >
                         {(tool, index) => {
-                          const key = () => props.turnId() + ":" + tool().key + ":" + index();
+                          const key = () => props.scope() + ":" + tool().key + ":" + index();
                           return (
                             <ToolRow
                               tool={() => tool()}

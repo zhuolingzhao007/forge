@@ -307,7 +307,11 @@ pub(crate) async fn run_agent_background(
             match event.method.as_str() {
                 "agent.textDelta" => {
                     let text = event_field(params, "text").to_string();
-                    update_live(&run_id, |l| l.text.push_str(&text));
+                    update_live(&run_id, |l| l.push_text(&text));
+                }
+                "agent.thinkingDelta" => {
+                    let text = event_field(params, "text").to_string();
+                    update_live(&run_id, |l| l.push_thinking(&text));
                 }
                 "agent.toolStarted" => {
                     let id = event_field(params, "toolCallId").to_string();
@@ -315,7 +319,7 @@ pub(crate) async fn run_agent_background(
                     let args = params.get("arguments").cloned().unwrap_or(Value::Null);
                     let arg = summarize_args(&name, &args);
                     update_live(&run_id, |l| {
-                        l.tools.push(LiveTool {
+                        l.push_tool(LiveTool {
                             id: id.clone(),
                             name: name.clone(),
                             arg,
@@ -416,12 +420,23 @@ pub(crate) async fn run_agent_background(
         Ok(other) => other.as_str().to_string(),
         Err(err) => format!("失败: {err}"),
     };
-    let (snapshot_text, snapshot_usage, snapshot_model, snapshot_error) = live_map()
+    let (snapshot_text, snapshot_segments, snapshot_usage, snapshot_model, snapshot_error) = live_map()
         .lock()
         .ok()
         .and_then(|map| map.get(&run_id).cloned())
-        .map(|l| (l.text, l.usage, l.model, l.error.or_else(|| result.as_ref().err().cloned())))
-        .unwrap_or_else(|| (String::new(), TokenUsage::default(), String::new(), result.as_ref().err().cloned()));
+        .map(|l| {
+            let segments = l.segments_json();
+            (l.text, segments, l.usage, l.model, l.error.or_else(|| result.as_ref().err().cloned()))
+        })
+        .unwrap_or_else(|| {
+            (
+                String::new(),
+                Vec::new(),
+                TokenUsage::default(),
+                String::new(),
+                result.as_ref().err().cloned(),
+            )
+        });
     let duration_ms = live_map()
         .lock()
         .ok()
@@ -442,6 +457,7 @@ pub(crate) async fn run_agent_background(
     if let Ok(forge) = forge_for(&data_dir) {
         let payload = json!({
             "text": snapshot_text,
+            "segments": snapshot_segments,
             "sessionId": session_id,
             "threadId": thread_id,
             "model": snapshot_model,
@@ -520,6 +536,7 @@ pub(crate) fn tool_call_json(call: &forge_store::ToolCallRecord) -> Value {
     let diff_truncated = diff.chars().count() > 4000 || call.result_json.ends_with("…(truncated)");
     json!({
         "id": call.id,
+        "toolCallId": call.tool_call_id,
         "name": call.name,
         "argSummary": summarize_args(&call.name, &args),
         "args": args,
@@ -551,11 +568,15 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
     let mut thread_id: Option<String> = None;
     let mut attachments: Vec<Value> = Vec::new();
     let mut skills: Vec<String> = Vec::new();
+    let mut segments: Vec<Value> = Vec::new();
     for event in &events {
         if event.event_type == "agent.transcript" {
             if let Ok(v) = serde_json::from_str::<Value>(&event.payload_json) {
                 if let Some(t) = v.get("text").and_then(|x| x.as_str()) {
                     transcript = t.to_string();
+                }
+                if let Some(arr) = v.get("segments").and_then(|x| x.as_array()) {
+                    segments = arr.clone();
                 }
                 if let Some(tid) = transcript_thread_id(&v) {
                     thread_id = Some(tid);
@@ -652,6 +673,7 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
         "team": team_value,
         "attachments": attachments,
         "transcript": transcript,
+        "segments": segments,
         "threadId": thread_id,
         "usage": usage,
         "model": model,

@@ -2,37 +2,20 @@ import { Image, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import appIcon from "../../assets/app-icon.png";
 import type { AppState } from "../../store";
+import { liveBlocks } from "../../lib/turns";
 import type {
   ChatTurn as ChatTurnModel,
-  LiveRun,
-  LiveTool,
   PendingApproval,
   RunPlan,
-  UiTool,
   VerificationItem,
 } from "../../types";
 import { AttachmentChip } from "../../ui/attachments";
 import { ActivityDots } from "../../ui/activity";
 import { DiffCard, VerificationCard } from "../../ui/cards";
 import { CopyButton } from "../../ui/copy";
-import { MarkdownText } from "../../ui/markdown";
 import { Btn, Chip } from "../../ui/primitives";
 import { PlanCard } from "./PlanCard";
-import { ToolStrip } from "./ToolStrip";
-
-function toUiTool(t: LiveTool, i: number): UiTool {
-  return {
-    key: t.id || t.name + "-" + i,
-    name: t.name,
-    arg: t.arg,
-    path: "",
-    state: t.state,
-    durationMs: t.durationMs,
-    output: "",
-    diff: "",
-    error: "",
-  };
-}
+import { TurnBlockView } from "./TurnBlock";
 
 function ApprovalCard(props: { pending: () => PendingApproval; onDecide: (id: string, allow: boolean) => void }) {
   return (
@@ -68,14 +51,12 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
   const t = () => props.turn();
   const isLive = () => t().live;
   const prompt = () => t().prompt;
-  const text = () => (isLive() && s.live() ? s.live()!.text : t().text);
-  const tools = () => {
-    if (isLive() && s.live()) {
-      const lv = s.live() as LiveRun;
-      return lv.tools.map((tool, i) => toUiTool(tool, i));
-    }
-    return t().tools;
-  };
+  const blocks = () => (isLive() && s.live() ? liveBlocks(s.live()!) : t().blocks);
+  const text = () =>
+    blocks()
+      .filter((block) => block.kind === "text")
+      .map((block) => (block as { kind: "text"; text: string }).text)
+      .join("");
   const running = () => {
     if (isLive()) return s.live() ? s.live()!.running : t().running;
     return false;
@@ -158,24 +139,26 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
             </View>
           </If>
 
-          <If when={text() === "" && running()}>
+          <If when={blocks().length === 0 && running()}>
             <View class="flex-row items-center gap-1.5">
               <Text class="text-[13px] text-muted-foreground" style={{ lineHeight: 21.5 }}>{statusText()}</Text>
               <ActivityDots />
             </View>
           </If>
 
-          <If when={text() !== ""}>
-            <MarkdownText text={text} streaming={running} />
-          </If>
-
-          <ToolStrip
-            turnId={() => t().id}
-            tools={() => tools()}
-            running={running}
-            expanded={expanded}
-            onExpandedChange={setExpanded}
-          />
+          <Each of={blocks()} key={(block, index) => t().id + ":block:" + index}>
+            {(block, index) => (
+              <TurnBlockView
+                turnId={() => t().id}
+                block={block}
+                index={index}
+                last={() => index() === blocks().length - 1}
+                running={running}
+                expanded={expanded}
+                onExpandedChange={setExpanded}
+              />
+            )}
+          </Each>
 
           <If when={t().plan !== null}>
             <PlanCard

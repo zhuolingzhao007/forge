@@ -58,6 +58,7 @@
         assert!(folder.contains("<path"));
         assert!(icon_markup("does-not-exist").contains("<circle"));
         assert!(icon_markup("trash-2").contains("<line"));
+        assert!(icon_markup("sparkles").contains("<path"));
     }
 
     #[test]
@@ -232,4 +233,90 @@
         assert!(!open_path_allowed(Path::new("/etc/passwd"), data, &roots));
         // Prefix match must be path-component aware, not string-prefix.
         assert!(!open_path_allowed(Path::new("/tmp/forge-project-evil/x"), data, &roots));
+    }
+
+    #[test]
+    fn live_run_segments_keep_chronological_order() {
+        let mut live = LiveRun::new("session-1".into(), "thread-1".into());
+        live.push_text("first ");
+        live.push_text("part");
+        live.push_thinking("reasoning");
+        live.push_tool(LiveTool {
+            id: "call-1".into(),
+            name: "read_file".into(),
+            arg: "src/lib.rs".into(),
+            state: "running".into(),
+            duration_ms: 0,
+            started_at_ms: 0,
+        });
+        live.push_text("second");
+        let segments = live.segments_json();
+        assert_eq!(segments.len(), 4);
+        assert_eq!(segments[0], json!({"type": "text", "text": "first part"}));
+        assert_eq!(segments[1], json!({"type": "thinking", "text": "reasoning"}));
+        assert_eq!(segments[2]["type"], "tool");
+        assert_eq!(segments[2]["toolCallId"], "call-1");
+        assert_eq!(segments[2]["name"], "read_file");
+        assert_eq!(segments[3], json!({"type": "text", "text": "second"}));
+        assert_eq!(live.text, "first partsecond");
+        assert_eq!(live.json()["segments"].as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn events_expose_transcript_segments_and_tool_call_ids() {
+        let base = std::env::temp_dir().join(format!("forge-events-segments-{}", now_ms()));
+        let root = base.join("project");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let forge = forge_for(&data_dir).unwrap();
+        let project = forge.projects.open_project(&root).unwrap();
+        let run = forge
+            .runs
+            .create_run(&project.id, "segments", ExecutionStrategy::Focused, RiskLevel::Low, None)
+            .unwrap();
+        forge.storage.set_run_thread_id(run.id.as_str(), run.id.as_str()).unwrap();
+        forge
+            .storage
+            .insert_tool_call(&forge_store::ToolCallRecord {
+                id: "tc-1".into(),
+                session_id: "session-x".into(),
+                run_id: Some(run.id.to_string()),
+                invocation_id: Some("inv-1".into()),
+                tool_call_id: Some("call-1".into()),
+                name: "read_file".into(),
+                arguments_json: json!({"path": "src/lib.rs"}).to_string(),
+                result_json: json!({"content": [{"type": "text", "text": "ok"}], "metadata": {}}).to_string(),
+                success: true,
+                duration_ms: 12,
+                created_at: 1,
+            })
+            .unwrap();
+        forge
+            .storage
+            .append_event(NewEvent {
+                project_id: Some(project.id.to_string()),
+                run_id: Some(run.id.to_string()),
+                task_id: None,
+                attempt_id: None,
+                event_type: "agent.transcript".into(),
+                payload_json: json!({
+                    "text": "firstsecond",
+                    "segments": [
+                        {"type": "text", "text": "first"},
+                        {"type": "tool", "toolCallId": "call-1", "name": "read_file", "arg": "src/lib.rs"},
+                        {"type": "text", "text": "second"}
+                    ],
+                    "sessionId": format!("session-{}", run.id),
+                    "threadId": run.id.to_string(),
+                    "thinkingLevel": "medium",
+                })
+                .to_string(),
+            })
+            .unwrap();
+        let detail: Value = serde_json::from_str(&events_json(&forge, run.id.as_str()).unwrap()).unwrap();
+        assert_eq!(detail["segments"].as_array().unwrap().len(), 3);
+        assert_eq!(detail["segments"][1]["toolCallId"], "call-1");
+        assert_eq!(detail["toolCalls"][0]["toolCallId"], "call-1");
+        assert_eq!(detail["transcript"], "firstsecond");
+        let _ = std::fs::remove_dir_all(&base);
     }

@@ -625,6 +625,12 @@ export class PiRuntimeAdapter {
           sequence: record.sequence++,
           text: delta.delta,
         });
+      } else if (delta.type === "thinking_delta" && delta.delta) {
+        this.peer.notify("agent.thinkingDelta", {
+          ...base,
+          sequence: record.sequence++,
+          text: delta.delta,
+        });
       }
       return;
     }
