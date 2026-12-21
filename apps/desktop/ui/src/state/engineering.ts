@@ -154,7 +154,18 @@ export function createEngineering(core: StoreCore) {
         api("/evolution/active", {}),
         api("/evolution/promotions", { limit: 100 }),
       ]);
-      opportunities.set(opps.opportunities || []);
+      let loadedOpportunities = opps.opportunities || [];
+      if (loadedOpportunities.length === 0) {
+        // Backfill observations from completed historical runs and aggregate them
+        // automatically the first time the Evolution Center opens.
+        try {
+          const scanned = await api("/evolution/scan", {});
+          loadedOpportunities = scanned.opportunities || [];
+        } catch {
+          // keep the empty list; the explicit scan button surfaces errors
+        }
+      }
+      opportunities.set(loadedOpportunities);
       proposals.set(props.proposals || []);
       experiments.set(exps.experiments || []);
       activeRevisions.set(active.active || []);

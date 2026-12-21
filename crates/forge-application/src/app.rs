@@ -56,6 +56,14 @@ impl Forge {
         RecoveryService::new(self.storage.clone(), &self.data_dir)
     }
 
+    /// Collect deterministic observations for a finished run and refresh the
+    /// Evolution Center opportunity aggregates. Returns (observations, opportunities).
+    pub fn observe_run(&self, run_id: &str) -> Result<(usize, usize), ForgeError> {
+        let observations = self.observations().collect_run(run_id)?;
+        let opportunities = self.evolution().aggregate_opportunities()?;
+        Ok((observations.len(), opportunities.len()))
+    }
+
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
     }

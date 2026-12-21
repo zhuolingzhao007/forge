@@ -256,6 +256,9 @@ pub(crate) async fn run_team_background(
         let _ = forge.runs.transition(&mut run, run_status);
     }
     let _ = forge.knowledge().complete_evolution(&run_id);
+    if let Err(err) = forge.observe_run(&run_id) {
+        eprintln!("[team] observation collection unavailable for {run_id}: {err}");
+    }
     let result_payload = json!({
         "status": final_status,
         "durationMs": duration_ms,

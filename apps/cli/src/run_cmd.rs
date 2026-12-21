@@ -970,10 +970,12 @@ pub(crate) async fn capture_run_change_set(
 }
 
 pub(crate) fn collect_run_observations(forge: &Forge, run_id: &str) {
-    match forge.observations().collect_run(run_id) {
-        Ok(list) => {
-            if !list.is_empty() {
-                eprintln!("[forge] observations run={run_id} count={}", list.len());
+    match forge.observe_run(run_id) {
+        Ok((observations, opportunities)) => {
+            if observations > 0 || opportunities > 0 {
+                eprintln!(
+                    "[forge] observations run={run_id} count={observations} opportunities={opportunities}"
+                );
             }
         }
         Err(err) => eprintln!("[forge] observation collection unavailable: {err}"),

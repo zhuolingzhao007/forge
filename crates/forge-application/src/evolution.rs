@@ -146,7 +146,31 @@ impl EvolutionService {
         &self.storage
     }
 
+    /// Refresh opportunities from stored observations. Historical runs that
+    /// finished without observation collection (older versions / desktop paths)
+    /// are backfilled first so the Evolution Center is not empty on first scan.
     pub fn scan_opportunities(&self) -> Result<Vec<ImprovementOpportunity>, ForgeError> {
+        let observations = crate::observations::ObservationService::new(self.storage.clone());
+        if let Ok(runs) = self.storage.list_runs(None, 500) {
+            for run in runs {
+                if !matches!(
+                    run.status,
+                    RunStatus::Completed | RunStatus::Failed | RunStatus::Cancelled
+                ) {
+                    continue;
+                }
+                let existing = self.storage.list_observations(Some(run.id.as_str()), None, 1)?;
+                if existing.is_empty() {
+                    let _ = observations.collect_run(run.id.as_str());
+                }
+            }
+        }
+        self.aggregate_opportunities()
+    }
+
+    /// Aggregate already-collected observations into opportunities without
+    /// re-analyzing historical runs (used on run completion).
+    pub fn aggregate_opportunities(&self) -> Result<Vec<ImprovementOpportunity>, ForgeError> {
         Ok(self.storage.aggregate_opportunities()?)
     }
 

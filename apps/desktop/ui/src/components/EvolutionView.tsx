@@ -40,7 +40,7 @@ export function EvolutionView(props: { state: AppState }) {
         <View class="flex-col gap-2">
           <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>改进机会 (Opportunities)</Text>
           <If when={s.opportunities().length === 0}>
-            <Text class="text-[12.5px] text-muted-foreground">还没有改进机会。运行带观测的运行后点击「扫描机会」。</Text>
+            <Text class="text-[12.5px] text-muted-foreground">还没有改进机会。完成运行后会自动分析观测；也可以点击「扫描机会」重新分析历史运行。</Text>
           </If>
           <Each of={s.opportunities()} key={(o) => o.id}>
             {(opp) => (

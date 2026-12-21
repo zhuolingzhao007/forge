@@ -476,6 +476,9 @@ pub(crate) async fn run_agent_background(
             }
         }
         let _ = forge.knowledge().complete_evolution(&run_id);
+        if let Err(err) = forge.observe_run(&run_id) {
+            eprintln!("[forge] observation collection unavailable for {run_id}: {err}");
+        }
     }
     lease_guard.release();
 }

@@ -129,3 +129,31 @@
             observation_fingerprint(ObservationKind::RepeatedFileRead, "src/b.json")
         );
     }
+
+    #[test]
+    fn observe_run_collects_observations_and_refreshes_opportunities() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let run_id = sample_run(&storage);
+        let forge = crate::Forge::with_storage(storage.clone());
+        let (observations, opportunities) = forge.observe_run(&run_id).unwrap();
+        assert!(observations > 0);
+        assert!(opportunities > 0);
+        assert!(!forge.evolution().list_opportunities(10).unwrap().is_empty());
+        let (again_observations, again_opportunities) = forge.observe_run(&run_id).unwrap();
+        assert_eq!(again_observations, observations);
+        assert_eq!(again_opportunities, opportunities);
+    }
+
+    #[test]
+    fn scan_opportunities_backfills_missing_observations_for_historical_runs() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let run_id = sample_run(&storage);
+        let mut run = storage.get_run(&run_id).unwrap().unwrap();
+        run.status = RunStatus::Completed;
+        storage.update_run(&run).unwrap();
+        assert!(storage.list_observations(Some(&run_id), None, 10).unwrap().is_empty());
+        let service = crate::EvolutionService::new(storage.clone(), std::env::temp_dir());
+        let opportunities = service.scan_opportunities().unwrap();
+        assert!(!opportunities.is_empty());
+        assert!(!storage.list_observations(Some(&run_id), None, 10).unwrap().is_empty());
+    }
