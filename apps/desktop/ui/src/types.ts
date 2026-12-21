@@ -299,12 +299,15 @@ export type UiTool = {
   key: string;
   name: string;
   arg: string;
+  path: string;
   state: string;
   durationMs: number;
   output: string;
   diff: string;
   error: string;
 };
+
+export type ChangeItem = { path: string; diff: string; tool: string };
 
 export type ChatTurn = {
   id: string;
@@ -319,7 +322,7 @@ export type ChatTurn = {
   usage: Usage | null;
   elapsedMs: number;
   files: FileItem[];
-  diffs: string[];
+  changes: ChangeItem[];
   verification: VerificationItem | null;
   report: Report | null;
   plan: RunPlan | null;

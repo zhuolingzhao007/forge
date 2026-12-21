@@ -1,33 +1,129 @@
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
 import { diffLineClass, parseDiffLines } from "../lib/diff";
-import type { VerificationItem } from "../types";
+import { diffStats } from "../lib/tools";
+import type { ChangeItem, VerificationItem } from "../types";
 import { formatDuration, outcomeLabel } from "./format";
 import { Chip } from "./primitives";
 
-export function DiffCard(props: { diffs: () => string[]; fileCount: () => number }) {
-  const lines = () => props.diffs().flatMap((diff) => parseDiffLines(diff));
-  const shown = () => lines().slice(0, 14);
-  const rest = () => Math.max(0, lines().length - 14);
-  const lineCls = (kind: string) => diffLineClass(kind as "add" | "del" | "hunk" | "ctx");
+/** Per-file change summary; every file can be opened to its complete diff. */
+export function DiffCard(props: {
+  turnId: () => string;
+  changes: () => ChangeItem[];
+  expanded: (key: string) => boolean | undefined;
+  onExpandedChange: (key: string, value: boolean) => void;
+}) {
+  const cardKey = () => props.turnId() + ":change";
+  const fileKey = (path: string) => cardKey() + ":" + path;
+  const open = () => !!props.expanded(cardKey());
+  const isFileOpen = (path: string) => !!props.expanded(fileKey(path));
+  const toggleFile = (path: string) => {
+    props.onExpandedChange(fileKey(path), !isFileOpen(path));
+  };
+  const totals = () =>
+    props.changes().reduce(
+      (acc, change) => {
+        const stats = diffStats(change.diff);
+        acc.add += stats.add;
+        acc.del += stats.del;
+        return acc;
+      },
+      { add: 0, del: 0 },
+    );
+
   return (
     <View class="flex-col my-2.5 rounded-[10px] border border-border bg-surface overflow-hidden">
-      <View class="flex-row items-center gap-2 border-b border-border px-3 py-[9px]">
-        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>修改摘要</Text>
-        <Chip label={`${props.fileCount()} 个文件`} />
-      </View>
-      <View class="flex-col bg-surface-2 px-3 py-2">
-        <Each of={shown()} key="index">
-          {(line) => (
-            <Text class={"font-mono text-[11.5px] " + lineCls(line().kind)} style={{ lineHeight: 17.5 }}>
-              {line().text}
-            </Text>
-          )}
-        </Each>
-        <If when={rest() > 0}>
-          <Text class="font-mono text-[11px] text-faint pt-1">… 其余 {String(rest())} 行</Text>
+      <View
+        class="flex-row items-center gap-2 px-3 py-[9px] transition duration-150 hover:bg-surface-2"
+        role="button"
+        accessibilityLabel={open() ? "收起变更文件" : "展开变更文件"}
+        onPress={() => props.onExpandedChange(cardKey(), !open())}
+      >
+        <View class="text-accent">
+          <Icon name="square-pen" size={14} />
+        </View>
+        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>变更</Text>
+        <Chip label={`${props.changes().length} 个文件`} />
+        <View class="flex-1" />
+        <If when={totals().add > 0}>
+          <Text class="font-mono text-[11.5px] text-success">+{totals().add}</Text>
         </If>
+        <If when={totals().del > 0}>
+          <Text class="font-mono text-[11.5px] text-danger">−{totals().del}</Text>
+        </If>
+        <Text class="text-[11.5px] text-muted-foreground">{open() ? "收起" : "展开"}</Text>
+        <View class="text-muted-foreground">
+          <Icon name={open() ? "chevron-up" : "chevron-down"} size={14} />
+        </View>
       </View>
+
+      <If when={open()}>
+        <View class="flex-col border-t border-border">
+          <Each of={props.changes()} key={(change) => change.path}>
+            {(change) => {
+              const c = () => change();
+              const stats = () => diffStats(c().diff);
+              return (
+                <View class="flex-col border-b border-border">
+                  <View
+                    class="flex-row items-center gap-2 px-3 py-[6px] transition duration-150 hover:bg-surface-2"
+                    role="button"
+                    accessibilityLabel={(isFileOpen(c().path) ? "收起" : "展开") + "文件 " + c().path}
+                    onPress={() => toggleFile(c().path)}
+                  >
+                    <View
+                      class={
+                        "items-center justify-center rounded-[4px] px-[5px] " +
+                        (c().tool === "write_file" ? "bg-success-weak text-success" : "bg-accent-weak text-accent")
+                      }
+                      style={{ flexShrink: 0 }}
+                    >
+                      <Text
+                        class={c().tool === "write_file" ? "text-success" : "text-accent"}
+                        style={{ fontSize: 10, fontWeight: 650 }}
+                      >
+                        {c().tool === "write_file" ? "A" : "M"}
+                      </Text>
+                    </View>
+                    <Text class="font-mono text-[11.5px] text-foreground flex-1 truncate" style={{ minWidth: 0 }}>
+                      {c().path}
+                    </Text>
+                    <Text class="font-mono text-[11px] text-success" style={{ flexShrink: 0 }}>
+                      +{stats().add}
+                    </Text>
+                    <Text class="font-mono text-[11px] text-danger" style={{ flexShrink: 0 }}>
+                      −{stats().del}
+                    </Text>
+                    <View class="text-faint" style={{ flexShrink: 0 }}>
+                      <Icon name={isFileOpen(c().path) ? "chevron-down" : "chevron-right"} size={12} />
+                    </View>
+                  </View>
+
+                  <If when={isFileOpen(c().path)}>
+                    <View class="border-t border-border bg-surface-2 px-3 py-2">
+                      <If when={c().diff !== ""}>
+                        <Each of={parseDiffLines(c().diff)} key="index">
+                          {(line) => (
+                            <Text
+                              class={"font-mono text-[11px] " + diffLineClass(line().kind)}
+                              style={{ lineHeight: 17 }}
+                            >
+                              {line().text}
+                            </Text>
+                          )}
+                        </Each>
+                      </If>
+                      <If when={c().diff === ""}>
+                        <Text class="text-[11.5px] text-muted-foreground">没有可显示的差异内容</Text>
+                      </If>
+                    </View>
+                  </If>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+      </If>
     </View>
   );
 }

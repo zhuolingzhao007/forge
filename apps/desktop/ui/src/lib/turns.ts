@@ -1,4 +1,4 @@
-import type { AttachmentMeta, ChatTurn, RunDetail, UiTool } from "../types";
+import type { AttachmentMeta, ChangeItem, ChatTurn, RunDetail, UiTool } from "../types";
 
 export function emptyTurn(id: string, prompt: string, attachments: AttachmentMeta[] = []): ChatTurn {
   return {
@@ -14,7 +14,7 @@ export function emptyTurn(id: string, prompt: string, attachments: AttachmentMet
     usage: null,
     elapsedMs: 0,
     files: [],
-    diffs: [],
+    changes: [],
     verification: null,
     report: null,
     plan: null,
@@ -29,15 +29,34 @@ export function turnFromDetail(detail: RunDetail, promptFallback: string): ChatT
     key: c.id,
     name: c.name,
     arg: c.argSummary,
+    path: c.path || "",
     state: c.success ? "done" : "failed",
     durationMs: c.durationMs,
     output: c.output || "",
     diff: c.diff || "",
     error: c.error || "",
   }));
-  const diffs: string[] = [];
-  for (const t of tools) {
-    if (t.diff && !diffs.includes(t.diff)) diffs.push(t.diff);
+  // One entry per file: edits are merged so a click in the change card shows the
+  // complete diff for that file instead of a per-tool fragment.
+  const changes: ChangeItem[] = [];
+  const byPath = new Map<string, ChangeItem>();
+  for (const tool of tools) {
+    if (!tool.path || !["write_file", "edit_file", "replace_symbol_body"].includes(tool.name)) continue;
+    const existing = byPath.get(tool.path);
+    if (existing) {
+      existing.diff = [existing.diff, tool.diff].filter(Boolean).join("\n");
+      if (tool.name !== "write_file") existing.tool = "edit_file";
+    } else {
+      const item: ChangeItem = { path: tool.path, diff: tool.diff, tool: tool.name };
+      byPath.set(tool.path, item);
+      changes.push(item);
+    }
+  }
+  for (const file of detail.files || []) {
+    if (!file.path || byPath.has(file.path)) continue;
+    const item: ChangeItem = { path: file.path, diff: "", tool: file.tool };
+    byPath.set(file.path, item);
+    changes.push(item);
   }
   const verification = (detail.verification || []).length > 0
     ? detail.verification[detail.verification.length - 1]
@@ -59,7 +78,7 @@ export function turnFromDetail(detail: RunDetail, promptFallback: string): ChatT
     usage: detail.usage || null,
     elapsedMs,
     files: detail.files || [],
-    diffs,
+    changes,
     verification,
     report: detail.report || null,
     plan: detail.plan || null,

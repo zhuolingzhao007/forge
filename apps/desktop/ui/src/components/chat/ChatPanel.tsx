@@ -22,6 +22,7 @@ export function ChatPanel(props: { state: AppState }) {
   const autoScroll = signal(true);
   let lastTurnCount = 0;
   let lastSelected: string | null = null;
+  let lastExpanded: Record<string, boolean> = {};
 
   effect(() => {
     const list = s.turns();
@@ -32,6 +33,15 @@ export function ChatPanel(props: { state: AppState }) {
     }
     if (list.length > lastTurnCount) autoScroll.set(true);
     lastTurnCount = list.length;
+    const expanded = s.expandedTools();
+    if (expanded !== lastExpanded) {
+      // Reveal newly expanded detail in the latest turn; leave history browsing alone.
+      const latest = list[list.length - 1];
+      if (latest && Object.keys(expanded).some((key) => key.startsWith(latest.id + ":") && expanded[key])) {
+        autoScroll.set(true);
+      }
+      lastExpanded = expanded;
+    }
     const lv = s.live();
     if (lv) {
       // track streaming changes so the thread follows the tail

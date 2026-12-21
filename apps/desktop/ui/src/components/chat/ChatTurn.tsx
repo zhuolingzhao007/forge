@@ -25,6 +25,7 @@ function toUiTool(t: LiveTool, i: number): UiTool {
     key: t.id || t.name + "-" + i,
     name: t.name,
     arg: t.arg,
+    path: "",
     state: t.state,
     durationMs: t.durationMs,
     output: "",
@@ -87,9 +88,9 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
     const raw = (live && live.status) || "正在理解任务并检查项目";
     return raw.replace(/…+$/, "").replace(/\.\.\.$/, "").trim() || "正在处理";
   };
-  const isExpanded = (key: string) => !!s.expandedTools()[key];
-  const toggleTool = (key: string) => {
-    s.expandedTools.update((m) => ({ ...m, [key]: !m[key] }));
+  const expanded = (key: string) => s.expandedTools()[key];
+  const setExpanded = (key: string, value: boolean) => {
+    s.expandedTools.update((m) => ({ ...m, [key]: value }));
   };
 
   return (
@@ -172,8 +173,8 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
             turnId={() => t().id}
             tools={() => tools()}
             running={running}
-            expanded={(k) => isExpanded(k)}
-            onToggle={(k) => toggleTool(k)}
+            expanded={expanded}
+            onExpandedChange={setExpanded}
           />
 
           <If when={t().plan !== null}>
@@ -183,8 +184,13 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
             />
           </If>
 
-          <If when={t().diffs.length > 0}>
-            <DiffCard diffs={() => t().diffs} fileCount={() => (t().files.length > 0 ? t().files.length : t().diffs.length)} />
+          <If when={t().changes.length > 0}>
+            <DiffCard
+              turnId={() => t().id}
+              changes={() => t().changes}
+              expanded={expanded}
+              onExpandedChange={setExpanded}
+            />
           </If>
 
           <If when={t().verification !== null}>

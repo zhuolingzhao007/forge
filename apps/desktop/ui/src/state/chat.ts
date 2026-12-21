@@ -40,7 +40,8 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         const idx = list.map((t) => t.live).lastIndexOf(true);
         if (idx >= 0) {
           const copy = list.slice();
-          copy[idx] = turn;
+          // Keep the live turn id so open trace/detail state survives the switch.
+          copy[idx] = { ...turn, id: copy[idx].id };
           return copy;
         }
         return list.concat([turn]);
