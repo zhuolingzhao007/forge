@@ -1,11 +1,10 @@
 import { colorScheme, Image, Text, token, View } from "nsh";
 import { titleBar } from "nsh/desktop";
-import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import { IconBtn } from "../ui/primitives";
 import appIcon from "../assets/app-icon.png";
 
-/** Custom hidden-title-bar shell: brand, global Context Mode badge, runtime status and window actions. */
+/** Custom hidden-title-bar shell: brand, runtime status and window actions. */
 export function TopBar(props: { state: AppState }) {
   const s = props.state;
   const dotClass = () => {
@@ -37,19 +36,6 @@ export function TopBar(props: { state: AppState }) {
       </View>
 
       <View class="flex-1" />
-
-      <If when={s.settings().contextMode}>
-        <View
-          class="flex-row items-center gap-1.5 h-[26px] rounded-full border border-primary bg-accent-weak px-2.5 text-accent transition duration-150 active:scale-[0.98]"
-          role="button"
-          accessibilityLabel="Context Mode 已开启，打开设置"
-          testID="context-mode-indicator"
-          onPress={() => s.settingsOpen.set(true)}
-        >
-          <Icon name="database" size={12} />
-          <Text class="text-[11px]" style={{ fontWeight: 550 }}>Context Mode</Text>
-        </View>
-      </If>
 
       <View class="flex-row items-center gap-[7px] h-[28px] rounded-full border border-border bg-surface-2 px-2.5">
         <View
