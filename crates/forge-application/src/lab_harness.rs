@@ -102,8 +102,8 @@ impl CommandSubject {
         self
     }
 
-    /// Run the subject under the OS sandbox (writes limited to the fixture
-    /// workspace, network denied).
+    /// Run the subject under the macOS Seatbelt sandbox (writes limited to the
+    /// fixture workspace, network denied).
     pub fn with_sandbox(mut self, sandboxed: bool) -> Self {
         self.sandboxed = sandboxed;
         self
@@ -121,6 +121,8 @@ impl SubjectRuntime for CommandSubject {
     async fn run(&self, request: &SubjectRequest) -> Result<SubjectExecution, ForgeError> {
         let args: Vec<String> = self.args.iter().map(|a| expand_arg(a, request)).collect();
         let (program, args) = if self.sandboxed {
+            // Only the workspace is writable/readable; evaluator and fixture
+            // source stay outside the subject's readable roots.
             let spec = forge_environment::SandboxSpec::new(vec![request.workspace.clone()]);
             forge_environment::wrap_command(&self.program, &args, &spec)
                 .map_err(|e| ForgeError::InvalidInput(e.to_string()))?
@@ -158,7 +160,7 @@ pub struct InstalledForgeSubject(pub CommandSubject);
 
 impl InstalledForgeSubject {
     pub fn new(program: impl Into<String>, args: Vec<String>) -> Self {
-        Self(CommandSubject::new("installed-forge", SubjectKind::Installed, program, args))
+        Self(CommandSubject::new("installed-forge", SubjectKind::Installed, program, args).with_sandbox(true))
     }
     pub fn with_id(mut self, id: impl Into<String>) -> Self {
         self.0.id = id.into();
@@ -185,7 +187,7 @@ pub struct CandidateForgeSubject(pub CommandSubject);
 
 impl CandidateForgeSubject {
     pub fn new(program: impl Into<String>, args: Vec<String>) -> Self {
-        Self(CommandSubject::new("candidate-forge", SubjectKind::Candidate, program, args))
+        Self(CommandSubject::new("candidate-forge", SubjectKind::Candidate, program, args).with_sandbox(true))
     }
     pub fn with_id(mut self, id: impl Into<String>) -> Self {
         self.0.id = id.into();

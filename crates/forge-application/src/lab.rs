@@ -27,14 +27,23 @@ pub struct BuildSpec {
     /// Additional artifact paths relative to the slot to record.
     #[serde(default)]
     pub artifact_paths: Vec<String>,
-    /// Wrap the build command in the OS sandbox (no network, writes limited to
-    /// the slot, data dir, cargo home and temp dir).
-    #[serde(default)]
+    /// Wrap the build command in the macOS Seatbelt sandbox (no network, writes
+    /// limited to the slot, data dir, cargo home and temp dir). Defaults to on
+    /// (shift-left); pass `--no-sandbox` in the CLI to opt out.
+    #[serde(default = "default_sandbox_enabled")]
     pub sandbox: bool,
+    /// Allow network access inside the sandbox (default false). Recorded in
+    /// the candidate build manifest.
+    #[serde(default)]
+    pub allow_network: bool,
 }
 
 fn default_build_timeout() -> u64 {
     1800
+}
+
+fn default_sandbox_enabled() -> bool {
+    true
 }
 
 impl Default for BuildSpec {
@@ -46,7 +55,8 @@ impl Default for BuildSpec {
             timeout_secs: default_build_timeout(),
             binary_rel: Some("target/debug/forge".into()),
             artifact_paths: Vec::new(),
-            sandbox: false,
+            sandbox: default_sandbox_enabled(),
+            allow_network: false,
         }
     }
 }
@@ -208,27 +218,29 @@ impl LabService {
             )));
         }
         let spec = spec;
+        // Keep the build's writable surface to the candidate slot (plus a
+        // slot-local TMPDIR). Toolchain/cargo homes are read-only inputs.
+        let tmp_dir = slot.join(".forge-tmp");
+        std::fs::create_dir_all(&tmp_dir)?;
         let (program, args) = if spec.sandbox {
-            let mut roots = vec![slot.clone(), self.data_dir.clone(), std::env::temp_dir()];
-            if let Some(home) = std::env::var_os("HOME") {
-                roots.push(PathBuf::from(home).join(".cargo"));
+            let mut sandbox = forge_environment::SandboxSpec::new(vec![slot.clone()])
+                .allow_network(spec.allow_network);
+            for env_key in ["CARGO_HOME", "RUSTUP_HOME"] {
+                if let Some(path) = std::env::var_os(env_key) {
+                    sandbox.readable_roots.push(PathBuf::from(path));
+                }
             }
-            let allow_network = spec
-                .env
-                .get("FORGE_SANDBOX_NETWORK")
-                .map(|v| v == "1")
-                .unwrap_or(false);
-            forge_environment::wrap_command(
-                &spec.program,
-                &spec.args,
-                &forge_environment::SandboxSpec { writable_roots: roots, allow_network },
-            )
-            .map_err(|e| ForgeError::InvalidInput(e.to_string()))?
+            forge_environment::wrap_command(&spec.program, &spec.args, &sandbox)
+                .map_err(|e| ForgeError::InvalidInput(e.to_string()))?
         } else {
             (spec.program.clone(), spec.args.clone())
         };
         let mut process = ProcessSpec::new(program, args, slot.clone(), spec.timeout_secs.max(1));
         process.env = spec.env.clone();
+        process
+            .env
+            .entry("TMPDIR".to_string())
+            .or_insert_with(|| tmp_dir.to_string_lossy().into_owned());
         let supervisor = ProcessSupervisor::new(Some(self.data_dir.clone()));
         let started = std::time::Instant::now();
         let outcome = supervisor.run(process).await;
@@ -277,6 +289,7 @@ impl LabService {
             "log_blob": log_blob.to_hex(),
             "artifacts": manifests,
             "sandboxed": spec.sandbox,
+            "network_allowed": spec.allow_network && spec.sandbox,
             "built_at": now_millis(),
         });
         self.storage.update_lab_candidate(&candidate)?;
@@ -297,6 +310,12 @@ impl LabService {
                 candidate.id, candidate.status
             )));
         }
+        if candidate.manifest["build"]["sandboxed"].as_bool() != Some(true) {
+            return Err(ForgeError::InvalidInput(format!(
+                "lab candidate {} must be built inside the macOS sandbox before creating a runtime bundle",
+                candidate.id
+            )));
+        }
         let slot = PathBuf::from(&candidate.slot_path);
         let binary_rel = candidate
             .manifest
@@ -311,7 +330,18 @@ impl LabService {
                 binary_abs.display()
             )));
         }
-        let binary_meta = artifact_metadata(&slot, &binary_rel)?.unwrap_or(Value::Null);
+        let binary_meta = artifact_metadata(&slot, &binary_rel)?
+            .ok_or_else(|| ForgeError::InvalidInput(format!("candidate binary not found in slot: {binary_rel}")))?;
+        let recorded_hash = candidate.manifest["build"]["artifacts"]
+            .as_array()
+            .and_then(|artifacts| artifacts.iter().find(|a| a.get("path").and_then(|p| p.as_str()) == Some(binary_rel.as_str())))
+            .and_then(|a| a.get("blake3"))
+            .and_then(|h| h.as_str());
+        if recorded_hash != binary_meta.get("blake3").and_then(|h| h.as_str()) {
+            return Err(ForgeError::InvalidInput(format!(
+                "candidate binary {binary_rel} changed after build; rebuild before creating a runtime bundle"
+            )));
+        }
         let mut pi_runtime = slot.join("runtime/pi/dist/main.js");
         let mut pi_runtime_source = "candidate-slot";
         if !pi_runtime.is_file() {

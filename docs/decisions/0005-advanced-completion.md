@@ -58,13 +58,25 @@ auto-mutating the stable runtime.
    `ui-native/src/engineering.rs`, validate parameters, and call
    `forge-application`/`forge-store`/`forge-codegraph` services. Materialization
    from the UI is restricted to a safe directory under the Forge data dir.
-9. **OS sandbox is available and opt-in.** `forge-environment::sandbox` wraps
-   commands with macOS Seatbelt (`sandbox-exec`) or Linux bubblewrap (`bwrap`),
-   denying network unless requested and limiting writes to explicit roots. Lab
-   build (`--sandbox`) and Lab harness command subjects support it; the real
-   `cargo build -p forge-cli --offline` self-build and candidate harness were
-   executed under the macOS sandbox. The Linux path is implemented but untested
-   on this host.
+9. **macOS Seatbelt sandbox is default-on (shift-left).** `forge-environment::sandbox`
+   is macOS-only (non-macOS returns `Unsupported`) and wraps commands with
+   `/usr/bin/sandbox-exec` using a deny-default profile: network denied unless
+   requested, writes limited to explicit roots, file-content reads limited to
+   system/SDK/toolchain roots, writable/readable roots and the executable directory
+   (metadata is readable for traversal; user secrets such as `~/.ssh` are denied).
+   Lab builds and Forge-harness command/candidate/installed subjects run sandboxed
+   by default with `--no-sandbox` opt-out, `--allow-network`/`BuildSpec.allow_network`
+   for explicit network access (recorded in the manifest), and
+   `FORGE_SANDBOX_READ_ROOTS` for extra toolchains. Builds have a slot-only writable
+   root and slot-local `TMPDIR`; harness subjects cannot read the evaluator or
+   fixture source directory. `create_runtime_bundle` requires a sandboxed build and
+   verifies the binary's BLAKE3 against the build-recorded artifact before bundling.
+   `forge doctor` runs a Seatbelt preflight probe. The base profile follows the
+   narrow process/Mach allowlist pattern used by Codex and Anthropic sandbox-runtime
+   (no wildcard `process*`/`mach-lookup`). The real sandboxed `cargo build -p
+   forge-cli --offline` self-build and candidate harness pass. Seatbelt is a safety
+   mechanism, not a hard boundary; adversarial code needs a VM (apple/container,
+   Lima).
 10. **Action Graph executes and caches.** `execute_action_graph` runs nodes in
     dependency order, skips dependents of failed nodes, and stores outcomes in the
     existing `verification_cache` table under `action:<fingerprint>` so identical

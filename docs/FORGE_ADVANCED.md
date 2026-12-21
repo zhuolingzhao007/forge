@@ -85,7 +85,7 @@ Legend: implemented / partial / deferred.
 | B08 Action Graph / test impact | **implemented core** | `forge-verification/src/action_graph.rs`: `plan_test_impact` (explicit → compiler/build manifest → codegraph references → naming conventions; unknown expands to all), `plan_action_graph` (Generate/Compile/Check/Test nodes with dependencies, snapshot/env/args `BuildFingerprint`), `execute_action_graph` (dependency-order execution, failed-dependency skipping, persistent cache in `verification_cache` under `action:<fingerprint>`, cached rerun after input change), `EvidenceStamp`/`invalidation_reasons`, CLI `forge actions plan|impact|run`; Sanguo materialized-copy experiment (2 tests cached 2/2 on repeat). | No compiler-derived dependency graph (manifest-directory heuristics), no action-level resource leasing inside the action runner (verification engine retains leases for its own runs). |
 | C01 Agent Genome | **implemented core** | Agent genome reuses existing `AgentRevision`; `forge evolution propose-agent` clones the active revision, applies enable/disable skill, context policy, model policy or instruction mutations, stores revision `N+1` inactive (`insert_agent_revision_only`), records baseline/candidate in the proposal; promotion activates revision, rollback restores baseline. | Additional mutation kinds (tools/knowledge refs) and automatic genome mutation search. |
 | C02–C07 Evolution | **implemented core** | Opportunity aggregation; proposals for Agent/Team/Knowledge/Skill and generic config targets; experiments/samples via `compare_evaluations` + `PromotionDecision`; explicit approval for `awaiting_approval`; `promote`/`rollback` with active revision pointers + promotion records for **every** target kind: Agent/Team activate revision rows, Knowledge activates/deprecates experiences, Skill writes an overlay under `<data_dir>/skills/<id>/` with history/rollback to builtin baseline (CLI `load_skill_registry` overlays it), Workflow/Tool/Provider/ContextPolicy/RuntimeComponent persist immutable revision files under `<data_dir>/evolution/configs/<kind>/<id>/r<N>.json` and expose `active_config`; CLI `propose-skill|propose-config|active-config`; NSH 进化中心 (scan, approve/reject, rollback). | Generic config targets are approved configuration artifacts for consumers to read via `active_config`; there is no automatic mutation of tool allowlists (ADR-020 forbids auto-expanding permissions) or external provider credentials. |
-| D01–D07 Forge Lab | **implemented core** | Migration `0020`; `LabService` forks layers, materializes isolated slots, builds via `ProcessSupervisor` with optional OS sandbox (`forge-environment::sandbox`: macOS `sandbox-exec`, Linux `bwrap`), stores logs in CAS/artifact metadata, creates versioned `RuntimeBundle` manifests (binary/Pi runtime dist/protocol/snapshot; copies host Pi runtime dist into slot when the snapshot omits gitignored `dist/`), explicit-approval `promote_bundle`/`rollback_bundle`; `LabHarness` + `SubjectRuntime` implementations with optional sandboxed command subjects; CLI + NSH 实验室 approval UI; real self-build `cargo build -p forge-cli --offline` inside a sandboxed Lab slot succeeded and candidate `doctor` reported 19 migrations/node/pi runtime ok. | Linux `bwrap` path is implemented but untested on this macOS host; sandbox is opt-in (`--sandbox`) and relies on the platform tool; no automatic first-improvement orchestration. |
+| D01–D07 Forge Lab | **implemented core** | Migration `0020`; `LabService` forks layers, materializes isolated slots, builds via `ProcessSupervisor` under the macOS Seatbelt sandbox by default (`forge-environment::sandbox` with deny-default profile, restricted file-content reads and writes; `--no-sandbox` opt-out), stores logs in CAS/artifact metadata, creates versioned `RuntimeBundle` manifests (binary/Pi runtime dist/protocol/snapshot; copies host Pi runtime dist into slot when the snapshot omits gitignored `dist/`), explicit-approval `promote_bundle`/`rollback_bundle`; `LabHarness` + `SubjectRuntime` implementations with optional sandboxed command subjects; CLI + NSH 实验室 approval UI; real self-build `cargo build -p forge-cli --offline` inside a sandboxed Lab slot succeeded and candidate `doctor` reported 19 migrations/node/pi runtime ok. | Sandbox targets macOS Seatbelt only (non-macOS returns Unsupported); relies on `/usr/bin/sandbox-exec`; `FORGE_SANDBOX_READ_ROOTS` / `SandboxSpec::readable_roots` extend read-only toolchain roots; no automatic first-improvement orchestration. |
 | NSH Fabric/Evolution/Lab workspaces (§56–§61) | **implemented core** | `ui-native/src/engineering.rs` routes `/fabric/snapshots|layers|layer/fork|layer/write|layer/diff|materialize`, `/graph/context`, `/evolution/*`, `/lab/*`; sidebar 工程 / 进化 / 实验室; `FabricView`, `GraphView`, `EvolutionView`, `LabView`; store slice `state/engineering.ts`; `nsh check` clean; route test; `nsh run .` built, connected to dev server (visual screenshot blocked by macOS screen-recording/accessibility permissions on this host). | No visual canvas for graph neighborhoods (context list), no pagination/virtualization for huge lists, UI editing is single-file text staging only. |
 
 ## CLI additions
@@ -240,7 +240,7 @@ and `evaluator.toml` (never copied into the workspace; commands receive
 
 ## Verification performed in this environment
 
-- `cargo test --workspace`: **219 passed, 0 failed** across 45 test binaries/suites; `cargo check --workspace --all-targets` emits **0 warnings**.
+- `cargo test --workspace`: **222 passed, 0 failed** across 45 test binaries/suites; `cargo check --workspace --all-targets` emits **0 warnings**.
   New tests cover CAS tree/snapshot/dirty capture/diff/verify/GC/staging, graph
   service and `engineering_context`, observations/detectors, independent
   evaluator/fixtures/comparison/promotion gate, the Step 4 vertical slice,
@@ -293,6 +293,7 @@ and `evaluator.toml` (never copied into the workspace; commands receive
 - **Self-project Lab build (real build)**: captured the refactored thunder workspace (378 files) as snapshot `a6125f94…`, forked/materalized candidate `3b810b99…`, built `cargo build -p forge-cli --offline` inside the slot under the macOS sandbox (exit 0, 7.6 s, binary 41,077,368 B, BLAKE3 `390e27a1…`); the slot binary ran `doctor` with `database: 19 migrations applied`, node and copied Pi runtime ok; two runtime bundles created (`forge#1` promoted, `forge#2` with host-fallback Pi runtime promoted to generation 2 after allowing re-bundling a promoted candidate); rollback returned to `forge#1` at generation 3. Lab harness with the candidate binary (sandboxed) on `symbol-exploration`: `execution_success=true, checks_passed=true, task_success=true` (wall 389 ms).
 - **Action Graph cache (real run)**: `forge actions run` on the materialized Sanguo copy with `--changed app/src/screens/orders.tsx` executed 2 test actions (passed), and the second identical run reported `cached=2/2` from the persistent cache.
 - **Evolution all targets (CLI)**: `propose-skill` → experiment → promote wrote `skills/review-changes/SKILL.md` and `forge skills list` showed the overlay; rollback removed the overlay back to the builtin baseline; `propose-config context_policy global` promoted and `active-config` returned `{"max_items":4}`.
+- **macOS Seatbelt shift-left hardening**: sandbox is now macOS-only, default-on for Lab builds and Forge-harness subjects (`--no-sandbox` opt-out), `forge doctor` reports `ok sandbox: macOS Seatbelt (/usr/bin/sandbox-exec)`, and tests verify strict read/write/network policy (writes outside roots and reads of sibling/evaluator files denied; socket connect returns `Operation not permitted`). Lab builds get a slot-only writable root plus a slot-local `TMPDIR` (toolchain/Cargo homes are read-only; `--allow-network` / `BuildSpec.allow_network` is recorded in the manifest as `network_allowed`), and `create_runtime_bundle` refuses unsandboxed builds or binaries whose BLAKE3 no longer matches the build-recorded artifact. A fresh candidate built `cargo build -p forge-cli --offline` (exit 0, 1 artifact, `sandboxed=true`, 59.2 s) under the narrowed profile (process/Mach allowlist); Lab harness with a sandboxed candidate still reports `task_success=true`. `FORGE_SANDBOX_READ_ROOTS` provides an explicit read-only escape hatch for extra toolchains.
 - **Real-model benchmark (opt-in)**: `forge run --provider magpie --model mistral/mistral-5-flash` on a prepared `symbol-exploration` workspace wrote valid `context.json`; independent evaluator returned `execution_success=true, checks_passed=true, task_success=true` (run usage in=405 out=118, cache_read=5120, latency 2170 ms). Credentials came from the local Pi auth store; no secrets are stored in the repo.
 
 ## Known limitations and deviations
@@ -307,9 +308,19 @@ and `evaluator.toml` (never copied into the workspace; commands receive
   artifacts created before migration `0017` get a `cas_objects` row only when imported
   again. GC treats all `artifacts` rows as roots, so old artifacts are not deleted.
 - Independent evaluator executes fixture commands as local processes; Lab subjects and
-  builds support opt-in OS sandboxing (macOS Seatbelt / Linux bubblewrap) but there is
-  no container/VM isolation or separate OS identity for untrusted code. The Linux
-  bubblewrap path is implemented but was not exercised on this macOS host.
+  builds run under macOS Seatbelt (`sandbox-exec`) by default with `--no-sandbox` as an
+  explicit opt-out (`--allow-network` / `BuildSpec.allow_network` allows network when
+  needed and is recorded in the manifest). The profile
+  denies network and file writes outside explicit roots and restricts file-content
+  reads to system/SDK/toolchain roots, writable roots and the executable directory
+  (metadata remains readable for path traversal; `~/.ssh` / `~/.aws` contents are
+  denied). The base profile follows mature OSS Seatbelt profiles (Codex /
+  Anthropic sandbox-runtime): narrow `process-exec`/`process-fork` rules,
+  same-sandbox signal/info targets and an explicit Mach service allowlist instead
+  of wildcard `process*`/`mach-lookup`. Seatbelt is a safety mechanism, not a hard
+  security boundary (no mount/PID/network namespaces or rootfs remapping); truly
+  adversarial code should run in a VM such as apple/container or Lima. The sandbox
+  targets macOS only (other platforms return `Unsupported`).
 - Promotion gate is deterministic/paired; statistical confidence intervals and
   multi-iteration randomization are deferred.
 - Evolution rollback toggles between current and previous revision for Agent/Team/Skill/
@@ -339,5 +350,6 @@ and `evaluator.toml` (never copied into the workspace; commands receive
 - Run real-model paired benchmarks on the full Sanguo headless fixtures where the
   iOS/NSH test environment and credentials are available (the foundation fixture
   real-model run is recorded above).
-- Exercise the Linux bubblewrap sandbox and add per-symbol graph freshness plus a
-  compiler-derived action dependency graph if needed.
+- Add per-symbol graph freshness and a compiler-derived action dependency graph if
+  needed; extend Seatbelt read roots through `FORGE_SANDBOX_READ_ROOTS` for exotic
+  toolchains.

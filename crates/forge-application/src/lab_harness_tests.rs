@@ -85,8 +85,10 @@
         let workspace = dir.join("ws");
         prepare_fixture_workspace(&fixture, &workspace).unwrap();
         let outside = dir.join("outside.txt");
+        let evaluator_file = fixture.evaluator_dir.join("check.py");
         let script = format!(
-            "echo bad > '{}' 2>/dev/null || exit 7",
+            "cat '{}' >/dev/null 2>&1 && exit 9; echo bad > '{}' 2>/dev/null || exit 7",
+            evaluator_file.display(),
             outside.display()
         );
         let subject = CommandSubject::new("sbx", SubjectKind::Candidate, "sh", vec!["-c".into(), script])

@@ -14,5 +14,8 @@ pub use config::{
 pub use preflight::{preflight, program_available, PreflightReport};
 pub use references::{link_references, ReferenceRegistry, ReferenceStatus};
 pub use resources::{ResourceCoordinator, ResourceKey, ResourceLease};
-pub use sandbox::{sandbox_profile, wrap_command, SandboxError, SandboxSpec};
+pub use sandbox::{
+    default_system_read_roots, sandbox_available, sandbox_preflight, sandbox_profile, wrap_command,
+    SandboxError, SandboxSpec,
+};
 pub use supervisor::{ProcessError, ProcessOutput, ProcessRecord, ProcessSpec, ProcessSupervisor, ReconcileReport};

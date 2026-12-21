@@ -564,6 +564,14 @@ pub(crate) async fn cmd_doctor(args: Vec<String>) -> Result<i32, String> {
         ok = false;
         println!("fail pi runtime entry missing: {} (run pnpm build:runtime)", entry.display());
     }
+    match forge_environment::sandbox_preflight() {
+        Ok(desc) => println!("ok   sandbox: {desc}"),
+        Err(err) if cfg!(target_os = "macos") => {
+            ok = false;
+            println!("fail sandbox: {err}");
+        }
+        Err(err) => println!("warn sandbox: {err} (macOS Seatbelt is the supported sandbox target)"),
+    }
     if let Some(root) = workspace {
         let report = forge_environment::preflight(&root);
         if report.ok {

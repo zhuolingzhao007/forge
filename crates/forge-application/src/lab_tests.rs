@@ -108,3 +108,59 @@
         assert_eq!(service.active_bundle("forge", GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID).unwrap().unwrap().id, bundle1.id);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[tokio::test]
+    async fn runtime_bundle_requires_sandboxed_build_and_unchanged_binary() {
+        let dir = temp_dir("provenance");
+        let data_dir = dir.join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let storage = Arc::new(Storage::open(data_dir.join("forge.db")).unwrap());
+        let snapshot = seed_snapshot(storage.clone(), &data_dir);
+        let service = LabService::new(storage.clone(), &data_dir);
+        let candidate = service.create_candidate(Some("p1"), snapshot.id.as_str(), None).unwrap();
+        service.materialize_candidate(candidate.id.as_str()).unwrap();
+        // An unsandboxed build cannot be bundled.
+        let unsandboxed = service
+            .build_candidate(
+                candidate.id.as_str(),
+                BuildSpec {
+                    program: "sh".into(),
+                    args: vec![
+                        "-c".into(),
+                        "mkdir -p target/debug && printf '#!/bin/sh\\necho v1\\n' > target/debug/forge".into(),
+                    ],
+                    binary_rel: Some("target/debug/forge".into()),
+                    sandbox: false,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(unsandboxed.status, "built");
+        assert_eq!(unsandboxed.manifest["build"]["sandboxed"], false);
+        assert!(service.create_runtime_bundle(candidate.id.as_str(), "forge", "bad", "0.1.0").is_err());
+
+        // Sandboxed build succeeds, but tampering with the binary afterwards is rejected.
+        let built = service
+            .build_candidate(
+                candidate.id.as_str(),
+                BuildSpec {
+                    program: "sh".into(),
+                    args: vec![
+                        "-c".into(),
+                        "mkdir -p target/debug && printf '#!/bin/sh\\necho v2\\n' > target/debug/forge".into(),
+                    ],
+                    binary_rel: Some("target/debug/forge".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(built.status, "built", "manifest: {}", built.manifest);
+        assert_eq!(built.manifest["build"]["sandboxed"], true);
+        let slot = PathBuf::from(&built.slot_path);
+        std::fs::write(slot.join("target/debug/forge"), "tampered").unwrap();
+        let err = service.create_runtime_bundle(candidate.id.as_str(), "forge", "tampered", "0.1.1").unwrap_err();
+        assert!(err.to_string().contains("changed after build"), "{err}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
