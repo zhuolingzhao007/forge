@@ -33,6 +33,18 @@ pub(crate) fn plan_team_route(data_dir: &Path, params: &Value) -> Result<String,
         return Err("请先描述要用团队完成的目标".into());
     }
     let model = parse_model_param(params);
+    let incoming = attachments::parse_attachments(params.get("attachments"))?;
+    let settings = load_ui_settings(data_dir);
+    let default_thinking = settings
+        .thinking_level
+        .filter(|v| valid_thinking_level(v))
+        .unwrap_or_else(|| "medium".into());
+    let thinking_level = params
+        .get("thinkingLevel")
+        .and_then(|v| v.as_str())
+        .map(|v| if valid_thinking_level(v) { Ok(v.to_string()) } else { Err(format!("无效的思考程度: {v}")) })
+        .transpose()?
+        .unwrap_or(default_thinking);
     let forge = forge_for(data_dir)?;
     let root = PathBuf::from(workspace);
     let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
@@ -44,15 +56,34 @@ pub(crate) fn plan_team_route(data_dir: &Path, params: &Value) -> Result<String,
     forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
     let run_id = run.id.to_string();
     forge.storage.set_run_thread_id(&run_id, &run_id).map_err(|e| e.to_string())?;
+    let staged = match attachments::stage_attachments(data_dir, &run_id, &incoming) {
+        Ok(staged) => staged,
+        Err(err) => {
+            let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+            return Err(err);
+        }
+    };
+    let plan_prompt = format!("{prompt}{}", staged.suffix);
     let session_id = format!("session-{run_id}");
     insert_live_run(&run_id, session_id, run_id.clone(), "正在生成团队计划…");
     let data_dir_c = data_dir.to_path_buf();
     let project_id = project.id.to_string();
-    let prompt_c = prompt.to_string();
+    let prompt_c = plan_prompt;
     let run_id_c = run_id.clone();
+    let images = staged.images;
     let (tx, rx) = std::sync::mpsc::channel::<Result<Value, String>>();
     tokio_rt().spawn(async move {
-        let result = plan_team_worker(&data_dir_c, &project_id, &run_id_c, root, prompt_c, model).await;
+        let result = plan_team_worker(
+            &data_dir_c,
+            &project_id,
+            &run_id_c,
+            root,
+            prompt_c,
+            model,
+            images,
+            thinking_level,
+        )
+        .await;
         let msg = match result {
             Ok(plan) => Ok(json!({"runId": run_id_c, "plan": plan})),
             Err(err) => Err(err),
@@ -70,6 +101,8 @@ async fn plan_team_worker(
     root: PathBuf,
     prompt: String,
     model: Option<(String, String)>,
+    images: Vec<PromptImage>,
+    thinking_level: String,
 ) -> Result<Value, String> {
     let forge = forge_for(data_dir)?;
     let root = root.canonicalize().unwrap_or(root);
@@ -111,10 +144,6 @@ async fn plan_team_worker(
             .map(|a| a.text)
             .unwrap_or_else(|_| "You are Forge's planning lead. Call submit_plan once.".into());
         let session_dir = data_dir.join("sessions").join(&session_id);
-        let thinking_level = load_ui_settings(data_dir)
-            .thinking_level
-            .filter(|v| valid_thinking_level(v))
-            .unwrap_or_else(|| "medium".into());
         let created = runtime
             .create_session(SessionCreateParams {
                 session_id: session_id.clone(),
@@ -158,7 +187,10 @@ async fn plan_team_worker(
             if attempt > 0 {
                 update_live(run_id, |l| l.status = "正在重新请求结构化计划…".into());
             }
-            if let Err(err) = runtime.prompt(&session_id, &invocation_id, &message).await {
+            if let Err(err) = runtime
+                .prompt_with_images(&session_id, &invocation_id, &message, images.clone())
+                .await
+            {
                 last_error = Some(format!("规划 Agent 启动失败: {err}"));
                 break;
             }
@@ -322,12 +354,19 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         .map(|s| VerificationLevel::parse(s).ok_or(format!("无效的验证级别: {s}")))
         .transpose()?;
     let model = parse_model_param(params);
+    let incoming = attachments::parse_attachments(params.get("attachments"))?;
     let settings = load_ui_settings(data_dir);
     let context_mode = settings.context_mode.unwrap_or(false);
-    let thinking_level = settings
+    let default_thinking = settings
         .thinking_level
         .filter(|v| valid_thinking_level(v))
         .unwrap_or_else(|| "medium".into());
+    let thinking_level = params
+        .get("thinkingLevel")
+        .and_then(|v| v.as_str())
+        .map(|v| if valid_thinking_level(v) { Ok(v.to_string()) } else { Err(format!("无效的思考程度: {v}")) })
+        .transpose()?
+        .unwrap_or(default_thinking);
     let requested_policy = params
         .get("approvalPolicy")
         .and_then(|v| v.as_str())
@@ -361,6 +400,15 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         let _ = forge.runs.transition(&mut run, RunStatus::Failed);
         return Err(err);
     }
+    let staged = match attachments::stage_attachments(data_dir, &run_id, &incoming) {
+        Ok(staged) => staged,
+        Err(err) => {
+            let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+            return Err(err);
+        }
+    };
+    let team_suffix = staged.suffix;
+    let team_images = staged.images;
     let project_id = project.id.to_string();
     let model_label = model.as_ref().map(|(p, id)| format!("{p}/{id}")).unwrap_or_default();
 
@@ -556,6 +604,8 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             context_mode,
             approval_policy,
             thinking_level,
+            team_suffix,
+            team_images,
         )
         .await;
     });

@@ -19,6 +19,8 @@ pub(crate) async fn run_team_background(
     context_mode: bool,
     policy_mode: String,
     thinking_level: String,
+    team_suffix: String,
+    team_images: Vec<PromptImage>,
 ) {
     let runtime = match shared_runtime(&data_dir).await {
         Ok(rt) => rt,
@@ -46,6 +48,8 @@ pub(crate) async fn run_team_background(
     let context_mode_c = context_mode;
     let policy_mode_c = policy_mode;
     let thinking_level_c = thinking_level;
+    let team_suffix_c = team_suffix;
+    let team_images_c = team_images;
     let executor: Arc<dyn TaskExecutor> = Arc::new(AsyncFnExecutor(move |task: Task| {
         let forge = forge_c.clone();
         let data_dir = data_dir_c.clone();
@@ -61,6 +65,8 @@ pub(crate) async fn run_team_background(
         let model = model_c.clone();
         let policy_mode = policy_mode_c.clone();
         let thinking_level = thinking_level_c.clone();
+        let team_suffix = team_suffix_c.clone();
+        let team_images = team_images_c.clone();
         let project_id = project_id_c.clone();
         let context_mode = context_mode_c;
         async move {
@@ -78,6 +84,8 @@ pub(crate) async fn run_team_background(
                 project_id,
                 context_mode,
                 thinking_level,
+                team_suffix,
+                team_images,
             )
             .await
         }
@@ -292,6 +300,8 @@ pub(crate) async fn execute_team_task(
     project_id: String,
     context_mode: bool,
     thinking_level: String,
+    team_suffix: String,
+    team_images: Vec<PromptImage>,
 ) -> TaskStatus {
     let task_id = task.id.to_string();
     let started_at = now_ms();
@@ -505,10 +515,13 @@ pub(crate) async fn execute_team_task(
     let invocation_id = format!("inv-{task_id}");
     let mut events = runtime.subscribe();
     let prompt = format!(
-        "Task {local_id}: {}\n\nWork only inside your write scope ({scope_label}). Reply with a concise summary when finished.",
+        "Task {local_id}: {}\n\nWork only inside your write scope ({scope_label}). Reply with a concise summary when finished.{team_suffix}",
         task.objective
     );
-    if let Err(err) = runtime.prompt(&session_id, &invocation_id, &prompt).await {
+    if let Err(err) = runtime
+        .prompt_with_images(&session_id, &invocation_id, &prompt, team_images)
+        .await
+    {
         let _ = runtime.close_session(&session_id).await;
         tool_router().unregister(&session_id);
         cleanup_task_worktree(&root, &worktree, &task_id).await;

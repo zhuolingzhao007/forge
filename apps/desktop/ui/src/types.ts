@@ -82,6 +82,7 @@ export type ChatAttachment = AttachmentMeta & {
   previewUrl?: string;
   previewText?: string;
   textChars?: number;
+  textLines?: number;
 };
 
 export type Usage = {

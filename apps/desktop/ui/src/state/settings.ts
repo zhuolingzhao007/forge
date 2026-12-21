@@ -15,10 +15,11 @@ export type SettingsPatch = {
 };
 
 /** Bootstrap, persisted preferences, model catalogue and project switching. */
-export function createSettings(core: StoreCore, deps: { clearAttachments: () => void }) {
+export function createSettings(core: StoreCore, deps: { clearAttachments: () => void; clearTeamAttachments: () => void }) {
   const {
     projects, runs, models, providers, settings, project, model, thinkingLevel, dataDir, appVersion, piDir, legacyPiDir,
     modelConfigError, backendOk, teamMaxAgents, teamVerifyLevel, live, currentRun, turns, threadId, busy,
+    teamModel, teamThinkingLevel, teamGoal, teamPlan, teamPlanning,
     setNotice, anyBusy, resetThread, resetTeam,
   } = core;
 
@@ -57,6 +58,8 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
         bootstrapped = true;
         model.set(nextSettings.model || "auto");
         thinkingLevel.set(nextSettings.thinkingLevel || "medium");
+        teamModel.set(nextSettings.model || "auto");
+        teamThinkingLevel.set(nextSettings.thinkingLevel || "medium");
         teamMaxAgents.set(String(nextSettings.teamMaxAgents || 2));
         teamVerifyLevel.set(nextSettings.teamVerifyLevel || "none");
         if (nextSettings.theme === "light" || nextSettings.theme === "dark") {
@@ -92,8 +95,11 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
         const next: UiSettings = { ...DEFAULT_SETTINGS, ...data.settings };
         settings.set(next);
         const freshConversation = turns().length === 0 && !threadId() && !busy();
+        const freshTeamForm = teamGoal().trim() === "" && teamPlan() === null && !teamPlanning();
         if (patch.model !== undefined && freshConversation) model.set(next.model || "auto");
         if (patch.thinkingLevel !== undefined && freshConversation) thinkingLevel.set(next.thinkingLevel || "medium");
+        if (patch.model !== undefined && freshTeamForm) teamModel.set(next.model || "auto");
+        if (patch.thinkingLevel !== undefined && freshTeamForm) teamThinkingLevel.set(next.thinkingLevel || "medium");
         if (patch.teamMaxAgents !== undefined) teamMaxAgents.set(String(next.teamMaxAgents || 2));
         if (patch.teamVerifyLevel !== undefined) teamVerifyLevel.set(next.teamVerifyLevel || "none");
         if (patch.theme === "light" || patch.theme === "dark") setColorScheme(patch.theme);
@@ -184,6 +190,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
     resetThread();
     resetTeam();
     deps.clearAttachments();
+    deps.clearTeamAttachments();
     void saveSettings({ projectId: p.id });
     setNotice("");
   };
@@ -198,6 +205,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
       resetThread();
       resetTeam();
       deps.clearAttachments();
+      deps.clearTeamAttachments();
       await refreshBootstrap();
       setNotice(`已打开项目 ${p.name}`);
     } catch (err) {

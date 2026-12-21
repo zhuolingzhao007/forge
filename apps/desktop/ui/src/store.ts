@@ -17,7 +17,9 @@ export type { NavPage };
 export function createAppState() {
   const core = createCore();
   const attachments = createAttachments(core);
-  const settings = createSettings(core, { clearAttachments: attachments.clearAttachments });
+  const teamBundle = createAttachments(core, core.teamAttachments, () => core.anyBusy() || core.teamPlanning());
+  const clearTeamAttachments = teamBundle.clearAttachments;
+  const settings = createSettings(core, { clearAttachments: attachments.clearAttachments, clearTeamAttachments });
   const requestPoll = () => {
     void pollLive();
   };
@@ -27,6 +29,7 @@ export function createAppState() {
     refreshRunLists: settings.refreshRunLists,
   });
   const team = createTeam(core, {
+    clearTeamAttachments,
     requestPoll,
     refreshRunLists: settings.refreshRunLists,
   });
@@ -173,6 +176,7 @@ export function createAppState() {
     teamGoal: core.teamGoal, teamPlanning: core.teamPlanning, teamPlan: core.teamPlan,
     teamMaxAgents: core.teamMaxAgents, teamVerifyLevel: core.teamVerifyLevel, teamRun: core.teamRun,
     teamRunId: core.teamRunId, teamApprovalPolicy: core.teamApprovalPolicy,
+    teamModel: core.teamModel, teamThinkingLevel: core.teamThinkingLevel, teamAttachments: core.teamAttachments,
     // selectors
     teamRunning: core.teamRunning, anyBusy: core.anyBusy, filteredTasks: core.filteredTasks, modelSpec: core.modelSpec,
     // team
@@ -193,6 +197,9 @@ export function createAppState() {
     pickFiles: attachments.pickFiles, pickImages: attachments.pickImages,
     handlePaste: attachments.handlePaste, pasteClipboard: attachments.pasteClipboard,
     removeAttachment: attachments.removeAttachment,
+    teamPickFiles: teamBundle.pickFiles, teamPickImages: teamBundle.pickImages,
+    teamHandlePaste: teamBundle.handlePaste, teamPasteClipboard: teamBundle.pasteClipboard,
+    removeTeamAttachment: teamBundle.removeAttachment,
     // engineering / evolution / lab
     snapshots: engineering.snapshots, layers: engineering.layers, selectedLayerId: engineering.selectedLayerId,
     layerDiff: engineering.layerDiff, fabricBusy: engineering.fabricBusy,

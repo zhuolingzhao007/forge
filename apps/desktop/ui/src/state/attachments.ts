@@ -1,4 +1,5 @@
 import { Clipboard, Picker } from "nsh";
+import type { Signal } from "nsh";
 import type { AttachmentKind, ChatAttachment } from "../types";
 import type { StoreCore } from "./core";
 
@@ -14,13 +15,13 @@ export function isLargePastedText(text: string): boolean {
   return text.length >= LARGE_PASTE_CHARS || text.split("\n").length > LARGE_PASTE_LINES;
 }
 
-/** Bounded composer preview: first 4 lines, each capped at 180 chars, plus a remaining-lines marker. */
+/** Bounded composer preview: first 2 lines, each capped at 80 chars. */
 export function buildTextPreview(text: string): string {
-  const lines = text.split("\n");
-  const shown = lines.slice(0, 4).map((line) => (line.length > 180 ? line.slice(0, 180) + "…" : line));
-  const rest = lines.length - shown.length;
-  if (rest > 0) shown.push(`… 其余 ${rest} 行`);
-  return shown.join("\n");
+  return text
+    .split("\n")
+    .slice(0, 2)
+    .map((line) => (line.length > 80 ? line.slice(0, 80) + "…" : line))
+    .join("\n");
 }
 
 function isVisionImage(mime: string): boolean {
@@ -41,8 +42,14 @@ function revokePreview(previewUrl: string | undefined) {
   }
 }
 
-export function createAttachments(core: StoreCore) {
-  const { attachments, setNotice, anyBusy } = core;
+export function createAttachments(
+  core: StoreCore,
+  target: Signal<ChatAttachment[]> = core.attachments,
+  guard: () => boolean = core.anyBusy,
+) {
+  const { setNotice } = core;
+  const attachments = target;
+  const anyBusy = guard;
 
   const totalSize = () => attachments().reduce((n, a) => n + a.size, 0);
 
@@ -126,6 +133,7 @@ export function createAttachments(core: StoreCore) {
         dataBase64: Buffer.from(text, "utf8").toString("base64"),
         previewText: buildTextPreview(text),
         textChars: text.length,
+        textLines: text.split("\n").length,
       },
     ]);
     return true;

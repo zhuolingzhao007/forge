@@ -30,7 +30,7 @@ export function PendingAttachmentTile(props: { att: () => ChatAttachment; onRemo
   };
   const rootStyle = (): ViewStyle => {
     if (isText()) return { width: "100%" };
-    if (isImage()) return { width: 86, height: 60, padding: 0, overflow: "hidden" };
+    if (isImage()) return { width: 96, height: 68, padding: 0, overflow: "hidden" };
     return { paddingLeft: 7, paddingRight: 7, paddingTop: 5, paddingBottom: 5, maxWidth: 230 };
   };
   return (
@@ -41,7 +41,9 @@ export function PendingAttachmentTile(props: { att: () => ChatAttachment; onRemo
             <Icon name="file" size={12} />
           </View>
           <Text class="text-[11.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>{a().name}</Text>
-          <Text class="text-[10.5px] text-faint">{a().textChars ?? (a().previewText || "").length} 字</Text>
+          <Text class="text-[10.5px] text-faint">
+            {a().textChars ?? (a().previewText || "").length} 字{a().textLines ? ` · ${a().textLines} 行` : ""}
+          </Text>
           <View
             class="items-center justify-center rounded-[5px] text-muted-foreground"
             style={{ width: 18, height: 18 }}
@@ -66,7 +68,7 @@ export function PendingAttachmentTile(props: { att: () => ChatAttachment; onRemo
         <Image
           src={a().previewUrl || ""}
           accessibilityLabel={a().name}
-          style={{ width: 86, height: 60, objectFit: "cover" }}
+          style={{ width: 96, height: 68, objectFit: "cover" }}
         />
         <View
           class="absolute items-center justify-center rounded-full"

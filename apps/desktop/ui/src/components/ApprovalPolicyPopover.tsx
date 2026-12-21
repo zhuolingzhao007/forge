@@ -6,9 +6,15 @@ import { approvalPolicyLabel } from "../ui/format";
 import { Btn } from "../ui/primitives";
 
 function policyTone(policy: string): string {
-  if (policy === "ask") return "border-warning bg-warning-weak text-warning";
-  if (policy === "readonly") return "border-danger bg-danger-weak text-danger";
-  return "border-border bg-surface text-muted-foreground";
+  if (policy === "ask") return "text-warning";
+  if (policy === "readonly") return "text-danger";
+  return "text-muted-foreground";
+}
+
+function policyShort(policy: string): string {
+  if (policy === "ask") return "每次询问";
+  if (policy === "readonly") return "只读";
+  return "自动允许";
 }
 
 /** Clickable, conversation-scoped approval policy chip used in the composer and team setup. */
@@ -45,8 +51,10 @@ export function ApprovalPolicyPopover(props: {
       trigger={
         <View
           class={
-            "flex-row items-center gap-1.5 h-[28px] rounded-[8px] border px-2 transition duration-150 " +
-            (props.disabled ? "opacity-55 " : "active:scale-[0.98] hover:border-border-strong ") +
+            "flex-row items-center gap-1 h-[28px] rounded-[8px] px-[5px] transition duration-150 " +
+            (props.disabled
+              ? "opacity-55 "
+              : "active:scale-[0.98] hover:bg-surface hover:shadow-[0_1px_2px_rgba(16,24,40,0.06)] ") +
             policyTone(props.value)
           }
           role="button"
@@ -54,8 +62,9 @@ export function ApprovalPolicyPopover(props: {
           testID={props.testID || "approval-policy-trigger"}
         >
           <Icon name="shield-check" size={12} />
-          <Text class="text-[11.5px] whitespace-nowrap" style={{ fontWeight: 550 }}>
-            {approvalPolicyLabel(props.value)}
+          <Text class="text-[10.5px] text-faint">审批</Text>
+          <Text class="text-[11.5px] whitespace-nowrap" style={{ fontWeight: 600 }}>
+            {policyShort(props.value)}
           </Text>
           <Icon name="chevron-down" size={11} />
         </View>

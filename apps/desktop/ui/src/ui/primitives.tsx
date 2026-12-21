@@ -89,9 +89,16 @@ export function IconBtn(props: {
   onPress: () => void;
   testID?: string;
   variant?: "icon" | "icon-sm" | "icon-danger";
+  disabled?: boolean;
 }) {
   return (
-    <Btn variant={props.variant || "icon"} onPress={props.onPress} accessibilityLabel={props.label} testID={props.testID}>
+    <Btn
+      variant={props.variant || "icon"}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      accessibilityLabel={props.label}
+      testID={props.testID}
+    >
       <Icon name={props.name} size={props.size ?? 16} />
     </Btn>
   );

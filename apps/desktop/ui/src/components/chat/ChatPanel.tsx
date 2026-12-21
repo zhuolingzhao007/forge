@@ -4,7 +4,7 @@ import type { AppState } from "../../store";
 import { statusLabel, statusTone, strategyLabel } from "../../ui/format";
 import { NoticeBar, PageContent, PageHeader, PageView } from "../../ui/page";
 import { Btn, Chip, IconBtn } from "../../ui/primitives";
-import { ChatComposer } from "./ChatComposer";
+import { Composer } from "../Composer";
 import { ChatTurn } from "./ChatTurn";
 
 const SUGGESTIONS = [
@@ -118,7 +118,31 @@ export function ChatPanel(props: { state: AppState }) {
         </PageContent>
       </Scroll>
 
-      <ChatComposer s={s} inputRef={inputRef} onSend={doSend} />
+      <Composer
+        s={s}
+        draft={s.draft}
+        inputRef={inputRef}
+        placeholder="描述你要完成的任务… 例如：修复登录后状态丢失的问题"
+        busy={s.busy}
+        canStop={true}
+        onSend={doSend}
+        onStop={() => void s.cancel()}
+        model={s.model}
+        onModelChange={s.setModel}
+        thinking={s.thinkingLevel}
+        onThinkingChange={s.setThinkingLevel}
+        policy={s.approvalPolicy}
+        onPolicyChange={(v) => void s.setApprovalPolicy(v)}
+        locked={s.anyBusy}
+        attachments={{
+          list: s.attachments,
+          remove: s.removeAttachment,
+          pickFiles: s.pickFiles,
+          pickImages: s.pickImages,
+          pasteClipboard: s.pasteClipboard,
+          handlePaste: s.handlePaste,
+        }}
+      />
     </PageView>
   );
 }

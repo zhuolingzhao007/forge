@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { effect, Text, View } from "nsh";
 import { Popover } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
@@ -6,18 +6,30 @@ import type { Project } from "../types";
 import { shortPath } from "../ui/format";
 import { Btn } from "../ui/primitives";
 
-/** Per-conversation project switcher embedded in the composer. */
-export function ProjectPopover(props: { state: AppState; open: () => boolean; setOpen: (v: boolean) => void }) {
+/** Per-conversation project switcher embedded in the composer footer. */
+export function ProjectPopover(props: {
+  state: AppState;
+  open: () => boolean;
+  setOpen: (v: boolean) => void;
+  disabled?: boolean;
+}) {
   const s = props.state;
   const pick = (p: Project) => {
+    if (props.disabled) return;
     props.setOpen(false);
     if (s.project()?.id === p.id) return;
     s.selectProject(p);
   };
+  effect(() => {
+    if (props.disabled && props.open()) props.setOpen(false);
+  });
   return (
     <Popover
       open={props.open()}
-      onOpenChange={(e) => props.setOpen(e.open)}
+      onOpenChange={(e) => {
+        if (props.disabled && e.open) return;
+        props.setOpen(e.open);
+      }}
       placement="top"
       align="start"
       offset={6}
@@ -28,20 +40,23 @@ export function ProjectPopover(props: { state: AppState; open: () => boolean; se
       trigger={
         <View
           class={
-            "flex-row items-center gap-1.5 h-[28px] rounded-[8px] border px-2 transition duration-150 active:scale-[0.98] " +
-            (s.project()
-              ? "border-border bg-surface text-muted-foreground hover:border-border-strong hover:bg-surface-2"
-              : "border-warning bg-warning-weak text-warning")
+            "flex-row items-center gap-1 h-[28px] rounded-[8px] px-[5px] transition duration-150 " +
+            (props.disabled ? "opacity-55 " : "active:scale-[0.98] hover:bg-surface hover:shadow-[0_1px_2px_rgba(16,24,40,0.06)] ") +
+            (s.project() ? "text-muted-foreground" : "text-warning")
           }
           role="button"
           accessibilityLabel="切换项目"
           testID="composer-project-trigger"
         >
-          <Icon name="folder" size={12} />
-          <Text class="text-[11.5px] truncate" style={{ fontWeight: 550, maxWidth: 150 }}>
+          <View class={s.project() ? "text-faint" : "text-warning"}>
+            <Icon name="folder" size={12} />
+          </View>
+          <Text class="text-[11.5px] truncate" style={{ fontWeight: 600, maxWidth: 150 }}>
             {s.project() ? s.project()!.name : "选择项目"}
           </Text>
-          <Icon name="chevron-down" size={11} />
+          <View class="text-faint">
+            <Icon name="chevron-down" size={11} />
+          </View>
         </View>
       }
     >

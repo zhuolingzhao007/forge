@@ -1,19 +1,24 @@
 import { api } from "../api";
+import { attachmentPayloadOf } from "../lib/attachments";
 import { parseModelValue } from "../lib/models";
 import { normalizeTeamPlan } from "../lib/teamPlan";
 import type { RunDetail, RunPlan, TeamPlan, TeamRunState } from "../types";
 import type { StoreCore } from "./core";
 
-type TeamDeps = { requestPoll: () => void; refreshRunLists: () => Promise<void> };
+type TeamDeps = {
+  clearTeamAttachments: () => void;
+  requestPoll: () => void;
+  refreshRunLists: () => Promise<void>;
+};
 
 /** Multi-agent team page state transitions and run polling lifecycle. */
 export function createTeam(core: StoreCore, deps: TeamDeps) {
   const {
-    runs, project, settings, teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun,
-    teamRunId, teamApprovalPolicy, selectedRun, nav, notice, setNotice, teamRunning, applyDetail, resetTeam,
-    clearRunState,
+    runs, project, teamModel, teamThinkingLevel, teamAttachments, teamGoal, teamPlanning, teamPlan,
+    teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, teamApprovalPolicy, selectedRun, nav, notice,
+    setNotice, teamRunning, applyDetail, resetTeam, clearRunState,
   } = core;
-  const teamModelSpec = () => parseModelValue(settings().model || "auto");
+  const teamModelSpec = () => parseModelValue(teamModel() || "auto");
 
   let teamFinishing = false;
 
@@ -24,7 +29,8 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
       return;
     }
     const goal = teamGoal().trim();
-    if (!goal) {
+    const pendingAtts = teamAttachments();
+    if (!goal && pendingAtts.length === 0) {
       setNotice("请描述要用团队完成的目标");
       return;
     }
@@ -32,7 +38,13 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
     teamPlanning.set(true);
     setNotice("");
     try {
-      const res = await api("/team/plan", { workspace: p.root, prompt: goal, model: teamModelSpec() });
+      const res = await api("/team/plan", {
+        workspace: p.root,
+        prompt: goal || "请查看并处理我上传的附件，并据此规划任务。",
+        model: teamModelSpec(),
+        thinkingLevel: teamThinkingLevel(),
+        attachments: pendingAtts.map(attachmentPayloadOf),
+      });
       const plan = normalizeTeamPlan(res.plan);
       if (!plan || plan.tasks.length === 0) {
         setNotice("规划结果没有有效任务，请重试");
@@ -57,10 +69,9 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
       setNotice("这个计划里没有可执行的任务");
       return;
     }
+    resetTeam();
     teamPlan.set(plan);
-    teamRun.set(null);
-    teamRunId.set(null);
-    teamApprovalPolicy.set("allow");
+    deps.clearTeamAttachments();
     nav.set("team");
     setNotice(`已载入 ${plan.tasks.length} 个任务的计划，可调整参数后启动团队`);
   };
@@ -85,7 +96,9 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
         maxAgents: Number(teamMaxAgents()) || 2,
         verifyLevel: teamVerifyLevel() === "none" ? null : teamVerifyLevel(),
         model: teamModelSpec(),
+        thinkingLevel: teamThinkingLevel(),
         approvalPolicy: teamApprovalPolicy(),
+        attachments: teamAttachments().map(attachmentPayloadOf),
       });
       teamRunId.set(res.runId);
       teamRun.set(res.team as TeamRunState);
@@ -103,6 +116,7 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
         },
         ...list,
       ]);
+      deps.clearTeamAttachments();
       nav.set("team");
       deps.requestPoll();
     } catch (err) {
@@ -124,6 +138,7 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
   const resetTeamForm = () => {
     if (teamRunning()) return;
     resetTeam();
+    deps.clearTeamAttachments();
     clearRunState(true);
     selectedRun.set(null);
     nav.set("team");

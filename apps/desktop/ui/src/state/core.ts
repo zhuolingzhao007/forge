@@ -95,6 +95,9 @@ export function createCore() {
   const teamRun = signal<TeamRunState | null>(null);
   const teamRunId = signal<string | null>(null);
   const teamApprovalPolicy = signal("allow");
+  const teamModel = signal("auto");
+  const teamThinkingLevel = signal("medium");
+  const teamAttachments = signal<ChatAttachment[]>([]);
 
   let noticeTimer: number | undefined = undefined;
   const setNotice = (msg: string) => {
@@ -168,6 +171,8 @@ export function createCore() {
     teamRun.set(null);
     teamRunId.set(null);
     teamApprovalPolicy.set("allow");
+    teamModel.set(settings().model || "auto");
+    teamThinkingLevel.set(settings().thinkingLevel || "medium");
   };
 
   return {
@@ -177,6 +182,7 @@ export function createCore() {
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
     pendingDelete, deleteBusy, deleteError,
     teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, teamApprovalPolicy,
+    teamModel, teamThinkingLevel, teamAttachments,
     setNotice, teamRunning, anyBusy, modelSpec, filteredRuns, filteredTasks, clearRunDetail, clearRunState, resetThread, applyDetail, resetTeam,
   };
 }

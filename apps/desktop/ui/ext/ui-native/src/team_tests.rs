@@ -1,6 +1,28 @@
     use super::*;
 
     #[test]
+    fn plan_route_rejects_bad_thinking_level_and_too_many_attachments() {
+        let dir = std::env::temp_dir().join(format!("forge-team-plan-input-{}", now_ms()));
+        let err = plan_team_route(
+            &dir,
+            &json!({"workspace": "/tmp", "prompt": "do it", "thinkingLevel": "max"}),
+        )
+        .unwrap_err();
+        assert!(err.contains("思考程度"), "unexpected error: {err}");
+
+        let many: Vec<Value> = (0..6)
+            .map(|i| json!({"name": format!("f{i}.txt"), "dataBase64": "YQ=="}))
+            .collect();
+        let err = plan_team_route(
+            &dir,
+            &json!({"workspace": "/tmp", "prompt": "do it", "attachments": many}),
+        )
+        .unwrap_err();
+        assert!(err.contains("最多"), "unexpected error: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn parses_team_plan_and_proposed_plan_shapes() {
         let team_plan = json!({
             "objective": "Ship feature",

@@ -1,10 +1,11 @@
-import { Text, View } from "nsh";
+import { Scroll, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import type { TeamRunState } from "../../types";
 import { statusLabel, statusTone } from "../../ui/format";
-import { NoticeBar, PageHeader, PageScroll, PageView } from "../../ui/page";
+import { NoticeBar, PageContent, PageHeader, PageScroll, PageView } from "../../ui/page";
 import { Btn, Chip } from "../../ui/primitives";
+import { TeamComposer } from "./TeamComposer";
 import { TeamSetup } from "./TeamSetup";
 import { TeamRunView } from "./TeamRunView";
 
@@ -42,11 +43,23 @@ export function TeamView(props: { state: AppState }) {
 
       <NoticeBar message={() => s.notice()} />
 
-      <PageScroll maxWidth={860} gap={0}>
-        <If when={s.teamRun() !== null} else={<TeamSetup s={s} />}>
+      <If
+        when={s.teamRun() !== null}
+        else={
+          <View class="flex-1 flex-col" style={{ minHeight: 0 }}>
+            <Scroll class="flex-1" style={{ minHeight: 0 }}>
+              <PageContent maxWidth={860} gap={12}>
+                <TeamSetup s={s} />
+              </PageContent>
+            </Scroll>
+            <TeamComposer s={s} />
+          </View>
+        }
+      >
+        <PageScroll maxWidth={860} gap={0}>
           <TeamRunView s={s} />
-        </If>
-      </PageScroll>
+        </PageScroll>
+      </If>
     </PageView>
   );
 }

@@ -2,22 +2,21 @@ import { effect, Text, View } from "nsh";
 import { Popover } from "nsh/base";
 import { Icon } from "ui-native";
 import { THINKING_LEVELS } from "../lib/options";
-import type { AppState } from "../store";
 import { thinkingLevelLabel } from "../ui/format";
 import { Btn } from "../ui/primitives";
 
-/** Per-conversation reasoning-effort picker shown inside the composer. */
+/** Per-conversation reasoning-effort picker shown in the composer footer. */
 export function ThinkingPopover(props: {
-  state: AppState;
+  value: () => string;
+  onChange: (value: string) => void;
   open: () => boolean;
   setOpen: (v: boolean) => void;
   disabled?: boolean;
 }) {
-  const s = props.state;
   const pick = (value: string) => {
     if (props.disabled) return;
     props.setOpen(false);
-    if (value !== s.thinkingLevel()) s.setThinkingLevel(value);
+    if (value !== props.value()) props.onChange(value);
   };
   effect(() => {
     if (props.disabled && props.open()) props.setOpen(false);
@@ -39,21 +38,23 @@ export function ThinkingPopover(props: {
       trigger={
         <View
           class={
-            "flex-row items-center gap-1.5 h-[28px] rounded-[8px] border border-border bg-surface px-2 transition duration-150 " +
-            (props.disabled ? "opacity-55" : "active:scale-[0.98] hover:border-border-strong hover:bg-surface-2")
+            "flex-row items-center gap-1 h-[28px] rounded-[8px] px-[5px] transition duration-150 " +
+            (props.disabled
+              ? "opacity-55"
+              : "active:scale-[0.98] hover:bg-surface hover:shadow-[0_1px_2px_rgba(16,24,40,0.06)]")
           }
           role="button"
-          accessibilityLabel={`选择思考程度：${thinkingLevelLabel(s.thinkingLevel())}`}
+          accessibilityLabel={`选择思考程度：${thinkingLevelLabel(props.value())}`}
           testID="composer-thinking-trigger"
         >
-          <View class="text-muted-foreground">
+          <View class="text-faint">
             <Icon name="sliders-horizontal" size={12} />
           </View>
-          <Text class="text-[11px] text-muted-foreground">思考</Text>
-          <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>
-            {thinkingLevelLabel(s.thinkingLevel())}
+          <Text class="text-[10.5px] text-faint">思考</Text>
+          <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 600 }}>
+            {thinkingLevelLabel(props.value())}
           </Text>
-          <View class="text-muted-foreground">
+          <View class="text-faint">
             <Icon name="chevron-down" size={11} />
           </View>
         </View>
@@ -67,12 +68,12 @@ export function ThinkingPopover(props: {
           {(option) => (
             <Btn
               variant="item"
-              active={s.thinkingLevel() === option().value}
+              active={props.value() === option().value}
               onPress={() => pick(option().value)}
               testID={"thinking-option-" + option().value}
             >
               <Text class="flex-1 text-[12.5px] text-foreground">{option().title}</Text>
-              <If when={s.thinkingLevel() === option().value}>
+              <If when={props.value() === option().value}>
                 <View class="text-accent">
                   <Icon name="check" size={13} />
                 </View>
