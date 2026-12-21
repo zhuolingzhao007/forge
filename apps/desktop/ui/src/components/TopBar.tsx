@@ -1,8 +1,7 @@
-import { colorScheme, Image, Text, token, View } from "nsh";
+import { colorScheme, Text, token, View } from "nsh";
 import { titleBar } from "nsh/desktop";
 import type { AppState } from "../store";
 import { IconBtn } from "../ui/primitives";
-import appIcon from "../assets/app-icon.png";
 
 /** Custom hidden-title-bar shell: brand, runtime status and window actions. */
 export function TopBar(props: { state: AppState }) {
@@ -24,12 +23,6 @@ export function TopBar(props: { state: AppState }) {
       }}
     >
       <View class="flex-row items-center gap-2 pr-1" style={{ flexShrink: 0 }}>
-        <Image
-          src={appIcon}
-          testID="brand-icon"
-          accessibilityLabel="Forge"
-          style={{ width: 26, height: 26, flexShrink: 0 }}
-        />
         <Text class="text-[15px] text-foreground" style={{ fontWeight: 650, letterSpacing: -0.15 }}>Forge</Text>
         <View class="bg-border" style={{ width: 1, height: 18, marginLeft: 4, marginRight: 2, flexShrink: 0 }} />
         <Text class="text-[12px] text-faint">工作台</Text>
