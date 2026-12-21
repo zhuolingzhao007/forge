@@ -3,7 +3,7 @@
 
 use super::*;
 
-use forge_codegraph::EngineeringGraphService;
+use forge_codegraph::{EngineeringGraphService, EngineeringQuery, EngineeringQueryResult};
 use forge_domain::GLOBAL_SCOPE_ID;
 use forge_workspace::{Materializer, VirtualWorkspace};
 
@@ -149,6 +149,32 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                 .context(&root, &symbols, depth, Some(max_tokens))
                 .map_err(|e| e.to_string())?;
             Ok(json!({"context": context}).to_string())
+        }
+        "/graph/search" => {
+            let root = resolve_workspace(&forge, params)?;
+            let query = params.get("query").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let limit = limit_param(params, 80, 100);
+            match EngineeringGraphService::local()
+                .query(&root, &EngineeringQuery::FindSymbol { query, limit: Some(limit) })
+                .map_err(|e| e.to_string())?
+            {
+                EngineeringQueryResult::Symbols { metadata, symbols, truncated } => {
+                    Ok(json!({"metadata": metadata, "symbols": symbols, "truncated": truncated}).to_string())
+                }
+                _ => Err("unexpected graph search result".into()),
+            }
+        }
+        "/graph/impact" => {
+            let root = resolve_workspace(&forge, params)?;
+            let symbol = str_param(params, "symbol").ok_or("missing symbol")?.to_string();
+            let depth = params.get("depth").and_then(|v| v.as_u64()).unwrap_or(2).clamp(1, 4) as usize;
+            match EngineeringGraphService::local()
+                .query(&root, &EngineeringQuery::Impact { symbol, depth: Some(depth) })
+                .map_err(|e| e.to_string())?
+            {
+                EngineeringQueryResult::Impact { report, .. } => Ok(json!({"report": report}).to_string()),
+                _ => Err("unexpected graph impact result".into()),
+            }
         }
         "/evolution/opportunities" | "/evolution/scan" => {
             let limit = limit_param(params, 50, 500);
@@ -333,6 +359,16 @@ mod tests {
             "export function OrdersSheet() { return 1; }\n",
         )
         .unwrap();
+        std::fs::write(
+            workspace.join("src/screen.ts"),
+            "import { OrdersSheet } from \"./orders\";\nexport function screen() { return OrdersSheet(); }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            workspace.join("src/orders.test.ts"),
+            "import { OrdersSheet } from \"./orders\";\nOrdersSheet();\n",
+        )
+        .unwrap();
         let symbols = vec!["OrdersSheet".to_string()];
         let out = handle(
             "/graph/context",
@@ -342,6 +378,36 @@ mod tests {
         .unwrap();
         let parsed: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(parsed["context"]["results"][0]["symbol"]["name"], "OrdersSheet");
+        assert_eq!(parsed["context"]["results"][0]["consumers"][0]["path"], "src/screen.ts");
+
+        let search: Value = serde_json::from_str(
+            &handle("/graph/search", &json!({"workspace": workspace, "query": "Orders"}), &data).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(search["symbols"][0]["name"], "OrdersSheet");
+        let all: Value = serde_json::from_str(
+            &handle("/graph/search", &json!({"workspace": workspace, "query": ""}), &data).unwrap(),
+        )
+        .unwrap();
+        assert!(all["symbols"].as_array().unwrap().len() >= 2);
+
+        let impact: Value = serde_json::from_str(
+            &handle("/graph/impact", &json!({"workspace": workspace, "symbol": "OrdersSheet", "depth": 1}), &data).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(impact["report"]["symbol"]["name"], "OrdersSheet");
+        assert!(impact["report"]["affected_files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["path"] == "src/screen.ts" && f["distance"] == 1));
+        assert!(impact["report"]["tests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t.as_str() == Some("src/orders.test.ts")));
+        assert!(handle("/graph/impact", &json!({"workspace": workspace, "symbol": "Missing"}), &data).is_err());
+        assert!(handle("/graph/search", &json!({"workspace": "/definitely/not/here"}), &data).is_err());
 
         let opps: Value = serde_json::from_str(
             &handle("/evolution/opportunities", &json!({}), &data).unwrap(),

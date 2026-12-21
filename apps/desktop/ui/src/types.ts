@@ -415,13 +415,34 @@ export type LayerDiffResponse = {
   diff: { from: string; to: string; changes: SnapshotChangeItem[]; fingerprint: string };
 };
 
+export type CodeSymbol = {
+  name: string;
+  kind: string;
+  path: string;
+  line: number;
+  end_line?: number;
+  signature?: string;
+  stable_key?: string;
+};
+
+export type GraphReference = {
+  path: string;
+  line: number;
+  snippet?: string;
+  relation?: string;
+};
+
 export type GraphContextItem = {
-  symbol: { name: string; path: string; line: number; kind?: string };
+  symbol: CodeSymbol;
   signature: string;
   definition?: string;
-  consumers?: { path: string; line: number; snippet?: string; relation?: string }[];
-  tests?: { path: string; line: number; snippet?: string; relation?: string }[];
+  contracts?: string[];
+  related_symbols?: string[];
+  consumers?: GraphReference[];
+  dependencies?: GraphReference[];
+  tests?: GraphReference[];
   freshness: string;
+  truncated?: boolean;
 };
 
 export type GraphContextResponse = {
@@ -432,6 +453,25 @@ export type GraphContextResponse = {
     truncated: boolean;
   };
 };
+
+export type GraphSearchResponse = {
+  metadata?: { providers?: string[]; freshness?: string };
+  symbols: CodeSymbol[];
+  truncated: boolean;
+};
+
+export type GraphImpactedFile = { path: string; distance: number; reason: string };
+
+export type GraphImpactReport = {
+  symbol: CodeSymbol;
+  affected_files: GraphImpactedFile[];
+  tests: string[];
+  total_files: number;
+  truncated: boolean;
+  freshness: string;
+};
+
+export type GraphImpactResponse = { report: GraphImpactReport };
 
 export type EvolutionOpportunity = {
   id: string;

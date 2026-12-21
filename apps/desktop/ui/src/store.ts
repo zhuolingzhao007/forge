@@ -26,13 +26,14 @@ export function createAppState() {
   };
   const engineering = createEngineering(core);
   const files = createFiles(core);
-  /** Switching projects invalidates the cached file tree and closes any file review. */
+  /** Switching projects invalidates the cached file tree, graph state and any file review. */
   const selectProject = (p: Project) => {
     const switching = core.project()?.id !== p.id && !core.anyBusy();
     settings.selectProject(p);
     if (switching) {
       files.resetProjectTree();
       files.closeFileReview();
+      engineering.resetGraph();
     }
   };
   const chat = createChat(core, {
@@ -133,6 +134,7 @@ export function createAppState() {
   const selectNav = (id: NavPage) => {
     core.nav.set(id);
     if (id === "knowledge") void loadKnowledge();
+    if (id === "graph") void engineering.loadGraphSymbols();
     if (id === "fabric") void engineering.loadFabric();
     if (id === "evolution") void engineering.loadEvolution();
     if (id === "lab") void engineering.loadLab();
@@ -141,6 +143,7 @@ export function createAppState() {
   const openProject = async () => {
     files.resetProjectTree();
     files.closeFileReview();
+    engineering.resetGraph();
     await settings.openProject();
   };
 
@@ -232,8 +235,10 @@ export function createAppState() {
     // engineering / evolution / lab
     snapshots: engineering.snapshots, layers: engineering.layers, selectedLayerId: engineering.selectedLayerId,
     layerDiff: engineering.layerDiff, fabricBusy: engineering.fabricBusy,
-    graphSymbols: engineering.graphSymbols, graphDepth: engineering.graphDepth,
-    graphContext: engineering.graphContext, graphBusy: engineering.graphBusy,
+    graphQuery: engineering.graphQuery, graphResults: engineering.graphResults,
+    graphResultsTruncated: engineering.graphResultsTruncated, graphListBusy: engineering.graphListBusy,
+    graphContext: engineering.graphContext, graphImpact: engineering.graphImpact,
+    graphTab: engineering.graphTab, graphDepth: engineering.graphDepth, graphBusy: engineering.graphBusy,
     opportunities: engineering.opportunities, proposals: engineering.proposals,
     experiments: engineering.experiments, activeRevisions: engineering.activeRevisions,
     promotions: engineering.promotions, evolutionBusy: engineering.evolutionBusy,
@@ -241,7 +246,11 @@ export function createAppState() {
     labActive: engineering.labActive, labBusy: engineering.labBusy,
     loadFabric: engineering.loadFabric, forkLayer: engineering.forkLayer,
     selectLayer: engineering.selectLayer, writeLayerFile: engineering.writeLayerFile,
-    materializeLayer: engineering.materializeLayer, runGraphContext: engineering.runGraphContext,
+    materializeLayer: engineering.materializeLayer,
+    loadGraphSymbols: engineering.loadGraphSymbols, searchGraphSymbols: engineering.searchGraphSymbols,
+    setGraphQuery: engineering.setGraphQuery, selectGraphSymbol: engineering.selectGraphSymbol,
+    runGraphImpact: engineering.runGraphImpact, setGraphTab: engineering.setGraphTab,
+    setGraphDepth: engineering.setGraphDepth, resetGraph: engineering.resetGraph,
     loadEvolution: engineering.loadEvolution, scanOpportunities: engineering.scanOpportunities,
     autoEvolve: engineering.autoEvolve,
     promoteProposal: engineering.promoteProposal, rejectProposal: engineering.rejectProposal,

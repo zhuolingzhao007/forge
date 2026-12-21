@@ -1,106 +1,115 @@
-import { Text, View } from "nsh";
+import { effect, Scroll, signal, Text, View } from "nsh";
+import type { ScrollRef } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
-import { PageHeader, PageScroll, PageView } from "../ui/page";
-import { Btn, Chip, FormSelect, inputClass } from "../ui/primitives";
+import type { CodeSymbol } from "../types";
+import { NoticeBar, PageContent, PageHeader, PageView } from "../ui/page";
+import { Btn, Chip, inputClass } from "../ui/primitives";
+import { SymbolDetail } from "./graph/SymbolDetail";
 
+/** Code Graph page: browse/search project symbols on the left, inspect context and impact on the right. */
 export function GraphView(props: { state: AppState }) {
   const s = props.state;
-  const ctx = () => s.graphContext()?.context || null;
+  const detailRef = signal<ScrollRef>();
+  let lastSelected = "";
+  const selected = () => (s.graphContext()?.context.results || [])[0]?.symbol || null;
+  const isSelected = (sym: CodeSymbol) => {
+    const cur = selected();
+    return !!cur && cur.path === sym.path && cur.name === sym.name && cur.line === sym.line;
+  };
+  effect(() => {
+    const cur = selected();
+    const key = cur ? cur.path + ":" + cur.line + ":" + cur.name : "";
+    if (key !== lastSelected) {
+      lastSelected = key;
+      // Each symbol starts at its header rather than keeping the previous scroll offset.
+      detailRef()?.scrollTo({ y: 0, animated: false });
+    }
+  });
   return (
     <PageView>
-      <PageHeader title="代码图" sub="符号 · 消费者 · 测试影响" />
-      <View class="flex-row items-center gap-2 border-b border-border bg-surface px-4 py-2.5" style={{ flexShrink: 0 }}>
-        <Input
-          value={s.graphSymbols()}
-          onChange={(e) => s.graphSymbols.set(e.value)}
-          placeholder="输入符号名，例如 OrdersSheet, startGame"
-          accessibilityLabel="符号名"
-          testID="graph-symbols"
-          class={inputClass}
-          style={{ height: 34, flex: 1 }}
-        />
-        <View style={{ width: 110 }}>
-          <FormSelect
-            value={s.graphDepth()}
-            items={[
-              { value: "1", title: "深度 1" },
-              { value: "2", title: "深度 2" },
-              { value: "3", title: "深度 3" },
-            ]}
-            onChange={(v) => s.graphDepth.set(v)}
-            accessibilityLabel="上下文深度"
-          />
-        </View>
-        <Btn variant="primary" disabled={s.graphBusy()} onPress={() => void s.runGraphContext()} testID="graph-query">
-          <Icon name="search" size={13} />
-          <Text class="text-[12.5px] text-primary-foreground" style={{ fontWeight: 550 }}>
-            {s.graphBusy() ? "查询中…" : "查询"}
-          </Text>
-        </Btn>
-      </View>
-      <PageScroll maxWidth={900} gap={12}>
-        <If when={!ctx()}>
-          <View class="flex-col items-center gap-2 pt-10 px-4">
-            <View class="text-faint">
-              <Icon name="search" size={28} />
-            </View>
-            <Text class="text-[13px] text-muted-foreground text-center" style={{ lineHeight: 21 }}>
-              选择一个项目，输入一个或多个符号名（逗号或空格分隔），查看定义、消费者、相关测试与新鲜度。
-            </Text>
-          </View>
-        </If>
-        <If when={!!ctx()}>
-          <View class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3.5 py-3">
+      <PageHeader title="代码图" sub="符号搜索 · 定义 / 引用 / 测试 / 影响范围" />
+      <NoticeBar message={() => s.notice()} />
+      <View class="flex-1 flex-row" style={{ minHeight: 0 }}>
+        <View class="flex-col border-r border-border bg-surface" style={{ width: 300, flexShrink: 0, minHeight: 0 }}>
+          <View class="flex-col gap-2 border-b border-border px-3 py-2.5">
+            <Input
+              value={s.graphQuery()}
+              onChange={(e) => s.setGraphQuery(e.value)}
+              onSubmit={() => void s.searchGraphSymbols()}
+              placeholder="搜索符号名（如 GraphView、run_agent）"
+              accessibilityLabel="搜索符号"
+              testID="graph-search"
+              class={inputClass}
+              style={{ height: 34 }}
+            />
             <View class="flex-row items-center gap-2">
-              <Chip label={ctx()!.metadata.freshness} tone={ctx()!.metadata.freshness === "current" ? "success" : "warning"} />
-              <Text class="text-[12px] text-muted-foreground">providers: {(ctx()!.metadata.providers || []).join(", ")}</Text>
-              <If when={ctx()!.truncated}><Chip label="truncated" tone="warning" /></If>
+              <Text class="text-[11px] text-faint flex-1 truncate">
+                {s.graphListBusy()
+                  ? "正在扫描项目符号…"
+                  : s.project() === null
+                    ? "未选择项目"
+                    : `共 ${s.graphResults().length}${s.graphResultsTruncated() ? "+" : ""} 个符号`}
+              </Text>
+              <Btn
+                variant="pill"
+                disabled={s.graphListBusy() || s.project() === null}
+                onPress={() => void s.searchGraphSymbols()}
+                testID="graph-search-button"
+              >
+                <Icon name="search" size={11} />
+                <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>搜索</Text>
+              </Btn>
             </View>
-            <Each of={ctx()!.metadata.incomplete_reasons || []} key="index">
-              {(reason) => <Text class="text-[11.5px] text-faint">· {reason()}</Text>}
-            </Each>
-            <If when={(ctx()!.symbols_not_found || []).length > 0}>
-              <Text class="text-[12px] text-warning">未找到: {(ctx()!.symbols_not_found || []).join(", ")}</Text>
-            </If>
           </View>
-          <Each of={ctx()!.results || []} key={(item) => item.symbol.path + ":" + item.symbol.line + ":" + item.symbol.name}>
-            {(result) => (
-              <View class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3">
-                <View class="flex-row items-center gap-2">
-                  <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>{result().symbol.name}</Text>
-                  <Text class="text-[11.5px] text-muted-foreground flex-1 truncate">
-                    {result().symbol.path}:{result().symbol.line}
-                  </Text>
-                  <Chip label={result().freshness} tone={result().freshness === "current" ? "success" : "warning"} />
-                </View>
-                <Text class="text-[12px] text-muted-foreground" style={{ fontFamily: "Menlo" }}>{result().signature}</Text>
-                <View class="flex-col gap-1">
-                  <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 10.5, fontWeight: 650 }}>
-                    消费者 ({ (result().consumers || []).length })
-                  </Text>
-                  <Each of={result().consumers || []} key={(c) => c.path + ":" + c.line}>
-                    {(ref) => (
-                      <Text class="text-[12px] text-muted-foreground truncate">· {ref().path}:{ref().line} {ref().snippet || ""}</Text>
-                    )}
-                  </Each>
-                </View>
-                <View class="flex-col gap-1">
-                  <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 10.5, fontWeight: 650 }}>
-                    相关测试 ({ (result().tests || []).length })
-                  </Text>
-                  <Each of={result().tests || []} key={(t) => t.path + ":" + t.line}>
-                    {(ref) => (
-                      <Text class="text-[12px] text-muted-foreground truncate">· {ref().path}:{ref().line}</Text>
-                    )}
-                  </Each>
-                </View>
-              </View>
-            )}
-          </Each>
-        </If>
-      </PageScroll>
+
+          <Scroll class="flex-1" style={{ minHeight: 0 }}>
+            <View class="flex-col gap-[2px] p-1.5">
+              <If when={s.project() === null}>
+                <Text class="text-[12px] text-muted-foreground p-3" style={{ lineHeight: 18 }}>
+                  先在对话页选择项目，再回到这里浏览该项目的符号与影响范围。
+                </Text>
+              </If>
+              <If when={s.project() !== null && !s.graphListBusy() && s.graphResults().length === 0}>
+                <Text class="text-[12px] text-muted-foreground p-3" style={{ lineHeight: 18 }}>
+                  没有匹配的符号。试试更短的关键词，或清空搜索框查看全部符号。
+                </Text>
+              </If>
+              <Each of={s.graphResults()} key={(sym) => sym.path + ":" + sym.line + ":" + sym.name}>
+                {(sym) => (
+                  <View
+                    class={
+                      "flex-col gap-[2px] rounded-[7px] px-2 py-[6px] transition duration-150 " +
+                      (isSelected(sym()) ? "bg-accent-weak" : "hover:bg-surface-2")
+                    }
+                    role="button"
+                    accessibilityLabel={`查看符号 ${sym().name}`}
+                    onPress={() => void s.selectGraphSymbol(sym().name)}
+                    testID={"graph-symbol-" + sym().name + "-" + sym().line}
+                  >
+                    <View class="flex-row items-center gap-1.5" style={{ minWidth: 0 }}>
+                      <Chip label={sym().kind} />
+                      <Text class="font-mono text-[12px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>
+                        {sym().name}
+                      </Text>
+                    </View>
+                    <Text class="text-[11px] text-muted-foreground truncate">
+                      {sym().path}:{sym().line}
+                    </Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </Scroll>
+        </View>
+
+        <Scroll ref={detailRef} class="flex-1" style={{ minHeight: 0 }}>
+          <PageContent maxWidth={860} gap={12}>
+            <SymbolDetail s={s} />
+          </PageContent>
+        </Scroll>
+      </View>
     </PageView>
   );
 }
