@@ -181,8 +181,10 @@ export function createEngineering(core: StoreCore) {
     evolutionBusy.set(true);
     try {
       const res = await api("/evolution/scan", {});
-      opportunities.set(res.opportunities || []);
       core.setNotice("已扫描 " + String((res.opportunities || []).length) + " 个改进机会");
+      // Scanning rewrites opportunities, so proposals/experiments read after it
+      // must come from the same pass instead of a stale list.
+      await loadEvolution();
     } catch (err) {
       core.setNotice("扫描失败: " + String(err));
     } finally {

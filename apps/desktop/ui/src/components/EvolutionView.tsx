@@ -100,9 +100,6 @@ export function EvolutionView(props: { state: AppState }) {
         <Btn variant="primary" disabled={s.evolutionBusy()} onPress={() => void s.autoEvolve()} testID="evolution-auto">
           <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>自动进化</Text>
         </Btn>
-        <Btn variant="pill" onPress={() => void s.loadEvolution()} testID="evolution-refresh">
-          <Text class="text-[12px]">刷新</Text>
-        </Btn>
       </PageHeader>
       <PageScroll maxWidth={920} gap={14}>
         <View class="flex-col gap-2">
