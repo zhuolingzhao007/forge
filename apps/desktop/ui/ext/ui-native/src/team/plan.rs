@@ -357,6 +357,23 @@ pub(crate) fn attempt_status_for(outcome: TaskStatus) -> forge_domain::AttemptSt
     }
 }
 
+/// Worker session affinity: worktree tasks never share sessions; shared tasks reuse
+/// sessions within the same agent preset and model.
+pub(crate) fn worker_affinity(
+    has_worktree: bool,
+    task_id: &str,
+    agent_id: Option<&str>,
+    model_key: &str,
+) -> String {
+    if has_worktree {
+        format!("worktree:{task_id}")
+    } else if let Some(agent) = agent_id {
+        format!("agent:{agent}:{model_key}")
+    } else {
+        format!("shared:{model_key}")
+    }
+}
+
 /// Acceptance criteria mapped to a task as `id: description` lines.
 pub(crate) fn acceptance_for_task(spec: &PlanSpec, task: &PlanTaskSpec) -> Vec<String> {
     task.acceptance_ids

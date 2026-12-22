@@ -81,6 +81,13 @@ pub(crate) async fn run_team_background(
     let task_models = Arc::new(task_models);
     let task_contracts = Arc::new(task_contracts);
     let task_contract_ids = Arc::new(task_contract_ids);
+    let worker_pool = Arc::new(Mutex::new(forge_intelligence::WorkerPool::new(
+        max_agents.max(1),
+        forge_intelligence::ReusePolicy::default(),
+    )));
+    let live_sessions: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+    let worker_pool_exec = worker_pool.clone();
+    let live_sessions_exec = live_sessions.clone();
     let final_internal_to_local = internal_to_local.clone();
     let forge_c = forge.clone();
     let data_dir_c = data_dir.clone();
@@ -121,6 +128,8 @@ pub(crate) async fn run_team_background(
         let team_images = team_images_c.clone();
         let project_id = project_id_c.clone();
         let context_mode = context_mode_c;
+        let worker_pool_c = worker_pool_exec.clone();
+        let live_sessions_c = live_sessions_exec.clone();
         async move {
             let task_id_str = task.id.to_string();
             let mut attempt_no = 0u32;
@@ -148,6 +157,8 @@ pub(crate) async fn run_team_background(
                     thinking_level.clone(),
                     team_suffix.clone(),
                     team_images.clone(),
+                    worker_pool_c.clone(),
+                    live_sessions_c.clone(),
                     feedback.clone(),
                 )
                 .await;
@@ -213,6 +224,19 @@ pub(crate) async fn run_team_background(
             return;
         }
     };
+
+    {
+        let sessions: Vec<String> = live_sessions
+            .lock()
+            .map(|s| s.iter().cloned().collect())
+            .unwrap_or_default();
+        for session_id in sessions {
+            let _ = runtime.close_session(&session_id).await;
+        }
+        if let Ok(mut s) = live_sessions.lock() {
+            s.clear();
+        }
+    }
 
     let cancelled = is_cancelled(&run_id);
     let mut failures: Vec<Value> = Vec::new();
@@ -431,6 +455,8 @@ pub(crate) async fn execute_team_task(
     thinking_level: String,
     team_suffix: String,
     team_images: Vec<PromptImage>,
+    worker_pool: Arc<Mutex<forge_intelligence::WorkerPool>>,
+    live_sessions: Arc<Mutex<HashSet<String>>>,
     retry_feedback: Option<String>,
 ) -> TaskStatus {
     let task_id = task.id.to_string();
@@ -574,9 +600,6 @@ pub(crate) async fn execute_team_task(
             return TaskStatus::Failed;
         }
     };
-    let session_id = format!("task-{task_id}");
-    tool_router().register(&session_id, gateway);
-
     let scope_label = if task.scope.write.is_empty() {
         "(no writes allowed)".to_string()
     } else {
@@ -643,8 +666,19 @@ pub(crate) async fn execute_team_task(
             base_instructions = format!("{}\n\n{}", rev.instructions.trim(), base_instructions);
         }
     }
+    let stable_items = {
+        let mut stable = vec![ContextItem::new(
+            "base-instructions",
+            "instruction",
+            base_instructions.clone(),
+            100,
+            1.0,
+            true,
+        )];
+        stable.extend(project_instruction_items(&root, 82));
+        stable
+    };
     let mut items = vec![
-        ContextItem::new("base-instructions", "instruction", base_instructions, 100, 1.0, true),
         ContextItem::new(
             "task",
             "objective",
@@ -681,7 +715,6 @@ pub(crate) async fn execute_team_task(
             86, 1.0, false,
         ));
     }
-    items.extend(project_instruction_items(&root, 82));
     if let Some(item) = mentions::mention_items(&root, &task.objective, 83) {
         items.push(item);
     }
@@ -736,8 +769,21 @@ pub(crate) async fn execute_team_task(
             applied_memory = Some((experience_ids, knowledge_ids));
         }
     }
-    let budget = forge.evolution().context_budget(7000);
-    let system_prompt = match assemble_context(items, budget) {
+    let total_budget = forge.evolution().context_budget(7000);
+    let stable_budget = (total_budget / 2).max(1200);
+    let dynamic_budget = total_budget.saturating_sub(stable_budget).max(1200);
+    let base_instruction_text = base_instructions.clone();
+    let stable_prompt = match assemble_context(stable_items, stable_budget) {
+        Ok(artifact) => artifact.text,
+        Err(_) => match assemble_context(
+            vec![ContextItem::new("base-instructions", "instruction", base_instruction_text, 100, 1.0, true)],
+            stable_budget,
+        ) {
+            Ok(artifact) => artifact.text,
+            Err(_) => "You are a Forge worker agent.".into(),
+        },
+    };
+    let (dynamic_text, dynamic_used) = match assemble_context(items, dynamic_budget) {
         Ok(artifact) => {
             if artifact.manifest.iter().any(|(_, id, _)| id == "project-knowledge") {
                 if let Some((experience_ids, knowledge_ids)) = &applied_memory {
@@ -755,61 +801,92 @@ pub(crate) async fn execute_team_task(
                 &run_id,
                 Some(&project_id),
                 "team-worker",
-                budget,
+                total_budget,
                 artifact.used_tokens,
                 &artifact.manifest,
                 &artifact.dropped,
             );
-            artifact.text
+            (artifact.text, artifact.used_tokens)
         }
-        Err(_) => "You are a Forge worker agent.".into(),
+        Err(_) => (String::new(), 0),
     };
-    let session_dir = data_dir.join("sessions").join(&session_id);
-    let mut session_tools = match &agent {
-        Some(rev) => {
-            let available = session_tool_names(context_mode);
-            let refs: Vec<&str> = available.iter().map(String::as_str).collect();
-            forge_application::resolve_agent_tools(rev, &refs).tools
+    let model_key = model.as_ref().map(|(p, i)| format!("{p}/{i}")).unwrap_or_else(|| "default".into());
+    let affinity = worker_affinity(worktree.is_some(), &task_id, agent_id.as_deref(), &model_key);
+    let estimated_tokens = dynamic_used + 200;
+    let assignment = worker_pool
+        .lock()
+        .ok()
+        .map(|mut pool| pool.acquire(&affinity, &local_id, estimated_tokens))
+        .unwrap_or_else(|| forge_intelligence::WorkerAssignment {
+            worker_id: format!("worker-fallback-{task_id}"),
+            kind: forge_intelligence::AssignmentKind::New,
+            context_delta: None,
+        });
+    let worker_id = assignment.worker_id.clone();
+    let session_id = worker_id.clone();
+    let session_alive = live_sessions.lock().map(|s| s.contains(&worker_id)).unwrap_or(false);
+    let reuse_existing = assignment.kind == forge_intelligence::AssignmentKind::Reused && session_alive;
+    if !reuse_existing && session_alive {
+        let _ = runtime.close_session(&worker_id).await;
+        if let Ok(mut sessions) = live_sessions.lock() {
+            sessions.remove(&worker_id);
         }
-        None => session_tool_names(false),
-    };
-    if context_mode && agent.is_some() {
-        let allow_exec = session_tools.iter().any(|name| name == "run_command");
-        extend_context_tools(&mut session_tools, allow_exec);
-    } else if context_mode {
-        extend_context_tools(&mut session_tools, false);
     }
-    let created = runtime
-        .create_session(SessionCreateParams {
-            session_id: session_id.clone(),
-            workspace_id: "workspace-local".into(),
-            cwd: task_root.to_string_lossy().into_owned(),
-            system_prompt,
-            model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
-            thinking_level: Some(thinking_level),
-            skills: vec![],
-            tools: session_tools,
-            persistence: Some(SessionPersistence {
-                mode: "persistent".into(),
-                directory: Some(session_dir.to_string_lossy().into_owned()),
-                restore: false,
-            }),
-        })
-        .await;
-    if let Err(err) = created {
-        tool_router().unregister(&session_id);
-        cleanup_task_worktree(&root, &worktree, &task_id).await;
-        let now = now_ms();
-        finalize_team_task(
-            &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
-            Some(format!("创建 Agent 会话失败: {err}")), Vec::new(), Vec::new(), started_at, now,
-        );
-        return TaskStatus::Failed;
-    }
-    let created = created.unwrap();
-    if let Some(m) = &created.model {
-        let label = format!("{}/{}", m.provider, m.id);
-        update_team(&run_id, |team| team.model = label);
+    tool_router().register(&session_id, gateway);
+    if !reuse_existing {
+        let session_dir = data_dir.join("sessions").join(&session_id);
+        let mut session_tools = match &agent {
+            Some(rev) => {
+                let available = session_tool_names(context_mode);
+                let refs: Vec<&str> = available.iter().map(String::as_str).collect();
+                forge_application::resolve_agent_tools(rev, &refs).tools
+            }
+            None => session_tool_names(false),
+        };
+        if context_mode && agent.is_some() {
+            let allow_exec = session_tools.iter().any(|name| name == "run_command");
+            extend_context_tools(&mut session_tools, allow_exec);
+        } else if context_mode {
+            extend_context_tools(&mut session_tools, false);
+        }
+        let created = runtime
+            .create_session(SessionCreateParams {
+                session_id: session_id.clone(),
+                workspace_id: "workspace-local".into(),
+                cwd: task_root.to_string_lossy().into_owned(),
+                system_prompt: stable_prompt,
+                model: model.clone().map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
+                thinking_level: Some(thinking_level),
+                skills: vec![],
+                tools: session_tools,
+                persistence: Some(SessionPersistence {
+                    mode: "persistent".into(),
+                    directory: Some(session_dir.to_string_lossy().into_owned()),
+                    restore: false,
+                }),
+            })
+            .await;
+        if let Err(err) = created {
+            tool_router().unregister(&session_id);
+            if let Ok(mut pool) = worker_pool.lock() {
+                pool.complete(&worker_id, false, 0);
+            }
+            cleanup_task_worktree(&root, &worktree, &task_id).await;
+            let now = now_ms();
+            finalize_team_task(
+                &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
+                Some(format!("创建 Agent 会话失败: {err}")), Vec::new(), Vec::new(), started_at, now,
+            );
+            return TaskStatus::Failed;
+        }
+        if let Ok(mut sessions) = live_sessions.lock() {
+            sessions.insert(worker_id.clone());
+        }
+        let created = created.unwrap();
+        if let Some(m) = &created.model {
+            let label = format!("{}/{}", m.provider, m.id);
+            update_team(&run_id, |team| team.model = label);
+        }
     }
     let invocation_id = format!("inv-{task_id}");
     let mut events = runtime.subscribe();
@@ -817,15 +894,28 @@ pub(crate) async fn execute_team_task(
         .as_deref()
         .map(|f| format!("\n\n{f}"))
         .unwrap_or_default();
-    let prompt = format!(
-        "Task {local_id}: {}\n\nWork only inside your write scope ({scope_label}). Reply with a concise summary when finished.{team_suffix}{retry_suffix}",
+    let task_line = format!(
+        "Task {local_id}: {}\n\nWork only inside your write scope ({scope_label}). Reply with a concise summary when finished.",
         task.objective
     );
+    let prompt = if reuse_existing {
+        format!(
+            "Task {local_id} (continuing in the same worker session; this task supersedes the previous task objective unless it references it)\n\n{dynamic_text}\n\n{task_line}{team_suffix}{retry_suffix}"
+        )
+    } else {
+        format!("{dynamic_text}\n\n{task_line}{team_suffix}{retry_suffix}")
+    };
     if let Err(err) = runtime
         .prompt_with_images(&session_id, &invocation_id, &prompt, team_images)
         .await
     {
         let _ = runtime.close_session(&session_id).await;
+        if let Ok(mut sessions) = live_sessions.lock() {
+            sessions.remove(&session_id);
+        }
+        if let Ok(mut pool) = worker_pool.lock() {
+            pool.complete(&worker_id, false, estimated_tokens);
+        }
         tool_router().unregister(&session_id);
         cleanup_task_worktree(&root, &worktree, &task_id).await;
         let now = now_ms();
@@ -938,7 +1028,6 @@ pub(crate) async fn execute_team_task(
             _ => {}
         }
     }
-    let _ = runtime.close_session(&session_id).await;
     tool_router().unregister(&session_id);
     if outcome == TaskStatus::Succeeded {
         match apply_submitted_outcome(outcome, submitted_status.as_deref()) {
@@ -973,6 +1062,20 @@ pub(crate) async fn execute_team_task(
             }
         }
         cleanup_task_worktree(&root, &worktree, &task_id).await;
+    }
+    let keep_session = outcome == TaskStatus::Succeeded && worktree.is_none();
+    if keep_session {
+        if let Ok(mut pool) = worker_pool.lock() {
+            pool.complete(&worker_id, true, estimated_tokens);
+        }
+    } else {
+        let _ = runtime.close_session(&session_id).await;
+        if let Ok(mut sessions) = live_sessions.lock() {
+            sessions.remove(&session_id);
+        }
+        if let Ok(mut pool) = worker_pool.lock() {
+            pool.complete(&worker_id, false, estimated_tokens);
+        }
     }
     let finished_at = now_ms();
     finalize_team_task(
