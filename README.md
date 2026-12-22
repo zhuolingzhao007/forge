@@ -175,7 +175,6 @@ See `docs/FORGE_ADVANCED.md` for the full mapping. Implemented this round:
 - **Plan replanning** `forge-core::replan`: `diff_plans` computes added/removed/modified/unchanged and transitive `affected` tasks for revalidation; unit tested.
 - **Knowledge dependencies/invalidation**: `knowledge_dependencies` + `knowledge_invalidations`; edits to a dependency path invalidate linked knowledge; retrieval filters invalidated items; `KnowledgeService::add_knowledge_dependency/invalidate_for_path`.
 - **Process-tree timeout kill**: `run_command` spawns in its own process group and kills the group on timeout.
-- **Worktree Pool** `WorktreePool`: idle slot reuse with `git reset --hard <base>` + `git clean -fd`, capacity bound, tested.
 - **NSH DTO bridge** `forge-protocol::app` + new `crates/forge-nsh`: command envelope/receipt, consistent transactional snapshot (cursor + projects + runs read in one SQLite transaction), `events_since` cursor paging, dispatch create/cancel run; tested.
 
 ## Execution correctness / observability pass
@@ -223,7 +222,7 @@ crates/
   forge-store        SQLite migrations, repositories, durable events, edit journal, snapshots
   forge-runtime      Pi child process, RPC client, Mock/Replay runtime
   forge-tools        ToolGateway, policies/approvals, scoped tools, SessionToolRouter
-  forge-workspace    LayerFS team workspace backend (branches/mount/merge/publish/copy-back) + WorkspaceBackend seam (shared / native-clone / git-worktree / layerfs)
+  forge-workspace    LayerFS team workspace backend (branches/mount/merge/publish/copy-back) + WorkspaceBackend seam (layerfs / native-clone / shared)
   forge-verification VerificationEngine, cache + in-flight dedup
   forge-context      Context Engine + Skill Registry + layered ContextPack
   forge-knowledge    Knowledge/Experience/Retro/Readiness/Effectiveness

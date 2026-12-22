@@ -19,7 +19,7 @@ contracts are in [`docs/decisions/0005-advanced-completion.md`](../decisions/000
 | ADR-010 | Actor holds state; long tasks run asynchronously | Accepted (existing scheduler actor + async executor) |
 | ADR-011 | All engineering side effects pass through Rust Gateway | Accepted — ToolGateway, write scope, BLAKE3 conflict guard, path canonicalization |
 | ADR-012 | CodeGraph is core engineering intelligence infrastructure | Accepted — provider boundary + local provider + tools; incremental/semantic providers deferred |
-| ADR-013 | workspace backend is replaceable | Accepted — `WorkspaceBackend` trait; shared/native-clone/git-worktree implemented; LayerFS deferred |
+| ADR-013 | workspace backend is replaceable | Accepted — `WorkspaceBackend` trait; layerfs/shared/native-clone implemented; legacy git-worktree backend removed (see ADR-002 update) |
 | ADR-014 | Build isolation and source isolation are separate concerns | Accepted — worktree isolation + resource coordinator/build fingerprint; integration deferred |
 | ADR-015 | Verification selects checks by real impact | Accepted — plan/check cache + `action_graph` test-impact mapping and snapshot-keyed action fingerprints |
 | ADR-016 | Evidence decides success, not agent claims | Accepted — submit_result status, implement-without-edit failure, verification gates; broader evidence store deferred |

@@ -141,9 +141,8 @@ submitted status handling, worktree isolation) is preserved and covered by tests
 - **PERF-047 verification cache**: existing SQLite cache + new check-level keys.
 - **PERF-048 build slot pool**: `ResourceCoordinator` host/workspace slots with advisory
   file locks.
-- **PERF-049 workspace pool**: `WorktreePool` exists in `forge-workspace` (tested, idle
-  reset reuse); `forge team` still creates/removes worktrees per task rather than leasing
-  from a pool.
+- **PERF-049 workspace pool**: the git `WorktreePool` was removed when team isolation moved
+  to LayerFS (`LayerFsRun` manages branches/workspaces per task).
 
 ## Phase 5 — model and long-term optimization
 

@@ -1,11 +1,11 @@
 //! Pluggable workspace backends (Forge 2.0 Batch 06 / section 28).
 //!
 //! `SharedWorkspaceBackend`, `NativeCloneBackend` (APFS CoW on macOS with copy
-//! fallback) and `GitWorktreeBackend` implement the same `WorkspaceBackend`
-//! boundary. Base snapshots are content manifests (path -> BLAKE3), used for
-//! diffing and cross-backend contract tests. `LayerFsBackend` (external `layerfs`
-//! CLI, v2.0.0 host mode) is implemented in `crate::layerfs`; remote backends are
-//! not implemented in this build.
+//! fallback) and `LayerFsBackend` (external `layerfs` CLI, v2.0.0 host mode)
+//! implement the same `WorkspaceBackend` boundary. Base snapshots are content
+//! manifests (path -> BLAKE3), used for diffing and cross-backend contract tests.
+//! The legacy git-worktree backend was removed after team isolation moved to
+//! LayerFS; remote backends are not implemented in this build.
 
 use crate::WorkspaceManager;
 use async_trait::async_trait;
@@ -98,14 +98,13 @@ pub trait WorkspaceBackend: Send + Sync {
 }
 
 pub fn default_backend_ids() -> &'static [&'static str] {
-    &["git-worktree", "native-clone", "shared"]
+    &["layerfs", "native-clone", "shared"]
 }
 
 pub fn backend_by_id(id: &str) -> Option<Box<dyn WorkspaceBackend>> {
     match id {
         "shared" | "shared-workspace" => Some(Box::new(SharedWorkspaceBackend)),
         "native-clone" | "apfs-clone" => Some(Box::new(NativeCloneBackend)),
-        "git-worktree" | "worktree" => Some(Box::new(GitWorktreeBackend)),
         "layerfs" | "layer-fs" => Some(Box::new(crate::layerfs::LayerFsBackend::from_env())),
         _ => None,
     }
@@ -279,23 +278,6 @@ pub(crate) async fn make_snapshot(handle: &WorkspaceHandle, include_ignored: boo
     })
 }
 
-async fn run_git(root: &Path, args: &[&str]) -> Result<(), ForgeError> {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(root)
-        .output()
-        .await
-        .map_err(|e| ForgeError::Command(format!("git failed to start: {e}")))?;
-    if !output.status.success() {
-        return Err(ForgeError::Command(format!(
-            "git {:?} failed: {}",
-            args,
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    Ok(())
-}
-
 fn copy_tree_filtered(src: &Path, dest: &Path) -> Result<(), ForgeError> {
     std::fs::create_dir_all(dest)?;
     let entries = std::fs::read_dir(src)?;
@@ -368,16 +350,6 @@ async fn clone_tree_filtered(src: &Path, dest: &Path) -> Result<(), ForgeError> 
         let _ = std::fs::remove_dir_all(dest);
     }
     copy_tree_filtered(src, dest)
-}
-
-async fn ensure_worktree_base(project_root: &Path, dest: &Path) -> Result<(), ForgeError> {
-    if !WorkspaceManager::is_git_repo(project_root).await {
-        return Err(ForgeError::InvalidInput(format!(
-            "git-worktree backend requires a git repository: {}",
-            project_root.display()
-        )));
-    }
-    WorkspaceManager::prepare_worktree(project_root, dest).await
 }
 
 #[derive(Debug, Default)]
@@ -489,81 +461,6 @@ impl WorkspaceBackend for NativeCloneBackend {
         if handle.root != handle.base_root && handle.root.exists() {
             std::fs::remove_dir_all(&handle.root)?;
         }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct GitWorktreeBackend;
-
-#[async_trait]
-impl WorkspaceBackend for GitWorktreeBackend {
-    fn id(&self) -> &'static str {
-        "git-worktree"
-    }
-
-    fn capabilities(&self) -> BackendCapabilities {
-        BackendCapabilities {
-            id: self.id().into(),
-            independent_file_view: true,
-            independent_git: true,
-            copy_on_write: false,
-            requires_git: true,
-        }
-    }
-
-    async fn probe(&self, root: &Path) -> Result<BackendCapabilities, ForgeError> {
-        if !WorkspaceManager::is_git_repo(root).await {
-            return Err(ForgeError::InvalidInput(format!(
-                "git-worktree backend requires a git repository: {}",
-                root.display()
-            )));
-        }
-        Ok(self.capabilities())
-    }
-
-    async fn create_base(&self, root: &Path, options: &BaseSnapshotOptions) -> Result<BaseSnapshot, ForgeError> {
-        if !WorkspaceManager::is_git_repo(root).await {
-            return Err(ForgeError::InvalidInput(format!(
-                "git-worktree backend requires a git repository: {}",
-                root.display()
-            )));
-        }
-        capture_base(root, options).await
-    }
-
-    async fn fork(&self, base: &BaseSnapshot, dest: &Path) -> Result<WorkspaceHandle, ForgeError> {
-        let dest = if dest.is_absolute() {
-            dest.to_path_buf()
-        } else {
-            std::env::current_dir()?.join(dest)
-        };
-        ensure_worktree_base(&base.root, &dest).await?;
-        let root = dest.canonicalize().unwrap_or(dest);
-        Ok(WorkspaceHandle {
-            id: format!("ws-{}", uuid::Uuid::new_v4()),
-            backend: self.id().into(),
-            root,
-            base_root: base.root.clone(),
-            base_snapshot: base.clone(),
-            created_at: now_millis(),
-        })
-    }
-
-    async fn checkpoint(&self, handle: &WorkspaceHandle) -> Result<WorkspaceSnapshot, ForgeError> {
-        make_snapshot(handle, false).await
-    }
-
-    async fn diff(&self, handle: &WorkspaceHandle) -> Result<WorkspaceDiff, ForgeError> {
-        let current = capture_manifest(&handle.root, false).await?;
-        Ok(compute_diff(&handle.base_snapshot.manifest, &current))
-    }
-
-    async fn release(&self, handle: WorkspaceHandle) -> Result<(), ForgeError> {
-        if handle.root.exists() {
-            WorkspaceManager::remove_worktree(&handle.base_root, &handle.root, true).await?;
-        }
-        let _ = run_git(&handle.base_root, &["worktree", "prune"]).await;
         Ok(())
     }
 }

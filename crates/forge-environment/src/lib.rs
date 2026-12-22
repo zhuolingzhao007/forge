@@ -12,7 +12,7 @@ pub use config::{
     CommandRule, ExecutionConfig, ModelConfig, ProgressConfig, ProjectConfig, ReferenceConfig, CONFIG_PATH,
 };
 pub use preflight::{preflight, program_available, PreflightReport};
-pub use references::{link_references, ReferenceRegistry, ReferenceStatus};
+pub use references::{ReferenceRegistry, ReferenceStatus};
 pub use resources::{ResourceCoordinator, ResourceKey, ResourceLease};
 pub use sandbox::{
     default_system_read_roots, sandbox_available, sandbox_preflight, sandbox_profile, wrap_command,

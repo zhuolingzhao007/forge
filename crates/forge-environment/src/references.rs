@@ -117,37 +117,6 @@ impl ReferenceRegistry {
     }
 }
 
-/// Make references available inside a worktree without copying ignored files: symlink
-/// each declared source from the main project root when it does not already exist.
-pub fn link_references(project_root: &Path, workspace_root: &Path, cfg: &ProjectConfig) -> Result<Vec<String>, String> {
-    let registry = ReferenceRegistry::from_config(project_root, cfg)?;
-    let mut linked = Vec::new();
-    for entry in &registry.entries {
-        if !entry.exists || entry.resolved == workspace_root {
-            continue;
-        }
-        let rel = Path::new(&entry.config.path);
-        let dst = workspace_root.join(rel);
-        if dst.exists() || std::fs::symlink_metadata(&dst).is_ok() {
-            continue;
-        }
-        if let Some(parent) = dst.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("link reference '{}': {e}", entry.config.id))?;
-        }
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(&entry.resolved, &dst)
-                .map_err(|e| format!("link reference '{}' into workspace: {e}", entry.config.id))?;
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (&dst, &entry.resolved);
-        }
-        linked.push(entry.config.id.clone());
-    }
-    Ok(linked)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,18 +167,4 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn links_references_into_worktree() {
-        let root = temp_root("link");
-        fs::create_dir_all(root.join(".ref/legacy")).unwrap();
-        fs::write(root.join(".ref/legacy/a.txt"), "a").unwrap();
-        let wt = root.join("wt");
-        fs::create_dir_all(&wt).unwrap();
-        let cfg: ProjectConfig = toml::from_str("[[references]]\nid=\"legacy\"\npath=\".ref/legacy\"\n").unwrap();
-        let linked = link_references(&root, &wt, &cfg).unwrap();
-        assert_eq!(linked, vec!["legacy"]);
-        assert_eq!(fs::read_to_string(wt.join(".ref/legacy/a.txt")).unwrap(), "a");
-        let _ = fs::remove_dir_all(root);
-    }
 }

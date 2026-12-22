@@ -89,3 +89,11 @@ Operational notes from the migration:
   workspace before commit/merge.
 - LayerFS `/.lww` rules and three-way merge replace the old worktree all-or-nothing
   copy-back; conflicts fail the task with paths and trigger the existing single retry.
+
+The legacy git-worktree code was removed in the same change: `WorkspaceManager`
+worktree helpers (`create_worktree`, `remove_worktree`, `worktree_path`,
+`prepare_worktree`, `worktree_changed_files`, `merge_worktree_changes`),
+`WorktreePool`, `GitWorktreeBackend` and the worktree-only `link_references`
+helper are gone; `default_backend_ids()` is `layerfs / native-clone / shared`.
+The internal Fabric logical layers (`VirtualWorkspace`, `forge fabric layer`,
+GraphOverlay, Lab candidate materialization) are a separate feature and remain.

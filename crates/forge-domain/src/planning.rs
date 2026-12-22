@@ -88,11 +88,11 @@ pub fn validate_plan(plan: &ProposedPlan) -> Vec<PlanError> {
             }
         }
         if let Some(isolation) = &task.isolation {
-            if !matches!(isolation.as_str(), "shared" | "worktree") {
+            if !matches!(isolation.as_str(), "shared" | "layerfs" | "layer-fs" | "worktree") {
                 errors.push(PlanError::new(
                     &format!("tasks[{i}].isolation"),
                     "INVALID_ISOLATION",
-                    format!("unknown isolation mode: {isolation} (expected shared or worktree)"),
+                    format!("unknown isolation mode: {isolation} (expected layerfs or shared)"),
                 ));
             }
         }
@@ -200,6 +200,9 @@ mod tests {
         let mut bad_isolation = sample();
         bad_isolation.tasks[0].isolation = Some("container".into());
         assert!(validate_plan(&bad_isolation).iter().any(|e| e.code == "INVALID_ISOLATION"));
+        let mut layerfs = sample();
+        layerfs.tasks[0].isolation = Some("layerfs".into());
+        assert!(validate_plan(&layerfs).is_empty());
     }
 
     #[test]

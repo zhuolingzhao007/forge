@@ -86,18 +86,10 @@
     }
 
     #[tokio::test]
-    async fn git_worktree_backend_contract_and_probe() {
-        assert_fixture_contract(Box::new(GitWorktreeBackend), "git", true).await;
-        let non_git = std::env::temp_dir().join(format!("forge-nongit-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&non_git).unwrap();
-        assert!(GitWorktreeBackend.probe(&non_git).await.is_err());
-        let _ = std::fs::remove_dir_all(non_git);
-    }
-
-    #[tokio::test]
     async fn registry_lookup_and_default_order() {
-        assert_eq!(default_backend_ids()[0], "git-worktree");
+        assert_eq!(default_backend_ids()[0], "layerfs");
         assert!(backend_by_id("native-clone").is_some());
         assert!(backend_by_id("shared").is_some());
         assert!(backend_by_id("layerfs").is_some());
+        assert!(backend_by_id("git-worktree").is_none());
     }
