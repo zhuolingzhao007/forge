@@ -334,6 +334,22 @@ const TOOL_SCHEMAS: Record<string, { description: string; parameters: TSchema }>
       id: Type.String({ description: "Memory id or unique prefix (at least 4 characters)" }),
     }),
   },
+  team_publish: {
+    description:
+      "Publish a short note (finding, decision, blocker) to the other tasks in this team run. Use it to share information they need.",
+    parameters: Type.Object({
+      message: Type.String({ description: "Note text to share with other tasks" }),
+      key: Type.Optional(Type.String({ description: "Optional topic key, e.g. contract or blocker" })),
+      priority: Type.Optional(Type.Number({ description: "Optional priority (higher is more important)" })),
+    }),
+  },
+  team_inbox: {
+    description: "Read notes published by other tasks in this team run.",
+    parameters: Type.Object({
+      limit: Type.Optional(Type.Number({ description: "Maximum notes (1-200, default 50)" })),
+      include_consumed: Type.Optional(Type.Boolean({ description: "Include consumed notes (default false)" })),
+    }),
+  },
   ...CONTEXT_TOOL_SCHEMAS,
 };
 const ALLOWED_TOOLS = new Set(Object.keys(TOOL_SCHEMAS));

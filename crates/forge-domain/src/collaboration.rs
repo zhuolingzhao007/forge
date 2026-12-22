@@ -55,6 +55,11 @@ pub enum AgentMessagePayload {
     UserInstruction {
         message_id: String,
     },
+    Note {
+        text: String,
+        #[serde(default)]
+        key: Option<String>,
+    },
 }
 
 impl AgentMessagePayload {
@@ -71,6 +76,7 @@ impl AgentMessagePayload {
             Self::FindingReported { .. } => "finding_reported",
             Self::HandoffReady { .. } => "handoff_ready",
             Self::UserInstruction { .. } => "user_instruction",
+            Self::Note { .. } => "note",
         }
     }
 }

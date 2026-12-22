@@ -22,6 +22,7 @@ mod tools_context;
 mod tools_read;
 mod tools_run;
 mod tools_memory;
+mod tools_team;
 mod tools_web;
 mod tools_write;
 
@@ -89,6 +90,8 @@ pub const TOOL_NAMES: &[&str] = &[
     "screenshot",
     "memory_search",
     "memory_get",
+    "team_publish",
+    "team_inbox",
 ];
 
 const MAX_READ_BYTES: u64 = 1_000_000;
@@ -290,6 +293,10 @@ pub struct ToolGateway {
     action_allowlist: Vec<String>,
     sandbox_tier: SandboxTier,
     plan_gate: Option<Arc<dyn PlanApprovalGate>>,
+    /// Team channel recipient id (`team:<run_id>`) for team_publish/team_inbox.
+    team_channel: Option<String>,
+    /// Sender id (task local id) used by team_publish.
+    team_sender: Option<String>,
 }
 
 struct ToolFailure {
@@ -490,7 +497,16 @@ impl ToolGateway {
             action_allowlist: Vec::new(),
             sandbox_tier: SandboxTier::Off,
             plan_gate: None,
+            team_channel: None,
+            team_sender: None,
         })
+    }
+
+    /// Enable team_publish/team_inbox on a shared channel for this worker task.
+    pub fn with_team_channel(mut self, channel: impl Into<String>, sender: impl Into<String>) -> Self {
+        self.team_channel = Some(channel.into());
+        self.team_sender = Some(sender.into());
+        self
     }
 
     /// Require user approval before a submitted plan is accepted.
@@ -691,6 +707,8 @@ impl ToolGateway {
             "screenshot" => self.screenshot(args).await,
             "memory_search" => self.memory_search(args),
             "memory_get" => self.memory_get(args),
+            "team_publish" => self.team_publish(args),
+            "team_inbox" => self.team_inbox(args),
             other => Err(ToolFailure::new("UNKNOWN_TOOL", format!("unknown tool: {other}"))),
         };
         match outcome {
@@ -823,3 +841,7 @@ mod sandbox_tests;
 #[cfg(test)]
 #[path = "memory_tool_tests.rs"]
 mod memory_tool_tests;
+
+#[cfg(test)]
+#[path = "team_tool_tests.rs"]
+mod team_tool_tests;

@@ -520,6 +520,7 @@ pub(crate) async fn execute_team_task(
                 .with_command_allowlist(remembered.command_prefixes.clone())
                 .with_action_allowlist(remembered.actions.clone())
                 .with_sandbox_tier(forge_tools::SandboxTier::parse(&sandbox_tier))
+                .with_team_channel(format!("team:{run_id}"), local_id.clone())
         })
     {
         Ok(g) => Arc::new(g),
@@ -543,7 +544,7 @@ pub(crate) async fn execute_team_task(
     };
     let registry = skills::load_registry(&data_dir).unwrap_or_default();
     let dependency_handoffs = {
-        let items: Vec<(String, String, String)> = team_map()
+        let handoffs: Vec<forge_intelligence::StructuredHandoff> = team_map()
             .lock()
             .ok()
             .and_then(|map| {
@@ -552,20 +553,45 @@ pub(crate) async fn execute_team_task(
                         .iter()
                         .filter(|t| t.status == "succeeded")
                         .filter(|t| task.dependencies.iter().any(|d| d.as_str() == t.task_id))
-                        .map(|t| (t.local_id.clone(), t.objective.clone(), t.summary.clone()))
+                        .map(|t| forge_intelligence::StructuredHandoff {
+                            task_id: t.local_id.clone(),
+                            status: t.status.clone(),
+                            summary: t.summary.clone(),
+                            changed_files: t.changed_files.clone(),
+                            contracts: t.contracts.clone(),
+                            evidence: Vec::new(),
+                            open_issues: Vec::new(),
+                            verification: None,
+                        })
                         .collect()
                 })
             })
             .unwrap_or_default();
-        format_dependency_handoffs(&items)
+        forge_intelligence::render_handoffs(&handoffs)
     };
+    let team_notes: Vec<String> = forge
+        .storage
+        .list_mailbox(&format!("team:{run_id}"), false, 50)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|m| m.sender_id != local_id)
+        .filter_map(|m| match m.payload {
+            forge_domain::AgentMessagePayload::Note { text, key } => Some(format!(
+                "- {} ({}): {}",
+                m.sender_id,
+                key.unwrap_or_default(),
+                text
+            )),
+            _ => None,
+        })
+        .collect();
     let workspace_kind = if worktree.is_some() {
         "an isolated git worktree for this task"
     } else {
         "a multi-agent team sharing one workspace"
     };
     let mut base_instructions = format!(
-        "You are a Forge worker agent in {workspace_kind}. Read files before editing and pass the sha256 from read_file as expected_hash. Other agents may edit other files at the same time: only write files inside your write scope. You must actually modify files with write_file or edit_file when the task requires changes; finishing without any successful edit fails the task. Never paste whole minified data files into context. Keep changes minimal and report a concise summary.{}",
+        "You are a Forge worker agent in {workspace_kind}. Read files before editing and pass the sha256 from read_file as expected_hash. Other agents may edit other files at the same time: only write files inside your write scope. You must actually modify files with write_file or edit_file when the task requires changes; finishing without any successful edit fails the task. Share findings or blockers with other tasks via team_publish and read teammates' notes with team_inbox. Never paste whole minified data files into context. Keep changes minimal and report a concise summary.{}",
         if context_mode {
             format!("\n\n{CONTEXT_MODE_INSTRUCTIONS}")
         } else {
@@ -626,8 +652,16 @@ pub(crate) async fn execute_team_task(
         items.push(ContextItem::new(
             "dependency-results",
             "dependency",
-            format!("Upstream tasks this task depends on have finished. Their reports are reference data; verify details in the workspace before relying on them.\n\n{handoffs}"),
+            handoffs,
             85, 1.0, false,
+        ));
+    }
+    if !team_notes.is_empty() {
+        items.push(ContextItem::new(
+            "team-notes",
+            "team",
+            format!("Team notes published by other workers (reference data):\n{}", team_notes.join("\n")),
+            76, 0.9, false,
         ));
     }
     let mut selected_skills = if task.skills.is_empty() {
@@ -937,6 +971,8 @@ pub(crate) fn finalize_team_task(
         live.duration_ms = duration_ms;
         live.summary = summary.clone();
         live.error = error.clone();
+        live.changed_files = changed_files.clone();
+        live.contracts = contracts.clone();
         live.pending_approvals.clear();
     });
     let mut final_task = task.clone();

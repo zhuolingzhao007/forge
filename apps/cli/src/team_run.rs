@@ -772,6 +772,28 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         notes.push(format!("Agent instructions:\n{excerpt}"));
                     }
                 }
+                let team_notes: Vec<String> = storage
+                    .list_mailbox(&format!("team:{run_id}"), false, 30)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|m| m.sender_id != task_id)
+                    .filter_map(|m| match m.payload {
+                        forge_domain::AgentMessagePayload::Note { text, key } => Some(format!(
+                            "- {} ({}): {}",
+                            m.sender_id,
+                            key.unwrap_or_default(),
+                            text
+                        )),
+                        _ => None,
+                    })
+                    .collect();
+                if !team_notes.is_empty() {
+                    notes.push(format!("Team notes from other tasks:\n{}", team_notes.join("\n")));
+                }
+                notes.push(
+                    "Share findings or blockers with other tasks via team_publish; read teammates' notes with team_inbox."
+                        .to_string(),
+                );
                 pack.notes = notes;
                 let pack_text = pack.render_with_budget(2200);
                 let estimated_tokens = forge_context::estimate_tokens(&pack_text) + 200;
@@ -792,6 +814,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                             .with_write_scope(task.scope.write.clone())
                             .with_context_mode(context_mode)
                             .with_context_scope(root.to_string_lossy().into_owned())
+                            .with_team_channel(format!("team:{run_id}"), task_id.clone())
                             .with_environment(
                                 env_config.clone(),
                                 env_references.clone(),

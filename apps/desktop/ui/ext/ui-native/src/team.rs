@@ -4,7 +4,7 @@
 use super::*;
 use forge_knowledge::MemoryBriefOptions;
 
-use forge_context::{assemble_context, format_dependency_handoffs, ContextItem};
+use forge_context::{assemble_context, ContextItem};
 use forge_domain::{
     ExecutionStrategy, FileScope, ResourceAccess, ResourceRequirement, RiskLevel, RunId, RunStatus,
     Task, TaskGraph, TaskId, TaskKind, TaskStatus, VerificationLevel,
@@ -741,6 +741,8 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             resources: t.resources.clone(),
             acceptance_ids: t.acceptance_ids.clone(),
             agent: t.agent.clone(),
+            changed_files: Vec::new(),
+            contracts: Vec::new(),
             status: "pending".into(),
             text: String::new(),
             summary: String::new(),
@@ -933,6 +935,8 @@ pub(crate) fn team_detail_json(
             .or_else(|| task_updates.get(&local_id))
             .cloned()
             .unwrap_or_else(|| json!({}));
+        let changed_files = string_list(&upd, &["changedFiles", "changed_files"]);
+        let contracts = string_list(&upd, &["contracts"]);
         let status = db_statuses
             .get(&task_id)
             .cloned()
@@ -980,6 +984,8 @@ pub(crate) fn team_detail_json(
             resources,
             acceptance_ids,
             agent,
+            changed_files,
+            contracts,
             status,
             text: summary.clone(),
             summary,
