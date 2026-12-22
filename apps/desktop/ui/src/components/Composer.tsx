@@ -22,6 +22,49 @@ export type ComposerAttachmentSource = {
   handlePaste: (event: PasteEvent, insertText: (text: string) => void) => void;
 };
 
+type DraftSegment = { text: string; highlight: boolean };
+
+/** Splits the draft into plain text and `/command` or `/skill-id` tokens. */
+export function draftHighlightSegments(text: string): DraftSegment[] {
+  const out: DraftSegment[] = [];
+  const pattern = /(^|\s)(\/[A-Za-z0-9_-]+)/g;
+  let last = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    const tokenStart = match.index + match[1].length;
+    if (tokenStart > last) out.push({ text: text.slice(last, tokenStart), highlight: false });
+    out.push({ text: match[2], highlight: true });
+    last = tokenStart + match[2].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last), highlight: false });
+  return out.length > 0 ? out : [{ text, highlight: false }];
+}
+
+/** Paints the draft's slash tokens while the native input keeps the caret and editing behavior. */
+function HighlightedDraft(props: { text: () => string }) {
+  return (
+    <Text class="text-[13.5px]" style={{ lineHeight: 21.5, color: token("foreground") }}>
+      <Each of={draftHighlightSegments(props.text())} key="index">
+        {(seg) =>
+          seg().highlight ? (
+            <Text
+              style={{
+                color: token("accent"),
+                backgroundColor: token("accent-weak"),
+                borderRadius: 4,
+              }}
+            >
+              {seg().text}
+            </Text>
+          ) : (
+            <Text style={{ color: token("foreground") }}>{seg().text}</Text>
+          )
+        }
+      </Each>
+    </Text>
+  );
+}
+
 /** Shared composer used by chat and team: attachments, per-conversation context footer, send/stop state. */
 export function Composer(props: {
   s: AppState;
@@ -33,9 +76,9 @@ export function Composer(props: {
   busy: () => boolean;
   canStop?: boolean;
   busyLabel?: string;
-  onSend: (skills?: string[]) => void;
+  onSend: () => void;
   /** When set, Enter / the 追问 button queues the draft while busy instead of being ignored. */
-  onQueue?: (skills?: string[]) => void;
+  onQueue?: () => void;
   onStop?: () => void;
   /** Whether `/` opens the command/skill palette (default true). */
   enableSlash?: boolean;
@@ -62,7 +105,6 @@ export function Composer(props: {
   const slashIndex = signal(0);
   const slashDismissed = signal(false);
   const slashScroll = signal<ScrollRef>();
-  const messageSkills = signal<string[]>([]);
   let lastMentionKey: string | null = null;
   let lastSlashQuery: string | null = null;
   let lastSlashActive = -1;
@@ -175,51 +217,20 @@ export function Composer(props: {
       if (input) input.setSelection(pos);
     }, 0);
   };
-  const selectSlashSkill = (id: string) => {
-    const ref = slashRef();
-    if (!ref) return;
-    const value = props.draft();
-    const next = value.slice(0, ref.start) + value.slice(ref.end);
-    props.draft.set(next);
-    selection.set(ref.start);
-    slashDismissed.set(false);
-    messageSkills.update((list) => (list.includes(id) ? list : [...list, id]));
-    setTimeout(() => {
-      const input = props.inputRef();
-      if (input) {
-        input.focus();
-        input.setSelection(ref.start);
-      }
-    }, 0);
-  };
   const insertSlashItem = (item: { kind: "command" | "skill"; id: string; label: string }) => {
-    if (item.kind === "skill") selectSlashSkill(item.id);
-    else insertSlashToken(item.label);
+    insertSlashToken(item.label);
   };
   const insertActiveSlash = () => {
     const items = slashItems();
     if (items.length === 0) return;
     insertSlashItem(items[activeSlashIndex()]);
   };
-  const removeMessageSkill = (id: string) => {
-    messageSkills.update((list) => list.filter((x) => x !== id));
-  };
-  const sendNow = () => {
-    const skills = messageSkills();
-    messageSkills.set([]);
-    props.onSend(skills.length > 0 ? skills : undefined);
-  };
-  const queueNow = () => {
-    const skills = messageSkills();
-    messageSkills.set([]);
-    if (props.onQueue) props.onQueue(skills.length > 0 ? skills : undefined);
-  };
   const submit = () => {
     if (props.busy()) {
-      if (canQueue()) queueNow();
+      if (canQueue() && props.onQueue) props.onQueue();
       return;
     }
-    if (canSend()) sendNow();
+    if (canSend()) props.onSend();
   };
 
   effect(() => {
@@ -236,6 +247,7 @@ export function Composer(props: {
       {
         up: () => moveSlash(-1),
         down: () => moveSlash(1),
+        tab: () => insertActiveSlash(),
         enter: () => {
           slashEnterConsumed = true;
           insertActiveSlash();
@@ -346,7 +358,7 @@ export function Composer(props: {
               <Text class="text-[11.5px] text-accent" style={{ fontWeight: 650 }}>命令与技能</Text>
               <Text class="text-[10.5px] text-faint flex-1 truncate">
                 {slashItems().length > 0 ? `${activeSlashIndex() + 1}/${slashItems().length} · ` : ""}
-                ↑↓ 选择 · Enter 插入 · Esc 关闭
+                ↑↓ 选择 · Tab/Enter 插入 · Esc 关闭
               </Text>
             </View>
             <Scroll ref={slashScroll} class="flex-col" style={{ maxHeight: 190 }}>
@@ -376,67 +388,59 @@ export function Composer(props: {
           </View>
         </If>
 
-        <If when={messageSkills().length > 0}>
-          <View class="flex-row flex-wrap items-center gap-1.5 px-3.5 pt-2.5">
-            <Each of={messageSkills()} key={(id) => id}>
-              {(id) => (
-                <View
-                  class="flex-row items-center gap-1 rounded-[7px] border border-accent bg-accent-weak pl-2 pr-1 py-[3px]"
-                  testID={"active-skill-" + id()}
-                >
-                  <Text class="font-mono text-[11.5px] text-accent" style={{ fontWeight: 650 }}>
-                    /{id()}
-                  </Text>
-                  <View
-                    class="text-accent"
-                    role="button"
-                    accessibilityLabel={`移除技能 ${id()}`}
-                    onPress={() => removeMessageSkill(id())}
-                    testID={"remove-skill-" + id()}
-                    style={{ paddingLeft: 2, paddingRight: 2 }}
-                  >
-                    <Icon name="x" size={11} />
-                  </View>
-                </View>
-              )}
-            </Each>
-          </View>
-        </If>
-
         <View class="px-[15px] pt-[11px] pb-1">
-          <Input
-            ref={props.inputRef}
-            value={props.draft()}
-            onChange={(e) => {
-              if (slashDismissed()) slashDismissed.set(false);
-              props.draft.set(e.value);
-            }}
-            onSelectionChange={(e) => {
-              selection.set(e.start);
-              if (slashDismissed()) slashDismissed.set(false);
-            }}
-            onSubmit={() => {
-              if (slashEnterConsumed) {
-                slashEnterConsumed = false;
-                return;
-              }
-              if (slashVisible()) {
-                insertActiveSlash();
-                return;
-              }
-              submit();
-            }}
-            onPaste={onPaste}
-            pasteBehavior="report"
-            pasteMaxSize={MAX_ATTACHMENT_BYTES}
-            placeholder={props.placeholder}
-            accessibilityLabel={props.placeholder}
-            testID={prefix() + "composer-input"}
-            multiline
-            submitBehavior="submit"
-            class="bg-transparent text-[13.5px] text-foreground placeholder:text-faint"
-            style={{ minHeight: 46, maxHeight: 150, paddingVertical: 2, paddingHorizontal: 0, lineHeight: 21.5 }}
-          />
+          <View class="relative">
+            <If when={props.draft() !== ""}>
+              <View
+                class="absolute left-0 right-0 top-0"
+                style={{ pointerEvents: "none", paddingVertical: 2 }}
+              >
+                <HighlightedDraft text={() => props.draft()} />
+              </View>
+            </If>
+            <Input
+              ref={props.inputRef}
+              value={props.draft()}
+              onChange={(e) => {
+                if (slashDismissed()) slashDismissed.set(false);
+                props.draft.set(e.value);
+              }}
+              onSelectionChange={(e) => {
+                selection.set(e.start);
+                if (slashDismissed()) slashDismissed.set(false);
+              }}
+              onSubmit={() => {
+                if (slashEnterConsumed) {
+                  slashEnterConsumed = false;
+                  return;
+                }
+                if (slashVisible()) {
+                  insertActiveSlash();
+                  return;
+                }
+                submit();
+              }}
+              onPaste={onPaste}
+              pasteBehavior="report"
+              pasteMaxSize={MAX_ATTACHMENT_BYTES}
+              placeholder={props.placeholder}
+              accessibilityLabel={props.placeholder}
+              testID={prefix() + "composer-input"}
+              multiline
+              submitBehavior="submit"
+              class="bg-transparent text-[13.5px] placeholder:text-faint"
+              style={{
+                minHeight: 46,
+                maxHeight: 150,
+                paddingVertical: 2,
+                paddingHorizontal: 0,
+                lineHeight: 21.5,
+                color: "transparent",
+                caretColor: token("foreground"),
+                selectionColor: token("accent-weak"),
+              }}
+            />
+          </View>
         </View>
 
         <View class="flex-row items-center gap-1.5 border-t border-border bg-surface-2 px-2.5 pt-[7px] pb-2">
@@ -527,7 +531,7 @@ export function Composer(props: {
             <If when={props.busy()}>
               <If when={canQueue()}>
                 <Btn
-                  onPress={() => queueNow()}
+                  onPress={() => submit()}
                   accessibilityLabel="追加追问"
                   testID={prefix() + "followup-button"}
                   style={{ height: 34, borderRadius: 10, paddingLeft: 10, paddingRight: 11 }}
@@ -569,7 +573,7 @@ export function Composer(props: {
               <Btn
                 variant="send"
                 disabled={!canSend()}
-                onPress={() => sendNow()}
+                onPress={() => submit()}
                 accessibilityLabel={props.submitLabel || "发送"}
                 testID={prefix() + "send-button"}
                 style={{

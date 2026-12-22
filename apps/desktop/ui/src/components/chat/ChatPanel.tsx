@@ -66,7 +66,22 @@ export function ChatPanel(props: { state: AppState }) {
     if (autoScroll()) scrollRef()?.scrollToEnd({ animated: false });
   });
 
-  const doSend = (overrideSkills?: string[]) => {
+  const parseLeadingSkills = (raw: string): { ids: string[]; rest: string } => {
+    const availableSkills = s.skills();
+    const ids: string[] = [];
+    let rest = raw.trim();
+    while (rest.startsWith("/") && ids.length < 8) {
+      const match = rest.match(/^\/([A-Za-z0-9_-]+)(?:\s+|$)/);
+      if (!match) break;
+      const id = match[1];
+      if (!availableSkills.some((skill) => skill.id === id)) break;
+      ids.push(id);
+      rest = rest.slice(match[0].length).trimStart();
+    }
+    return { ids, rest };
+  };
+
+  const doSend = () => {
     const command = s.draft().trim();
     if (command === "/compact") {
       s.draft.set("");
@@ -83,24 +98,10 @@ export function ChatPanel(props: { state: AppState }) {
       void s.cancel();
       return;
     }
-    const availableSkills = s.skills();
-    const skillIds: string[] = overrideSkills ? [...overrideSkills] : [];
-    let rest = command;
-    if (skillIds.length === 0) {
-      while (rest.startsWith("/") && skillIds.length < 8) {
-        const match = rest.match(/^\/([A-Za-z0-9_-]+)(?:\s+|$)/);
-        if (!match) break;
-        const id = match[1];
-        if (!availableSkills.some((skill) => skill.id === id)) break;
-        skillIds.push(id);
-        rest = rest.slice(match[0].length).trimStart();
-      }
-    }
+    const { ids: skillIds, rest } = parseLeadingSkills(command);
     if (skillIds.length > 0) {
       if (!rest) {
-        s.setNotice(skillIds.length === 1 && overrideSkills
-          ? "请输入任务描述后再发送"
-          : "请在技能后输入任务描述，例如 /" + skillIds[0] + " 帮我审查这次改动");
+        s.setNotice("请在技能后输入任务描述，例如 /" + skillIds[0] + " 帮我审查这次改动");
         return;
       }
       s.draft.set("");
@@ -114,6 +115,20 @@ export function ChatPanel(props: { state: AppState }) {
     }
     autoScroll.set(true);
     void s.send();
+  };
+
+  const queueDraft = () => {
+    const { ids, rest } = parseLeadingSkills(s.draft());
+    if (ids.length > 0) {
+      if (!rest) {
+        s.setNotice("请在技能后输入任务描述后再排队");
+        return;
+      }
+      s.draft.set(rest);
+      s.queueFollowUp(ids);
+      return;
+    }
+    s.queueFollowUp();
   };
 
   const suggest = (prompt: string) => {
@@ -271,8 +286,8 @@ export function ChatPanel(props: { state: AppState }) {
           : "描述你要完成的任务… 输入 @ 引用文件或符号，例如：修复登录后状态丢失的问题"}
         busy={s.busy}
         canStop={true}
-        onSend={(skills) => doSend(skills)}
-        onQueue={(skills) => s.queueFollowUp(skills)}
+        onSend={() => doSend()}
+        onQueue={() => queueDraft()}
         onStop={() => void s.cancel()}
         model={s.model}
         onModelChange={s.setModel}
