@@ -668,3 +668,5 @@ export type GitDiff = {
   untracked: boolean;
   truncated: boolean;
 };
+
+export type McpServerInfo = { name: string; command: string; args: string[] };

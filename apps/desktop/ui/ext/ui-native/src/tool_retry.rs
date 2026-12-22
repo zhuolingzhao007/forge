@@ -73,7 +73,8 @@ pub(crate) async fn retry_tool_with_forge(
     let gateway = ToolGateway::new(&root, policy)
         .map_err(|e| e.to_string())?
         .with_storage(forge.storage.clone(), None)
-        .with_context_mode(context_mode);
+        .with_context_mode(context_mode)
+        .with_mcp_dir(data_dir.to_path_buf());
     let started = Instant::now();
     let result = gateway
         .execute_direct(&call.name, args, &format!("retry-{}", call.id))

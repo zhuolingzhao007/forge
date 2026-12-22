@@ -16,12 +16,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 mod helpers;
+mod mcp;
 mod tools_codegraph;
 mod tools_context;
 mod tools_read;
 mod tools_run;
 mod tools_write;
 
+pub use mcp::configured_servers;
 use helpers::*;
 pub use tools_context::{
     extend_context_tools, CONTEXT_EXEC_TOOL_NAMES, CONTEXT_MODE_INSTRUCTIONS, CONTEXT_READ_TOOL_NAMES,
@@ -77,6 +79,10 @@ pub const TOOL_NAMES: &[&str] = &[
     "submit_plan",
     "submit_result",
     "ask_user",
+    "mcp_list_tools",
+    "mcp_call",
+    "mcp_list_resources",
+    "mcp_read_resource",
 ];
 
 const MAX_READ_BYTES: u64 = 1_000_000;
@@ -243,6 +249,9 @@ pub struct ToolGateway {
     checkpoint_dir: Option<PathBuf>,
     checkpoint_paths: Mutex<HashSet<String>>,
     checkpoint_history_lock: Mutex<()>,
+    /// Optional Forge data dir; `<dir>/mcp.json` supplies global MCP servers.
+    mcp_dir: Option<PathBuf>,
+    mcp: Mutex<mcp::McpRuntime>,
     plan_gate: Option<Arc<dyn PlanApprovalGate>>,
 }
 
@@ -438,6 +447,8 @@ impl ToolGateway {
             checkpoint_dir: None,
             checkpoint_paths: Mutex::new(HashSet::new()),
             checkpoint_history_lock: Mutex::new(()),
+            mcp_dir: None,
+            mcp: Mutex::new(mcp::McpRuntime::default()),
             plan_gate: None,
         })
     }
@@ -457,6 +468,12 @@ impl ToolGateway {
     /// Attach an interactive clarification gate used by the `ask_user` tool.
     pub fn with_question_gate(mut self, gate: Arc<dyn UserQuestionGate>) -> Self {
         self.question_gate = Some(gate);
+        self
+    }
+
+    /// Also load MCP server configs from `<data_dir>/mcp.json`.
+    pub fn with_mcp_dir(mut self, dir: PathBuf) -> Self {
+        self.mcp_dir = Some(dir);
         self
     }
 
@@ -591,6 +608,10 @@ impl ToolGateway {
             "submit_plan" => self.submit_plan(args).await,
             "submit_result" => Ok(self.submit_result(args)),
             "ask_user" => self.ask_user(args).await,
+            "mcp_list_tools" => self.mcp_list_tools(args),
+            "mcp_call" => self.mcp_call(args).await,
+            "mcp_list_resources" => self.mcp_list_resources(args),
+            "mcp_read_resource" => self.mcp_read_resource(args),
             other => Err(ToolFailure::new("UNKNOWN_TOOL", format!("unknown tool: {other}"))),
         };
         match outcome {

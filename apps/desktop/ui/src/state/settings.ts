@@ -1,6 +1,6 @@
-import { colorScheme, setColorScheme } from "nsh";
+import { colorScheme, setColorScheme, signal } from "nsh";
 import { api } from "../api";
-import type { LiveRun, Project, ProviderActionResult, ProviderInput, UiSettings } from "../types";
+import type { LiveRun, McpServerInfo, Project, ProviderActionResult, ProviderInput, UiSettings } from "../types";
 import { DEFAULT_SETTINGS, type StoreCore } from "./core";
 
 export type SettingsPatch = {
@@ -22,6 +22,20 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
     teamModel, teamThinkingLevel, teamGoal, teamPlan, teamPlanning,
     setNotice, teamRunning, resetThread, resetTeam,
   } = core;
+  const mcpServers = signal<McpServerInfo[]>([]);
+  const mcpError = signal("");
+
+  const loadMcpServers = async (): Promise<void> => {
+    try {
+      const p = project();
+      const res = await api("/mcp/servers", p ? { workspace: p.root } : {});
+      mcpServers.set((res.servers || []) as McpServerInfo[]);
+      mcpError.set("");
+    } catch (err) {
+      mcpServers.set([]);
+      mcpError.set(String(err));
+    }
+  };
 
   const applyCatalog = (data: any) => {
     if (Array.isArray(data.models)) models.set(data.models);
@@ -250,5 +264,6 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
   return {
     refreshBootstrap, refreshRunLists, saveSettings, setModel, setThinkingLevel, selectProject, openProject, openPath, openProjectFile,
     refreshModels, saveProvider, deleteProvider, importLegacyProviders, toggleTheme,
+    mcpServers, mcpError, loadMcpServers,
   };
 }

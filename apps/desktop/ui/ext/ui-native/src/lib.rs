@@ -542,6 +542,20 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         }
         "/project/tree" => files::tree_route(&data_dir, &params),
         "/file/content" => files::content_route(&data_dir, &params),
+        "/mcp/servers" => {
+            let forge = forge_for(&data_dir)?;
+            let root = match params
+                .get("workspace")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(ws) => files::project_root(&forge, ws)?,
+                None => data_dir.clone(),
+            };
+            let servers = forge_tools::configured_servers(&root, Some(&data_dir))?;
+            Ok(json!({"servers": servers}).to_string())
+        }
         "/run" => start_run(&data_dir, &params),
         "/tool/retry" => {
             let data_dir = data_dir.clone();

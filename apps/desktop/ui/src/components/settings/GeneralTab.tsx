@@ -1,10 +1,12 @@
 import { Text, View } from "nsh";
-import { ChoiceCard, Field, FormSelect } from "../../ui/primitives";
+import type { AppState } from "../../store";
+import { ChoiceCard, Chip, Field, FormSelect } from "../../ui/primitives";
 import type { SettingsDraft } from "./draft";
 import { Divider, InfoBox, Section } from "./parts";
 
-export function GeneralTab(props: { draft: SettingsDraft }) {
+export function GeneralTab(props: { s: AppState; draft: SettingsDraft }) {
   const d = props.draft;
+  const s = props.s;
   return (
     <View class="flex-col gap-4">
       <Section title="外观" icon="sun" description="保存后立即生效，并记住到下一次启动。">
@@ -69,6 +71,41 @@ export function GeneralTab(props: { draft: SettingsDraft }) {
         <InfoBox>
           <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
             审批策略不再是全局设置：它属于每一次对话，可在对话框底部直接点击切换，历史对话会记住自己的策略。
+          </Text>
+        </InfoBox>
+      </Section>
+      <Divider />
+      <Section
+        title="MCP 服务器"
+        icon="cpu"
+        description="在项目根目录 .mcp.json 或 Forge 数据目录 mcp.json 的 mcpServers 中配置 stdio 服务器（command / args / env）。"
+      >
+        <If when={s.mcpError() !== ""}>
+          <Text class="text-[12px] text-danger" style={{ lineHeight: 18 }}>{s.mcpError()}</Text>
+        </If>
+        <If when={s.mcpServers().length === 0 && s.mcpError() === ""}>
+          <InfoBox>
+            <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
+              还没有配置 MCP 服务器。配置后模型可使用 mcp_list_tools / mcp_call / mcp_list_resources / mcp_read_resource 与外部工具和资源交互。
+            </Text>
+          </InfoBox>
+        </If>
+        <Each of={s.mcpServers()} key={(m) => m.name}>
+          {(server) => (
+            <View class="flex-row items-center gap-2 rounded-[8px] border border-border bg-surface-2 px-2.5 py-2">
+              <Chip label="stdio" tone="accent" />
+              <Text class="font-mono text-[12px] text-foreground truncate" style={{ maxWidth: 160 }}>
+                {server().name}
+              </Text>
+              <Text class="font-mono text-[11px] text-faint flex-1 truncate">
+                {[server().command, ...server().args].join(" ")}
+              </Text>
+            </View>
+          )}
+        </Each>
+        <InfoBox>
+          <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
+            示例：{"{\"mcpServers\":{\"fs\":{\"command\":\"npx\",\"args\":[\"-y\",\"@modelcontextprotocol/server-filesystem\",\".\"]}}}"}
           </Text>
         </InfoBox>
       </Section>

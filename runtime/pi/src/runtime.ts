@@ -271,6 +271,37 @@ const TOOL_SCHEMAS: Record<string, { description: string; parameters: TSchema }>
       allowFreeText: Type.Optional(Type.Boolean()),
     }),
   },
+  mcp_list_tools: {
+    description:
+      "List tools exposed by configured MCP servers (project .mcp.json mcpServers or Forge data-dir mcp.json, stdio command/args/env). Optionally filter by server. Use mcp_call to invoke a discovered tool.",
+    parameters: Type.Object({
+      server: Type.Optional(Type.String({ description: "MCP server name (optional; omit to list all)" })),
+    }),
+  },
+  mcp_call: {
+    description:
+      "Call a tool on a configured MCP server. Pass the server name, tool name and an arguments object matching the schema returned by mcp_list_tools. May require user approval depending on the conversation policy.",
+    parameters: Type.Object({
+      server: Type.String(),
+      tool: Type.String(),
+      arguments: Type.Optional(Type.Record(Type.String(), Type.Any())),
+    }),
+  },
+  mcp_list_resources: {
+    description:
+      "List resources exposed by configured MCP servers (optional server filter). Servers without resource support are skipped.",
+    parameters: Type.Object({
+      server: Type.Optional(Type.String({ description: "MCP server name (optional; omit to list all)" })),
+    }),
+  },
+  mcp_read_resource: {
+    description:
+      "Read a resource by URI from an MCP server (use mcp_list_resources to discover URIs). Text resources are returned; binary blobs are summarized.",
+    parameters: Type.Object({
+      server: Type.String(),
+      uri: Type.String(),
+    }),
+  },
   ...CONTEXT_TOOL_SCHEMAS,
 };
 const ALLOWED_TOOLS = new Set(Object.keys(TOOL_SCHEMAS));

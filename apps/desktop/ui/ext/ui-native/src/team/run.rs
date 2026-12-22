@@ -439,6 +439,7 @@ pub(crate) async fn execute_team_task(
                 .with_write_scope(task.scope.write.clone())
                 .with_context_mode(context_mode)
                 .with_context_scope(root.to_string_lossy().into_owned())
+                .with_mcp_dir(data_dir.clone())
         })
     {
         Ok(g) => Arc::new(g),

@@ -43,6 +43,7 @@ export function SettingsDialog(props: { state: AppState }) {
     tab.set("general");
     draft.openErr.set("");
     draft.modelHint.set("");
+    void s.loadMcpServers();
   });
 
   const save = () => {
@@ -116,7 +117,7 @@ export function SettingsDialog(props: { state: AppState }) {
             <Scroll class="flex-1" style={{ minHeight: 0 }}>
               <View class="flex-col px-4 py-4">
                 <If when={tab() === "general"}>
-                  <GeneralTab draft={draft} />
+                  <GeneralTab s={s} draft={draft} />
                 </If>
                 <If when={tab() === "models"}>
                   <ModelsTab s={s} draft={draft} />

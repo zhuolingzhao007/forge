@@ -293,6 +293,7 @@ export function createAppState() {
     refreshModels: settings.refreshModels, saveProvider: settings.saveProvider,
     deleteProvider: settings.deleteProvider, importLegacyProviders: settings.importLegacyProviders,
     toggleTheme: settings.toggleTheme,
+    mcpServers: settings.mcpServers, mcpError: settings.mcpError, loadMcpServers: settings.loadMcpServers,
     // chat
     loadRun: chat.loadRun, send: chat.send, retry: chat.retry, cancel: chat.cancel, newTask: chat.newTask,
     queueFollowUp: chat.queueFollowUp, removeFollowUp: chat.removeFollowUp,
