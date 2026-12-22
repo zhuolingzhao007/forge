@@ -6,7 +6,15 @@
         let root = base.join("project");
         let data_dir = base.join("data");
         std::fs::create_dir_all(root.join(".agent")).unwrap();
-        let long_memory = format!("HEAD-MARKER\n{}\nTAIL-MARKER latest lesson", "x".repeat(20_000));
+        let mut long_memory = String::from("# 项目记忆\n\n## 规则\n\n");
+        let filler = "详细说明".repeat(40);
+        for i in 0..45 {
+            long_memory.push_str(&format!(
+                "- [2026-01-{:02} ×1] 记忆-{:02}：{filler} FULL-BODY-{i:02}。来源：test\n",
+                (i % 28) + 1,
+                i
+            ));
+        }
         std::fs::write(root.join(".agent/memory.md"), &long_memory).unwrap();
         std::fs::write(root.join("CLAUDE.md"), "Always run tests.").unwrap();
         let forge = forge_for(&data_dir).unwrap();
@@ -116,9 +124,16 @@
             .find(|file| file["name"] == json!(".agent/memory.md"))
             .unwrap();
         assert_eq!(memory["truncated"], json!(true));
+        assert_eq!(memory["mode"], json!("index_recent"));
+        assert_eq!(memory["indexedEntries"], json!(45));
+        let recent = memory["recentEntries"].as_u64().unwrap();
+        assert!(recent >= 1 && recent < 45, "recent entries: {recent}");
         let injected = memory["injectedContent"].as_str().unwrap();
-        assert!(injected.contains("HEAD-MARKER"), "keeps the beginning: {injected:.80}");
-        assert!(injected.contains("TAIL-MARKER"), "keeps the newest tail");
+        assert!(injected.contains("### Memory index"));
+        assert!(injected.contains("记忆-00") && injected.contains("记忆-44"));
+        assert!(injected.contains("read_file") && injected.contains("@.agent/memory.md"));
+        assert!(injected.contains("FULL-BODY-44"), "newest entry full");
+        assert!(!injected.contains("FULL-BODY-00"), "oldest entry body omitted");
         assert!(memory["totalChars"].as_u64().unwrap() > memory["injectedChars"].as_u64().unwrap());
 
         let last = &listed["lastManifest"];

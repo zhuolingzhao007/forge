@@ -73,6 +73,9 @@ function memoryResponse() {
         totalChars: 4891,
         injectedChars: 4891,
         truncated: false,
+        mode: "full",
+        indexedEntries: 0,
+        recentEntries: 0,
         injectedContent: "Always run tests.",
       },
       {
@@ -80,7 +83,11 @@ function memoryResponse() {
         totalChars: 28960,
         injectedChars: 8000,
         truncated: true,
-        injectedContent: "HEAD-MARKER\n…（中间省略约 20960 字符，保留开头与最新内容）…\nTAIL-MARKER",
+        mode: "index_recent",
+        indexedEntries: 64,
+        recentEntries: 8,
+        injectedContent:
+          "Project memory (.agent/memory.md): 64 entries.\n\n### Memory index\n1. [命令与环境] 测试命令\n\n### Recent memory entries (full, newest last)\n- [2026-12-22 ×1] TAIL-MARKER latest lesson",
       },
     ],
     lastManifest: {
@@ -141,14 +148,17 @@ describe("Memory Center", () => {
     expect(app.texts()).toContain("CLAUDE.md");
     expect(textIncludes(app, "4891 / 4891 字")).toBe(true);
     expect(textIncludes(app, "8000 / 28960 字")).toBe(true);
-    expect(textIncludes(app, "已截断")).toBe(true);
-    expect(textIncludes(app, "有文件超过单文件 8000 字上限")).toBe(true);
+    expect(textIncludes(app, "索引 + 最近 8 条")).toBe(true);
+    expect(textIncludes(app, "64 条索引摘要 + 最近 8 条全文")).toBe(true);
+    expect(textIncludes(app, "超长时按「索引摘要 + 最近条目全文」注入")).toBe(true);
     expect(textIncludes(app, "Always run tests.")).toBe(false);
+    expect(textIncludes(app, "TAIL-MARKER")).toBe(false);
     await app.press("id:instruction-toggle-CLAUDE.md");
     await waitText(app, "Always run tests.");
     await app.press("id:instruction-toggle-.agent/memory.md");
     await waitText(app, "TAIL-MARKER");
-    expect(textIncludes(app, "HEAD-MARKER")).toBe(true);
+    expect(textIncludes(app, "### Memory index")).toBe(true);
+    expect(textIncludes(app, "read_file")).toBe(true);
 
     // Project knowledge cards show scope, enabled state and usage counters.
     await waitText(app, "接口字段使用 camelCase");

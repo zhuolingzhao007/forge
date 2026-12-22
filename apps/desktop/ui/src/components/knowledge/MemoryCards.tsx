@@ -105,13 +105,22 @@ export function InstructionsCard(props: { state: AppState }) {
               <Text class="text-[11px] text-faint">
                 {file().injectedChars} / {file().totalChars} 字
               </Text>
-              <If when={file().truncated}>
+              <If when={file().mode === "index_recent"}>
+                <Chip label={"索引 + 最近 " + String(file().recentEntries ?? 0) + " 条"} tone="accent" />
+              </If>
+              <If when={file().mode !== "index_recent" && file().truncated}>
                 <Chip label="已截断" tone="warning" />
               </If>
               <Btn variant="pill" onPress={() => toggle(file().name)} testID={"instruction-toggle-" + file().name}>
                 <Text class="text-[11px]">{expanded() === file().name ? "收起" : "查看注入内容"}</Text>
               </Btn>
             </View>
+            <If when={file().mode === "index_recent"}>
+              <Text class="text-[11px] text-faint" style={{ lineHeight: 16 }}>
+                已注入 {file().indexedEntries ?? 0} 条索引摘要 + 最近 {file().recentEntries ?? 0} 条全文；旧条目按需用
+                read_file 或 @.agent/memory.md 读取。
+              </Text>
+            </If>
             <If when={expanded() === file().name}>
               <View class="rounded-[6px] border border-border bg-surface px-2 py-1.5">
                 <Text class="font-mono text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>
@@ -122,9 +131,14 @@ export function InstructionsCard(props: { state: AppState }) {
           </View>
         )}
       </Each>
-      <If when={rows().some((file) => file.truncated)}>
+      <If when={rows().some((file) => file.mode === "head_tail")}>
         <Text class="text-[11px] text-warning" style={{ lineHeight: 16 }}>
           有文件超过单文件 8000 字上限，已保留开头与最新末尾内容；完整内容仍以仓库文件为准。
+        </Text>
+      </If>
+      <If when={rows().some((file) => file.mode === "index_recent")}>
+        <Text class="text-[11px] text-faint" style={{ lineHeight: 16 }}>
+          `.agent/memory.md` 超长时按「索引摘要 + 最近条目全文」注入；需要旧条目时 Agent 会用 read_file 读取该文件，也可以在消息里输入 @.agent/memory.md 引用。
         </Text>
       </If>
     </View>

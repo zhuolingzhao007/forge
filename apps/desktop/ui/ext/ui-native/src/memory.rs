@@ -117,6 +117,9 @@ pub(crate) fn knowledge_list(data_dir: &Path, params: &Value) -> Result<String, 
                                 "totalChars": file.total_chars,
                                 "injectedChars": file.injected_chars,
                                 "truncated": file.truncated,
+                                "mode": file.mode,
+                                "indexedEntries": file.indexed_entries,
+                                "recentEntries": file.recent_entries,
                                 "injectedContent": file.content,
                             })
                         })

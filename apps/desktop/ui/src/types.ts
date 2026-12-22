@@ -489,6 +489,9 @@ export type MemoryInstruction = {
   totalChars: number;
   injectedChars: number;
   truncated: boolean;
+  mode?: "full" | "head_tail" | "index_recent";
+  indexedEntries?: number;
+  recentEntries?: number;
   injectedContent: string;
 };
 

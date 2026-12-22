@@ -13,7 +13,10 @@ Forge 的「记忆」页（侧栏「记忆」，`nav = knowledge`，组件 `Know
 ## 上下文预算与截断
 
 - 每次组装的预算由 `EvolutionService::context_budget(default)` 决定（可被 `context_policy/global` 的 `max_total_tokens` 覆盖）：对话 8000、团队规划 6000、团队 Worker 7000、CLI `forge run` 8000 tokens。
-- 仓库规则是 required 指令，单文件上限 8000 字符、总计 16000 字符。超长时**保留开头 30% 与最新末尾 70%**（`.agent/memory.md` 追加写入，最新经验在末尾），中间用 `…（中间省略约 N 字符，保留开头与最新内容）…` 标记；记忆页显示 `注入字数 / 总字数` 和「已截断」提示。
+- 仓库规则是 required 指令，单文件上限 8000 字符、总计 16000 字符。
+- 超长 `.agent/memory.md`（`mode = index_recent`）：按 `- ` 条目解析（保留 `##` 章节），注入 **全量索引摘要**（每条一行：序号 + 章节 + 去掉日期前缀/「来源：」后的前 36 字）+ **最近若干条完整条目**（按剩余额度从最新往前取，至少 1 条），并提示模型旧条目没有内联：需要时用 `read_file` 读 `.agent/memory.md`（配合 offset/limit）或 `@.agent/memory.md` 引用。索引过长时自动缩短每条摘要宽度（36→28→20→14 字），仍放不下则截断并注明剩余条数。
+- 其他规则文件超长时（`mode = head_tail`）保留开头 30% 与最新末尾 70%，中间用 `…（中间省略约 N 字符，保留开头与最新内容）…` 标记；没有 `- ` 条目的 `.agent/memory.md` 也回退到该策略。
+- 记忆页仓库规则卡片显示 `注入字数 / 总字数`：`index_recent` 显示「索引 + 最近 N 条」与说明，`head_tail` 显示「已截断」；点「查看注入内容」可看到实际发给模型的文本。
 - `project-knowledge`（知识与经验）优先级 72（chat/CLI）/ 65（团队），高于普通 Skill（60/70），避免在有 `CLAUDE.md` + `.agent/memory.md` 的项目里被挤掉。
 
 ## 注入可见性（`context.manifest` 事件）
@@ -30,7 +33,7 @@ Forge 的「记忆」页（侧栏「记忆」，`nav = knowledge`，组件 `Know
 
 | 路由 | 作用 |
 |---|---|
-| `GET /knowledge { project_id? }` | 返回 `{ items, experiences, instructions, lastManifest }`；items 含 `enabled/appliedCount/lastAppliedAt`；experiences 按项目过滤并含 `appliedCount/scope/confidence/lastAppliedAt`；instructions 含 `totalChars/injectedChars/truncated/injectedContent` |
+| `GET /knowledge { project_id? }` | 返回 `{ items, experiences, instructions, lastManifest }`；items 含 `enabled/appliedCount/lastAppliedAt`；experiences 按项目过滤并含 `appliedCount/scope/confidence/lastAppliedAt`；instructions 含 `totalChars/injectedChars/truncated/mode/indexedEntries/recentEntries/injectedContent`（mode: `full` / `head_tail` / `index_recent`） |
 | `/knowledge_add { project_id?, kind, title, content }` | 新增知识；同作用域同标题覆盖更新 |
 | `/knowledge_update { id, project_id?, kind, title, content }` | 编辑内容/类型/作用域（`project_id` 缺省或 null 表示全局） |
 | `/knowledge_delete { id }` | 删除知识 |

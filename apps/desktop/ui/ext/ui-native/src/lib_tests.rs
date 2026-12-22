@@ -614,10 +614,43 @@
         let file = &files[0];
         assert_eq!(file.name, ".agent/memory.md");
         assert!(file.truncated);
+        assert_eq!(file.mode, "head_tail");
         assert_eq!(file.total_chars, long.chars().count());
         assert!(file.injected_chars <= MAX_INSTRUCTION_FILE_CHARS);
         assert!(file.content.contains("HEAD-MARKER"));
         assert!(file.content.contains("TAIL-MARKER"));
         assert!(file.content.contains("中间省略"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn memory_instructions_use_index_and_recent_entries_when_oversized() {
+        let dir = std::env::temp_dir().join(format!("forge-memory-index-{}", now_ms()));
+        std::fs::create_dir_all(dir.join(".agent")).unwrap();
+        let mut text = String::from("# 项目记忆\n\n说明行\n\n## 规则\n\n");
+        let filler = "详细说明".repeat(40);
+        for i in 0..50 {
+            text.push_str(&format!(
+                "- [2026-01-{:02} ×1] 规则-{:02}：{filler} OLD-FULL-BODY-{i:02}。来源：test\n",
+                (i % 28) + 1,
+                i
+            ));
+        }
+        std::fs::write(dir.join(".agent/memory.md"), &text).unwrap();
+        let files = workspace_instruction_files(&dir);
+        assert_eq!(files.len(), 1);
+        let file = &files[0];
+        assert_eq!(file.mode, "index_recent");
+        assert!(file.truncated);
+        assert_eq!(file.indexed_entries, 50);
+        assert!(file.recent_entries >= 1 && file.recent_entries < 50, "recent={}", file.recent_entries);
+        assert!(file.injected_chars <= MAX_INSTRUCTION_FILE_CHARS, "injected={}", file.injected_chars);
+        assert!(file.content.contains("### Memory index"));
+        assert!(file.content.contains("规则-00"), "index should list the oldest entry");
+        assert!(file.content.contains("规则-49"), "index should list the newest entry");
+        assert!(file.content.contains("read_file") && file.content.contains("@.agent/memory.md"));
+        assert!(file.content.contains("OLD-FULL-BODY-49"), "newest entry is inlined in full");
+        assert!(!file.content.contains("OLD-FULL-BODY-00"), "oldest entry body is not inlined");
+        assert!(workspace_instructions(&dir)[0].1.contains("OLD-FULL-BODY-49"));
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -143,7 +143,7 @@ See `docs/FORGE_ADVANCED.md` for the full mapping. Implemented this round:
 ### Knowledge / Retro / Readiness / Self-evolution
 
 - Project knowledge + scoped experiences in SQLite; active experiences and project facts are injected into run/team/chat system prompts, and injected experience ids are recorded per run (`evolution.applied` event).
-- **项目记忆（Memory Center）**：侧栏「记忆」页统一展示三层记忆——仓库规则（`AGENTS.md`/`CLAUDE.md`/`.agent/memory.md`，只读、首尾截断保留最新经验）、项目知识（`knowledge_items`：增删改/启停/项目↔全局/同标题去重 + 注入计数）、自动经验（中文状态/置信度/注入次数/启停/一键沉淀为进化中心候选）；记录 `context.manifest` 事件并在页面展示最近一次注入的预算、入选与被丢弃条目；`project-knowledge` 优先级提升并提高默认上下文预算避免被仓库规则挤掉。详见 `docs/MEMORY.md`。
+- **项目记忆（Memory Center）**：侧栏「记忆」页统一展示三层记忆——仓库规则（`AGENTS.md`/`CLAUDE.md`/`.agent/memory.md`，只读；超长 memory 注入索引摘要 + 最近条目全文，旧条目按需 read_file/@ 读取）、项目知识（`knowledge_items`：增删改/启停/项目↔全局/同标题去重 + 注入计数）、自动经验（中文状态/置信度/注入次数/启停/一键沉淀为进化中心候选）；记录 `context.manifest` 事件并在页面展示最近一次注入的预算、入选与被丢弃条目；`project-knowledge` 优先级提升并提高默认上下文预算避免被仓库规则挤掉。详见 `docs/MEMORY.md`。
 - Retro derives candidate experiences from persisted tool calls/verification outcomes, dedups by title, bumps occurrences.
 - Closed self-evolution loop: every CLI `run`/`team` and desktop chat/team run automatically calls `KnowledgeService::complete_evolution` on finish (also available manually via `forge evolve <run-id>`): auto-retro candidates, feed run outcome back into applied experiences (`+0.05` confidence on completed, `-0.15` on failed, deprecated at `<= 0.25`), and auto-promote repeated candidates (`occurrences >= 3` → `validated`, `>= 5` → `active`, invalidated experiences are never resurrected). Manual `forge experience approve/reject` remains available as override.
 - Readiness audit writes 8-dimension score + `.agent/readiness.md` and stores measurements.

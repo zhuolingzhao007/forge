@@ -5,13 +5,18 @@ pub(crate) const MAX_INSTRUCTION_FILE_CHARS: usize = 8000;
 pub(crate) const MAX_INSTRUCTION_TOTAL_CHARS: usize = 16000;
 
 /// One project rule file as loaded into prompt context (what was kept and
-/// whether the file was shortened).
+/// how it was shortened).
 #[derive(Debug, Clone)]
 pub(crate) struct InstructionFileStatus {
     pub name: &'static str,
     pub total_chars: usize,
     pub injected_chars: usize,
     pub truncated: bool,
+    /// "full" | "head_tail" | "index_recent"
+    pub mode: &'static str,
+    /// For "index_recent": entries listed in the index and inlined in full.
+    pub indexed_entries: usize,
+    pub recent_entries: usize,
     pub content: String,
 }
 
@@ -36,7 +41,156 @@ pub(crate) fn truncate_keep_ends(text: &str, max_chars: usize) -> (String, bool)
     (format!("{head}{marker}{tail}"), true)
 }
 
-/// Project rule files with their sizes and truncation state.
+#[derive(Debug, Clone)]
+struct MemoryEntry {
+    section: String,
+    text: String,
+}
+
+/// Split a `.agent/memory.md` document into its bullet entries (one per `- `
+/// line; indented continuation lines stay with their entry).
+fn parse_memory_entries(text: &str) -> Vec<MemoryEntry> {
+    let mut entries: Vec<MemoryEntry> = Vec::new();
+    let mut section = String::new();
+    for raw in text.lines() {
+        let line = raw.trim_end();
+        let trimmed = line.trim();
+        if let Some(rest) = line.strip_prefix("## ") {
+            section = rest.trim().to_string();
+            continue;
+        }
+        if line.starts_with("- ") {
+            entries.push(MemoryEntry { section: section.clone(), text: line.trim().to_string() });
+        } else if !trimmed.is_empty() && raw.starts_with("  ") {
+            if let Some(last) = entries.last_mut() {
+                last.text.push('\n');
+                last.text.push_str(trimmed);
+            }
+        }
+    }
+    entries
+}
+
+fn memory_entry_summary(entry: &MemoryEntry, max_chars: usize) -> String {
+    let body = entry.text.trim_start_matches("- ").trim();
+    let body = match body.find(']') {
+        Some(idx) if body.starts_with('[') => body[idx + 1..].trim(),
+        _ => body,
+    };
+    let body = body.split("来源：").next().unwrap_or(body).trim();
+    let single = body.replace('\n', " ").replace('`', "");
+    let summary = truncate_chars(&single, max_chars);
+    if single.chars().count() > max_chars {
+        format!("{summary}…")
+    } else {
+        summary
+    }
+}
+
+/// Injection for an oversized `.agent/memory.md`: an index summary of every
+/// entry plus the newest entries in full (within `max_chars`). Older entries
+/// stay on disk for on-demand `read_file` / `@.agent/memory.md` reads.
+/// Returns `(content, indexed_entries, recent_entries)` or `None` when the
+/// file has no bullet entries (caller falls back to head+tail truncation).
+fn memory_index_injection(text: &str, max_chars: usize) -> Option<(String, usize, usize)> {
+    let entries = parse_memory_entries(text);
+    if entries.is_empty() {
+        return None;
+    }
+    let count = entries.len();
+    let reserve = 340usize.min(max_chars / 4);
+    let usable = max_chars.saturating_sub(reserve);
+    let index_cap = usable * 45 / 100;
+
+    // Build an index; shrink summaries until all entries fit the index budget.
+    let mut index_lines: Vec<String> = Vec::new();
+    for width in [36usize, 28, 20, 14] {
+        let mut lines = Vec::with_capacity(count);
+        for (idx, entry) in entries.iter().enumerate() {
+            let summary = memory_entry_summary(entry, width);
+            let section = if entry.section.is_empty() {
+                String::new()
+            } else {
+                format!("[{}] ", entry.section)
+            };
+            lines.push(format!("{}. {section}{summary}", idx + 1));
+        }
+        let total: usize = lines.iter().map(|line| line.chars().count() + 1).sum();
+        index_lines = lines;
+        if total <= index_cap {
+            break;
+        }
+    }
+    let mut index_text = String::new();
+    let mut listed = 0usize;
+    for line in &index_lines {
+        let next = line.chars().count() + 1;
+        if index_text.chars().count() + next > index_cap && listed > 0 {
+            break;
+        }
+        index_text.push_str(line);
+        index_text.push('\n');
+        listed += 1;
+    }
+    if listed < count {
+        let note = format!("…另有 {} 条旧记忆未列入索引，请直接查看 .agent/memory.md\n", count - listed);
+        if index_text.chars().count() + note.chars().count() > index_cap {
+            let keep = index_cap.saturating_sub(note.chars().count());
+            index_text = truncate_chars(&index_text, keep);
+        }
+        index_text.push_str(&note);
+    }
+
+    // Inline the newest entries in full while they fit the remaining budget.
+    let recent_cap = usable.saturating_sub(index_text.chars().count());
+    let mut selected: Vec<&MemoryEntry> = Vec::new();
+    let mut used = 0usize;
+    for entry in entries.iter().rev() {
+        let len = entry.text.chars().count() + 2;
+        if selected.is_empty() {
+            selected.push(entry);
+            used = len.min(recent_cap);
+            if len > recent_cap {
+                break;
+            }
+        } else if used + len <= recent_cap {
+            used += len;
+            selected.push(entry);
+        } else {
+            break;
+        }
+    }
+    selected.reverse();
+    let recent_count = selected.len();
+
+    let header = format!(
+        "Project memory (.agent/memory.md): {count} entries. The index lists every entry; only the {recent_count} newest entries are inlined in full below. Older entries are NOT included — call read_file on .agent/memory.md (use offset/limit) or reference @.agent/memory.md when you need them.\n\n### Memory index\n"
+    );
+    let mut out = String::new();
+    out.push_str(&header);
+    out.push_str(&index_text);
+    out.push_str("\n### Recent memory entries (full, newest last)\n");
+    for (idx, entry) in selected.iter().enumerate() {
+        if idx == 0 && recent_count == 1 && entry.text.chars().count() > recent_cap {
+            let cut = truncate_chars(&entry.text, recent_cap.saturating_sub(1));
+            out.push_str(&cut);
+            out.push('…');
+        } else {
+            out.push_str(&entry.text);
+        }
+        out.push_str("\n\n");
+    }
+    let mut content = out.trim_end().to_string();
+    if content.chars().count() > max_chars {
+        let cut = truncate_chars(&content, max_chars.saturating_sub(1));
+        content = format!("{cut}…");
+    }
+    Some((content, count, recent_count))
+}
+
+/// Project rule files with their sizes and truncation state. Oversized
+/// `.agent/memory.md` is injected as an index + the newest entries in full;
+/// other oversized rule files keep their head and newest tail.
 pub(crate) fn workspace_instruction_files(root: &Path) -> Vec<InstructionFileStatus> {
     let mut out: Vec<InstructionFileStatus> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
@@ -52,15 +206,32 @@ pub(crate) fn workspace_instruction_files(root: &Path) -> Vec<InstructionFileSta
         if remaining == 0 {
             break;
         }
-        let (content, cut) = truncate_keep_ends(trimmed, MAX_INSTRUCTION_FILE_CHARS.min(remaining));
+        let limit = MAX_INSTRUCTION_FILE_CHARS.min(remaining);
         let total_chars = trimmed.chars().count();
+        let (content, mode, indexed_entries, recent_entries) = if total_chars <= limit {
+            (trimmed.to_string(), "full", 0usize, 0usize)
+        } else if rel == ".agent/memory.md" {
+            match memory_index_injection(trimmed, limit) {
+                Some((content, indexed, recent)) => (content, "index_recent", indexed, recent),
+                None => {
+                    let (content, _) = truncate_keep_ends(trimmed, limit);
+                    (content, "head_tail", 0, 0)
+                }
+            }
+        } else {
+            let (content, _) = truncate_keep_ends(trimmed, limit);
+            (content, "head_tail", 0, 0)
+        };
         let injected_chars = content.chars().count();
         total += injected_chars;
         out.push(InstructionFileStatus {
             name: rel,
             total_chars,
             injected_chars,
-            truncated: cut || injected_chars < total_chars,
+            truncated: injected_chars < total_chars,
+            mode,
+            indexed_entries,
+            recent_entries,
             content,
         });
     }
