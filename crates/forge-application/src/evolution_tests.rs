@@ -650,3 +650,99 @@
             .unwrap();
         assert_eq!(service.context_budget(6000), 6000);
     }
+
+    #[test]
+    fn auto_evolve_deterministic_skill_target_for_strategy_observations() {
+        let (storage, _registry, service) = setup();
+        let base = now_millis() - 10_000;
+        for index in 0..2 {
+            storage
+                .insert_observation(&forge_domain::Observation {
+                    id: forge_domain::ObservationId::new(),
+                    kind: forge_domain::ObservationKind::SuccessfulStrategy,
+                    run_id: forge_domain::RunId::from(format!("strategy-run-{index}")),
+                    task_id: None,
+                    attempt_id: None,
+                    agent_instance_id: None,
+                    agent_genome: None,
+                    subject: json!({"message": "verified delivery"}),
+                    fingerprint: ContentId::from_bytes(b"strategy-same"),
+                    context: json!({}),
+                    metrics: json!({"tool_calls": 8}),
+                    evidence: vec![],
+                    severity: forge_domain::ObservationSeverity::Low,
+                    created_at: base + index,
+                })
+                .unwrap();
+        }
+        let report = service.auto_evolve(&AutoEvolutionPolicy::default()).unwrap();
+        assert_eq!(report.created_proposals.len(), 1);
+        let proposal = &report.created_proposals[0];
+        assert_eq!(proposal.target_kind, EvolutionTargetKind::Skill);
+        assert_eq!(proposal.target_id.as_deref(), Some("evolved-successful-strategy"));
+        assert_eq!(proposal.proposed_change["generated_by"], json!("rule"));
+
+        let experiment = service
+            .create_experiment(proposal.id.as_str(), json!({}))
+            .unwrap();
+        for (variant, duration) in [("baseline", 1000u64), ("candidate", 800)] {
+            service
+                .record_sample(
+                    experiment.id.as_str(),
+                    "f1",
+                    variant,
+                    0,
+                    true,
+                    true,
+                    true,
+                    duration,
+                    json!({}),
+                    None,
+                    None,
+                )
+                .unwrap();
+        }
+        let policy = PromotionPolicy {
+            min_paired_samples: 1,
+            requires_approval: false,
+            ..Default::default()
+        };
+        service
+            .compare_experiment(experiment.id.as_str(), "baseline", "candidate", &policy)
+            .unwrap();
+        service
+            .promote(proposal.id.as_str(), Some("tester"), GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)
+            .unwrap();
+        let overlay = service.data_dir.join("skills/evolved-successful-strategy/SKILL.md");
+        let content = std::fs::read_to_string(&overlay).unwrap();
+        assert!(content.contains("复用已验证的交付路径"), "{content}");
+        service
+            .rollback("skill", "evolved-successful-strategy", GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID, Some("tester"))
+            .unwrap();
+        assert!(!overlay.exists());
+    }
+
+    #[test]
+    fn send_to_lab_forks_workspace_snapshot_into_lab_candidate() {
+        let (_storage, _registry, service) = setup();
+        let workspace = std::env::temp_dir().join(format!("forge-evo-lab-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(workspace.join("Cargo.toml"), "[package]\nname = \"forge-cli\"\n").unwrap();
+        let proposal = service
+            .create_config_candidate(
+                None,
+                "runtime_component",
+                "forge",
+                json!({"build": "cargo build -p forge-cli"}),
+                "evaluate a self-built forge runtime bundle",
+                None,
+            )
+            .unwrap();
+        let candidate = service.send_to_lab(proposal.id.as_str(), &workspace).unwrap();
+        assert!(!candidate.base_snapshot_id.is_empty());
+        assert_eq!(candidate.status, "created");
+        let updated = service.get_proposal(proposal.id.as_str()).unwrap();
+        assert_eq!(updated.proposed_change["lab_candidate_id"], json!(candidate.id.as_str()));
+        assert_eq!(updated.proposed_change["lab_snapshot_id"], json!(candidate.base_snapshot_id.as_str()));
+        let _ = std::fs::remove_dir_all(&workspace);
+    }

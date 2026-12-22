@@ -45,11 +45,13 @@ fn auto_rule(kind: &str) -> (String, String) {
 
 /// Deterministic target for an auto-generated proposal. Observation kinds whose
 /// profile suggests a context budget problem become `context_policy` config
-/// candidates; everything else becomes reviewable knowledge rules (skills/
-/// agents/teams are only drafted by a planner or created explicitly).
+/// candidates; strategy/correction kinds become reviewable skill candidates;
+/// everything else becomes a knowledge rule (agents/teams are only drafted by a
+/// planner or created explicitly).
 fn deterministic_target(kind: ObservationKind) -> EvolutionTargetKind {
     match default_target_for_kind(kind) {
         EvolutionTargetKind::ContextPolicy => EvolutionTargetKind::ContextPolicy,
+        EvolutionTargetKind::Skill => EvolutionTargetKind::Skill,
         _ => EvolutionTargetKind::Knowledge,
     }
 }
@@ -100,6 +102,20 @@ fn deterministic_draft(group: &OpenGroup) -> ProposalDraft {
             mutation: None,
             config: Some(json!({ "max_total_tokens": 4500 })),
             risk: Some("medium".into()),
+            generated_by: Some("rule".into()),
+        },
+        EvolutionTargetKind::Skill => ProposalDraft {
+            observation_kind: group.kind.clone(),
+            target_kind: Some("skill".into()),
+            target_id: None,
+            title,
+            rule,
+            hypothesis: base_hypothesis,
+            skill_id: Some(format!("evolved-{}", group.kind.replace('_', "-"))),
+            content: None,
+            mutation: None,
+            config: None,
+            risk: Some("low".into()),
             generated_by: Some("rule".into()),
         },
         _ => ProposalDraft {

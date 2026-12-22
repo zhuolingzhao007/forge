@@ -231,6 +231,22 @@ export function ProposalList(props: { state: AppState }) {
             </View>
 
             <View class="flex-row items-center gap-2">
+              <If when={!!proposal().proposed_change?.lab_candidate_id}>
+                <Chip
+                  label={"Lab 候选 " + String(proposal().proposed_change?.lab_candidate_id).slice(0, 8)}
+                  tone="accent"
+                />
+              </If>
+              <If when={s.project() !== null && !proposal().proposed_change?.lab_candidate_id}>
+                <Btn
+                  variant="pill"
+                  disabled={s.evolutionBusy()}
+                  onPress={() => void s.sendProposalToLab(proposal().id)}
+                  testID={"to-lab-" + proposal().id}
+                >
+                  <Text class="text-[11.5px]">送入实验室</Text>
+                </Btn>
+              </If>
               <View style={{ flex: 1 }} />
               <If when={canAct(proposal().status)}>
                 <If when={validatedIds().has(proposal().id)}>

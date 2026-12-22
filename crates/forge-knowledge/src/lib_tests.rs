@@ -240,3 +240,95 @@
         assert!(!storage.list_measurements(None, 20).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(base);
     }
+
+    #[tokio::test]
+    async fn observation_scoped_experience_feedback_uses_recurrence_not_whole_run_outcome() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let project = Project {
+            id: ProjectId::from("p-attr"),
+            name: "p".into(),
+            root: "/tmp/p-attr".into(),
+            created_at: now_millis(),
+            updated_at: now_millis(),
+        };
+        storage.upsert_project(&project).unwrap();
+        let insert_run = |status: RunStatus| {
+            let run = Run {
+                id: RunId::new(),
+                project_id: project.id.clone(),
+                request: "x".into(),
+                strategy: ExecutionStrategy::Focused,
+                status,
+                risk: RiskLevel::Low,
+                base_revision: None,
+                plan_revision: 0,
+                created_at: now_millis(),
+                updated_at: now_millis(),
+            };
+            storage.insert_run(&run).unwrap();
+            run.id.to_string()
+        };
+        let knowledge = KnowledgeService::new(storage.clone());
+        let (exp, _) = knowledge
+            .add_experience_candidate(
+                "复用重复命令的结果",
+                "相同命令直接复用输出。",
+                json!({"observation_kind": "repeated_command"}),
+                json!({}),
+            )
+            .unwrap();
+        knowledge.set_experience_status(&exp.id, ExperienceStatus::Active).unwrap();
+        let confidence_of = || {
+            knowledge
+                .list_experiences(None, 20)
+                .unwrap()
+                .into_iter()
+                .find(|e| e.id == exp.id)
+                .unwrap()
+                .confidence
+        };
+        let base_confidence = confidence_of();
+
+        // Completed run without the related waste → credit.
+        let completed = insert_run(RunStatus::Completed);
+        knowledge
+            .record_applied_experiences(&completed, Some(project.id.as_str()), &[exp.id.clone()])
+            .unwrap();
+        knowledge.complete_evolution(&completed).unwrap();
+        let after_credit = confidence_of();
+        assert!(after_credit > base_confidence, "no recurrence on success earns credit");
+
+        // Failed run unrelated to the experience → no penalty.
+        let unrelated_failure = insert_run(RunStatus::Failed);
+        knowledge
+            .record_applied_experiences(&unrelated_failure, Some(project.id.as_str()), &[exp.id.clone()])
+            .unwrap();
+        knowledge.complete_evolution(&unrelated_failure).unwrap();
+        assert_eq!(confidence_of(), after_credit, "unrelated failure must not penalize the experience");
+
+        // Failed run where the related waste recurred → penalty.
+        let related_failure = insert_run(RunStatus::Failed);
+        knowledge
+            .record_applied_experiences(&related_failure, Some(project.id.as_str()), &[exp.id.clone()])
+            .unwrap();
+        storage
+            .insert_observation(&Observation {
+                id: ObservationId::new(),
+                kind: ObservationKind::RepeatedCommand,
+                run_id: RunId::from(related_failure.as_str()),
+                task_id: None,
+                attempt_id: None,
+                agent_instance_id: None,
+                agent_genome: None,
+                subject: json!({"message": "same command twice"}),
+                fingerprint: ContentId::from_bytes(b"attr-cmd"),
+                context: json!({}),
+                metrics: json!({"count": 1}),
+                evidence: vec![],
+                severity: ObservationSeverity::Medium,
+                created_at: now_millis(),
+            })
+            .unwrap();
+        knowledge.complete_evolution(&related_failure).unwrap();
+        assert!(confidence_of() < after_credit, "recurrence on failure costs confidence");
+    }

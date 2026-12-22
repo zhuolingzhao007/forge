@@ -298,6 +298,15 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                 .map_err(|e| e.to_string())?;
             Ok(json!({"rows": rows}).to_string())
         }
+        "/evolution/send_to_lab" => {
+            let proposal_id = str_param(params, "proposal_id").ok_or("missing proposal_id")?;
+            let workspace = resolve_workspace(&forge, params)?;
+            let candidate = forge
+                .evolution()
+                .send_to_lab(proposal_id, &workspace)
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"candidate": candidate}).to_string())
+        }
         "/evolution/proposals" => {
             let limit = limit_param(params, 50, 500);
             let proposals = forge.evolution().list_proposals(limit).map_err(|e| e.to_string())?;

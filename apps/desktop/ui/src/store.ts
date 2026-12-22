@@ -399,6 +399,7 @@ export function createAppState() {
     promoteProposal: engineering.promoteProposal, rejectProposal: engineering.rejectProposal,
     rollbackTarget: engineering.rollbackTarget, loadLab: engineering.loadLab,
     beginOverride: engineering.beginOverride, cancelOverride: engineering.cancelOverride,
+    sendProposalToLab: engineering.sendProposalToLab,
     setEvolutionFilter: engineering.setEvolutionFilter, setEvolutionUseModel: engineering.setEvolutionUseModel,
     setEvolutionOverrideReason: engineering.setEvolutionOverrideReason,
     createEvolutionExperiment: engineering.createEvolutionExperiment,

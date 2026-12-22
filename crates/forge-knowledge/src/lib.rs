@@ -325,25 +325,59 @@ impl KnowledgeService {
         };
         let mut applied = Vec::new();
         let mut deprecated = Vec::new();
+        let run_observation_kinds: HashSet<String> = self
+            .storage
+            .list_observations(Some(run_id), None, 500)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|o| o.kind.as_str().to_string())
+            .collect();
         if !feedback_already_applied && !applied_ids.is_empty() {
             for id in &applied_ids {
                 let Some(exp) = self.storage.get_experience(id)? else { continue };
                 applied.push(exp.title.clone());
-                if let Some(ok) = success {
-                    let mut confidence = exp.confidence;
-                    let mut status = exp.status;
-                    if ok {
-                        confidence = (confidence + 0.05).min(1.0);
-                    } else {
-                        confidence = (confidence - 0.15).max(0.0);
-                        if confidence <= 0.25 && status != ExperienceStatus::Deprecated {
-                            status = ExperienceStatus::Deprecated;
-                            deprecated.push(exp.title.clone());
+                let Some(ok) = success else { continue };
+                // Experiences tied to an observation kind are judged by whether
+                // that waste recurred in this run, not by the whole run outcome:
+                // success without recurrence earns credit, failure with recurrence
+                // costs confidence, everything else is unrelated noise.
+                let related_kind = serde_json::from_str::<Value>(&exp.scope_json)
+                    .ok()
+                    .and_then(|scope| {
+                        scope
+                            .get("observation_kind")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string)
+                    });
+                let effective_ok = match related_kind.as_deref() {
+                    Some(kind) => {
+                        let recurred = run_observation_kinds.contains(kind);
+                        if ok && recurred {
+                            None
+                        } else if ok {
+                            Some(true)
+                        } else if recurred {
+                            Some(false)
+                        } else {
+                            None
                         }
                     }
-                    if (confidence - exp.confidence).abs() > f32::EPSILON || status != exp.status {
-                        self.storage.update_experience_feedback(id, status, confidence)?;
+                    None => Some(ok),
+                };
+                let Some(effective_ok) = effective_ok else { continue };
+                let mut confidence = exp.confidence;
+                let mut status = exp.status;
+                if effective_ok {
+                    confidence = (confidence + 0.05).min(1.0);
+                } else {
+                    confidence = (confidence - 0.15).max(0.0);
+                    if confidence <= 0.25 && status != ExperienceStatus::Deprecated {
+                        status = ExperienceStatus::Deprecated;
+                        deprecated.push(exp.title.clone());
                     }
+                }
+                if (confidence - exp.confidence).abs() > f32::EPSILON || status != exp.status {
+                    self.storage.update_experience_feedback(id, status, confidence)?;
                 }
             }
             if success.is_some() {

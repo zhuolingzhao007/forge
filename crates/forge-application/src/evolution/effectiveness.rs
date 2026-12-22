@@ -6,6 +6,9 @@ use std::collections::HashMap;
 
 const IMPROVED_THRESHOLD: f32 = -20.0;
 const REGRESSED_THRESHOLD: f32 = 20.0;
+/// Minimum runs after a promotion before a verdict (and rollback suggestion)
+/// is reported, so a single noisy run never triggers a rollback recommendation.
+const MIN_RUNS_FOR_VERDICT: u32 = 2;
 
 impl EvolutionService {
     /// Before/after effect of recent promotions. For promotions linked to an
@@ -108,7 +111,7 @@ impl EvolutionService {
             };
             let (verdict, change_pct) = if observation_kind.is_empty()
                 || runs_before == 0
-                || runs_after == 0
+                || runs_after < MIN_RUNS_FOR_VERDICT
             {
                 ("no_data".to_string(), None)
             } else if rate_before == 0.0 {

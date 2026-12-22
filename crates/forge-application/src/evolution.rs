@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 mod auto;
 mod effectiveness;
+mod lab_bridge;
 mod lifecycle;
 mod release;
 

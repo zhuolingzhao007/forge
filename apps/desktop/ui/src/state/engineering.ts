@@ -386,6 +386,29 @@ export function createEngineering(core: StoreCore) {
     evolutionOverrideReason.set("");
   };
 
+  const sendProposalToLab = async (proposalId: string) => {
+    if (evolutionBusy()) return;
+    const project = core.project();
+    if (!project) {
+      core.setNotice("先在对话页选择项目，再把候选送入实验室");
+      return;
+    }
+    evolutionBusy.set(true);
+    try {
+      const res = await api("/evolution/send_to_lab", {
+        proposal_id: proposalId,
+        workspace: project.root,
+      });
+      const candidateId = String(res.candidate?.id || "");
+      core.setNotice("已创建 Lab 候选 " + candidateId.slice(0, 8) + "，可在「实验室」中继续编辑、构建与评测");
+      await loadEvolution();
+    } catch (err) {
+      core.setNotice("送入实验室失败: " + String(err));
+    } finally {
+      evolutionBusy.set(false);
+    }
+  };
+
   const createEvolutionExperiment = async (proposalId: string) => {
     if (evolutionBusy()) return;
     evolutionBusy.set(true);
@@ -579,7 +602,7 @@ export function createEngineering(core: StoreCore) {
     loadGraphSymbols, searchGraphSymbols, setGraphQuery, selectGraphSymbol, runGraphImpact,
     setGraphTab, setGraphDepth, resetGraph,
     loadEvolution, scanOpportunities, autoEvolve, promoteProposal, rejectProposal, rollbackTarget,
-    beginOverride, cancelOverride, setEvolutionFilter: (value: "all" | "pending" | "promoted" | "closed") => evolutionFilter.set(value),
+    beginOverride, cancelOverride, sendProposalToLab, setEvolutionFilter: (value: "all" | "pending" | "promoted" | "closed") => evolutionFilter.set(value),
     setEvolutionUseModel: (value: boolean) => evolutionUseModel.set(value),
     setEvolutionOverrideReason: (value: string) => evolutionOverrideReason.set(value),
     createEvolutionExperiment, beginEvolutionSample, updateEvolutionSampleDraft, cancelEvolutionSample,
