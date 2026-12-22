@@ -100,3 +100,64 @@
         assert_ne!(dup, first);
         assert_eq!(internal_task_id("cccc3333-run", "任务 一", 0, &mut used), "team-cccc3333-task0");
     }
+
+    #[test]
+    fn plan_rejects_unknown_or_uncovered_acceptance_criteria() {
+        let unknown = json!({
+            "acceptanceCriteria": [{"id": "ac1", "description": "works"}],
+            "tasks": [{"id": "a", "objective": "A", "acceptanceIds": ["ac2"]}]
+        });
+        assert!(parse_plan(&unknown).unwrap_err().contains("不存在的验收标准"));
+
+        let uncovered = json!({
+            "acceptanceCriteria": [{"id": "ac1", "description": "works"}],
+            "tasks": [{"id": "a", "objective": "A"}]
+        });
+        assert!(parse_plan(&uncovered).unwrap_err().contains("没有分配给任何任务"));
+
+        let covered = json!({
+            "acceptanceCriteria": [{"id": "ac1", "description": "works"}],
+            "tasks": [{"id": "a", "objective": "A", "acceptanceIds": ["ac1"]}]
+        });
+        let spec = parse_plan(&covered).unwrap();
+        assert_eq!(acceptance_for_task(&spec, &spec.tasks[0]), vec!["ac1: works"]);
+    }
+
+    fn team_test_task(kind: TaskKind, write: Vec<&str>) -> Task {
+        Task {
+            id: TaskId::from("t1"),
+            run_id: RunId::from("r1"),
+            objective: "x".into(),
+            kind,
+            status: TaskStatus::Pending,
+            dependencies: vec![],
+            profile: "worker".into(),
+            skills: vec![],
+            scope: FileScope {
+                read: vec!["**".into()],
+                write: write.into_iter().map(String::from).collect(),
+                exclude: vec![],
+                protected: vec![".agent/**".into()],
+            },
+            isolation: "shared".into(),
+            risk: RiskLevel::Low,
+            acceptance: vec![],
+            resources: vec![],
+            revision: 0,
+        }
+    }
+
+    #[test]
+    fn desktop_enforces_edit_and_submit_result_constraints() {
+        let implement = team_test_task(TaskKind::Implement, vec!["src/**"]);
+        assert!(completed_without_edits(&implement, 0));
+        assert!(!completed_without_edits(&implement, 1));
+        // Read-only / verify tasks and empty write scopes do not require edits.
+        assert!(!completed_without_edits(&team_test_task(TaskKind::Implement, vec![]), 0));
+        assert!(!completed_without_edits(&team_test_task(TaskKind::Verify, vec!["src/**"]), 0));
+
+        assert_eq!(apply_submitted_outcome(TaskStatus::Succeeded, Some("blocked")), TaskStatus::Blocked);
+        assert_eq!(apply_submitted_outcome(TaskStatus::Succeeded, Some("failed")), TaskStatus::Failed);
+        assert_eq!(apply_submitted_outcome(TaskStatus::Succeeded, Some("completed")), TaskStatus::Succeeded);
+        assert_eq!(apply_submitted_outcome(TaskStatus::Failed, Some("blocked")), TaskStatus::Failed);
+    }

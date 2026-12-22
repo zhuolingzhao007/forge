@@ -124,7 +124,7 @@ async fn plan_team_worker(
             ContextItem::new(
                 "base-instructions",
                 "instruction",
-                "You are Forge's planning lead. Break the user's goal into 2-5 concrete tasks that can run in parallel where possible, with disjoint write scopes. You MUST call the submit_plan tool exactly once. submit_plan takes camelCase fields: objective (string), acceptanceCriteria ([{id, description}], keep 1-3 and make sure every criterion id appears in some task's acceptanceIds, or omit criteria), tasks ([{localId (short slug like contract/backend/tests), objective, dependsOn (localIds), skills: [] (skill ids when a task needs a specific one), kind: explore|analyze|specify|design|implement|test|verify|review|integrate|audit (optional, default implement), resources: [exclusive resource keys when needed, e.g. heavy_build, light_tests, llm_sessions, worktrees, integration_tests], isolation: shared|worktree (optional; use worktree for independent build-heavy tasks that should run in parallel; omit for shared), writeScope (workspace-relative globs the task may edit), acceptanceIds: []}]). Do not modify files; use only read tools (list_files, read_file, search_code, get_project_info) if needed. After submit_plan succeeds, reply with a one-line summary.",
+                "You are Forge's planning lead. Break the user's goal into 2-5 concrete tasks that can run in parallel where possible, with disjoint write scopes. You MUST call the submit_plan tool exactly once. submit_plan takes camelCase fields: objective (string), acceptanceCriteria ([{id, description}], keep 1-3 and make sure every criterion id appears in some task's acceptanceIds, or omit criteria), tasks ([{localId (short slug like contract/backend/tests), objective, dependsOn (localIds), skills: [] (skill ids when a task needs a specific one), kind: explore|analyze|specify|design|implement|test|verify|review|integrate|audit (optional, default implement; use kind 'verify' for a task that only runs checks without editing files), resources: [exclusive resource keys when needed, e.g. heavy_build, light_tests, llm_sessions, worktrees, integration_tests], isolation: shared|worktree (optional; use worktree for independent build-heavy tasks that should run in parallel; omit for shared), writeScope (workspace-relative globs the task may edit), acceptanceIds: []}]). Every acceptance criterion must be referenced by at least one task's acceptanceIds. Do not modify files; use only read tools (list_files, read_file, search_code, get_project_info) if needed. After submit_plan succeeds, reply with a one-line summary.",
                 100, 1.0, true,
             ),
             ContextItem::new("goal", "objective", prompt.clone(), 95, 1.0, true),
@@ -530,7 +530,11 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             },
             isolation: task_spec.isolation.clone(),
             risk: RiskLevel::Low,
-            acceptance: vec![],
+            acceptance: task_spec
+                .acceptance_ids
+                .iter()
+                .map(|id| forge_domain::AcceptanceId::from(id.as_str()))
+                .collect(),
             resources,
             revision: 0,
         };
@@ -543,6 +547,18 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
     if !lint.errors.is_empty() {
         return Err(format!("计划校验失败: {}", lint.errors.join("; ")));
     }
+    let acceptance_map: HashMap<String, Vec<String>> = ordered
+        .iter()
+        .filter_map(|t| {
+            let internal = local_to_internal.get(&t.local_id)?;
+            let descriptions = acceptance_for_task(&spec, t);
+            if descriptions.is_empty() {
+                None
+            } else {
+                Some((internal.clone(), descriptions))
+            }
+        })
+        .collect();
 
     let plan_event_payload = json!({
         "objective": spec.objective,
@@ -719,6 +735,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             spec_c,
             graph,
             local_to_internal,
+            acceptance_map,
             max_agents,
             resources_caps,
             verify_level,

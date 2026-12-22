@@ -159,7 +159,54 @@ pub(crate) fn parse_plan(value: &Value) -> Result<PlanSpec, String> {
     if visited != tasks.len() {
         return Err("任务依赖存在循环".into());
     }
+    // Acceptance criteria are a plan contract: every criterion must map to a task,
+    // and tasks may only reference declared criteria.
+    let criteria_ids: HashSet<&str> = acceptance_criteria.iter().map(|(id, _)| id.as_str()).collect();
+    let mut referenced: HashSet<&str> = HashSet::new();
+    for task in &tasks {
+        for aid in &task.acceptance_ids {
+            if !criteria_ids.contains(aid.as_str()) {
+                return Err(format!("任务 {} 引用了不存在的验收标准 {aid}", task.local_id));
+            }
+            referenced.insert(aid.as_str());
+        }
+    }
+    for (id, _) in &acceptance_criteria {
+        if !referenced.contains(id.as_str()) {
+            return Err(format!("验收标准 {id} 没有分配给任何任务"));
+        }
+    }
     Ok(PlanSpec { objective, acceptance_criteria, tasks })
+}
+
+/// A worker's `submit_result` with blocked/failed overrides a clean completion.
+pub(crate) fn apply_submitted_outcome(status: TaskStatus, submitted: Option<&str>) -> TaskStatus {
+    if status != TaskStatus::Succeeded {
+        return status;
+    }
+    match submitted {
+        Some("blocked") => TaskStatus::Blocked,
+        Some("failed") => TaskStatus::Failed,
+        _ => status,
+    }
+}
+
+/// An implement task with a write scope must actually change a file.
+pub(crate) fn completed_without_edits(task: &Task, edit_calls: u32) -> bool {
+    task.kind == TaskKind::Implement && !task.scope.write.is_empty() && edit_calls == 0
+}
+
+/// Acceptance criteria mapped to a task as `id: description` lines.
+pub(crate) fn acceptance_for_task(spec: &PlanSpec, task: &PlanTaskSpec) -> Vec<String> {
+    task.acceptance_ids
+        .iter()
+        .filter_map(|id| {
+            spec.acceptance_criteria
+                .iter()
+                .find(|(cid, _)| cid == id)
+                .map(|(cid, desc)| format!("{cid}: {desc}"))
+        })
+        .collect()
 }
 
 pub(crate) fn plan_to_value(spec: &PlanSpec) -> Value {

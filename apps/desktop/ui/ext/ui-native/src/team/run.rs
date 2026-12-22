@@ -12,6 +12,7 @@ pub(crate) async fn run_team_background(
     spec: PlanSpec,
     graph: TaskGraph,
     local_to_internal: HashMap<String, String>,
+    acceptance_map: HashMap<String, Vec<String>>,
     max_agents: usize,
     resources_caps: HashMap<String, usize>,
     verify_level: Option<VerificationLevel>,
@@ -70,6 +71,7 @@ pub(crate) async fn run_team_background(
             .collect(),
     );
     let plan_objective = spec.objective.clone();
+    let acceptance_map = Arc::new(acceptance_map);
     let final_internal_to_local = internal_to_local.clone();
     let forge_c = forge.clone();
     let data_dir_c = data_dir.clone();
@@ -94,6 +96,7 @@ pub(crate) async fn run_team_background(
             .get(task.id.as_str())
             .cloned()
             .unwrap_or_else(|| task.id.to_string());
+        let acceptance = acceptance_map.get(task.id.as_str()).cloned().unwrap_or_default();
         let plan_objective = plan_objective.clone();
         let model = model_c.clone();
         let policy_mode = policy_mode_c.clone();
@@ -111,6 +114,7 @@ pub(crate) async fn run_team_background(
                 runtime,
                 task,
                 local_id,
+                acceptance,
                 plan_objective,
                 model,
                 policy_mode,
@@ -352,6 +356,7 @@ pub(crate) async fn execute_team_task(
     runtime: Arc<PiRuntime>,
     task: Task,
     local_id: String,
+    acceptance: Vec<String>,
     plan_objective: String,
     model: Option<(String, String)>,
     policy_mode: String,
@@ -366,7 +371,7 @@ pub(crate) async fn execute_team_task(
     if is_cancelled(&run_id) {
         finalize_team_task(
             &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Cancelled,
-            Some("已取消".into()), started_at, started_at,
+            Some("已取消".into()), Vec::new(), started_at, started_at,
         );
         return TaskStatus::Cancelled;
     }
@@ -426,7 +431,7 @@ pub(crate) async fn execute_team_task(
                     let now = now_ms();
                     finalize_team_task(
                         &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
-                        Some(format!("准备隔离工作区失败: {err}")), started_at, now,
+                        Some(format!("准备隔离工作区失败: {err}")), Vec::new(), started_at, now,
                     );
                     return TaskStatus::Failed;
                 }
@@ -459,7 +464,7 @@ pub(crate) async fn execute_team_task(
             let now = now_ms();
             finalize_team_task(
                 &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
-                Some(format!("工作区网关失败: {err}")), started_at, now,
+                Some(format!("工作区网关失败: {err}")), Vec::new(), started_at, now,
             );
             return TaskStatus::Failed;
         }
@@ -522,6 +527,17 @@ pub(crate) async fn execute_team_task(
             80, 1.0, true,
         ),
     ];
+    if !acceptance.is_empty() {
+        items.push(ContextItem::new(
+            "acceptance-criteria",
+            "acceptance",
+            format!(
+                "Acceptance criteria for this task (verify each before finishing):\n- {}",
+                acceptance.join("\n- ")
+            ),
+            88, 1.0, false,
+        ));
+    }
     items.extend(project_instruction_items(&root, 82));
     if let Some(item) = mentions::mention_items(&root, &task.objective, 83) {
         items.push(item);
@@ -622,7 +638,7 @@ pub(crate) async fn execute_team_task(
         let now = now_ms();
         finalize_team_task(
             &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
-            Some(format!("创建 Agent 会话失败: {err}")), started_at, now,
+            Some(format!("创建 Agent 会话失败: {err}")), Vec::new(), started_at, now,
         );
         return TaskStatus::Failed;
     }
@@ -647,13 +663,17 @@ pub(crate) async fn execute_team_task(
         let now = now_ms();
         finalize_team_task(
             &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
-            Some(format!("启动 Agent 失败: {err}")), started_at, now,
+            Some(format!("启动 Agent 失败: {err}")), Vec::new(), started_at, now,
         );
         return TaskStatus::Failed;
     }
 
     let mut outcome = TaskStatus::Succeeded;
     let mut error: Option<String> = None;
+    let mut edit_calls: u32 = 0;
+    let mut edit_files: Vec<String> = Vec::new();
+    let mut tool_paths: HashMap<String, String> = HashMap::new();
+    let mut submitted_status: Option<String> = None;
     loop {
         if is_cancelled(&run_id) {
             let _ = runtime.abort(&session_id).await;
@@ -685,6 +705,15 @@ pub(crate) async fn execute_team_task(
                 let name = event_field(params, "name").to_string();
                 let args = params.get("arguments").cloned().unwrap_or(Value::Null);
                 let arg = summarize_args(&name, &args);
+                if name == "write_file" || name == "edit_file" {
+                    if let Some(path) = args.get("path").and_then(|v| v.as_str()) {
+                        tool_paths.insert(id.clone(), path.to_string());
+                    }
+                } else if name == "submit_result" {
+                    if let Some(status) = args.get("status").and_then(|v| v.as_str()) {
+                        submitted_status = Some(status.to_string());
+                    }
+                }
                 update_team_task(&run_id, &task_id, |live| {
                     live.tools.push(LiveTool {
                         id,
@@ -700,6 +729,14 @@ pub(crate) async fn execute_team_task(
                 let id = event_field(params, "toolCallId").to_string();
                 let name = event_field(params, "name").to_string();
                 let ok = !params.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
+                if ok && (name == "write_file" || name == "edit_file") {
+                    edit_calls += 1;
+                    if let Some(path) = tool_paths.remove(&id) {
+                        if !edit_files.contains(&path) {
+                            edit_files.push(path);
+                        }
+                    }
+                }
                 let now = now_ms();
                 update_team_task(&run_id, &task_id, |live| {
                     let idx = live
@@ -735,10 +772,32 @@ pub(crate) async fn execute_team_task(
     }
     let _ = runtime.close_session(&session_id).await;
     tool_router().unregister(&session_id);
+    if outcome == TaskStatus::Succeeded {
+        match apply_submitted_outcome(outcome, submitted_status.as_deref()) {
+            TaskStatus::Blocked => {
+                outcome = TaskStatus::Blocked;
+                error = Some("worker 通过 submit_result 报告任务被阻塞".into());
+            }
+            TaskStatus::Failed => {
+                outcome = TaskStatus::Failed;
+                error = Some("worker 通过 submit_result 报告任务失败".into());
+            }
+            _ => {}
+        }
+    }
+    if outcome == TaskStatus::Succeeded && completed_without_edits(&task, edit_calls) {
+        outcome = TaskStatus::Failed;
+        error = Some("worker 未成功修改任何文件（implement 任务需要 write_file/edit_file）".into());
+    }
     if let Some(wt) = &worktree {
         if outcome == TaskStatus::Succeeded {
             match WorkspaceManager::merge_worktree_changes(wt, &root).await {
-                Ok(files) => eprintln!("[team][{task_id}] merged {} file(s) from worktree", files.len()),
+                Ok(files) => {
+                    eprintln!("[team][{task_id}] merged {} file(s) from worktree", files.len());
+                    if !files.is_empty() {
+                        edit_files = files;
+                    }
+                }
                 Err(err) => {
                     outcome = TaskStatus::Failed;
                     error = Some(format!("合并隔离工作区失败: {err}"));
@@ -749,7 +808,8 @@ pub(crate) async fn execute_team_task(
     }
     let finished_at = now_ms();
     finalize_team_task(
-        &forge, &project_id, &run_id, &task_id, &local_id, &task, outcome, error, started_at, finished_at,
+        &forge, &project_id, &run_id, &task_id, &local_id, &task, outcome, error, edit_files,
+        started_at, finished_at,
     );
     outcome
 }
@@ -765,6 +825,7 @@ pub(crate) fn finalize_team_task(
     task: &Task,
     outcome: TaskStatus,
     error: Option<String>,
+    changed_files: Vec<String>,
     started_at: i64,
     finished_at: i64,
 ) {
@@ -790,13 +851,13 @@ pub(crate) fn finalize_team_task(
         "task_id": task_id,
         "status": outcome.as_str(),
         "summary": summary.clone(),
-        "changed_files": [],
+        "changed_files": changed_files,
         "contracts": [],
         "evidence": [],
         "open_issues": if outcome == TaskStatus::Succeeded {
             Vec::<String>::new()
         } else {
-            vec![summary.chars().take(240).collect::<String>()]
+            vec![error.clone().unwrap_or_else(|| summary.chars().take(240).collect::<String>())]
         },
         "verification": null,
     });
@@ -831,6 +892,7 @@ pub(crate) fn finalize_team_task(
             "startedAt": started_at,
             "finishedAt": finished_at,
             "durationMs": duration_ms,
+            "changedFiles": changed_files,
             "usage": usage.json(),
             "tools": tools.iter().map(|t| t.json()).collect::<Vec<_>>(),
         }),
