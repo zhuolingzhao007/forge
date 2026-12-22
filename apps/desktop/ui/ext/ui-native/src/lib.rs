@@ -27,6 +27,7 @@ mod approvals;
 mod attachments;
 mod compact;
 mod engineering;
+mod export;
 mod files;
 mod git;
 mod history;
@@ -591,6 +592,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             rx.recv().map_err(|e| e.to_string())?
         }
         "/task/delete" => delete_task_route(&data_dir, &params),
+        "/task/export" => export::export_route(&data_dir, &params),
         "/run/undo" => undo_run_route(&data_dir, &params),
         "/run/hunks" => review::hunks_route(&data_dir, &params),
         "/run/revert-hunk" => review::revert_hunk_route(&data_dir, &params),

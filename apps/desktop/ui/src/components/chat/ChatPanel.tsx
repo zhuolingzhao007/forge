@@ -153,6 +153,15 @@ export function ChatPanel(props: { state: AppState }) {
         </If>
         <Chip label={strategy()} tone="accent" />
         <Chip label={headerStatusLabel()} tone={statusTone(headerStatus())} />
+        <If when={!!(s.threadId() || s.selectedRun())}>
+          <IconBtn
+            name="file"
+            label="导出任务"
+            size={15}
+            onPress={() => void s.openExport((s.threadId() || s.selectedRun()) as string)}
+            testID="export-task"
+          />
+        </If>
         <IconBtn
           name="panel-left"
           label="收起/展开任务概览"

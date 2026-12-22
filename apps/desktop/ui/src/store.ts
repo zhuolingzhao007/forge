@@ -5,6 +5,7 @@ import { createAttachments } from "./state/attachments";
 import { createChat } from "./state/chat";
 import { createCore, type NavPage } from "./state/core";
 import { createEngineering } from "./state/engineering";
+import { createExport } from "./state/export";
 import { createFiles } from "./state/files";
 import { createGit } from "./state/git";
 import { createMentions } from "./state/mentions";
@@ -36,6 +37,7 @@ export function createAppState() {
   const engineering = createEngineering(core);
   const files = createFiles(core);
   const git = createGit(core);
+  const exportSlice = createExport(core);
   const review = createReview(core);
   const skills = createSkills(core);
   const mentions = createMentions();
@@ -359,6 +361,9 @@ export function createAppState() {
     clearMentions: mentions.clearMentions,
     observability: observability.observability, observabilityBusy: observability.observabilityBusy,
     loadObservability: observability.loadObservability,
+    exportOpen: exportSlice.exportOpen, exportData: exportSlice.exportData, exportBusy: exportSlice.exportBusy,
+    openExport: exportSlice.openExport, setExportFormat: exportSlice.setExportFormat,
+    saveExport: exportSlice.saveExport, closeExport: exportSlice.closeExport,
     loadGraphSymbols: engineering.loadGraphSymbols, searchGraphSymbols: engineering.searchGraphSymbols,
     setGraphQuery: engineering.setGraphQuery, selectGraphSymbol: engineering.selectGraphSymbol,
     runGraphImpact: engineering.runGraphImpact, setGraphTab: engineering.setGraphTab,

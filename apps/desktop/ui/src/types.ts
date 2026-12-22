@@ -810,3 +810,11 @@ export type ApprovalRules = {
   commandPrefixes: string[];
   actions: string[];
 };
+
+export type ExportResult = {
+  taskId: string;
+  format: "markdown" | "json";
+  filename: string;
+  content: string;
+  path: string | null;
+};
