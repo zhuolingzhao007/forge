@@ -463,6 +463,9 @@ export type KnowledgeItem = {
   title: string;
   content: string;
   source: string | null;
+  enabled: boolean;
+  appliedCount: number;
+  lastAppliedAt: number | null;
   createdAt: number;
   updatedAt: number;
 };
@@ -475,6 +478,30 @@ export type ExperienceItem = {
   occurrences: number;
   confidence: number;
   createdAt: number;
+  lastAppliedAt?: number | null;
+  appliedCount?: number;
+  projectId?: string | null;
+  scope?: "project" | "global";
+};
+
+export type MemoryInstruction = {
+  name: string;
+  totalChars: number;
+  injectedChars: number;
+  truncated: boolean;
+  injectedContent: string;
+};
+
+export type ContextManifestEntry = { kind: string; id: string; tokens: number };
+
+export type ContextManifest = {
+  runId?: string | null;
+  createdAt?: number | null;
+  source?: string;
+  budget?: number;
+  usedTokens?: number;
+  items?: ContextManifestEntry[];
+  dropped?: ContextManifestEntry[];
 };
 
 export type FabricSnapshot = {

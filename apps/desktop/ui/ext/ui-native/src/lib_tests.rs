@@ -602,3 +602,22 @@
         assert!(!run_dir.exists());
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn workspace_instructions_keep_head_and_newest_tail_when_truncated() {
+        let dir = std::env::temp_dir().join(format!("forge-project-rules-tail-{}", now_ms()));
+        std::fs::create_dir_all(dir.join(".agent")).unwrap();
+        let long = format!("HEAD-MARKER\n{}\nTAIL-MARKER latest lesson", "x".repeat(20_000));
+        std::fs::write(dir.join(".agent/memory.md"), &long).unwrap();
+        let files = workspace_instruction_files(&dir);
+        assert_eq!(files.len(), 1);
+        let file = &files[0];
+        assert_eq!(file.name, ".agent/memory.md");
+        assert!(file.truncated);
+        assert_eq!(file.total_chars, long.chars().count());
+        assert!(file.injected_chars <= MAX_INSTRUCTION_FILE_CHARS);
+        assert!(file.content.contains("HEAD-MARKER"));
+        assert!(file.content.contains("TAIL-MARKER"));
+        assert!(file.content.contains("中间省略"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }

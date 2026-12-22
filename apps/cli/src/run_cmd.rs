@@ -55,43 +55,62 @@ pub(crate) fn build_context(
         items.push(ContextItem::new(&item.id, &item.kind, item.content, item.priority, item.relevance, item.required));
     }
     let knowledge = forge.knowledge();
-    if let Ok(facts) = knowledge.list_knowledge(Some(project_id), 6) {
+    let mut applied_knowledge_ids: Vec<String> = Vec::new();
+    if let Ok(facts) = knowledge.list_enabled_knowledge(Some(project_id), 6) {
         for item in facts {
+            applied_knowledge_ids.push(item.id.clone());
             items.push(ContextItem::new(
                 &item.id,
                 &item.kind,
                 format!("{}: {}", item.title, item.content),
-                55,
+                72,
+                0.8,
+                false,
+            ));
+        }
+    }
+    let mut applied_experience_ids: Vec<String> = Vec::new();
+    if let Ok(experiences) = knowledge.list_experiences(None, 200) {
+        for exp in experiences
+            .into_iter()
+            .filter(|exp| matches!(exp.status, ExperienceStatus::Active | ExperienceStatus::Promoted))
+            .filter(|exp| forge_knowledge::experience_in_scope(&exp.scope_json, Some(project_id)))
+            .take(5)
+        {
+            applied_experience_ids.push(exp.id.clone());
+            items.push(ContextItem::new(
+                &exp.id,
+                "experience",
+                format!("{} — {}", exp.title, exp.rule),
+                72,
                 0.75,
                 false,
             ));
         }
     }
-    if let Ok(active) = knowledge.list_experiences(Some(ExperienceStatus::Active), 50) {
-        let mut applied_ids = Vec::new();
-        for exp in active
-            .into_iter()
-            .filter(|exp| forge_knowledge::experience_in_scope(&exp.scope_json, Some(project_id)))
-            .take(5)
-        {
-            applied_ids.push(exp.id.clone());
-            items.push(ContextItem::new(
-                &exp.id,
-                "experience",
-                format!("{} — {}", exp.title, exp.rule),
-                55,
-                0.7,
-                false,
-            ));
-        }
-        if let Some(run_id) = run_id {
-            if let Err(err) = knowledge.record_applied_experiences(run_id, Some(project_id), &applied_ids) {
-                eprintln!("[evolve] failed to record applied experiences: {err}");
-            }
+    if let Some(run_id) = run_id {
+        if let Err(err) = knowledge.record_applied_memory(
+            run_id,
+            Some(project_id),
+            &applied_experience_ids,
+            &applied_knowledge_ids,
+        ) {
+            eprintln!("[evolve] failed to record applied memory: {err}");
         }
     }
-    let budget = forge.evolution().context_budget(6000);
+    let budget = forge.evolution().context_budget(8000);
     let artifact = assemble_context(items, budget)?;
+    if let Some(run_id) = run_id {
+        forge.record_context_manifest(
+            run_id,
+            Some(project_id),
+            "cli-run",
+            budget,
+            artifact.used_tokens,
+            &artifact.manifest,
+            &artifact.dropped,
+        );
+    }
     eprintln!(
         "[forge] context tokens≈{} items={:?}",
         artifact.used_tokens,

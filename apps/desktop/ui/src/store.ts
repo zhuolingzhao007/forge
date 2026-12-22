@@ -1,3 +1,4 @@
+import { signal } from "nsh";
 import { api } from "./api";
 import { createAgents } from "./state/agents";
 import { createApprovals } from "./state/approvals";
@@ -14,7 +15,7 @@ import { createReview } from "./state/review";
 import { createSettings } from "./state/settings";
 import { createSkills } from "./state/skills";
 import { createTeam } from "./state/team";
-import type { LiveRun, Project, TeamRunState, VerificationItem } from "./types";
+import type { ContextManifest, LiveRun, MemoryInstruction, Project, TeamRunState, VerificationItem } from "./types";
 
 export type { NavPage };
 
@@ -25,6 +26,8 @@ export type { NavPage };
  */
 export function createAppState() {
   const core = createCore();
+  const knowledgeInstructions = signal<MemoryInstruction[]>([]);
+  const knowledgeManifest = signal<ContextManifest | null>(null);
   const agents = createAgents(core);
   const approvals = createApprovals(core);
   const attachments = createAttachments(core, core.attachments, core.busy);
@@ -200,28 +203,120 @@ export function createAppState() {
       const data = await api("/knowledge", { project_id: p ? p.id : undefined });
       core.knowledgeItems.set(data.items || []);
       core.experiences.set(data.experiences || []);
+      knowledgeInstructions.set(data.instructions || []);
+      knowledgeManifest.set(data.lastManifest || null);
     } catch (err) {
-      core.setNotice("读取知识库失败: " + String(err));
+      core.setNotice("读取记忆失败: " + String(err));
     }
   };
 
-  const addKnowledge = async (kind: string, title: string, content: string): Promise<boolean> => {
+  const knowledgePayload = (scope: "project" | "global") => {
+    const p = core.project();
+    return scope === "project" && p ? p.id : null;
+  };
+
+  const addKnowledge = async (
+    kind: string,
+    title: string,
+    content: string,
+    scope: "project" | "global" = "project",
+  ): Promise<boolean> => {
     if (!title.trim() || !content.trim()) {
       core.setNotice("标题和内容不能为空");
       return false;
     }
     core.knowledgeBusy.set(true);
     try {
-      const p = core.project();
-      await api("/knowledge_add", { project_id: p ? p.id : undefined, kind, title, content });
+      await api("/knowledge_add", {
+        project_id: knowledgePayload(scope),
+        kind,
+        title,
+        content,
+      });
       await loadKnowledge();
-      core.setNotice("已添加到知识库");
+      core.setNotice("已保存知识");
       return true;
     } catch (err) {
-      core.setNotice("添加知识失败: " + String(err));
+      core.setNotice("保存知识失败: " + String(err));
       return false;
     } finally {
       core.knowledgeBusy.set(false);
+    }
+  };
+
+  const updateKnowledge = async (
+    id: string,
+    kind: string,
+    title: string,
+    content: string,
+    scope: "project" | "global",
+  ): Promise<boolean> => {
+    if (!title.trim() || !content.trim()) {
+      core.setNotice("标题和内容不能为空");
+      return false;
+    }
+    core.knowledgeBusy.set(true);
+    try {
+      await api("/knowledge_update", {
+        id,
+        project_id: knowledgePayload(scope),
+        kind,
+        title,
+        content,
+      });
+      await loadKnowledge();
+      core.setNotice("已更新知识");
+      return true;
+    } catch (err) {
+      core.setNotice("更新知识失败: " + String(err));
+      return false;
+    } finally {
+      core.knowledgeBusy.set(false);
+    }
+  };
+
+  const deleteKnowledge = async (id: string): Promise<void> => {
+    try {
+      await api("/knowledge_delete", { id });
+      await loadKnowledge();
+      core.setNotice("已删除知识");
+    } catch (err) {
+      core.setNotice("删除知识失败: " + String(err));
+    }
+  };
+
+  const toggleKnowledge = async (id: string, enabled: boolean): Promise<void> => {
+    try {
+      await api("/knowledge_toggle", { id, enabled });
+      await loadKnowledge();
+      core.setNotice(enabled ? "已启用知识" : "已停用知识");
+    } catch (err) {
+      core.setNotice("切换知识状态失败: " + String(err));
+    }
+  };
+
+  const setExperienceStatus = async (id: string, status: "active" | "deprecated"): Promise<void> => {
+    try {
+      await api("/experience_status", { id, status });
+      await loadKnowledge();
+      core.setNotice(status === "active" ? "已启用经验" : "已停用经验");
+    } catch (err) {
+      core.setNotice("切换经验状态失败: " + String(err));
+    }
+  };
+
+  const knowledgeFromExperience = async (id: string): Promise<void> => {
+    try {
+      const p = core.project();
+      const res = await api("/knowledge/from_experience", {
+        experience_id: id,
+        project_id: p ? p.id : null,
+      });
+      core.setNotice(
+        "已生成知识候选 " + String(res.proposal?.id || "").slice(0, 8) + "，可在「进化中心」审批",
+      );
+    } catch (err) {
+      core.setNotice("生成知识候选失败: " + String(err));
     }
   };
 
@@ -320,6 +415,7 @@ export function createAppState() {
     reviewTruncated: core.reviewTruncated, reviewError: core.reviewError, reviewLoading: core.reviewLoading,
     notice: core.notice, setNotice: core.setNotice, taskAlerts: core.taskAlerts, backendOk: core.backendOk,
     knowledgeItems: core.knowledgeItems, experiences: core.experiences, knowledgeBusy: core.knowledgeBusy,
+    knowledgeInstructions, knowledgeManifest,
     verifyBusy: core.verifyBusy, verifyResult: core.verifyResult, expandedTools: core.expandedTools,
     pendingDelete: core.pendingDelete, deleteBusy: core.deleteBusy, deleteError: core.deleteError,
     teamGoal: core.teamGoal, teamPlanning: core.teamPlanning, teamPlan: core.teamPlan,
@@ -418,6 +514,7 @@ export function createAppState() {
     promoteBundle: engineering.promoteBundle, rollbackBundle: engineering.rollbackBundle,
     // approvals, navigation, knowledge, verification
     approve, answerQuestion, decidePlan, undoRun, selectNav, openCostRun, loadKnowledge, addKnowledge, runVerify,
+    updateKnowledge, deleteKnowledge, toggleKnowledge, setExperienceStatus, knowledgeFromExperience,
   };
 }
 

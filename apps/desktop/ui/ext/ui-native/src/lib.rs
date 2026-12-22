@@ -33,6 +33,7 @@ mod files;
 mod git;
 mod history;
 mod mentions;
+mod memory;
 mod observability;
 mod review;
 mod skills;
@@ -668,53 +669,13 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             events_json(&forge, run_id)
         }
         "/verify" => verify(&data_dir, &params),
-        "/knowledge" => {
-            let forge = forge_for(&data_dir)?;
-            let project_id = params.get("project_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
-            let service = forge.knowledge();
-            let items: Vec<Value> = service
-                .list_knowledge(project_id, 100)
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .map(|k| json!({
-                    "id": k.id, "projectId": k.project_id, "kind": k.kind,
-                    "title": k.title, "content": k.content, "source": k.source,
-                    "createdAt": k.created_at, "updatedAt": k.updated_at,
-                }))
-                .collect();
-            let experiences: Vec<Value> = service
-                .list_experiences(None, 50)
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .map(|e| json!({
-                    "id": e.id, "title": e.title, "rule": e.rule, "status": e.status.as_str(),
-                    "occurrences": e.occurrences, "confidence": e.confidence, "createdAt": e.created_at,
-                }))
-                .collect();
-            Ok(json!({"items": items, "experiences": experiences}).to_string())
-        }
-        "/knowledge_add" => {
-            let title = params.get("title").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
-            let content = params.get("content").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
-            if title.is_empty() || content.is_empty() {
-                return Err("标题和内容不能为空".into());
-            }
-            let kind = params.get("kind").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or("fact");
-            let project_id = params.get("project_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
-            let forge = forge_for(&data_dir)?;
-            let item = forge
-                .knowledge()
-                .add_knowledge(project_id, kind, title, content, Some("ui"))
-                .map_err(|e| e.to_string())?;
-            Ok(json!({
-                "item": {
-                    "id": item.id, "projectId": item.project_id, "kind": item.kind,
-                    "title": item.title, "content": item.content, "source": item.source,
-                    "createdAt": item.created_at, "updatedAt": item.updated_at,
-                }
-            })
-            .to_string())
-        }
+        "/knowledge" => memory::knowledge_list(&data_dir, &params),
+        "/knowledge_add" => memory::knowledge_add(&data_dir, &params),
+        "/knowledge_update" => memory::knowledge_update(&data_dir, &params),
+        "/knowledge_delete" => memory::knowledge_delete(&data_dir, &params),
+        "/knowledge_toggle" => memory::knowledge_toggle(&data_dir, &params),
+        "/experience_status" => memory::experience_status(&data_dir, &params),
+        "/knowledge/from_experience" => memory::knowledge_from_experience(&data_dir, &params),
         other if other.starts_with("/fabric/") || other.starts_with("/graph/") || other.starts_with("/evolution/") || other.starts_with("/lab/") => {
             engineering::handle(other, &params, &data_dir)
         }

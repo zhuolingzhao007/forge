@@ -13,7 +13,7 @@ const NAV_GROUPS: { label?: string; items: NavItem[] }[] = [
       { id: "runs", label: "任务", icon: "play" },
       { id: "team", label: "团队", icon: "git-branch" },
       { id: "verify", label: "验证", icon: "circle-check" },
-      { id: "knowledge", label: "知识", icon: "book-open" },
+      { id: "knowledge", label: "记忆", icon: "book-open" },
     ],
   },
   {

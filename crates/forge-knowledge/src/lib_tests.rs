@@ -332,3 +332,101 @@
         knowledge.complete_evolution(&related_failure).unwrap();
         assert!(confidence_of() < after_credit, "recurrence on failure costs confidence");
     }
+
+    #[test]
+    fn knowledge_management_dedupe_toggle_and_applied_tracking() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let project = Project {
+            id: ProjectId::from("p1"),
+            name: "p1".into(),
+            root: "/tmp/p1".into(),
+            created_at: now_millis(),
+            updated_at: now_millis(),
+        };
+        storage.upsert_project(&project).unwrap();
+        let run = Run {
+            id: RunId::from("run-1"),
+            project_id: project.id.clone(),
+            request: "x".into(),
+            strategy: ExecutionStrategy::Focused,
+            status: RunStatus::Completed,
+            risk: RiskLevel::Low,
+            base_revision: None,
+            plan_revision: 0,
+            created_at: now_millis(),
+            updated_at: now_millis(),
+        };
+        storage.insert_run(&run).unwrap();
+        let service = KnowledgeService::new(storage.clone());
+
+        let created = service
+            .add_knowledge(Some("p1"), "fact", "API base", "v1", Some("ui"))
+            .unwrap();
+        assert!(created.enabled);
+        assert_eq!(created.applied_count, 0);
+        // Re-adding the same title in the same scope updates in place.
+        let updated = service
+            .add_knowledge(Some("p1"), "convention", "API base", "v2", None)
+            .unwrap();
+        assert_eq!(updated.id, created.id);
+        assert_eq!(updated.kind, "convention");
+        assert_eq!(updated.content, "v2");
+        assert_eq!(updated.source.as_deref(), Some("ui"));
+        assert_eq!(service.list_knowledge(Some("p1"), 10).unwrap().len(), 1);
+
+        // Another project does not see project-scoped items; global items are shared.
+        let scoped_other = service
+            .add_knowledge(Some("p2"), "fact", "P2 fact", "other", None)
+            .unwrap();
+        let p2_items = service.list_knowledge(Some("p2"), 10).unwrap();
+        assert!(p2_items.iter().any(|k| k.id == scoped_other.id));
+        assert!(!p2_items.iter().any(|k| k.id == created.id));
+        let global = service.add_knowledge(None, "fact", "Global rule", "everywhere", None).unwrap();
+        let p1_items = service.list_knowledge(Some("p1"), 10).unwrap();
+        assert!(p1_items.iter().any(|k| k.id == global.id));
+        assert!(p1_items.iter().any(|k| k.id == created.id));
+
+        // Injection uses enabled project + global items and returns their ids.
+        let (fragment, experience_ids, knowledge_ids) =
+            service.context_fragment_with_refs(Some("p1"), 5).unwrap();
+        assert!(fragment.contains("API base"));
+        assert!(fragment.contains("Global rule"));
+        assert!(experience_ids.is_empty());
+        assert!(knowledge_ids.contains(&created.id));
+        assert!(knowledge_ids.contains(&global.id));
+
+        service
+            .record_applied_memory("run-1", Some("p1"), &[], &knowledge_ids)
+            .unwrap();
+        let after = service.get_knowledge(&created.id).unwrap().unwrap();
+        assert_eq!(after.applied_count, 1);
+        assert!(after.last_applied_at.is_some());
+        let applied_event = storage
+            .list_events(Some("run-1"), 0, 50)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.event_type == "evolution.applied")
+            .unwrap();
+        assert!(applied_event.payload_json.contains("knowledgeIds"));
+
+        // Disabled items stay listed but are skipped by injection.
+        assert!(service.set_knowledge_enabled(&created.id, false).unwrap());
+        let (fragment_disabled, _, ids_disabled) =
+            service.context_fragment_with_refs(Some("p1"), 5).unwrap();
+        assert!(!fragment_disabled.contains("API base"));
+        assert!(!ids_disabled.contains(&created.id));
+        assert!(service
+            .list_knowledge(Some("p1"), 10)
+            .unwrap()
+            .iter()
+            .any(|k| k.id == created.id && !k.enabled));
+
+        // Update can move scope and content; delete removes the row.
+        let moved = service
+            .update_knowledge(&created.id, None, "pitfall", "Global base", "v3")
+            .unwrap();
+        assert_eq!(moved.project_id, None);
+        assert_eq!(moved.kind, "pitfall");
+        assert!(service.delete_knowledge(&created.id).unwrap());
+        assert!(service.get_knowledge(&created.id).unwrap().is_none());
+    }

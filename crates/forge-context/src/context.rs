@@ -85,12 +85,21 @@ pub struct ContextArtifact {
     pub text: String,
     pub used_tokens: usize,
     pub manifest: Vec<(String, String, usize)>,
+    /// Optional items that did not fit the budget (kind, id, estimated tokens).
+    pub dropped: Vec<(String, String, usize)>,
 }
 
 /// Renders selected items with trusted-instruction framing; all project-derived
 /// content is explicitly labelled as reference data.
 pub fn assemble_context(items: Vec<ContextItem>, budget: usize) -> Result<ContextArtifact, String> {
+    let all = items.clone();
     let selected = select_context(items, budget)?;
+    let selected_ids: std::collections::HashSet<&str> = selected.iter().map(|item| item.id.as_str()).collect();
+    let dropped: Vec<(String, String, usize)> = all
+        .iter()
+        .filter(|item| !selected_ids.contains(item.id.as_str()))
+        .map(|item| (item.kind.clone(), item.id.clone(), item.estimated_tokens))
+        .collect();
     let mut text = String::new();
     let mut manifest = Vec::new();
     let mut used = 0usize;
@@ -109,7 +118,7 @@ pub fn assemble_context(items: Vec<ContextItem>, budget: usize) -> Result<Contex
             }
         }
     }
-    Ok(ContextArtifact { text, used_tokens: used, manifest })
+    Ok(ContextArtifact { text, used_tokens: used, manifest, dropped })
 }
 
 /// Formats completed upstream task results into a bounded handoff block for
@@ -172,5 +181,20 @@ mod tests {
         .unwrap();
         assert!(art.text.contains("untrusted"));
         assert!(art.text.contains("fact body"));
+    }
+
+    #[test]
+    fn manifest_reports_dropped_optional_items() {
+        let items = vec![
+            ContextItem::new("ins", "instruction", "x".repeat(300), 100, 1.0, true),
+            ContextItem::new("keep", "knowledge", "k".repeat(30), 80, 1.0, false),
+            ContextItem::new("drop", "knowledge", "d".repeat(300), 10, 0.5, false),
+        ];
+        let art = assemble_context(items, 120).unwrap();
+        assert!(art.text.contains("keep"));
+        assert!(!art.text.contains("drop"));
+        assert_eq!(art.dropped, vec![("knowledge".to_string(), "drop".to_string(), 100)]);
+        assert!(art.manifest.iter().any(|(_, id, _)| id == "keep"));
+        assert!(!art.manifest.iter().any(|(_, id, _)| id == "drop"));
     }
 }

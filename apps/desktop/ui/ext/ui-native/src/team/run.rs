@@ -548,18 +548,34 @@ pub(crate) async fn execute_team_task(
         items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 60, 0.85, false));
     }
     let knowledge = forge.knowledge();
-    if let Ok((fragment, ids)) = knowledge.context_fragment_with_ids(Some(&project_id), 4) {
+    if let Ok((fragment, experience_ids, knowledge_ids)) =
+        knowledge.context_fragment_with_refs(Some(&project_id), 4)
+    {
         if !fragment.trim().is_empty() {
-            items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 50, 0.7, false));
+            items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 65, 0.75, false));
         }
-        if let Err(err) = knowledge.record_applied_experiences(&run_id, Some(&project_id), &ids) {
-            eprintln!("[evolve] failed to record applied experiences: {err}");
+        if let Err(err) =
+            knowledge.record_applied_memory(&run_id, Some(&project_id), &experience_ids, &knowledge_ids)
+        {
+            eprintln!("[evolve] failed to record applied memory: {err}");
         }
     }
-    let budget = forge.evolution().context_budget(6000);
-    let system_prompt = assemble_context(items, budget)
-        .map(|a| a.text)
-        .unwrap_or_else(|_| "You are a Forge worker agent.".into());
+    let budget = forge.evolution().context_budget(7000);
+    let system_prompt = match assemble_context(items, budget) {
+        Ok(artifact) => {
+            forge.record_context_manifest(
+                &run_id,
+                Some(&project_id),
+                "team-worker",
+                budget,
+                artifact.used_tokens,
+                &artifact.manifest,
+                &artifact.dropped,
+            );
+            artifact.text
+        }
+        Err(_) => "You are a Forge worker agent.".into(),
+    };
     let session_dir = data_dir.join("sessions").join(&session_id);
     let created = runtime
         .create_session(SessionCreateParams {

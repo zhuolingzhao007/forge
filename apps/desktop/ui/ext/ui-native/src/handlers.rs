@@ -1,27 +1,79 @@
 use super::*;
 
-/// Project rule files injected into agent system prompts so workspace conventions
-/// (AGENTS.md / CLAUDE.md / .agent/memory.md) apply without the user restating them.
-pub(crate) fn workspace_instructions(root: &Path) -> Vec<(String, String)> {
-    const MAX_FILE_CHARS: usize = 8000;
-    const MAX_TOTAL_CHARS: usize = 16000;
-    let mut out: Vec<(String, String)> = Vec::new();
+pub(crate) const INSTRUCTION_FILES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", ".agent/memory.md"];
+pub(crate) const MAX_INSTRUCTION_FILE_CHARS: usize = 8000;
+pub(crate) const MAX_INSTRUCTION_TOTAL_CHARS: usize = 16000;
+
+/// One project rule file as loaded into prompt context (what was kept and
+/// whether the file was shortened).
+#[derive(Debug, Clone)]
+pub(crate) struct InstructionFileStatus {
+    pub name: &'static str,
+    pub total_chars: usize,
+    pub injected_chars: usize,
+    pub truncated: bool,
+    pub content: String,
+}
+
+/// Shorten `text` to `max_chars` keeping the beginning and the newest end
+/// (`.agent/memory.md` is append-only, so the tail holds the latest lessons).
+pub(crate) fn truncate_keep_ends(text: &str, max_chars: usize) -> (String, bool) {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_chars {
+        return (text.to_string(), false);
+    }
+    let marker = format!("\n…（中间省略约 {} 字符，保留开头与最新内容）…\n", chars.len().saturating_sub(max_chars));
+    let marker_len = marker.chars().count();
+    if max_chars <= marker_len + 200 {
+        let head: String = chars.iter().take(max_chars.saturating_sub(1)).collect();
+        return (format!("{head}…"), true);
+    }
+    let budget = max_chars - marker_len;
+    let head_len = (budget * 30 / 100).max(1);
+    let tail_len = budget - head_len;
+    let head: String = chars[..head_len].iter().collect();
+    let tail: String = chars[chars.len() - tail_len..].iter().collect();
+    (format!("{head}{marker}{tail}"), true)
+}
+
+/// Project rule files with their sizes and truncation state.
+pub(crate) fn workspace_instruction_files(root: &Path) -> Vec<InstructionFileStatus> {
+    let mut out: Vec<InstructionFileStatus> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
     let mut total = 0usize;
-    for rel in ["AGENTS.md", "CLAUDE.md", ".agent/memory.md"] {
+    for rel in INSTRUCTION_FILES {
         let Ok(text) = std::fs::read_to_string(root.join(rel)) else { continue };
         let trimmed = text.trim();
-        if trimmed.is_empty() || out.iter().any(|(_, existing)| existing == trimmed) {
+        if trimmed.is_empty() || seen.iter().any(|existing| existing == trimmed) {
             continue;
         }
-        let remaining = MAX_TOTAL_CHARS.saturating_sub(total);
+        seen.push(trimmed.to_string());
+        let remaining = MAX_INSTRUCTION_TOTAL_CHARS.saturating_sub(total);
         if remaining == 0 {
             break;
         }
-        let content = truncate_chars(trimmed, MAX_FILE_CHARS.min(remaining));
-        total += content.chars().count();
-        out.push((rel.to_string(), content));
+        let (content, cut) = truncate_keep_ends(trimmed, MAX_INSTRUCTION_FILE_CHARS.min(remaining));
+        let total_chars = trimmed.chars().count();
+        let injected_chars = content.chars().count();
+        total += injected_chars;
+        out.push(InstructionFileStatus {
+            name: rel,
+            total_chars,
+            injected_chars,
+            truncated: cut || injected_chars < total_chars,
+            content,
+        });
     }
     out
+}
+
+/// Project rule files injected into agent system prompts so workspace conventions
+/// (AGENTS.md / CLAUDE.md / .agent/memory.md) apply without the user restating them.
+pub(crate) fn workspace_instructions(root: &Path) -> Vec<(String, String)> {
+    workspace_instruction_files(root)
+        .into_iter()
+        .map(|file| (file.name.to_string(), file.content))
+        .collect()
 }
 
 pub(crate) fn project_instruction_items(root: &Path, priority: u32) -> Vec<ContextItem> {
@@ -394,16 +446,37 @@ pub(crate) async fn run_agent_background(
             }
         }
         let knowledge = forge.knowledge();
-        if let Ok((fragment, ids)) = knowledge.context_fragment_with_ids(Some(project_id.as_str()), 6) {
+        if let Ok((fragment, experience_ids, knowledge_ids)) =
+            knowledge.context_fragment_with_refs(Some(project_id.as_str()), 6)
+        {
             if !fragment.trim().is_empty() {
-                items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 55, 0.75, false));
+                items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 72, 0.8, false));
             }
-            if let Err(err) = knowledge.record_applied_experiences(&run_id, Some(&project_id), &ids) {
-                eprintln!("[evolve] failed to record applied experiences: {err}");
+            if let Err(err) = knowledge.record_applied_memory(
+                &run_id,
+                Some(&project_id),
+                &experience_ids,
+                &knowledge_ids,
+            ) {
+                eprintln!("[evolve] failed to record applied memory: {err}");
             }
         }
-        let budget = forge.evolution().context_budget(6000);
-        let system_prompt = assemble_context(items, budget).map(|a| a.text).unwrap_or_else(|_| "You are Forge's coding agent.".into());
+        let budget = forge.evolution().context_budget(8000);
+        let system_prompt = match assemble_context(items, budget) {
+            Ok(artifact) => {
+                forge.record_context_manifest(
+                    &run_id,
+                    Some(&project_id),
+                    "chat",
+                    budget,
+                    artifact.used_tokens,
+                    &artifact.manifest,
+                    &artifact.dropped,
+                );
+                artifact.text
+            }
+            Err(_) => "You are Forge's coding agent.".into(),
+        };
         let mut tools = match &agent {
             Some(rev) => {
                 let available = session_tool_names(context_mode);

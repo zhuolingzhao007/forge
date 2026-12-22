@@ -66,7 +66,7 @@ describe("App shell and navigation", () => {
     expect(textIncludes(app, "工作台")).toBe(true);
     expect(textIncludes(app, "今天想让 Forge 做什么？")).toBe(true);
     expect(textIncludes(app, "还没有对话任务，发送一个任务开始使用。")).toBe(true);
-    for (const label of ["对话", "任务", "团队", "验证", "知识", "工程", "技能", "成本", "Git", "工作区", "代码图", "进化", "进化中心", "实验室", "实验发布"]) {
+    for (const label of ["对话", "任务", "团队", "验证", "记忆", "工程", "技能", "成本", "Git", "工作区", "代码图", "进化", "进化中心", "实验室", "实验发布"]) {
       expect(textIncludes(app, label)).toBe(true);
     }
     expect(textIncludes(app, "后端未连接")).toBe(false);

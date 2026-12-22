@@ -72,6 +72,40 @@ impl Forge {
         &self.data_dir
     }
 
+    /// Persist what a prompt context assembly actually included and dropped
+    /// (`context.manifest` event), so the Memory page can show what reached
+    /// the model and what the budget discarded.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_context_manifest(
+        &self,
+        run_id: &str,
+        project_id: Option<&str>,
+        source: &str,
+        budget: usize,
+        used_tokens: usize,
+        manifest: &[(String, String, usize)],
+        dropped: &[(String, String, usize)],
+    ) {
+        let entry = |(kind, id, tokens): &(String, String, usize)| {
+            serde_json::json!({"kind": kind, "id": id, "tokens": tokens})
+        };
+        let payload = serde_json::json!({
+            "source": source,
+            "budget": budget,
+            "usedTokens": used_tokens,
+            "items": manifest.iter().map(entry).collect::<Vec<_>>(),
+            "dropped": dropped.iter().map(entry).collect::<Vec<_>>(),
+        });
+        let _ = self.storage.append_event(forge_store::NewEvent {
+            project_id: project_id.map(str::to_string),
+            run_id: Some(run_id.to_string()),
+            task_id: None,
+            attempt_id: None,
+            event_type: "context.manifest".into(),
+            payload_json: payload.to_string(),
+        });
+    }
+
     pub fn ensure_builtin_agents(&self) -> Result<usize, ForgeError> {
         self.agents().ensure_builtins()
     }

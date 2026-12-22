@@ -368,6 +368,24 @@ impl Storage {
         Ok(rows)
     }
 
+    /// Most recent event of `event_type`, optionally scoped to a project.
+    pub fn latest_event_by_type(
+        &self,
+        project_id: Option<&str>,
+        event_type: &str,
+    ) -> Result<Option<EventRecord>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT seq, event_id, project_id, run_id, task_id, attempt_id, event_type, payload_json, created_at
+             FROM events WHERE event_type=?1 AND (?2 IS NULL OR project_id=?2)
+             ORDER BY seq DESC LIMIT 1",
+            params![event_type, project_id],
+            map_event,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
     /// Read cursor + projects + runs inside one transaction so UI snapshots are consistent.
     pub fn read_snapshot(&self, run_limit: usize) -> Result<(i64, Vec<Project>, Vec<Run>), StorageError> {
         let mut conn = self.conn.lock().unwrap();

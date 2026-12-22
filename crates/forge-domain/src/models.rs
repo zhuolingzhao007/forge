@@ -392,6 +392,16 @@ pub struct KnowledgeItem {
     pub source: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
+    #[serde(default = "default_knowledge_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub applied_count: u32,
+    #[serde(default)]
+    pub last_applied_at: Option<i64>,
+}
+
+fn default_knowledge_enabled() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

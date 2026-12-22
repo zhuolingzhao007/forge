@@ -1697,6 +1697,7 @@ dependencies = [
  "forge-domain",
  "forge-evaluation",
  "forge-execution",
+ "forge-knowledge",
  "forge-observability",
  "forge-protocol",
  "forge-runtime",

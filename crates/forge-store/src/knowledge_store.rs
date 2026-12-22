@@ -28,29 +28,108 @@ impl Storage {
     pub fn insert_knowledge(&self, item: &KnowledgeItem) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO knowledge_items(id, project_id, kind, title, content, source, created_at, updated_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
-             ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, title=excluded.title, content=excluded.content, source=excluded.source, updated_at=excluded.updated_at",
-            params![item.id, item.project_id, item.kind, item.title, item.content, item.source, item.created_at, item.updated_at],
+            "INSERT INTO knowledge_items(id, project_id, kind, title, content, source, created_at, updated_at, enabled, applied_count, last_applied_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+             ON CONFLICT(id) DO UPDATE SET
+                project_id=excluded.project_id, kind=excluded.kind, title=excluded.title, content=excluded.content,
+                source=excluded.source, updated_at=excluded.updated_at, enabled=excluded.enabled,
+                applied_count=excluded.applied_count, last_applied_at=excluded.last_applied_at",
+            params![
+                item.id, item.project_id, item.kind, item.title, item.content, item.source,
+                item.created_at, item.updated_at, if item.enabled { 1 } else { 0 },
+                item.applied_count as i64, item.last_applied_at
+            ],
         )?;
         Ok(())
+    }
+
+    pub fn get_knowledge(&self, id: &str) -> Result<Option<KnowledgeItem>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            &format!("SELECT {KNOWLEDGE_COLUMNS} FROM knowledge_items WHERE id=?1"),
+            params![id],
+            map_knowledge,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn update_knowledge_item(&self, item: &KnowledgeItem) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE knowledge_items
+             SET project_id=?2, kind=?3, title=?4, content=?5, source=?6, enabled=?7, updated_at=?8
+             WHERE id=?1",
+            params![
+                item.id, item.project_id, item.kind, item.title, item.content, item.source,
+                if item.enabled { 1 } else { 0 }, item.updated_at
+            ],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn delete_knowledge(&self, id: &str) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute("DELETE FROM knowledge_items WHERE id=?1", params![id])?;
+        Ok(changed > 0)
+    }
+
+    pub fn set_knowledge_enabled(&self, id: &str, enabled: bool, updated_at: i64) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE knowledge_items SET enabled=?2, updated_at=?3 WHERE id=?1",
+            params![id, if enabled { 1 } else { 0 }, updated_at],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn mark_knowledge_applied(&self, id: &str, at: i64) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE knowledge_items SET applied_count = applied_count + 1, last_applied_at=?2 WHERE id=?1",
+            params![id, at],
+        )?;
+        Ok(changed > 0)
     }
 
     pub fn list_knowledge(&self, project_id: Option<&str>, limit: usize) -> Result<Vec<KnowledgeItem>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut rows = Vec::new();
         if let Some(pid) = project_id {
-            let mut stmt = conn.prepare(
-                "SELECT id, project_id, kind, title, content, source, created_at, updated_at FROM knowledge_items
-                 WHERE project_id=?1 OR project_id IS NULL ORDER BY updated_at DESC LIMIT ?2",
-            )?;
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {KNOWLEDGE_COLUMNS} FROM knowledge_items
+                 WHERE project_id=?1 OR project_id IS NULL ORDER BY updated_at DESC LIMIT ?2"
+            ))?;
             let mapped = stmt.query_map(params![pid, limit as i64], map_knowledge)?;
             for r in mapped { rows.push(r?); }
         } else {
-            let mut stmt = conn.prepare(
-                "SELECT id, project_id, kind, title, content, source, created_at, updated_at FROM knowledge_items
-                 ORDER BY updated_at DESC LIMIT ?1",
-            )?;
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {KNOWLEDGE_COLUMNS} FROM knowledge_items
+                 ORDER BY updated_at DESC LIMIT ?1"
+            ))?;
+            let mapped = stmt.query_map(params![limit as i64], map_knowledge)?;
+            for r in mapped { rows.push(r?); }
+        }
+        Ok(rows)
+    }
+
+    /// Knowledge items that should be injected into prompts: enabled only,
+    /// project-scoped rows plus global (`project_id IS NULL`) ones.
+    pub fn list_enabled_knowledge(&self, project_id: Option<&str>, limit: usize) -> Result<Vec<KnowledgeItem>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut rows = Vec::new();
+        if let Some(pid) = project_id {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {KNOWLEDGE_COLUMNS} FROM knowledge_items
+                 WHERE enabled=1 AND (project_id=?1 OR project_id IS NULL) ORDER BY updated_at DESC LIMIT ?2"
+            ))?;
+            let mapped = stmt.query_map(params![pid, limit as i64], map_knowledge)?;
+            for r in mapped { rows.push(r?); }
+        } else {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT {KNOWLEDGE_COLUMNS} FROM knowledge_items
+                 WHERE enabled=1 ORDER BY updated_at DESC LIMIT ?1"
+            ))?;
             let mapped = stmt.query_map(params![limit as i64], map_knowledge)?;
             for r in mapped { rows.push(r?); }
         }
@@ -176,6 +255,8 @@ impl Storage {
     }
 }
 
+const KNOWLEDGE_COLUMNS: &str = "id, project_id, kind, title, content, source, created_at, updated_at, enabled, applied_count, last_applied_at";
+
 fn map_knowledge(row: &rusqlite::Row<'_>) -> rusqlite::Result<KnowledgeItem> {
     Ok(KnowledgeItem {
         id: row.get(0)?,
@@ -186,6 +267,9 @@ fn map_knowledge(row: &rusqlite::Row<'_>) -> rusqlite::Result<KnowledgeItem> {
         source: row.get(5)?,
         created_at: row.get(6)?,
         updated_at: row.get(7)?,
+        enabled: row.get::<_, i64>(8)? != 0,
+        applied_count: row.get::<_, i64>(9)? as u32,
+        last_applied_at: row.get(10)?,
     })
 }
 

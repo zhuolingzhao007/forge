@@ -813,9 +813,16 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 };
                 router.register(&session_id, gateway);
                 let knowledge = forge_knowledge::KnowledgeService::new(knowledge_storage);
-                if let Ok((_fragment, ids)) = knowledge.context_fragment_with_ids(Some(project_id_c.as_str()), 4) {
-                    if let Err(err) = knowledge.record_applied_experiences(run_id.as_str(), Some(project_id_c.as_str()), &ids) {
-                        eprintln!("[team][{task_id}] failed to record applied experiences: {err}");
+                if let Ok((_fragment, experience_ids, knowledge_ids)) =
+                    knowledge.context_fragment_with_refs(Some(project_id_c.as_str()), 4)
+                {
+                    if let Err(err) = knowledge.record_applied_memory(
+                        run_id.as_str(),
+                        Some(project_id_c.as_str()),
+                        &experience_ids,
+                        &knowledge_ids,
+                    ) {
+                        eprintln!("[team][{task_id}] failed to record applied memory: {err}");
                     }
                 }
                 let tier = model_tier_for_kind(task.kind.as_str());

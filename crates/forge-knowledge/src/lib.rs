@@ -82,6 +82,8 @@ impl KnowledgeService {
         Self { storage }
     }
 
+    /// Add a project knowledge item. Re-adding the same title in the same
+    /// scope updates the existing row instead of duplicating it.
     pub fn add_knowledge(
         &self,
         project_id: Option<&str>,
@@ -90,7 +92,29 @@ impl KnowledgeService {
         content: &str,
         source: Option<&str>,
     ) -> Result<KnowledgeItem, ForgeError> {
+        let title = title.trim();
+        let content = content.trim();
+        if title.is_empty() || content.is_empty() {
+            return Err(ForgeError::InvalidInput("title and content are required".into()));
+        }
+        let kind = if kind.trim().is_empty() { "fact" } else { kind.trim() };
         let now = now_millis();
+        let existing = self
+            .storage
+            .list_knowledge(project_id, 500)?
+            .into_iter()
+            .find(|item| item.title == title && item.project_id.as_deref() == project_id);
+        if let Some(mut item) = existing {
+            item.kind = kind.to_string();
+            item.content = content.to_string();
+            if let Some(src) = source {
+                item.source = Some(src.to_string());
+            }
+            item.enabled = true;
+            item.updated_at = now;
+            self.storage.update_knowledge_item(&item)?;
+            return Ok(item);
+        }
         let item = KnowledgeItem {
             id: uuid::Uuid::new_v4().to_string(),
             project_id: project_id.map(|s| s.to_string()),
@@ -100,9 +124,50 @@ impl KnowledgeService {
             source: source.map(|s| s.to_string()),
             created_at: now,
             updated_at: now,
+            enabled: true,
+            applied_count: 0,
+            last_applied_at: None,
         };
         self.storage.insert_knowledge(&item)?;
         Ok(item)
+    }
+
+    pub fn get_knowledge(&self, id: &str) -> Result<Option<KnowledgeItem>, ForgeError> {
+        Ok(self.storage.get_knowledge(id)?)
+    }
+
+    pub fn update_knowledge(
+        &self,
+        id: &str,
+        project_id: Option<&str>,
+        kind: &str,
+        title: &str,
+        content: &str,
+    ) -> Result<KnowledgeItem, ForgeError> {
+        let title = title.trim();
+        let content = content.trim();
+        if title.is_empty() || content.is_empty() {
+            return Err(ForgeError::InvalidInput("title and content are required".into()));
+        }
+        let mut item = self
+            .storage
+            .get_knowledge(id)?
+            .ok_or_else(|| ForgeError::InvalidInput(format!("knowledge item not found: {id}")))?;
+        item.project_id = project_id.map(str::to_string);
+        item.kind = if kind.trim().is_empty() { "fact" } else { kind.trim() }.to_string();
+        item.title = title.to_string();
+        item.content = content.to_string();
+        item.updated_at = now_millis();
+        self.storage.update_knowledge_item(&item)?;
+        Ok(item)
+    }
+
+    pub fn delete_knowledge(&self, id: &str) -> Result<bool, ForgeError> {
+        Ok(self.storage.delete_knowledge(id)?)
+    }
+
+    pub fn set_knowledge_enabled(&self, id: &str, enabled: bool) -> Result<bool, ForgeError> {
+        Ok(self.storage.set_knowledge_enabled(id, enabled, now_millis())?)
     }
 
     pub fn add_knowledge_dependency(&self, knowledge_id: &str, path: &str) -> Result<(), ForgeError> {
@@ -115,6 +180,10 @@ impl KnowledgeService {
 
     pub fn list_knowledge(&self, project_id: Option<&str>, limit: usize) -> Result<Vec<KnowledgeItem>, ForgeError> {
         Ok(self.storage.list_knowledge(project_id, limit)?)
+    }
+
+    pub fn list_enabled_knowledge(&self, project_id: Option<&str>, limit: usize) -> Result<Vec<KnowledgeItem>, ForgeError> {
+        Ok(self.storage.list_enabled_knowledge(project_id, limit)?)
     }
 
     pub fn add_experience_candidate(
@@ -171,10 +240,21 @@ impl KnowledgeService {
         project_id: Option<&str>,
         max_items: usize,
     ) -> Result<(String, Vec<String>), ForgeError> {
-        let knowledge = self.storage.list_knowledge(project_id, max_items)?;
+        let (text, experience_ids, _) = self.context_fragment_with_refs(project_id, max_items)?;
+        Ok((text, experience_ids))
+    }
+
+    /// Knowledge + experiences fragment plus the ids of every injected item
+    /// (knowledge ids and experience ids) so callers can record usage.
+    pub fn context_fragment_with_refs(
+        &self,
+        project_id: Option<&str>,
+        max_items: usize,
+    ) -> Result<(String, Vec<String>, Vec<String>), ForgeError> {
+        let knowledge = self.storage.list_enabled_knowledge(project_id, max_items)?;
         let active = self.learned_experiences(project_id, max_items)?;
         if knowledge.is_empty() && active.is_empty() {
-            return Ok((String::new(), Vec::new()));
+            return Ok((String::new(), Vec::new(), Vec::new()));
         }
         let mut out = String::from("\n\nProject knowledge (verified by the team):\n");
         for item in &knowledge {
@@ -186,8 +266,9 @@ impl KnowledgeService {
                 out.push_str(&format!("- {} (confidence {:.2}, {} uses)\n", exp.rule, exp.confidence, exp.occurrences));
             }
         }
-        let ids = active.into_iter().map(|e| e.id).collect();
-        Ok((out, ids))
+        let experience_ids = active.into_iter().map(|e| e.id).collect();
+        let knowledge_ids = knowledge.into_iter().map(|k| k.id).collect();
+        Ok((out, experience_ids, knowledge_ids))
     }
 
     fn learned_experiences(&self, project_id: Option<&str>, max_items: usize) -> Result<Vec<Experience>, ForgeError> {
@@ -252,12 +333,28 @@ impl KnowledgeService {
         project_id: Option<&str>,
         experience_ids: &[String],
     ) -> Result<(), ForgeError> {
-        if experience_ids.is_empty() {
+        self.record_applied_memory(run_id, project_id, experience_ids, &[])
+    }
+
+    /// Record injected knowledge items and experiences: bumps usage counters
+    /// (knowledge_applied_count/last_applied_at, experience last_applied_at)
+    /// and appends one `evolution.applied` event referencing both id sets.
+    pub fn record_applied_memory(
+        &self,
+        run_id: &str,
+        project_id: Option<&str>,
+        experience_ids: &[String],
+        knowledge_ids: &[String],
+    ) -> Result<(), ForgeError> {
+        if experience_ids.is_empty() && knowledge_ids.is_empty() {
             return Ok(());
         }
         let now = now_millis();
         for id in experience_ids {
             self.storage.mark_experience_applied(id, now)?;
+        }
+        for id in knowledge_ids {
+            self.storage.mark_knowledge_applied(id, now)?;
         }
         self.storage.append_event(forge_store::NewEvent {
             project_id: project_id.map(str::to_string),
@@ -265,7 +362,11 @@ impl KnowledgeService {
             task_id: None,
             attempt_id: None,
             event_type: EXPERIENCE_APPLIED_EVENT.into(),
-            payload_json: json!({"experienceIds": experience_ids}).to_string(),
+            payload_json: json!({
+                "experienceIds": experience_ids,
+                "knowledgeIds": knowledge_ids,
+            })
+            .to_string(),
         })?;
         Ok(())
     }
