@@ -510,6 +510,7 @@ pub(crate) async fn execute_team_task(
             80, 1.0, true,
         ),
     ];
+    items.extend(project_instruction_items(&root, 82));
     if let Some(handoffs) = dependency_handoffs {
         items.push(ContextItem::new(
             "dependency-results",

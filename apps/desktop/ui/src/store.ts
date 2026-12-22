@@ -4,6 +4,7 @@ import { createChat } from "./state/chat";
 import { createCore, type NavPage } from "./state/core";
 import { createEngineering } from "./state/engineering";
 import { createFiles } from "./state/files";
+import { createGit } from "./state/git";
 import { createSettings } from "./state/settings";
 import { createTeam } from "./state/team";
 import type { LiveRun, Project, TeamRunState, VerificationItem } from "./types";
@@ -17,8 +18,8 @@ export type { NavPage };
  */
 export function createAppState() {
   const core = createCore();
-  const attachments = createAttachments(core);
-  const teamBundle = createAttachments(core, core.teamAttachments, () => core.anyBusy() || core.teamPlanning());
+  const attachments = createAttachments(core, core.attachments, core.busy);
+  const teamBundle = createAttachments(core, core.teamAttachments, () => core.teamRunning() || core.teamPlanning());
   const clearTeamAttachments = teamBundle.clearAttachments;
   const settings = createSettings(core, { clearAttachments: attachments.clearAttachments, clearTeamAttachments });
   const requestPoll = () => {
@@ -26,14 +27,18 @@ export function createAppState() {
   };
   const engineering = createEngineering(core);
   const files = createFiles(core);
+  const git = createGit(core);
+  let stashQueue: () => void = () => {};
   /** Switching projects invalidates the cached file tree, graph state and any file review. */
   const selectProject = (p: Project) => {
-    const switching = core.project()?.id !== p.id && !core.anyBusy();
+    const switching = core.project()?.id !== p.id && !core.teamRunning();
+    if (switching) stashQueue();
     settings.selectProject(p);
     if (switching) {
       files.resetProjectTree();
       files.closeFileReview();
       engineering.resetGraph();
+      git.resetGit();
     }
   };
   const chat = createChat(core, {
@@ -42,6 +47,7 @@ export function createAppState() {
     refreshRunLists: settings.refreshRunLists,
     selectProject,
   });
+  stashQueue = chat.stashFollowUps;
   const team = createTeam(core, {
     clearTeamAttachments,
     requestPoll,
@@ -50,17 +56,33 @@ export function createAppState() {
 
   let polling = false;
   async function pollLive() {
-    if ((!core.busy() && !core.teamRunning()) || polling) return;
+    if ((core.activeRuns().length === 0 && !core.teamRunning()) || polling) return;
     polling = true;
     try {
       const data = await api("/live");
-      if (core.busy() && core.currentRun()) {
-        const rid = core.currentRun() as string;
-        const lv = (data.runs || {})[rid] as LiveRun | undefined;
+      const runsMap = (data.runs || {}) as Record<string, LiveRun>;
+      core.liveRuns.set(runsMap);
+      const rid = core.currentRun();
+      const selectedRunning = core.busy() && rid !== null;
+      if (selectedRunning) {
+        const lv = runsMap[rid as string];
         if (lv) {
           core.live.set(lv);
-          if (!lv.running) await chat.finishRun(rid);
+          if (!lv.running) await chat.finishRun(rid as string);
+        } else {
+          await chat.finishRun(rid as string);
         }
+      }
+      for (const activeId of core.activeRuns().slice()) {
+        if (selectedRunning && activeId === rid) continue;
+        const lv = runsMap[activeId];
+        if (lv && lv.running && (lv.pendingApproval || lv.pendingQuestion)) {
+          const thread = core.runs().find((r) => r.id === activeId)?.threadId || activeId;
+          if (thread !== core.threadId()) {
+            core.taskAlerts.update((map) => ({ ...map, [thread]: "needs_input" }));
+          }
+        }
+        if (!lv || !lv.running) await chat.finishRun(activeId);
       }
       const trid = core.teamRunId() || (core.teamRun() ? core.teamRun()!.runId : null);
       if (trid) {
@@ -100,6 +122,49 @@ export function createAppState() {
     }
   };
 
+  const decidePlan = async (id: string, approved: boolean, feedback: string) => {
+    try {
+      await api("/plan/decide", { id, approved, feedback });
+      core.live.update((lv) => (lv && lv.pendingPlan && lv.pendingPlan.id === id ? { ...lv, pendingPlan: null } : lv));
+    } catch (err) {
+      core.setNotice("提交计划审批失败: " + String(err));
+    }
+  };
+
+  const undoRun = async (runId: string, path?: string) => {
+    try {
+      const res = await api("/run/undo", path ? { runId, paths: [path] } : { runId });
+      const restored = Number(res.restored || 0);
+      const removed = Number(res.removed || 0);
+      core.turns.update((list) =>
+        list.map((t) =>
+          t.runId === runId
+            ? path
+              ? {
+                  ...t,
+                  changes: t.changes.filter((c) => c.path !== path),
+                  files: t.files.filter((f) => f.path !== path),
+                }
+              : { ...t, changes: [], files: [] }
+            : t,
+        ),
+      );
+      const detail = `恢复 ${restored} 个文件${removed > 0 ? `，删除 ${removed} 个新文件` : ""}`;
+      core.setNotice(path ? `已撤销 ${path} 的修改（${detail}）` : `已撤销本轮修改（${detail}）`);
+    } catch (err) {
+      core.setNotice("撤销失败: " + String(err));
+    }
+  };
+
+  const answerQuestion = async (id: string, answer: string) => {
+    try {
+      await api("/answer", { id, answer });
+      core.live.update((lv) => (lv && lv.pendingQuestion && lv.pendingQuestion.id === id ? { ...lv, pendingQuestion: null } : lv));
+    } catch (err) {
+      core.setNotice("回答失败: " + String(err));
+    }
+  };
+
   const loadKnowledge = async () => {
     try {
       const p = core.project();
@@ -136,14 +201,17 @@ export function createAppState() {
     if (id === "knowledge") void loadKnowledge();
     if (id === "graph") void engineering.loadGraphSymbols();
     if (id === "fabric") void engineering.loadFabric();
+    if (id === "git") void git.loadGitStatus();
     if (id === "evolution") void engineering.loadEvolution();
     if (id === "lab") void engineering.loadLab();
   };
 
   const openProject = async () => {
+    if (!core.teamRunning()) stashQueue();
     files.resetProjectTree();
     files.closeFileReview();
     engineering.resetGraph();
+    git.resetGit();
     await settings.openProject();
   };
 
@@ -185,9 +253,9 @@ export function createAppState() {
     projects: core.projects, runs: core.runs, models: core.models, providers: core.providers,
     settings: core.settings, project: core.project, model: core.model, thinkingLevel: core.thinkingLevel, approvalPolicy: core.approvalPolicy, draft: core.draft, busy: core.busy,
     currentRun: core.currentRun, selectedRun: core.selectedRun, threadId: core.threadId,
-    currentPrompt: core.currentPrompt, turns: core.turns, followUps: core.followUps, live: core.live, events: core.events, toolCalls: core.toolCalls,
+    currentPrompt: core.currentPrompt, turns: core.turns, followUps: core.followUps, live: core.live, activeRuns: core.activeRuns, liveRuns: core.liveRuns, events: core.events, toolCalls: core.toolCalls,
     files: core.files, report: core.report, verification: core.verification, plan: core.plan,
-    runMeta: core.runMeta, usage: core.usage, settingsOpen: core.settingsOpen, dataDir: core.dataDir,
+    runMeta: core.runMeta, usage: core.usage, contextUsage: core.contextUsage, settingsOpen: core.settingsOpen, dataDir: core.dataDir,
     appVersion: core.appVersion, piDir: core.piDir, legacyPiDir: core.legacyPiDir,
     modelConfigError: core.modelConfigError, attachments: core.attachments, nav: core.nav,
     inspectorOpen: core.inspectorOpen, inspectorTab: core.inspectorTab,
@@ -195,7 +263,7 @@ export function createAppState() {
     projectTreeTruncated: core.projectTreeTruncated, treeExpanded: core.treeExpanded,
     reviewPath: core.reviewPath, reviewContent: core.reviewContent, reviewBinary: core.reviewBinary,
     reviewTruncated: core.reviewTruncated, reviewError: core.reviewError, reviewLoading: core.reviewLoading,
-    notice: core.notice, backendOk: core.backendOk,
+    notice: core.notice, taskAlerts: core.taskAlerts, backendOk: core.backendOk,
     knowledgeItems: core.knowledgeItems, experiences: core.experiences, knowledgeBusy: core.knowledgeBusy,
     verifyBusy: core.verifyBusy, verifyResult: core.verifyResult, expandedTools: core.expandedTools,
     pendingDelete: core.pendingDelete, deleteBusy: core.deleteBusy, deleteError: core.deleteError,
@@ -223,7 +291,8 @@ export function createAppState() {
     // chat
     loadRun: chat.loadRun, send: chat.send, retry: chat.retry, cancel: chat.cancel, newTask: chat.newTask,
     queueFollowUp: chat.queueFollowUp, removeFollowUp: chat.removeFollowUp,
-    setApprovalPolicy: chat.setApprovalPolicy,
+    setApprovalPolicy: chat.setApprovalPolicy, compactContext: chat.compactContext,
+    resumeInterrupted: chat.resumeInterrupted,
     askDeleteTask: chat.askDeleteTask, cancelDeleteTask: chat.cancelDeleteTask, confirmDeleteTask: chat.confirmDeleteTask,
     // attachments
     pickFiles: attachments.pickFiles, pickImages: attachments.pickImages,
@@ -247,6 +316,11 @@ export function createAppState() {
     loadFabric: engineering.loadFabric, forkLayer: engineering.forkLayer,
     selectLayer: engineering.selectLayer, writeLayerFile: engineering.writeLayerFile,
     materializeLayer: engineering.materializeLayer,
+    gitStatus: git.gitStatus, gitBusy: git.gitBusy, gitError: git.gitError,
+    gitSelectedPath: git.gitSelectedPath, gitDiff: git.gitDiff, gitDiffBusy: git.gitDiffBusy,
+    gitCommitMessage: git.gitCommitMessage, gitCommitBusy: git.gitCommitBusy,
+    loadGitStatus: git.loadGitStatus, selectGitFile: git.selectGitFile,
+    stageGitPath: git.stageGitPath, commitGit: git.commitGit, resetGit: git.resetGit,
     loadGraphSymbols: engineering.loadGraphSymbols, searchGraphSymbols: engineering.searchGraphSymbols,
     setGraphQuery: engineering.setGraphQuery, selectGraphSymbol: engineering.selectGraphSymbol,
     runGraphImpact: engineering.runGraphImpact, setGraphTab: engineering.setGraphTab,
@@ -258,7 +332,7 @@ export function createAppState() {
     createLabCandidate: engineering.createLabCandidate,
     promoteBundle: engineering.promoteBundle, rollbackBundle: engineering.rollbackBundle,
     // approvals, navigation, knowledge, verification
-    approve, selectNav, loadKnowledge, addKnowledge, runVerify,
+    approve, answerQuestion, decidePlan, undoRun, selectNav, loadKnowledge, addKnowledge, runVerify,
   };
 }
 

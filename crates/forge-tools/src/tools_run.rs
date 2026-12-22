@@ -191,23 +191,38 @@ impl ToolGateway {
         Ok(ToolExecuteResult::text(text, Value::Object(meta)))
     }
 
-    pub(crate) fn submit_plan(&self, args: Value) -> ToolExecuteResult {
+    pub(crate) async fn submit_plan(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
         let parsed: Result<forge_domain::planning::ProposedPlan, _> = serde_json::from_value(args);
         let plan = match parsed {
             Ok(plan) => plan,
             Err(err) => {
-                return ToolExecuteResult::text(
+                return Ok(ToolExecuteResult::text(
                     json!({"accepted": false, "errors": [{"path": "$", "code": "INVALID_SCHEMA", "message": err.to_string()}]}).to_string(),
                     json!({"accepted": false}),
-                )
+                ))
             }
         };
         let errors = forge_domain::planning::validate_plan(&plan);
         if !errors.is_empty() {
-            return ToolExecuteResult::text(
+            return Ok(ToolExecuteResult::text(
                 json!({"accepted": false, "errors": errors}).to_string(),
                 json!({"accepted": false, "errorCount": errors.len()}),
-            );
+            ));
+        }
+        if let Some(gate) = &self.plan_gate {
+            let plan_value = serde_json::to_value(&plan).unwrap_or(Value::Null);
+            let decision = gate
+                .review(&plan_value, self.run_id.as_ref().map(|r| r.as_str()))
+                .await;
+            if !decision.approved {
+                let feedback = decision.feedback.trim();
+                let message = if feedback.is_empty() {
+                    "User rejected the plan. Revise it and call submit_plan again.".to_string()
+                } else {
+                    format!("User rejected the plan: {feedback}. Revise it and call submit_plan again.")
+                };
+                return Err(ToolFailure::new("PLAN_REJECTED", message));
+            }
         }
         let mut revision = None;
         if let (Some(storage), Some(run_id)) = (&self.storage, &self.run_id) {
@@ -216,17 +231,17 @@ impl ToolGateway {
                 Ok(rev) => {
                     let graph_json = serde_json::to_string(&plan.tasks).unwrap_or_default();
                     if let Err(err) = storage.insert_plan_revision(run_id.as_str(), rev, &serde_json::to_string(&plan).unwrap_or_default(), &graph_json, &fp) {
-                        return ToolExecuteResult::failure("STORE_ERROR", err.to_string());
+                        return Ok(ToolExecuteResult::failure("STORE_ERROR", err.to_string()));
                     }
                     revision = Some(rev);
                 }
-                Err(err) => return ToolExecuteResult::failure("STORE_ERROR", err.to_string()),
+                Err(err) => return Ok(ToolExecuteResult::failure("STORE_ERROR", err.to_string())),
             }
         }
-        ToolExecuteResult::text(
-            json!({"accepted": true, "revision": revision}).to_string(),
-            json!({"accepted": true, "revision": revision}),
-        )
+        Ok(ToolExecuteResult::text(
+            json!({"accepted": true, "approved": true, "revision": revision}).to_string(),
+            json!({"accepted": true, "approved": true, "revision": revision}),
+        ))
     }
 
     pub(crate) fn submit_result(&self, args: Value) -> ToolExecuteResult {

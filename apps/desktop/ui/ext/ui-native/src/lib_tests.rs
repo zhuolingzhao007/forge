@@ -320,3 +320,281 @@
         assert_eq!(detail["transcript"], "firstsecond");
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn workspace_instructions_load_project_rules_in_order_and_cap_size() {
+        let dir = std::env::temp_dir().join(format!("forge-project-rules-{}", now_ms()));
+        std::fs::create_dir_all(dir.join(".agent")).unwrap();
+        std::fs::write(dir.join("AGENTS.md"), "Use two-space indent.\n").unwrap();
+        std::fs::write(dir.join("CLAUDE.md"), "Always run tests.\n").unwrap();
+        std::fs::write(dir.join(".agent/memory.md"), "Known pitfall: cache.\n").unwrap();
+        let rules = workspace_instructions(&dir);
+        assert_eq!(
+            rules.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
+            vec!["AGENTS.md", "CLAUDE.md", ".agent/memory.md"]
+        );
+        assert!(rules[0].1.contains("two-space"));
+        let items = project_instruction_items(&dir, 85);
+        assert_eq!(items.len(), 3);
+        assert!(items[0].content.contains("Project instructions from AGENTS.md"));
+
+        // Duplicate content is skipped and oversized files are bounded.
+        std::fs::write(dir.join("CLAUDE.md"), "Use two-space indent.\n").unwrap();
+        std::fs::write(dir.join(".agent/memory.md"), "x".repeat(20_000)).unwrap();
+        let capped = workspace_instructions(&dir);
+        assert_eq!(capped.len(), 2);
+        let total: usize = capped.iter().map(|(_, body)| body.chars().count()).sum();
+        assert!(total <= 16_002, "instructions exceeded cap: {total}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compact_route_validates_thread_and_session() {
+        let base = std::env::temp_dir().join(format!("forge-compact-route-{}", now_ms()));
+        let root = base.join("project");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let forge = forge_for(&data_dir).unwrap();
+        let project = forge.projects.open_project(&root).unwrap();
+        let run = forge
+            .runs
+            .create_run(&project.id, "compact me", ExecutionStrategy::Focused, RiskLevel::Low, None)
+            .unwrap();
+        forge.storage.set_run_thread_id(run.id.as_str(), run.id.as_str()).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            assert!(compact_thread_route(&data_dir, &json!({})).await.is_err());
+            assert!(compact_thread_route(&data_dir, &json!({"threadId": "../escape"})).await.is_err());
+            assert!(compact_thread_route(&data_dir, &json!({"threadId": "missing"})).await.is_err());
+            let err = compact_thread_route(&data_dir, &json!({"threadId": run.id.to_string()}))
+                .await
+                .unwrap_err();
+            assert!(err.contains("会话"), "unexpected error: {err}");
+        });
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn events_expose_context_usage_and_manual_compaction_segments() {
+        let base = std::env::temp_dir().join(format!("forge-events-compaction-{}", now_ms()));
+        let root = base.join("project");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let forge = forge_for(&data_dir).unwrap();
+        let project = forge.projects.open_project(&root).unwrap();
+        let run = forge
+            .runs
+            .create_run(&project.id, "compact events", ExecutionStrategy::Focused, RiskLevel::Low, None)
+            .unwrap();
+        forge.storage.set_run_thread_id(run.id.as_str(), run.id.as_str()).unwrap();
+        forge
+            .storage
+            .append_event(NewEvent {
+                project_id: Some(project.id.to_string()),
+                run_id: Some(run.id.to_string()),
+                task_id: None,
+                attempt_id: None,
+                event_type: "agent.transcript".into(),
+                payload_json: json!({
+                    "text": "hello",
+                    "segments": [
+                        {"type": "text", "text": "hello"},
+                        {"type": "compaction", "reason": "threshold", "tokensBefore": 9000, "summary": "auto", "done": true}
+                    ],
+                    "contextUsage": {"tokens": 1200, "contextWindow": 100000, "percent": 1.2},
+                    "sessionId": format!("session-{}", run.id),
+                    "threadId": run.id.to_string(),
+                    "thinkingLevel": "medium",
+                })
+                .to_string(),
+            })
+            .unwrap();
+        let detail: Value = serde_json::from_str(&events_json(&forge, run.id.as_str()).unwrap()).unwrap();
+        assert_eq!(detail["segments"][1]["type"], "compaction");
+        assert_eq!(detail["segments"][1]["tokensBefore"], 9000);
+        assert_eq!(detail["contextUsage"]["percent"], 1.2);
+
+        forge
+            .storage
+            .append_event(NewEvent {
+                project_id: Some(project.id.to_string()),
+                run_id: Some(run.id.to_string()),
+                task_id: None,
+                attempt_id: None,
+                event_type: "thread.compacted".into(),
+                payload_json: json!({
+                    "segment": {"type": "compaction", "reason": "manual", "tokensBefore": 50000, "summary": "manual summary", "done": true},
+                    "contextUsage": {"tokens": null, "contextWindow": 100000, "percent": null}
+                })
+                .to_string(),
+            })
+            .unwrap();
+        let detail: Value = serde_json::from_str(&events_json(&forge, run.id.as_str()).unwrap()).unwrap();
+        assert_eq!(detail["segments"].as_array().unwrap().len(), 3);
+        assert_eq!(detail["segments"][2]["reason"], "manual");
+        assert_eq!(detail["segments"][2]["summary"], "manual summary");
+        assert!(detail["contextUsage"]["tokens"].is_null());
+        assert_eq!(detail["contextUsage"]["contextWindow"], 100000);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn question_gate_waits_for_user_answer() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let run_id = format!("question-test-{}", now_ms());
+            insert_live_run(&run_id, "session-q".into(), run_id.clone(), "executing");
+            let gate = UiQuestionGate { run_id: run_id.clone() };
+            let req = UserQuestionRequest {
+                question: "Which option?".into(),
+                options: vec!["A".into(), "B".into()],
+                allow_free_text: true,
+                run_id: Some(run_id.clone()),
+            };
+            let handle = tokio::spawn(async move { gate.ask(&req).await });
+            let mut id = None;
+            for _ in 0..100 {
+                if let Ok(map) = pending_questions().lock() {
+                    if let Some((key, _)) = map.iter().find(|(_, entry)| entry.run_id == run_id) {
+                        id = Some(key.clone());
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let id = id.expect("pending question registered");
+            assert!(live_map().lock().unwrap().get(&run_id).unwrap().pending_question.is_some());
+            assert!(answer_pending_question(&id, "B".into()));
+            assert_eq!(handle.await.unwrap(), "B");
+            assert!(live_map().lock().unwrap().get(&run_id).unwrap().pending_question.is_none());
+            live_map().lock().unwrap().remove(&run_id);
+        });
+    }
+
+    #[test]
+    fn plan_gate_waits_for_user_approval_or_rejects_with_feedback() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let run_id = format!("plan-gate-test-{}", now_ms());
+            insert_live_run(&run_id, "session-p".into(), run_id.clone(), "executing");
+            let plan = json!({"objective": "Ship", "acceptanceCriteria": [], "tasks": []});
+            let gate = UiPlanGate { run_id: run_id.clone() };
+            let handle = tokio::spawn(async move { gate.review(&plan, Some("run")).await });
+            let mut id = None;
+            for _ in 0..100 {
+                if let Ok(map) = pending_plans().lock() {
+                    if let Some((key, _)) = map.iter().find(|(_, entry)| entry.run_id == run_id) {
+                        id = Some(key.clone());
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let id = id.expect("pending plan registered");
+            assert!(live_map().lock().unwrap().get(&run_id).unwrap().pending_plan.is_some());
+            assert!(decide_pending_plan(&id, true, String::new()));
+            let decision = handle.await.unwrap();
+            assert!(decision.approved);
+            assert!(live_map().lock().unwrap().get(&run_id).unwrap().pending_plan.is_none());
+            live_map().lock().unwrap().remove(&run_id);
+        });
+    }
+
+    #[test]
+    fn undo_route_restores_existing_files_and_deletes_new_ones() {
+        let base = std::env::temp_dir().join(format!("forge-undo-route-{}", now_ms()));
+        let root = base.join("project");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("existing.txt"), "changed").unwrap();
+        std::fs::write(root.join("created.txt"), "created").unwrap();
+        let forge = forge_for(&data_dir).unwrap();
+        let project = forge.projects.open_project(&root).unwrap();
+        let run = forge
+            .runs
+            .create_run(&project.id, "edit files", ExecutionStrategy::Focused, RiskLevel::Low, None)
+            .unwrap();
+        let run_dir = data_dir.join("checkpoints").join(run.id.as_str());
+        std::fs::create_dir_all(run_dir.join("files")).unwrap();
+        std::fs::write(run_dir.join("files/existing.txt"), "original").unwrap();
+        std::fs::write(
+            run_dir.join("manifest.json"),
+            json!([
+                {"path": "existing.txt", "existed": true},
+                {"path": "created.txt", "existed": false}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let out: Value = serde_json::from_str(
+            &undo_run_route(&data_dir, &json!({"runId": run.id.as_str()})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(out["restored"], 1);
+        assert_eq!(out["removed"], 1);
+        assert_eq!(std::fs::read_to_string(root.join("existing.txt")).unwrap(), "original");
+        assert!(!root.join("created.txt").exists());
+        assert!(!run_dir.exists());
+        assert!(undo_run_route(&data_dir, &json!({"runId": "../escape"})).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn undo_route_partial_paths_restore_only_selected_files_and_keep_manifest() {
+        let base = std::env::temp_dir().join(format!("forge-undo-partial-{}", now_ms()));
+        let root = base.join("project");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.txt"), "a-changed").unwrap();
+        std::fs::write(root.join("b.txt"), "b-changed").unwrap();
+        std::fs::write(root.join("c.txt"), "c-created").unwrap();
+        let forge = forge_for(&data_dir).unwrap();
+        let project = forge.projects.open_project(&root).unwrap();
+        let run = forge
+            .runs
+            .create_run(&project.id, "edit files", ExecutionStrategy::Focused, RiskLevel::Low, None)
+            .unwrap();
+        let run_dir = data_dir.join("checkpoints").join(run.id.as_str());
+        std::fs::create_dir_all(run_dir.join("files")).unwrap();
+        std::fs::write(run_dir.join("files/a.txt"), "a-original").unwrap();
+        std::fs::write(run_dir.join("files/b.txt"), "b-original").unwrap();
+        let manifest = json!([
+            {"path": "a.txt", "existed": true},
+            {"path": "b.txt", "existed": true},
+            {"path": "c.txt", "existed": false}
+        ]);
+        std::fs::write(run_dir.join("manifest.json"), manifest.to_string()).unwrap();
+
+        assert!(undo_run_route(&data_dir, &json!({"runId": run.id.as_str(), "paths": "../escape"})).is_err());
+        assert!(undo_run_route(&data_dir, &json!({"runId": run.id.as_str(), "paths": []})).is_err());
+        assert!(undo_run_route(&data_dir, &json!({"runId": run.id.as_str(), "paths": "a.txt"})).is_err());
+
+        let out: Value = serde_json::from_str(
+            &undo_run_route(&data_dir, &json!({"runId": run.id.as_str(), "paths": ["a.txt"]})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(out["restored"], 1);
+        assert_eq!(out["removed"], 0);
+        assert_eq!(out["remaining"], 2);
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "a-original");
+        assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "b-changed");
+        assert!(root.join("c.txt").exists());
+        assert!(!run_dir.join("files/a.txt").exists());
+        assert!(run_dir.join("files/b.txt").exists());
+        let kept: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(run_dir.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(kept.len(), 2);
+        assert!(undo_run_route(&data_dir, &json!({"runId": run.id.as_str(), "paths": ["a.txt"]})).is_err());
+
+        let out: Value = serde_json::from_str(
+            &undo_run_route(&data_dir, &json!({"runId": run.id.as_str()})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(out["restored"], 1);
+        assert_eq!(out["removed"], 1);
+        assert_eq!(out["remaining"], 0);
+        assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "b-original");
+        assert!(!root.join("c.txt").exists());
+        assert!(!run_dir.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }

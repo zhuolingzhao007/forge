@@ -9,7 +9,7 @@ const MAX_FILE_BYTES: u64 = 1_000_000;
 /// `forge_tools::workspace_files` walks with its own scan cap; hitting it means the tree is cut off.
 const SCAN_CAP: usize = 5000;
 
-fn project_root(forge: &Forge, workspace: &str) -> Result<PathBuf, String> {
+pub(crate) fn project_root(forge: &Forge, workspace: &str) -> Result<PathBuf, String> {
     let root = std::fs::canonicalize(workspace).map_err(|e| format!("无效的项目目录: {e}"))?;
     let known = forge
         .projects

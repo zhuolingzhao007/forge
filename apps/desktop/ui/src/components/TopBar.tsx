@@ -36,7 +36,15 @@ export function TopBar(props: { state: AppState }) {
           style={{ width: 7, height: 7, boxShadow: `0 0 0 3px ${token("success-weak")}` }}
         />
         <Text class="text-[11.5px] text-muted-foreground whitespace-nowrap">
-          {!s.backendOk() ? "后端未连接" : s.teamRunning() ? "团队执行中" : s.busy() ? "执行中" : "Runtime 就绪"}
+          {!s.backendOk()
+            ? "后端未连接"
+            : s.teamRunning()
+              ? "团队执行中"
+              : s.activeRuns().length > 1
+                ? `执行中 · ${s.activeRuns().length} 个任务`
+                : s.activeRuns().length === 1 || s.busy()
+                  ? "执行中"
+                  : "Runtime 就绪"}
         </Text>
       </View>
 

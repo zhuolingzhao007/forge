@@ -6,6 +6,8 @@ import { liveBlocks } from "../../lib/turns";
 import type {
   ChatTurn as ChatTurnModel,
   PendingApproval,
+  PendingPlan,
+  PendingQuestion,
   RunPlan,
   VerificationItem,
 } from "../../types";
@@ -14,7 +16,9 @@ import { ActivityDots } from "../../ui/activity";
 import { DiffCard, VerificationCard } from "../../ui/cards";
 import { CopyButton } from "../../ui/copy";
 import { Btn, Chip } from "../../ui/primitives";
+import { PlanApprovalCard } from "./PlanApprovalCard";
 import { PlanCard } from "./PlanCard";
+import { QuestionCard } from "./QuestionCard";
 import { TurnBlockView } from "./TurnBlock";
 
 function ApprovalCard(props: { pending: () => PendingApproval; onDecide: (id: string, allow: boolean) => void }) {
@@ -63,8 +67,10 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
   };
   const error = () => (isLive() && s.live() ? s.live()!.error : t().error);
   const pending = () => (isLive() && s.live() ? s.live()!.pendingApproval : t().pendingApproval);
+  const pendingQuestion = () => (isLive() && s.live() ? s.live()!.pendingQuestion ?? null : null);
+  const pendingPlan = () => (isLive() && s.live() ? s.live()!.pendingPlan ?? null : null);
   const statusText = () => {
-    if (pending() !== null) return "等待你的确认";
+    if (pending() !== null || pendingQuestion() !== null || pendingPlan() !== null) return "等待你的确认";
     const live = s.live();
     const raw = (live && live.status) || "正在理解任务并检查项目";
     return raw.replace(/…+$/, "").replace(/\.\.\.$/, "").trim() || "正在处理";
@@ -173,6 +179,8 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
               changes={() => t().changes}
               expanded={expanded}
               onExpandedChange={setExpanded}
+              onUndo={!t().live && t().runId ? () => void s.undoRun(t().runId as string) : undefined}
+              onUndoFile={!t().live && t().runId ? (path) => void s.undoRun(t().runId as string, path) : undefined}
             />
           </If>
 
@@ -184,6 +192,20 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
             <ApprovalCard
               pending={() => pending() as PendingApproval}
               onDecide={(id, allow) => void s.approve(id, allow)}
+            />
+          </If>
+
+          <If when={pendingQuestion() !== null}>
+            <QuestionCard
+              question={() => pendingQuestion() as PendingQuestion}
+              onAnswer={(answer) => void s.answerQuestion((pendingQuestion() as PendingQuestion).id, answer)}
+            />
+          </If>
+
+          <If when={pendingPlan() !== null}>
+            <PlanApprovalCard
+              pending={() => pendingPlan() as PendingPlan}
+              onDecide={(id, approved, feedback) => void s.decidePlan(id, approved, feedback)}
             />
           </If>
         </View>

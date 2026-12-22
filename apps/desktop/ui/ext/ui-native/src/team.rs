@@ -128,6 +128,7 @@ async fn plan_team_worker(
             ),
             ContextItem::new("goal", "objective", prompt.clone(), 95, 1.0, true),
         ];
+        items.extend(project_instruction_items(&root, 90));
         for skill in registry.select_for_phase("plan").into_iter().take(1) {
             items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 60, 0.85, false));
         }

@@ -18,9 +18,9 @@ export type SettingsPatch = {
 export function createSettings(core: StoreCore, deps: { clearAttachments: () => void; clearTeamAttachments: () => void }) {
   const {
     projects, runs, models, providers, settings, project, model, thinkingLevel, dataDir, appVersion, piDir, legacyPiDir,
-    modelConfigError, backendOk, teamMaxAgents, teamVerifyLevel, live, currentRun, turns, threadId, busy,
+    modelConfigError, backendOk, teamMaxAgents, teamVerifyLevel, live, activeRuns, liveRuns, currentRun, turns, threadId, busy,
     teamModel, teamThinkingLevel, teamGoal, teamPlan, teamPlanning,
-    setNotice, anyBusy, resetThread, resetTeam,
+    setNotice, teamRunning, resetThread, resetTeam,
   } = core;
 
   const applyCatalog = (data: any) => {
@@ -76,10 +76,16 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
         const fresh = cur ? nextProjects.find((p) => p.id === cur.id) : undefined;
         if (fresh) project.set(fresh);
       }
-      const liveMap = data.live || {};
+      const liveMap = (data.live || {}) as Record<string, LiveRun>;
+      liveRuns.set(liveMap);
+      const runningIds = Object.keys(liveMap).filter((id) => liveMap[id] && liveMap[id].running);
+      if (runningIds.length > 0) {
+        activeRuns.update((list) => Array.from(new Set([...list, ...runningIds])));
+      }
       const rid = currentRun();
       if (rid && liveMap[rid]) {
-        live.set(liveMap[rid] as LiveRun);
+        live.set(liveMap[rid]);
+        if (liveMap[rid].running) busy.set(true);
       }
     } catch (err) {
       backendOk.set(false);
@@ -190,8 +196,8 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
 
   const selectProject = (p: Project) => {
     if (project()?.id === p.id) return;
-    if (anyBusy()) {
-      setNotice("任务执行中，请等待完成后再切换项目");
+    if (teamRunning()) {
+      setNotice("团队任务正在执行，请等待完成后再切换项目");
       return;
     }
     project.set(p);
@@ -204,7 +210,10 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
   };
 
   const openProject = async () => {
-    if (anyBusy()) return;
+    if (teamRunning()) {
+      setNotice("团队任务正在执行，请等待完成后再打开项目");
+      return;
+    }
     try {
       const picked = await api("/pick_project");
       if (!picked.path) return;

@@ -101,6 +101,13 @@ export type Usage = {
   costUsd: number;
 };
 
+/** Latest Pi `getContextUsage()` payload: tokens/percent are null right after compaction. */
+export type ContextUsage = {
+  tokens: number | null;
+  contextWindow: number;
+  percent: number | null;
+};
+
 export type LiveTool = {
   id: string;
   name: string;
@@ -109,17 +116,48 @@ export type LiveTool = {
   durationMs: number;
 };
 
-/** Chronological piece of one assistant turn: reply text, reasoning, or a tool call. */
+/** Chronological piece of one assistant turn: reply text, reasoning, a tool call, or compaction. */
 export type TurnSegment =
   | { type: "text"; text: string }
   | { type: "thinking"; text: string }
-  | { type: "tool"; toolCallId?: string | null; name?: string; arg?: string; state?: string; durationMs?: number };
+  | { type: "tool"; toolCallId?: string | null; name?: string; arg?: string; state?: string; durationMs?: number }
+  | {
+      type: "compaction";
+      reason?: string;
+      tokensBefore?: number;
+      summary?: string;
+      aborted?: boolean;
+      errorMessage?: string | null;
+      done?: boolean;
+    };
 
 export type PendingApproval = {
   id: string;
   tool: string;
   path: string;
   summary: string;
+};
+
+export type PendingQuestion = {
+  id: string;
+  question: string;
+  options: string[];
+  allowFreeText: boolean;
+};
+
+export type PendingPlan = {
+  id: string;
+  plan: {
+    objective?: string;
+    acceptanceCriteria?: { id: string; description: string }[];
+    tasks?: {
+      localId?: string;
+      objective?: string;
+      dependsOn?: string[];
+      writeScope?: string[];
+      kind?: string;
+    }[];
+  };
 };
 
 export type LiveRun = {
@@ -130,6 +168,7 @@ export type LiveRun = {
   tools: LiveTool[];
   error: string | null;
   usage: Usage;
+  contextUsage?: ContextUsage | null;
   model: string;
   sessionId: string;
   threadId: string;
@@ -137,6 +176,8 @@ export type LiveRun = {
   finishedAt: number | null;
   elapsedMs: number;
   pendingApproval: PendingApproval | null;
+  pendingQuestion?: PendingQuestion | null;
+  pendingPlan?: PendingPlan | null;
 };
 
 export type EventItem = { seq: number; type: string; createdAt: number };
@@ -306,6 +347,7 @@ export type RunDetail = {
   segments?: TurnSegment[];
   threadId: string | null;
   usage: Usage | null;
+  contextUsage?: ContextUsage | null;
   model: string;
   modelRef?: { provider: string; id: string } | null;
   skills?: string[];
@@ -332,7 +374,16 @@ export type ChangeItem = { path: string; diff: string; tool: string; diffTruncat
 export type ChatBlock =
   | { kind: "text"; text: string }
   | { kind: "thinking"; text: string }
-  | { kind: "tools"; tools: UiTool[] };
+  | { kind: "tools"; tools: UiTool[] }
+  | {
+      kind: "compaction";
+      reason: string;
+      tokensBefore: number;
+      summary: string;
+      aborted: boolean;
+      errorMessage: string;
+      pending: boolean;
+    };
 
 export type ChatTurn = {
   id: string;
@@ -557,4 +608,32 @@ export type RuntimeBundle = {
   status: string;
   created_at: number;
   updated_at: number;
+};
+
+export type GitFileStatus = {
+  path: string;
+  oldPath: string | null;
+  index: string;
+  worktree: string;
+  status: string;
+  staged: boolean;
+  unstaged: boolean;
+  untracked: boolean;
+};
+
+export type GitStatus = {
+  branch: string;
+  upstream: string;
+  ahead: number;
+  behind: number;
+  files: GitFileStatus[];
+  truncated: boolean;
+};
+
+export type GitDiff = {
+  path: string;
+  staged: string;
+  unstaged: string;
+  untracked: boolean;
+  truncated: boolean;
 };

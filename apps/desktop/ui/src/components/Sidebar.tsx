@@ -1,8 +1,9 @@
-import { Scroll, Text, View } from "nsh";
+import { Scroll, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState, NavPage } from "../store";
 import { relativeTime, statusLabel } from "../ui/format";
-import { Btn, IconBtn, StatusDot } from "../ui/primitives";
+import { Btn, Chip, IconBtn, StatusDot } from "../ui/primitives";
 
 type NavItem = { id: NavPage; label: string; icon: string };
 const NAV_GROUPS: { label?: string; items: NavItem[] }[] = [
@@ -18,6 +19,7 @@ const NAV_GROUPS: { label?: string; items: NavItem[] }[] = [
   {
     label: "工程",
     items: [
+      { id: "git", label: "Git", icon: "git-branch" },
       { id: "fabric", label: "工作区", icon: "folder-open" },
       { id: "graph", label: "代码图", icon: "search" },
     ],
@@ -34,6 +36,14 @@ const NAV_GROUPS: { label?: string; items: NavItem[] }[] = [
 
 export function Sidebar(props: { state: AppState }) {
   const s = props.state;
+  const query = signal("");
+  const visibleTasks = () => {
+    const q = query().trim().toLowerCase();
+    const list = s.filteredTasks();
+    if (!q) return list;
+    return list.filter((t) => t.title.toLowerCase().includes(q) || t.project.toLowerCase().includes(q));
+  };
+  const alertOf = (id: string) => s.taskAlerts()[id];
   return (
     <View
       class="flex-col border-r border-border bg-surface-2 w-[248px] max-[1100px]:w-[210px]"
@@ -79,15 +89,29 @@ export function Sidebar(props: { state: AppState }) {
 
       <View class="flex-row items-center justify-between px-[9px] pt-1.5 pb-0.5">
         <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 600 }}>最近任务</Text>
-        <Text class="text-faint" style={{ fontSize: 11, fontWeight: 600 }}>{String(s.filteredTasks().length)}</Text>
+        <Text class="text-faint" style={{ fontSize: 11, fontWeight: 600 }}>{String(visibleTasks().length)}</Text>
+      </View>
+
+      <View class="px-1.5 pb-1">
+        <Input
+          value={query()}
+          onChange={(e) => query.set(e.value)}
+          placeholder="搜索任务…"
+          accessibilityLabel="搜索任务"
+          testID="task-search"
+          class="rounded-[7px] border border-border bg-surface px-2 text-[12px] text-foreground placeholder:text-faint"
+          style={{ height: 28 }}
+        />
       </View>
 
       <Scroll class="flex-1" style={{ minHeight: 0 }}>
         <View class="flex-col gap-[2px]">
-          <If when={s.filteredTasks().length === 0}>
-            <Text class="text-[12px] text-muted-foreground p-2">还没有对话任务，发送一个任务开始使用。</Text>
+          <If when={visibleTasks().length === 0}>
+            <Text class="text-[12px] text-muted-foreground p-2">
+              {query().trim() !== "" ? "没有匹配的任务。" : "还没有对话任务，发送一个任务开始使用。"}
+            </Text>
           </If>
-          <Each of={s.filteredTasks()} key={(t) => t.id}>
+          <Each of={visibleTasks()} key={(t) => t.id}>
             {(task) => (
               <View
                 class={
@@ -109,6 +133,12 @@ export function Sidebar(props: { state: AppState }) {
                     <Text class="text-[12.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>
                       {task().title}
                     </Text>
+                    <If when={!!alertOf(task().id)}>
+                      <Chip
+                        label={alertOf(task().id) === "needs_input" ? "待确认" : alertOf(task().id) === "failed" ? "失败" : "完成"}
+                        tone={alertOf(task().id) === "needs_input" ? "warning" : alertOf(task().id) === "failed" ? "danger" : "success"}
+                      />
+                    </If>
                   </View>
                   <Text class="text-[11.5px] text-muted-foreground pl-3 truncate">
                     {task().project} · {statusLabel(task().status)} · {task().runCount > 1 ? `${task().runCount} 轮 · ` : ""}{relativeTime(task().updatedAt)}

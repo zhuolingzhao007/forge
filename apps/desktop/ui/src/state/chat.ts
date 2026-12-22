@@ -1,7 +1,7 @@
 import { api } from "../api";
 import { attachmentMetaOf, attachmentPayloadOf } from "../lib/attachments";
 import { emptyTurn, turnFromDetail } from "../lib/turns";
-import type { ChatAttachment, Project, QueuedFollowUp, RunDetail, TaskRow } from "../types";
+import type { ChatAttachment, ChatTurn, LiveRun, Project, QueuedFollowUp, RunDetail, TaskRow } from "../types";
 import { approvalPolicyLabel } from "../ui/format";
 import type { StoreCore } from "./core";
 
@@ -12,25 +12,114 @@ type ChatDeps = {
   selectProject: (p: Project) => void;
 };
 
-/** Single-run chat lifecycle: sending, finishing, cancelling, loading history. */
+type ThreadConfig = {
+  workspace: string;
+  projectId: string;
+  projectName: string;
+  model: { provider: string; id: string } | null;
+  approvalPolicy: string;
+  thinkingLevel: string;
+};
+
+/** Single-run chat lifecycle: sending, finishing, cancelling, loading history, parallel tasks. */
 export function createChat(core: StoreCore, deps: ChatDeps) {
   const {
     runs, projects, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, followUps, live,
-    attachments, nav, setNotice, teamRunning, anyBusy, modelSpec, applyDetail, resetThread, clearRunDetail,
+    activeRuns, liveRuns, attachments, nav, setNotice, taskAlerts, teamRunning, modelSpec, applyDetail, resetThread, clearRunDetail,
     teamRun, teamRunId, pendingDelete, deleteBusy, deleteError, approvalPolicy, teamApprovalPolicy,
-    model, thinkingLevel, settings, files, toolCalls,
+    model, thinkingLevel, settings, files, toolCalls, runMeta,
   } = core;
 
   let turnSeq = 0;
   let followUpSeq = 0;
-  let finishing = false;
   let policySeq = 0;
+  let viewSeq = 0;
+  const finishingRuns = new Set<string>();
+  /** Follow-up queues per thread; `followUps` mirrors the queue of the viewed thread. */
+  const followUpQueues = new Map<string, QueuedFollowUp[]>();
+  const threadConfigs = new Map<string, ThreadConfig>();
+  let queueThread: string | null = null;
+
+  const saveQueueFor = (thread: string | null, list: QueuedFollowUp[]) => {
+    if (!thread) return;
+    if (list.length > 0) followUpQueues.set(thread, list);
+    else followUpQueues.delete(thread);
+  };
+
+  /** Stashes the visible follow-up queue before the view leaves its thread. */
+  const stashFollowUps = () => {
+    if (queueThread !== null && threadId() === queueThread) {
+      saveQueueFor(queueThread, followUps());
+    }
+    queueThread = null;
+  };
+
+  const restoreQueue = (thread: string | null) => {
+    queueThread = thread;
+    followUps.set(thread ? followUpQueues.get(thread) || [] : []);
+  };
+
+  const bindQueueThread = (thread: string) => {
+    if (queueThread === null) {
+      queueThread = thread;
+      if (followUps().length > 0) saveQueueFor(thread, followUps());
+    } else if (queueThread !== thread) {
+      stashFollowUps();
+      queueThread = thread;
+      followUps.set(followUpQueues.get(thread) || []);
+    }
+  };
+
+  const addActiveRun = (rid: string) => {
+    activeRuns.update((list) => (list.includes(rid) ? list : [...list, rid]));
+  };
+
+  const removeActiveRun = (rid: string) => {
+    activeRuns.update((list) => list.filter((id) => id !== rid));
+  };
+
+  const threadOfRun = (rid: string, fallback?: string | null) =>
+    runs().find((r) => r.id === rid)?.threadId || fallback || rid;
+
+  const markTaskAlert = (thread: string, kind: "done" | "failed") => {
+    if (threadId() === thread) return;
+    taskAlerts.update((map) => ({ ...map, [thread]: kind }));
+  };
+
+  const clearTaskAlert = (thread: string) => {
+    taskAlerts.update((map) => {
+      if (!(thread in map)) return map;
+      const next = { ...map };
+      delete next[thread];
+      return next;
+    });
+  };
 
   const finishRun = async (rid: string) => {
-    if (finishing) return;
-    finishing = true;
+    if (finishingRuns.has(rid)) return;
+    finishingRuns.add(rid);
+    const view = viewSeq;
     try {
+      const isCurrent = currentRun() === rid && busy();
+      if (!isCurrent) {
+        removeActiveRun(rid);
+        await deps.refreshRunLists();
+        const thread = threadOfRun(rid);
+        const status = runs().find((r) => r.id === rid)?.status || "";
+        markTaskAlert(thread, status === "failed" || status === "cancelled" ? "failed" : "done");
+        dispatchBackgroundFollowUps(rid, thread);
+        return;
+      }
       const detail = (await api("/events", { run_id: rid })) as RunDetail;
+      removeActiveRun(rid);
+      const stillCurrent = view === viewSeq && currentRun() === rid && busy();
+      if (!stillCurrent) {
+        await deps.refreshRunLists();
+        const thread = detail.threadId || threadOfRun(rid);
+        markTaskAlert(thread, detail.run?.status === "failed" || detail.run?.status === "cancelled" ? "failed" : "done");
+        dispatchBackgroundFollowUps(rid, thread);
+        return;
+      }
       if (detail.approvalPolicy) approvalPolicy.set(detail.approvalPolicy);
       if (detail.modelRef && detail.modelRef.provider && detail.modelRef.id) {
         model.set(detail.modelRef.provider + "::" + detail.modelRef.id);
@@ -38,6 +127,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       if (detail.thinkingLevel) thinkingLevel.set(detail.thinkingLevel);
       const fallbackPrompt = currentPrompt();
       const turn = turnFromDetail(detail, fallbackPrompt);
+      const activeTurnId = turns().filter((t) => t.live).slice(-1)[0]?.id || turn.id;
       turns.update((list) => {
         const idx = list.map((t) => t.live).lastIndexOf(true);
         if (idx >= 0) {
@@ -49,44 +139,139 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         return list.concat([turn]);
       });
       applyDetail(detail);
-      threadId.set(detail.threadId || threadId() || rid);
+      const finishedThread = detail.threadId || threadId() || rid;
+      threadId.set(finishedThread);
+      const existing = threadConfigs.get(finishedThread);
+      if (existing) {
+        threadConfigs.set(finishedThread, {
+          ...existing,
+          model: detail.modelRef && detail.modelRef.provider && detail.modelRef.id
+            ? { provider: detail.modelRef.provider, id: detail.modelRef.id }
+            : existing.model,
+          approvalPolicy: detail.approvalPolicy || existing.approvalPolicy,
+          thinkingLevel: detail.thinkingLevel || existing.thinkingLevel,
+        });
+      }
       live.set(null);
       busy.set(false);
       await deps.refreshRunLists();
+      if (view === viewSeq) {
+        dispatchFollowUps();
+        const changed = (detail.files || []).length > 0;
+        const alreadyVerified = (detail.verification || []).length > 0;
+        const verifyRoot =
+          (detail.run?.projectId ? projects().find((p) => p.id === detail.run?.projectId)?.root : undefined) ||
+          project()?.root ||
+          "";
+        if (changed && !alreadyVerified && verifyRoot) void autoVerifyRun(rid, verifyRoot, activeTurnId);
+      } else {
+        dispatchBackgroundFollowUps(rid, finishedThread);
+      }
     } catch (err) {
-      live.set(null);
-      busy.set(false);
-      turns.update((list) => {
-        const copy = list.slice();
-        const idx = copy.map((t) => t.live).lastIndexOf(true);
-        if (idx >= 0) {
-          copy[idx] = { ...copy[idx], live: false, running: false, status: "failed", error: "读取运行结果失败: " + String(err) };
-        }
-        return copy;
-      });
+      removeActiveRun(rid);
+      if (view === viewSeq && currentRun() === rid && busy()) {
+        live.set(null);
+        busy.set(false);
+        turns.update((list) => {
+          const copy = list.slice();
+          const idx = copy.map((t) => t.live).lastIndexOf(true);
+          if (idx >= 0) {
+            copy[idx] = { ...copy[idx], live: false, running: false, status: "failed", error: "读取运行结果失败: " + String(err) };
+          }
+          return copy;
+        });
+        await deps.refreshRunLists().catch(() => {});
+        dispatchFollowUps();
+      } else {
+        await deps.refreshRunLists().catch(() => {});
+        markTaskAlert(threadOfRun(rid), "failed");
+        dispatchBackgroundFollowUps(rid);
+      }
     } finally {
-      finishing = false;
-      dispatchFollowUps();
+      finishingRuns.delete(rid);
     }
   };
 
+  async function startBackgroundTurn(thread: string, item: QueuedFollowUp) {
+    const cfg = threadConfigs.get(thread);
+    if (!cfg) {
+      setNotice("后台追问发送失败：找不到任务配置");
+      return;
+    }
+    try {
+      const res = await api("/run", {
+        workspace: cfg.workspace,
+        prompt: item.text,
+        model: cfg.model,
+        threadId: thread,
+        approvalPolicy: cfg.approvalPolicy,
+        thinkingLevel: cfg.thinkingLevel,
+        attachments: item.attachments.map(attachmentPayloadOf),
+      });
+      const runThread = res.threadId || thread;
+      addActiveRun(res.runId);
+      runs.update((list) => [
+        {
+          id: res.runId,
+          projectId: cfg.projectId,
+          project: cfg.projectName,
+          status: "executing",
+          strategy: "focused",
+          request: item.text,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          threadId: runThread,
+        },
+        ...list,
+      ]);
+      deps.requestPoll();
+    } catch (err) {
+      setNotice("后台追问发送失败: " + String(err));
+      const rest = followUpQueues.get(thread) || [];
+      followUpQueues.set(thread, [item, ...rest]);
+    }
+  }
+
+  function dispatchBackgroundFollowUps(rid: string, knownThread?: string | null) {
+    const thread = threadOfRun(rid, knownThread);
+    if (!thread) return;
+    const list = followUpQueues.get(thread);
+    if (!list || list.length === 0) return;
+    const [next, ...rest] = list;
+    if (rest.length > 0) followUpQueues.set(thread, rest);
+    else followUpQueues.delete(thread);
+    if (queueThread === thread) followUps.set(rest);
+    void startBackgroundTurn(thread, next);
+  }
+
   /** Loads a whole task: every run in its conversation thread, oldest first. */
   const loadRun = async (taskId: string) => {
-    if (anyBusy()) return;
+    if (teamRunning()) {
+      setNotice("团队任务正在执行，请等待完成后再切换任务");
+      return;
+    }
+    stashFollowUps();
+    const view = ++viewSeq;
     live.set(null);
-    followUps.set([]);
     try {
       const group = runs()
         .filter((r) => (r.threadId || r.id) === taskId)
         .sort((a, b) => a.createdAt - b.createdAt);
       const runIds = group.length > 0 ? group.map((r) => r.id) : [taskId];
-      const details = await Promise.all(runIds.map((id) => api("/events", { run_id: id }) as Promise<RunDetail>));
+      const [details, liveData] = await Promise.all([
+        Promise.all(runIds.map((id) => api("/events", { run_id: id }) as Promise<RunDetail>)),
+        api("/live") as Promise<{ runs?: Record<string, LiveRun> }>,
+      ]);
+      if (view !== viewSeq) return;
+      const liveMap = liveData.runs || {};
+      liveRuns.set(liveMap);
       const latest = details[details.length - 1];
       // Sidebar lists tasks from every project: opening one follows its project so
       // the composer model/project chips and follow-up workspace stay consistent.
       const taskProjectId = latest.run?.projectId || group[0]?.projectId;
       const taskProject = projects().find((p) => p.id === taskProjectId);
       if (taskProject && taskProject.id !== project()?.id) deps.selectProject(taskProject);
+      if (view !== viewSeq) return;
       const latestId = runIds[runIds.length - 1];
       selectedRun.set(latestId);
       nav.set("chat");
@@ -96,7 +281,20 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       const entries = details.map((detail, index) => ({ detail, id: runIds[index] }));
       const teamEntry = entries.filter((entry) => entry.detail.team !== null).pop();
       const chatEntries = entries.filter((entry) => entry.detail.team === null);
-      const loadedTurns = chatEntries.map((entry) => turnFromDetail(entry.detail, ""));
+      const runningEntry = chatEntries.find((entry) => liveMap[entry.id]?.running === true);
+      const loadedTurns: ChatTurn[] = chatEntries.map((entry) => {
+        if (runningEntry && entry.id === runningEntry.id) {
+          const liveTurn = emptyTurn(
+            "live-" + entry.id,
+            entry.detail.run?.request || "",
+            entry.detail.attachments || [],
+          );
+          liveTurn.runId = entry.id;
+          liveTurn.status = liveMap[entry.id]?.status || "正在执行…";
+          return liveTurn;
+        }
+        return turnFromDetail(entry.detail, "");
+      });
       if (teamEntry?.detail.team) {
         teamRun.set(teamEntry.detail.team);
         teamRunId.set(teamEntry.id);
@@ -129,16 +327,42 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
           ).values(),
         ),
       );
-      currentRun.set(latestId);
-      currentPrompt.set(latest.run?.request || loadedTurns[loadedTurns.length - 1]?.prompt || "");
+      currentRun.set(runningEntry ? runningEntry.id : latestId);
+      currentPrompt.set(
+        runningEntry?.detail.run?.request || latest.run?.request || loadedTurns[loadedTurns.length - 1]?.prompt || "",
+      );
       threadId.set(taskId);
+      restoreQueue(taskId);
+      clearTaskAlert(taskId);
+      if (taskProject) {
+        const mr = latest.modelRef && latest.modelRef.provider && latest.modelRef.id
+          ? { provider: latest.modelRef.provider, id: latest.modelRef.id }
+          : null;
+        threadConfigs.set(taskId, {
+          workspace: taskProject.root,
+          projectId: taskProject.id,
+          projectName: taskProject.name,
+          model: mr,
+          approvalPolicy: latest.approvalPolicy || "allow",
+          thinkingLevel: latest.thinkingLevel || settings().thinkingLevel || "medium",
+        });
+      }
+      if (runningEntry) {
+        const lv = liveMap[runningEntry.id];
+        busy.set(true);
+        live.set(lv || null);
+        addActiveRun(runningEntry.id);
+      } else {
+        busy.set(false);
+        live.set(null);
+      }
       setNotice("");
     } catch (err) {
       setNotice("读取运行失败: " + String(err));
     }
   };
 
-  /** Starts one run as a new turn; callers own the composer draft and attachments. */
+  /** Starts one run as a new turn in the viewed task; callers own the composer draft and attachments. */
   async function startTurn(prompt: string, pendingAtts: ChatAttachment[], restoreText?: string): Promise<boolean> {
     const p = project();
     if (!p) {
@@ -146,10 +370,13 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       return false;
     }
     const tid = threadId();
+    const runModel = modelSpec();
+    const runPolicy = approvalPolicy();
+    const runThinking = thinkingLevel();
+    const view = viewSeq;
     const turnId = "turn-" + Date.now() + "-" + (++turnSeq);
     currentPrompt.set(prompt);
     busy.set(true);
-    finishing = false;
     currentRun.set(null);
     live.set(null);
     setNotice("");
@@ -159,16 +386,22 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       const res = await api("/run", {
         workspace: p.root,
         prompt,
-        model: modelSpec(),
+        model: runModel,
         threadId: tid || undefined,
-        approvalPolicy: approvalPolicy(),
-        thinkingLevel: thinkingLevel(),
+        approvalPolicy: runPolicy,
+        thinkingLevel: runThinking,
         attachments: pendingAtts.map(attachmentPayloadOf),
       });
       const runThread = res.threadId || res.runId;
-      currentRun.set(res.runId);
-      selectedRun.set(res.runId);
-      threadId.set(runThread);
+      addActiveRun(res.runId);
+      threadConfigs.set(runThread, {
+        workspace: p.root,
+        projectId: p.id,
+        projectName: p.name,
+        model: runModel,
+        approvalPolicy: runPolicy,
+        thinkingLevel: runThinking,
+      });
       runs.update((list) => [
         {
           id: res.runId,
@@ -183,10 +416,23 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         },
         ...list,
       ]);
+      if (view !== viewSeq) {
+        deps.requestPoll();
+        return true;
+      }
+      currentRun.set(res.runId);
+      selectedRun.set(res.runId);
+      threadId.set(runThread);
+      clearTaskAlert(runThread);
+      bindQueueThread(runThread);
       turns.update((list) => list.map((t) => (t.id === turnId ? { ...t, runId: res.runId } : t)));
       deps.requestPoll();
       return true;
     } catch (err) {
+      if (view !== viewSeq) {
+        setNotice("启动失败: " + String(err));
+        return false;
+      }
       live.set(null);
       busy.set(false);
       if (restoreText) draft.set(restoreText);
@@ -200,12 +446,46 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     }
   }
 
+  /** Continues an interrupted chat task in the same thread/Pi session. */
+  const resumeInterrupted = async () => {
+    const meta = runMeta();
+    const tid = threadId();
+    const p = project();
+    if (!meta || !tid || !p || busy() || teamRunning()) return;
+    const original = meta.request || currentPrompt() || turns().slice(-1)[0]?.prompt || "";
+    const prompt = original
+      ? `上次任务在执行中被中断（状态：${meta.status}）。请先检查工作区和已有进度，然后继续完成原任务：${original}`
+      : "上次任务在执行中被中断。请检查工作区和已有进度并继续完成任务。";
+    draft.set("");
+    const ok = await startTurn(prompt, []);
+    if (!ok) setNotice("继续任务失败");
+  };
+
+  /** Runs L1 verification automatically after a chat turn that modified files. */
+  async function autoVerifyRun(rid: string, workspace: string, turnId: string) {
+    try {
+      const res = await api("/verify", { workspace, run_id: rid, level: "L1" });
+      const result = res.result || {};
+      const item = {
+        outcome: result.outcome || "inconclusive",
+        level: res.level || String(result.executed_level || "L1").toUpperCase(),
+        result,
+      };
+      turns.update((list) => list.map((t) => (t.id === turnId || t.runId === rid ? { ...t, verification: item } : t)));
+      const label = item.outcome === "passed" ? "通过" : item.outcome === "failed" ? "失败" : "未得出结论";
+      setNotice(`自动验证 ${label}（${item.level}）`);
+    } catch (err) {
+      setNotice("自动验证失败: " + String(err));
+    }
+  }
+
   /** Sends the next queued follow-up in the same thread once the active run has finished. */
   function dispatchFollowUps() {
-    if (busy() || teamRunning() || finishing) return;
+    if (busy() || teamRunning()) return;
     const next = followUps()[0];
     if (!next) return;
     followUps.update((list) => list.slice(1));
+    if (queueThread !== null) saveQueueFor(queueThread, followUps());
     void startTurn(next.text, next.attachments);
   }
 
@@ -227,7 +507,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     if (ok) deps.clearAttachments();
   }
 
-  /** Queues a follow-up typed while a run is active; an idle composer sends normally. */
+  /** Queues a follow-up typed while the viewed task is running; an idle composer sends normally. */
   const queueFollowUp = () => {
     if (!busy()) {
       void send();
@@ -247,6 +527,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       attachments: pendingAtts.map((att) => ({ ...att })),
     };
     followUps.update((list) => [...list, item]);
+    if (queueThread !== null) saveQueueFor(queueThread, followUps());
     draft.set("");
     deps.clearAttachments();
     setNotice(`已加入追问队列（${followUps().length} 条），当前回复结束后自动发送`);
@@ -254,6 +535,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
 
   const removeFollowUp = (id: string) => {
     followUps.update((list) => list.filter((item) => item.id !== id));
+    if (queueThread !== null) saveQueueFor(queueThread, followUps());
   };
 
   const retry = (prompt: string) => {
@@ -272,7 +554,12 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   };
 
   const newTask = () => {
-    if (anyBusy()) return;
+    if (teamRunning()) {
+      setNotice("团队任务正在执行，请等待完成后再新建任务");
+      return;
+    }
+    stashFollowUps();
+    viewSeq += 1;
     if (!teamRunning()) {
       teamRun.set(null);
       teamRunId.set(null);
@@ -307,7 +594,11 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       const sel = selectedRun();
       const wasSelected = (sel !== null && ids.has(sel)) || threadId() === task.id || teamRunId() === task.id;
       runs.update((list) => list.filter((r) => !ids.has(r.id)));
+      for (const id of ids) removeActiveRun(id);
+      followUpQueues.delete(task.id);
+      threadConfigs.delete(task.id);
       if (wasSelected) {
+        stashFollowUps();
         teamRun.set(null);
         teamRunId.set(null);
         resetThread();
@@ -322,6 +613,40 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       deleteError.set(String(err));
     } finally {
       deleteBusy.set(false);
+    }
+  };
+
+  /** Manually compacts the viewed task's persisted session and refreshes its turn with the marker. */
+  const compactContext = async () => {
+    const tid = threadId();
+    if (!tid) {
+      setNotice("请先打开一个任务");
+      return;
+    }
+    if (busy() || teamRunning()) {
+      setNotice("请等待当前任务完成后再压缩上下文");
+      return;
+    }
+    setNotice("正在压缩上下文…");
+    try {
+      const res = await api("/thread/compact", { threadId: tid });
+      const latest = selectedRun();
+      if (latest) {
+        const detail = (await api("/events", { run_id: latest })) as RunDetail;
+        const turn = turnFromDetail(detail, currentPrompt());
+        turns.update((list) => {
+          const copy = list.slice();
+          const idx = copy.map((t) => t.runId).lastIndexOf(latest);
+          if (idx >= 0) copy[idx] = { ...turn, id: copy[idx].id };
+          else copy.push(turn);
+          return copy;
+        });
+        applyDetail(detail);
+      }
+      const before = res.tokensBefore ? `（压缩前 ${res.tokensBefore} tokens）` : "";
+      setNotice(`上下文已压缩${before}`);
+    } catch (err) {
+      setNotice("压缩上下文失败: " + String(err));
     }
   };
 
@@ -343,8 +668,8 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   };
 
   return {
-    loadRun, finishRun, send, retry, cancel, newTask, setApprovalPolicy,
-    queueFollowUp, removeFollowUp,
+    loadRun, finishRun, send, retry, cancel, newTask, setApprovalPolicy, compactContext, resumeInterrupted,
+    queueFollowUp, removeFollowUp, stashFollowUps,
     askDeleteTask, cancelDeleteTask, confirmDeleteTask,
   };
 }

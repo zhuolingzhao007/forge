@@ -13,19 +13,20 @@ Transport: UTF-8 NDJSON, one JSON-RPC 2.0 message per line. stdout is protocol-o
 | `session.create` | `{sessionId, workspaceId, cwd, systemPrompt, model?, thinkingLevel?, skills?, tools}` | `{sessionId, model}` |
 | `session.prompt` | `{sessionId, invocationId, message, images?: [{data, mimeType}]}` | `{accepted, invocationId}` (events follow; `images` are base64 image inputs) |
 | `session.abort` | `{sessionId}` | `{}` |
+| `session.compact` | `{sessionId, customInstructions?}` | `{summary, firstKeptEntryId, tokensBefore, contextUsage}` (summarizes older history via Pi compaction; session must be idle) |
 | `session.close` | `{sessionId}` | `{closed}` |
 
 ## Pi → Rust
 
 Request: `tool.execute {sessionId, invocationId, toolCallId, name, arguments}` → `{success, content: [{type:"text", text}], error?: {code, message}, metadata}`. Pi exposes `details` to the UI only, so non-empty `metadata` is also appended to the model-visible text as a `\n\n[metadata] {...}` line (e.g. `read_file`'s BLAKE3 `sha256`).
 
-Notifications: `agent.started`, `agent.textDelta {sequence, text}`, `agent.thinkingDelta {sequence, text}`, `agent.toolStarted`, `agent.toolFinished`, `agent.usage {usage?, timing}`, `agent.completed`, `agent.failed {error}`, `agent.aborted`.
+Notifications: `agent.started`, `agent.textDelta {sequence, text}`, `agent.thinkingDelta {sequence, text}`, `agent.toolStarted`, `agent.toolFinished`, `agent.usage {usage?, timing, contextUsage?}`, `agent.compactionStart {reason}`, `agent.compactionEnd {reason, result, aborted, willRetry, errorMessage, contextUsage}`, `agent.retryStart {attempt, maxAttempts, delayMs, errorMessage}`, `agent.retryEnd {success, attempt, finalError}`, `agent.completed`, `agent.failed {error}`, `agent.aborted`. `contextUsage` mirrors Pi `getContextUsage()`: `{tokens, contextWindow, percent}` (tokens/percent are `null` right after compaction until the next model response). Pi's built-in auto-compaction uses its default settings (enabled, reserve 16384 tokens, keep recent ~20000 tokens) and also recovers from context-overflow errors by compacting and retrying once.
 
 `agent.usage.timing` carries exact per-request metrics when available: `requestId`, `model {provider, id} | null`, `startedAt` (epoch ms), `firstTokenMs | null`, `generationMs | null`, `totalMs`, `stopReason | null`, `toolCallCount`, `inputTokens | null`, `outputTokens | null`, `cacheReadTokens | null`, `cacheWriteTokens | null`, `reasoningTokens | null`, and `outputBreakdown {toolCallTokens, codeTokens, explanationTokens, otherTokens}` (estimated chars/4). Timing starts at the SDK `message_start` event and first token at the first content delta; fields the SDK does not expose stay `null` rather than being fabricated.
 
 Idle timeout: if an invocation produces no session events while no tool is executing for 180 s (override with `FORGE_PI_IDLE_TIMEOUT_MS`), Pi aborts the SDK request and emits `agent.failed` with an idle-timeout error. Tool execution pauses the timer; `run_command` has its own timeout.
 
-Tools exposed (allowlisted in `session.create.tools`): `read_file`, `inspect_file`, `read_files`, `read_ranges`, `query_json`, `get_file_outline`, `read_symbols`, `get_public_api`, `read_reference`, `codegraph_context`, `codegraph_impact`, `engineering_context`, `replace_symbol_body`, `list_files`, `search_code`, `write_file`, `edit_file`, `run_command`, `get_project_info`, `submit_plan`, `submit_result`.
+Tools exposed (allowlisted in `session.create.tools`): `read_file`, `inspect_file`, `read_files`, `read_ranges`, `query_json`, `get_file_outline`, `read_symbols`, `get_public_api`, `read_reference`, `codegraph_context`, `codegraph_impact`, `engineering_context`, `replace_symbol_body`, `list_files`, `search_code`, `write_file`, `edit_file`, `run_command`, `get_project_info`, `submit_plan`, `submit_result`, `ask_user`.
 
 Source tools:
 - `inspect_file {path}` — metadata/shape only (bytes, lines, language, BLAKE3, minified flag, top-level symbols, suggested next tool).
@@ -46,7 +47,7 @@ Persistence: `persistence.mode = "persistent"` uses Pi `SessionManager.create/co
 
 Reasoning effort: optional `session.create.thinkingLevel` accepts `off | minimal | low | medium | high | xhigh` (any other value is rejected with JSON-RPC `-32602`). When omitted Pi uses its default `medium`; Pi clamps the requested level to the model's `thinkingLevelMap`/capabilities. Desktop chat passes the per-conversation choice from `/run {thinkingLevel}` (defaulting to `ui-settings.json` `thinkingLevel`); team planner/workers and CLI sessions use the saved default (CLI explicitly falls back to `medium`).
 
-Deferred from the full design: `session.restore` over RPC, `session.compact`, `session.setModel`, `context.request`, `session.compacted`.
+Deferred from the full design: `session.restore` over RPC, `session.setModel`, `context.request`.
 
 ## Security notes
 

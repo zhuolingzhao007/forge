@@ -128,6 +128,16 @@ export function blocksFromSegments(
       if (seg.text) blocks.push({ kind: "text", text: seg.text });
     } else if (seg.type === "thinking") {
       if (seg.text) blocks.push({ kind: "thinking", text: seg.text });
+    } else if (seg.type === "compaction") {
+      blocks.push({
+        kind: "compaction",
+        reason: seg.reason || "threshold",
+        tokensBefore: seg.tokensBefore || 0,
+        summary: seg.summary || "",
+        aborted: seg.aborted === true,
+        errorMessage: seg.errorMessage || "",
+        pending: seg.done === false,
+      });
     } else if (seg.type === "tool") {
       const tool = resolveTool(seg, index);
       const last = blocks[blocks.length - 1];

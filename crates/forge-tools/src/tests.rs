@@ -430,6 +430,137 @@
         let _ = std::fs::remove_dir_all(root);
     }
 
+    struct AnswerGate;
+    #[async_trait]
+    impl UserQuestionGate for AnswerGate {
+        async fn ask(&self, request: &UserQuestionRequest) -> String {
+            assert_eq!(request.question, "Which option?");
+            assert_eq!(request.options, vec!["A".to_string(), "B".to_string()]);
+            assert!(request.allow_free_text);
+            "Option B".into()
+        }
+    }
+
+    #[tokio::test]
+    async fn ask_user_requires_question_and_returns_gate_answer_or_fallback() {
+        let root = temp_root("ask-user");
+        let invalid = ToolGateway::new(&root, WritePolicy::Allow)
+            .unwrap()
+            .execute(params("ask_user", json!({"question": "  "})))
+            .await;
+        assert_eq!(invalid.error.unwrap().code, "INVALID_ARGUMENT");
+
+        let gateway = ToolGateway::new(&root, WritePolicy::Allow)
+            .unwrap()
+            .with_question_gate(Arc::new(AnswerGate));
+        let answered = gateway
+            .execute(params("ask_user", json!({"question": "Which option?", "options": ["A", "B"]})))
+            .await;
+        assert!(answered.success);
+        assert!(answered.content[0].text.contains("Option B"));
+        assert_eq!(answered.metadata["answer"], "Option B");
+
+        let fallback = ToolGateway::new(&root, WritePolicy::Allow)
+            .unwrap()
+            .execute(params("ask_user", json!({"question": "Which option?"})))
+            .await;
+        assert!(fallback.success);
+        assert!(fallback.content[0].text.contains("no interactive user"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn checkpoint_dir_records_pre_edit_backups_once_per_file() {
+        let root = temp_root("checkpoint-root");
+        let store = temp_root("checkpoint-store");
+        let storage = Arc::new(forge_store::Storage::open_in_memory().unwrap());
+        let gateway = ToolGateway::new(&root, WritePolicy::Allow)
+            .unwrap()
+            .with_storage(storage, Some(forge_domain::RunId::from("run-1")))
+            .with_checkpoint_dir(store.clone());
+        let created = gateway
+            .execute(params("write_file", json!({"path": "new.txt", "content": "v1"})))
+            .await;
+        assert!(created.success);
+        let read = gateway.execute(params("read_file", json!({"path": "new.txt"}))).await;
+        let hash = read.metadata["sha256"].as_str().unwrap().to_string();
+        let edited = gateway
+            .execute(params(
+                "edit_file",
+                json!({"path": "new.txt", "expected_hash": hash, "edits": [{"old_text": "v1", "new_text": "v2"}]}),
+            ))
+            .await;
+        assert!(edited.success);
+        let read = gateway.execute(params("read_file", json!({"path": "new.txt"}))).await;
+        let hash = read.metadata["sha256"].as_str().unwrap().to_string();
+        let edited_again = gateway
+            .execute(params(
+                "edit_file",
+                json!({"path": "new.txt", "expected_hash": hash, "edits": [{"old_text": "v2", "new_text": "v3"}]}),
+            ))
+            .await;
+        assert!(edited_again.success);
+
+        let run_dir = store.join("run-1");
+        let manifest: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(run_dir.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(manifest.len(), 1, "one entry per file: {manifest:?}");
+        assert_eq!(manifest[0]["path"], "new.txt");
+        assert_eq!(manifest[0]["existed"], false);
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(store);
+    }
+
+    struct PlanGate {
+        approved: bool,
+    }
+    #[async_trait]
+    impl PlanApprovalGate for PlanGate {
+        async fn review(&self, plan: &Value, run_id: Option<&str>) -> PlanDecision {
+            assert_eq!(plan["objective"], "Ship feature");
+            assert_eq!(run_id, Some("run-plan"));
+            PlanDecision {
+                approved: self.approved,
+                feedback: if self.approved { String::new() } else { "split the task".into() },
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn submit_plan_waits_for_gate_decision_and_records_only_approved_plans() {
+        let root = temp_root("plan-gate");
+        let storage = Arc::new(forge_store::Storage::open_in_memory().unwrap());
+        let plan = json!({
+            "objective": "Ship feature",
+            "acceptanceCriteria": [],
+            "tasks": [{
+                "localId": "a",
+                "objective": "Do A",
+                "dependsOn": [],
+                "skills": [],
+                "writeScope": ["src/**"],
+                "acceptanceIds": []
+            }]
+        });
+        let reject = ToolGateway::new(&root, WritePolicy::Allow)
+            .unwrap()
+            .with_storage(storage.clone(), Some(forge_domain::RunId::from("run-plan")))
+            .with_plan_gate(Arc::new(PlanGate { approved: false }));
+        let rejected = reject.execute(params("submit_plan", plan.clone())).await;
+        assert_eq!(rejected.error.unwrap().code, "PLAN_REJECTED");
+        assert!(storage.latest_plan_revision("run-plan").unwrap().is_none());
+
+        let approve = ToolGateway::new(&root, WritePolicy::Allow)
+            .unwrap()
+            .with_storage(storage.clone(), Some(forge_domain::RunId::from("run-plan")))
+            .with_plan_gate(Arc::new(PlanGate { approved: true }));
+        let accepted = approve.execute(params("submit_plan", plan)).await;
+        assert!(accepted.success);
+        assert_eq!(accepted.metadata["approved"], true);
+        assert!(storage.latest_plan_revision("run-plan").unwrap().is_some());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn workspace_files_skips_build_dirs_and_returns_sorted_relative_paths() {
         let root = temp_root("workspace-files");

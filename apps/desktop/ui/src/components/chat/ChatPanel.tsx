@@ -1,5 +1,6 @@
 import { effect, Scroll, signal, Text, View } from "nsh";
 import type { InputRef, ScrollRef } from "nsh";
+import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import { statusLabel, statusTone, strategyLabel } from "../../ui/format";
 import { NoticeBar, PageContent, PageHeader, PageView } from "../../ui/page";
@@ -54,7 +55,7 @@ export function ChatPanel(props: { state: AppState }) {
       lv.tools.length;
       const segments = lv.segments || [];
       for (const seg of segments) {
-        if (seg.type !== "tool") seg.text.length;
+        if (seg.type === "text" || seg.type === "thinking") seg.text.length;
       }
     }
     const team = s.teamRun();
@@ -66,6 +67,22 @@ export function ChatPanel(props: { state: AppState }) {
   });
 
   const doSend = () => {
+    const command = s.draft().trim();
+    if (command === "/compact") {
+      s.draft.set("");
+      void s.compactContext();
+      return;
+    }
+    if (command === "/new") {
+      s.draft.set("");
+      s.newTask();
+      return;
+    }
+    if (command === "/stop") {
+      s.draft.set("");
+      void s.cancel();
+      return;
+    }
     autoScroll.set(true);
     void s.send();
   };
@@ -92,6 +109,29 @@ export function ChatPanel(props: { state: AppState }) {
   };
   const headerStatusLabel = () => (headerStatus() === "idle" ? "就绪" : statusLabel(headerStatus()));
   const strategy = () => strategyLabel(s.runMeta()?.strategy || "focused");
+  const contextUsage = () => (s.live() && s.live()!.contextUsage ? s.live()!.contextUsage : s.contextUsage());
+  const contextLabel = () => {
+    const cu = contextUsage();
+    if (!cu || !cu.contextWindow) return "";
+    if (cu.tokens === null || cu.tokens === undefined) return "上下文 已压缩";
+    const pct = cu.percent !== null && cu.percent !== undefined ? cu.percent : (cu.tokens / cu.contextWindow) * 100;
+    return `上下文 ${Math.round(pct)}%`;
+  };
+  const contextTone = () => {
+    const cu = contextUsage();
+    if (!cu || cu.tokens === null || cu.tokens === undefined || !cu.contextWindow) return "text-muted-foreground";
+    const pct = cu.percent !== null && cu.percent !== undefined ? cu.percent : (cu.tokens / cu.contextWindow) * 100;
+    if (pct >= 90) return "text-danger";
+    if (pct >= 75) return "text-warning";
+    return "text-muted-foreground";
+  };
+  const INTERRUPTED = ["executing", "verifying", "recovering", "paused", "created"];
+  const interrupted = () => {
+    if (s.busy() || s.teamRun() !== null) return null;
+    const meta = s.runMeta();
+    if (!meta || !meta.id || !INTERRUPTED.includes(meta.status)) return null;
+    return meta;
+  };
 
   return (
     <PageView>
@@ -99,6 +139,18 @@ export function ChatPanel(props: { state: AppState }) {
         <Text class="text-[13px] text-foreground flex-1 truncate" style={{ fontWeight: 600 }}>
           {title()}
         </Text>
+        <If when={contextLabel() !== ""}>
+          <Btn
+            variant="pill"
+            disabled={s.busy() || s.teamRunning()}
+            onPress={() => void s.compactContext()}
+            accessibilityLabel="上下文用量，点击压缩上下文"
+            testID="context-compact"
+            style={{ height: 26 }}
+          >
+            <Text class={"text-[11px] " + contextTone()} style={{ fontWeight: 550 }}>{contextLabel()}</Text>
+          </Btn>
+        </If>
         <Chip label={strategy()} tone="accent" />
         <Chip label={headerStatusLabel()} tone={statusTone(headerStatus())} />
         <IconBtn
@@ -111,6 +163,21 @@ export function ChatPanel(props: { state: AppState }) {
       </PageHeader>
 
       <NoticeBar message={() => s.notice()} />
+
+      <If when={interrupted() !== null}>
+        <View class="flex-row items-center gap-2 border-b border-warning bg-warning-weak px-4 py-2">
+          <View class="text-warning">
+            <Icon name="circle-alert" size={13} />
+          </View>
+          <Text class="text-[12px] text-warning flex-1">
+            上次运行被中断（{statusLabel(interrupted()!.status)}），可继续完成任务。
+          </Text>
+          <Btn variant="pill" onPress={() => void s.resumeInterrupted()} testID="resume-interrupted">
+            <Icon name="play" size={11} />
+            <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>继续任务</Text>
+          </Btn>
+        </View>
+      </If>
 
       <Scroll
         ref={scrollRef}
@@ -171,7 +238,7 @@ export function ChatPanel(props: { state: AppState }) {
         onThinkingChange={s.setThinkingLevel}
         policy={s.approvalPolicy}
         onPolicyChange={(v) => void s.setApprovalPolicy(v)}
-        locked={s.anyBusy}
+        locked={s.teamRunning}
         attachments={{
           list: s.attachments,
           remove: s.removeAttachment,

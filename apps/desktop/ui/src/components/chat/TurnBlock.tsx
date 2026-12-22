@@ -1,14 +1,16 @@
 import { View } from "nsh";
 import type { ChatBlock } from "../../types";
 import { MarkdownText } from "../../ui/markdown";
+import { CompactionBlock } from "./CompactionBlock";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { ToolStrip } from "./ToolStrip";
 
 type TextBlock = Extract<ChatBlock, { kind: "text" }>;
 type ThinkingBlockModel = Extract<ChatBlock, { kind: "thinking" }>;
 type ToolsBlock = Extract<ChatBlock, { kind: "tools" }>;
+type CompactionBlockModel = Extract<ChatBlock, { kind: "compaction" }>;
 
-/** One chronological assistant block: reply text, reasoning, or a run of tool calls. */
+/** One chronological assistant block: reply text, reasoning, tools, or a compaction marker. */
 export function TurnBlockView(props: {
   turnId: () => string;
   block: () => ChatBlock;
@@ -21,6 +23,8 @@ export function TurnBlockView(props: {
   const b = () => props.block();
   const scope = () => props.turnId() + ":block:" + props.index();
   const thinkKey = () => scope() + ":think";
+  const compactKey = () => scope() + ":compact";
+  const compactOpen = () => props.expanded(compactKey()) === true;
   const streaming = () => props.running() && props.last();
   const thinkOpen = () => {
     const explicit = props.expanded(thinkKey());
@@ -56,6 +60,19 @@ export function TurnBlockView(props: {
           running={toolsRunning}
           expanded={props.expanded}
           onExpandedChange={props.onExpandedChange}
+        />
+      </If>
+      <If when={b().kind === "compaction"}>
+        <CompactionBlock
+          scope={scope}
+          reason={() => (b() as CompactionBlockModel).reason}
+          tokensBefore={() => (b() as CompactionBlockModel).tokensBefore}
+          summary={() => (b() as CompactionBlockModel).summary}
+          aborted={() => (b() as CompactionBlockModel).aborted}
+          errorMessage={() => (b() as CompactionBlockModel).errorMessage}
+          pending={() => (b() as CompactionBlockModel).pending}
+          open={compactOpen}
+          onToggle={() => props.onExpandedChange(compactKey(), !compactOpen())}
         />
       </If>
     </View>

@@ -10,8 +10,8 @@ use forge_protocol::runtime::{PromptImage, SessionCreateParams, SessionPersisten
 use forge_runtime::{PiRuntime, RuntimeOptions};
 use forge_store::NewEvent;
 use forge_tools::{
-    extend_context_tools, session_tool_names, ApprovalGate, ApprovalRequest, SessionToolRouter, ToolGateway,
-    WritePolicy, CONTEXT_MODE_INSTRUCTIONS,
+    extend_context_tools, session_tool_names, ApprovalGate, ApprovalRequest, PlanApprovalGate, PlanDecision,
+    SessionToolRouter, ToolGateway, UserQuestionGate, UserQuestionRequest, WritePolicy, CONTEXT_MODE_INSTRUCTIONS,
 };
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
@@ -23,8 +23,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod attachments;
+mod compact;
 mod engineering;
 mod files;
+mod git;
 mod tasks;
 mod team;
 mod tool_retry;
@@ -156,6 +158,7 @@ mod handlers;
 mod ui_live;
 mod ui_settings;
 
+pub(crate) use compact::*;
 pub(crate) use handlers::*;
 pub(crate) use tasks::*;
 pub(crate) use ui_live::*;
@@ -548,6 +551,16 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             rx.recv().map_err(|e| e.to_string())?
         }
         "/task/delete" => delete_task_route(&data_dir, &params),
+        "/run/undo" => undo_run_route(&data_dir, &params),
+        "/thread/compact" => {
+            let data_dir = data_dir.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            tokio_rt().spawn(async move {
+                let res = compact_thread_route(&data_dir, &params).await;
+                let _ = tx.send(res);
+            });
+            rx.recv().map_err(|e| e.to_string())?
+        }
         "/thread/policy" => {
             let thread_id = params.get("threadId").and_then(|v| v.as_str()).ok_or("missing threadId")?;
             let policy = params.get("policy").and_then(|v| v.as_str()).ok_or("missing policy")?;
@@ -561,7 +574,29 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             let run_id = params.get("run_id").and_then(|v| v.as_str()).ok_or("missing run_id")?;
             cancel_set().lock().map_err(|e| e.to_string())?.insert(run_id.to_string());
             release_approvals_for_run(run_id);
+            release_questions_for_run(run_id);
+            release_plans_for_run(run_id);
             Ok(json!({"ok": true}).to_string())
+        }
+        "/plan/decide" => {
+            let id = params.get("id").and_then(|v| v.as_str()).ok_or("missing id")?;
+            let approved = params.get("approved").and_then(|v| v.as_bool()).unwrap_or(false);
+            let feedback = params
+                .get("feedback")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            let ok = decide_pending_plan(id, approved, truncate_chars(feedback, 2000));
+            Ok(json!({"ok": ok, "approved": approved}).to_string())
+        }
+        "/answer" => {
+            let id = params.get("id").and_then(|v| v.as_str()).ok_or("missing id")?;
+            let answer = params.get("answer").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+            if answer.is_empty() {
+                return Err("answer is empty".into());
+            }
+            let ok = answer_pending_question(id, truncate_chars(answer, 4000));
+            Ok(json!({"ok": ok}).to_string())
         }
         "/approve" => {
             let id = params.get("id").and_then(|v| v.as_str()).ok_or("missing id")?;
@@ -632,6 +667,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         other if other.starts_with("/fabric/") || other.starts_with("/graph/") || other.starts_with("/evolution/") || other.starts_with("/lab/") => {
             engineering::handle(other, &params, &data_dir)
         }
+        other if other.starts_with("/git/") => git::handle(other, &params, &data_dir),
         other => Err(format!("unknown route: {other}")),
     }
 }

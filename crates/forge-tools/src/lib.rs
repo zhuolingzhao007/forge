@@ -11,7 +11,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -76,6 +76,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "get_project_info",
     "submit_plan",
     "submit_result",
+    "ask_user",
 ];
 
 const MAX_READ_BYTES: u64 = 1_000_000;
@@ -197,6 +198,31 @@ pub enum WritePolicy {
     Ask(Arc<dyn ApprovalGate>),
 }
 
+/// Structured clarification request from the model to the interactive user.
+pub struct UserQuestionRequest {
+    pub question: String,
+    pub options: Vec<String>,
+    pub allow_free_text: bool,
+    pub run_id: Option<String>,
+}
+
+#[async_trait]
+pub trait UserQuestionGate: Send + Sync {
+    async fn ask(&self, request: &UserQuestionRequest) -> String;
+}
+
+/// User decision on a submitted plan (approve, or reject with optional feedback).
+#[derive(Debug, Clone)]
+pub struct PlanDecision {
+    pub approved: bool,
+    pub feedback: String,
+}
+
+#[async_trait]
+pub trait PlanApprovalGate: Send + Sync {
+    async fn review(&self, plan: &Value, run_id: Option<&str>) -> PlanDecision;
+}
+
 pub struct ToolGateway {
     root: PathBuf,
     policy: WritePolicy,
@@ -212,6 +238,11 @@ pub struct ToolGateway {
     read_ledger: Mutex<HashMap<String, String>>,
     probes: Mutex<forge_intelligence::ProbeManager>,
     codegraph: Arc<dyn forge_codegraph::CodeGraphProvider>,
+    question_gate: Option<Arc<dyn UserQuestionGate>>,
+    /// Optional directory where pre-edit file backups are stored per run for undo.
+    checkpoint_dir: Option<PathBuf>,
+    checkpoint_paths: Mutex<HashSet<String>>,
+    plan_gate: Option<Arc<dyn PlanApprovalGate>>,
 }
 
 struct ToolFailure {
@@ -402,7 +433,72 @@ impl ToolGateway {
             read_ledger: Mutex::new(HashMap::new()),
             probes: Mutex::new(forge_intelligence::ProbeManager::default()),
             codegraph: Arc::new(forge_codegraph::LocalCodeGraphProvider::new()),
+            question_gate: None,
+            checkpoint_dir: None,
+            checkpoint_paths: Mutex::new(HashSet::new()),
+            plan_gate: None,
         })
+    }
+
+    /// Require user approval before a submitted plan is accepted.
+    pub fn with_plan_gate(mut self, gate: Arc<dyn PlanApprovalGate>) -> Self {
+        self.plan_gate = Some(gate);
+        self
+    }
+
+    /// Store pre-edit copies of touched files under `<dir>/<run_id>` so the run can be undone.
+    pub fn with_checkpoint_dir(mut self, dir: PathBuf) -> Self {
+        self.checkpoint_dir = Some(dir);
+        self
+    }
+
+    /// Attach an interactive clarification gate used by the `ask_user` tool.
+    pub fn with_question_gate(mut self, gate: Arc<dyn UserQuestionGate>) -> Self {
+        self.question_gate = Some(gate);
+        self
+    }
+
+    /// Asks the user a structured question; without a gate (CLI/team workers)
+    /// returns a fallback instruction so the model continues with stated assumptions.
+    async fn ask_user(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
+        let question = args
+            .get("question")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| ToolFailure::new("INVALID_ARGUMENT", "ask_user requires a non-empty question"))?
+            .to_string();
+        let options: Vec<String> = args
+            .get("options")
+            .and_then(|v| v.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .take(6)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let allow_free_text = args.get("allowFreeText").and_then(|v| v.as_bool()).unwrap_or(true) || options.is_empty();
+        let answer = match &self.question_gate {
+            Some(gate) => {
+                gate.ask(&UserQuestionRequest {
+                    question: question.clone(),
+                    options: options.clone(),
+                    allow_free_text,
+                    run_id: self.run_id.as_ref().map(|r| r.to_string()),
+                })
+                .await
+            }
+            None => "(no interactive user is available; proceed with your best judgment and state your assumption)".into(),
+        };
+        Ok(ToolExecuteResult::text(
+            format!("User answered: {answer}"),
+            json!({"question": question, "answer": answer}),
+        ))
     }
 
     /// Replace the code-graph provider (external MCP / tree-sitter / LSP adapters
@@ -490,8 +586,9 @@ impl ToolGateway {
             "ctx_stats" => self.ctx_stats(),
             "ctx_purge" => self.ctx_purge(args).await,
             "get_project_info" => Ok(self.project_info()),
-            "submit_plan" => Ok(self.submit_plan(args)),
+            "submit_plan" => self.submit_plan(args).await,
             "submit_result" => Ok(self.submit_result(args)),
+            "ask_user" => self.ask_user(args).await,
             other => Err(ToolFailure::new("UNKNOWN_TOOL", format!("unknown tool: {other}"))),
         };
         match outcome {

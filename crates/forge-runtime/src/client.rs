@@ -126,6 +126,15 @@ impl RpcClient {
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, ClientError> {
+        self.request_with_timeout(method, params, self.shared.request_timeout).await
+    }
+
+    pub async fn request_with_timeout(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, ClientError> {
         let id = format!("rust-{}", self.shared.next_id.fetch_add(1, Ordering::SeqCst));
         let (tx, rx) = oneshot::channel();
         self.shared.pending.lock().unwrap().insert(id.clone(), Pending { tx });
@@ -137,7 +146,7 @@ impl RpcClient {
             return Err(ClientError::Disconnected);
         }
 
-        match tokio::time::timeout(self.shared.request_timeout, rx).await {
+        match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(ClientError::Disconnected),
             Err(_) => {

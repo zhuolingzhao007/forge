@@ -1,5 +1,45 @@
 use super::*;
 
+/// Project rule files injected into agent system prompts so workspace conventions
+/// (AGENTS.md / CLAUDE.md / .agent/memory.md) apply without the user restating them.
+pub(crate) fn workspace_instructions(root: &Path) -> Vec<(String, String)> {
+    const MAX_FILE_CHARS: usize = 8000;
+    const MAX_TOTAL_CHARS: usize = 16000;
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut total = 0usize;
+    for rel in ["AGENTS.md", "CLAUDE.md", ".agent/memory.md"] {
+        let Ok(text) = std::fs::read_to_string(root.join(rel)) else { continue };
+        let trimmed = text.trim();
+        if trimmed.is_empty() || out.iter().any(|(_, existing)| existing == trimmed) {
+            continue;
+        }
+        let remaining = MAX_TOTAL_CHARS.saturating_sub(total);
+        if remaining == 0 {
+            break;
+        }
+        let content = truncate_chars(trimmed, MAX_FILE_CHARS.min(remaining));
+        total += content.chars().count();
+        out.push((rel.to_string(), content));
+    }
+    out
+}
+
+pub(crate) fn project_instruction_items(root: &Path, priority: u32) -> Vec<ContextItem> {
+    workspace_instructions(root)
+        .into_iter()
+        .map(|(name, content)| {
+            ContextItem::new(
+                &format!("project-instructions:{name}"),
+                "instruction",
+                format!("Project instructions from {name} (follow them unless the user overrides):\n{content}"),
+                priority,
+                1.0,
+                true,
+            )
+        })
+        .collect()
+}
+
 pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, String> {
     let workspace = params.get("workspace").and_then(|v| v.as_str()).ok_or("missing workspace")?.to_string();
     let raw_prompt = params.get("prompt").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
@@ -201,13 +241,16 @@ pub(crate) async fn run_agent_background(
             ToolGateway::new(&workspace, policy)
                 .map_err(|e| e.to_string())?
                 .with_storage(forge.storage.clone(), Some(forge_domain::RunId::from(run_id.as_str())))
-                .with_context_mode(context_mode),
+                .with_context_mode(context_mode)
+                .with_checkpoint_dir(data_dir.join("checkpoints"))
+                .with_question_gate(Arc::new(UiQuestionGate { run_id: run_id.clone() }))
+                .with_plan_gate(Arc::new(UiPlanGate { run_id: run_id.clone() })),
         );
         tool_router().register(&session_id, gateway);
         let runtime = shared_runtime(&data_dir).await?;
         let invocation_id = format!("invocation-{run_id}");
         let registry = SkillRegistry::load_dir(&resources_dir().join("skills")).unwrap_or_default();
-        const BASE_INSTRUCTIONS: &str = "You are Forge's coding agent. Read files before editing; read_file returns a `[metadata]` JSON line whose `sha256` field (BLAKE3, whole file) must be passed verbatim as expected_hash to edit_file/write_file. Never compute hashes externally. Never modify source files through run_command (no python/sed heredocs, redirection or tee): always use edit_file/write_file so write scope, conflict checks and the edit journal apply. Stay inside the workspace. Be efficient: search first and read only relevant line ranges with read_file offset/limit; implement the change and run tests instead of reading unrelated files. Do not stop until the requested task is complete. Keep answers concise.";
+        const BASE_INSTRUCTIONS: &str = "You are Forge's coding agent. Read files before editing; read_file returns a `[metadata]` JSON line whose `sha256` field (BLAKE3, whole file) must be passed verbatim as expected_hash to edit_file/write_file. Never compute hashes externally. Never modify source files through run_command (no python/sed heredocs, redirection or tee): always use edit_file/write_file so write scope, conflict checks and the edit journal apply. Stay inside the workspace. Be efficient: search first and read only relevant line ranges with read_file offset/limit; implement the change and run tests instead of reading unrelated files. For multi-step tasks or changes touching multiple files, call submit_plan first with a concise plan; the user approves or rejects it before you edit, so wait for the result and revise on rejection. When a decision or missing requirement would change the implementation and the code cannot resolve it, call ask_user with a concise question and 2-6 short options instead of guessing. Do not stop until the requested task is complete. Keep answers concise.";
         let base_instructions = if context_mode {
             format!("{BASE_INSTRUCTIONS}\n\n{CONTEXT_MODE_INSTRUCTIONS}")
         } else {
@@ -217,6 +260,7 @@ pub(crate) async fn run_agent_background(
             ContextItem::new("base-instructions", "instruction", base_instructions, 100, 1.0, true),
             ContextItem::new("objective", "objective", prompt.clone(), 90, 1.0, true),
         ];
+        items.extend(project_instruction_items(&workspace, 85));
         for skill in registry.select_for_phase("implement").into_iter().take(2) {
             used_skills.push(skill.id.clone());
             items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 70, 0.9, false));
@@ -371,8 +415,70 @@ pub(crate) async fn run_agent_background(
                         eprintln!("[forge] checkpoint failed: {err}");
                     }
                 }
+                "agent.retryStart" => {
+                    let attempt = read_u64(params, "attempt");
+                    let max_attempts = read_u64(params, "maxAttempts").max(attempt);
+                    let delay_ms = read_u64(params, "delayMs");
+                    update_live(&run_id, |l| {
+                        l.status = format!(
+                            "模型请求失败，{:.1}s 后重试（{attempt}/{max_attempts}）…",
+                            delay_ms as f64 / 1000.0
+                        );
+                    });
+                }
+                "agent.retryEnd" => {
+                    let ok = params.get("success").and_then(|v| v.as_bool()).unwrap_or(false);
+                    update_live(&run_id, |l| {
+                        if ok {
+                            l.status = "模型重试成功，继续处理…".into();
+                        }
+                    });
+                }
+                "agent.compactionStart" => {
+                    let reason = event_field(params, "reason").to_string();
+                    update_live(&run_id, |l| {
+                        l.status = "正在压缩上下文…".into();
+                        l.push_compaction(LiveCompaction {
+                            reason,
+                            tokens_before: 0,
+                            summary: String::new(),
+                            aborted: false,
+                            error_message: None,
+                            done: false,
+                        });
+                    });
+                }
+                "agent.compactionEnd" => {
+                    let reason = event_field(params, "reason").to_string();
+                    let aborted = params.get("aborted").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let error = params
+                        .get("errorMessage")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let result = params.get("result").filter(|v| v.is_object());
+                    let tokens_before = result.and_then(|r| r.get("tokensBefore")).and_then(|v| v.as_u64()).unwrap_or(0);
+                    let summary = result
+                        .and_then(|r| r.get("summary"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let context_usage = params.get("contextUsage").filter(|v| v.is_object()).cloned();
+                    update_live(&run_id, |l| {
+                        if let Some(cu) = context_usage {
+                            l.context_usage = Some(cu);
+                        }
+                        l.finish_compaction(&reason, tokens_before, summary, aborted, error);
+                        l.status = "上下文已压缩".into();
+                    });
+                }
                 "agent.usage" => {
-                    update_live(&run_id, |l| accumulate_usage(&mut l.usage, params));
+                    update_live(&run_id, |l| {
+                        accumulate_usage(&mut l.usage, params);
+                        if let Some(cu) = params.get("contextUsage").filter(|v| v.is_object()) {
+                            l.context_usage = Some(cu.clone());
+                        }
+                    });
                 }
                 "agent.completed" => {
                     if let Err(err) = recovery.checkpoint(
@@ -410,6 +516,8 @@ pub(crate) async fn run_agent_background(
 
     tool_router().unregister(&session_id);
     release_approvals_for_run(&run_id);
+    release_questions_for_run(&run_id);
+    release_plans_for_run(&run_id);
     if let Ok(mut set) = cancel_set().lock() {
         set.remove(&run_id);
     }
@@ -420,13 +528,13 @@ pub(crate) async fn run_agent_background(
         Ok(other) => other.as_str().to_string(),
         Err(err) => format!("失败: {err}"),
     };
-    let (snapshot_text, snapshot_segments, snapshot_usage, snapshot_model, snapshot_error) = live_map()
+    let (snapshot_text, snapshot_segments, snapshot_usage, snapshot_model, snapshot_context_usage, snapshot_error) = live_map()
         .lock()
         .ok()
         .and_then(|map| map.get(&run_id).cloned())
         .map(|l| {
             let segments = l.segments_json();
-            (l.text, segments, l.usage, l.model, l.error.or_else(|| result.as_ref().err().cloned()))
+            (l.text, segments, l.usage, l.model, l.context_usage, l.error.or_else(|| result.as_ref().err().cloned()))
         })
         .unwrap_or_else(|| {
             (
@@ -434,6 +542,7 @@ pub(crate) async fn run_agent_background(
                 Vec::new(),
                 TokenUsage::default(),
                 String::new(),
+                None,
                 result.as_ref().err().cloned(),
             )
         });
@@ -448,6 +557,8 @@ pub(crate) async fn run_agent_background(
         l.status = status_label.clone();
         l.finished_at = Some(now_ms());
         l.pending_approval = None;
+        l.pending_question = None;
+        l.pending_plan = None;
         if let Err(err) = &result {
             l.error = Some(err.clone());
             l.text.push_str(&format!("\n错误: {err}"));
@@ -462,6 +573,7 @@ pub(crate) async fn run_agent_background(
             "threadId": thread_id,
             "model": snapshot_model,
             "usage": snapshot_usage.json(),
+            "contextUsage": snapshot_context_usage,
             "durationMs": duration_ms,
             "error": snapshot_error,
             "attachments": attachment_meta,
@@ -569,6 +681,7 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
     let mut attachments: Vec<Value> = Vec::new();
     let mut skills: Vec<String> = Vec::new();
     let mut segments: Vec<Value> = Vec::new();
+    let mut context_usage: Option<Value> = None;
     for event in &events {
         if event.event_type == "agent.transcript" {
             if let Ok(v) = serde_json::from_str::<Value>(&event.payload_json) {
@@ -599,7 +712,19 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
                 if let Some(arr) = v.get("skills").and_then(|x| x.as_array()) {
                     skills = arr.iter().filter_map(|s| s.as_str()).map(str::to_string).collect();
                 }
+                if let Some(cu) = v.get("contextUsage").filter(|x| x.is_object()) {
+                    context_usage = Some(cu.clone());
+                }
                 transcript_error = v.get("error").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+            }
+        } else if event.event_type == "thread.compacted" {
+            if let Ok(v) = serde_json::from_str::<Value>(&event.payload_json) {
+                if let Some(segment) = v.get("segment") {
+                    segments.push(segment.clone());
+                }
+                if let Some(cu) = v.get("contextUsage").filter(|x| x.is_object()) {
+                    context_usage = Some(cu.clone());
+                }
             }
         }
     }
@@ -676,6 +801,7 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
         "segments": segments,
         "threadId": thread_id,
         "usage": usage,
+        "contextUsage": context_usage,
         "model": model,
         "modelRef": model_ref,
         "skills": skills,

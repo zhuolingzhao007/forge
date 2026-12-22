@@ -104,6 +104,25 @@ impl PiRuntime {
             .map(|_| ())
     }
 
+    /// Compacts the restored session history into a summary; returns the runtime's
+    /// `{summary, firstKeptEntryId, tokensBefore, contextUsage}` payload.
+    pub async fn compact_session(
+        &self,
+        session_id: &str,
+        custom_instructions: Option<&str>,
+    ) -> Result<serde_json::Value, RuntimeError> {
+        // Summarizing a large history is an extra model call; allow more than the default 30s.
+        let value = self
+            .client()
+            .request_with_timeout(
+                "session.compact",
+                json!({"sessionId": session_id, "customInstructions": custom_instructions}),
+                std::time::Duration::from_secs(300),
+            )
+            .await?;
+        Ok(value)
+    }
+
     pub async fn shutdown(&self) -> Result<(), RuntimeError> {
         self.call::<serde_json::Value>("runtime.shutdown", json!({}))
             .await

@@ -117,10 +117,11 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
         release_approvals_for_run(id);
     }
 
-    // Best-effort cleanup of persisted Pi sessions, staged attachments and per-conversation policy.
+    // Best-effort cleanup of persisted Pi sessions, staged attachments, per-conversation policy and undo backups.
     let sessions_dir = data_dir.join("sessions");
     let attachments_dir = data_dir.join("attachments");
     let policies_dir = data_dir.join("policies");
+    let checkpoints_dir = data_dir.join("checkpoints");
     for id in std::iter::once(task_id.to_string())
         .chain(ids.iter().cloned())
         .chain(thread_ids.iter().cloned())
@@ -128,8 +129,122 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
         remove_data_entry(&sessions_dir, &format!("session-{id}"));
         remove_data_entry(&attachments_dir, &id);
         remove_data_entry(&policies_dir, &format!("{id}.json"));
+        remove_data_entry(&checkpoints_dir, &id);
     }
     Ok(json!({"ok": true, "deleted": deleted, "taskId": task_id}).to_string())
+}
+
+/// Restores every file changed by one run (or only `paths`) from the pre-edit backups
+/// captured by the tool gateway.
+pub(crate) fn undo_run_route(data_dir: &Path, params: &Value) -> Result<String, String> {
+    let run_id = params
+        .get("runId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("missing runId")?;
+    if !is_safe_id(run_id) {
+        return Err("invalid runId".into());
+    }
+    let wanted: Option<std::collections::HashSet<String>> = match params.get("paths") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(items)) => {
+            let mut set = std::collections::HashSet::new();
+            for item in items {
+                let rel = item.as_str().ok_or("invalid paths")?;
+                if rel.is_empty()
+                    || Path::new(rel).is_absolute()
+                    || rel.split('/').any(|c| c.is_empty() || c == "." || c == "..")
+                {
+                    return Err("invalid paths".into());
+                }
+                set.insert(rel.to_string());
+            }
+            if set.is_empty() {
+                return Err("missing paths".into());
+            }
+            Some(set)
+        }
+        Some(_) => return Err("invalid paths".into()),
+    };
+    let forge = forge_for(data_dir)?;
+    let run = forge
+        .storage
+        .get_run(run_id)
+        .map_err(|e| e.to_string())?
+        .ok_or("运行记录不存在")?;
+    if let Ok(map) = live_map().lock() {
+        if map.get(run_id).map(|l| l.running).unwrap_or(false) {
+            return Err("任务正在执行，不能撤销修改".into());
+        }
+    }
+    let project = forge
+        .projects
+        .list()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|p| p.id.as_str() == run.project_id.as_str())
+        .ok_or("找不到运行对应的项目")?;
+    let root = std::fs::canonicalize(&project.root).map_err(|e| format!("无法打开项目目录: {e}"))?;
+    let run_dir = data_dir.join("checkpoints").join(run_id);
+    let manifest_text = std::fs::read_to_string(run_dir.join("manifest.json")).map_err(|_| "这轮修改没有可撤销的备份")?;
+    let entries: Vec<Value> = serde_json::from_str(&manifest_text).map_err(|e| format!("撤销清单损坏: {e}"))?;
+    let mut restored = 0usize;
+    let mut removed = 0usize;
+    let mut matched = 0usize;
+    let mut remaining: Vec<Value> = Vec::new();
+    for entry in &entries {
+        let Some(rel) = entry.get("path").and_then(|v| v.as_str()) else { continue };
+        if let Some(wanted) = &wanted {
+            if !wanted.contains(rel) {
+                remaining.push(entry.clone());
+                continue;
+            }
+        }
+        if rel.is_empty() || Path::new(rel).is_absolute() || rel.split('/').any(|c| c.is_empty() || c == "..") {
+            continue;
+        }
+        let target = root.join(rel);
+        if !target.starts_with(&root) {
+            continue;
+        }
+        if entry.get("existed").and_then(|v| v.as_bool()).unwrap_or(false) {
+            let Ok(bytes) = std::fs::read(run_dir.join("files").join(rel)) else {
+                if wanted.is_some() {
+                    remaining.push(entry.clone());
+                }
+                continue;
+            };
+            if let Some(parent) = target.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
+            restored += 1;
+        } else if target.exists() {
+            std::fs::remove_file(&target).map_err(|e| e.to_string())?;
+            removed += 1;
+        }
+        matched += 1;
+        if wanted.is_some() {
+            let _ = std::fs::remove_file(run_dir.join("files").join(rel));
+        }
+    }
+    let remaining_count = if wanted.is_some() {
+        if matched == 0 {
+            return Err("没有找到对应文件的备份".into());
+        }
+        if remaining.is_empty() {
+            let _ = std::fs::remove_dir_all(&run_dir);
+        } else {
+            let manifest = serde_json::to_string(&remaining).map_err(|e| e.to_string())?;
+            std::fs::write(run_dir.join("manifest.json"), manifest).map_err(|e| e.to_string())?;
+        }
+        remaining.len()
+    } else {
+        let _ = std::fs::remove_dir_all(&run_dir);
+        0
+    };
+    Ok(json!({"ok": true, "restored": restored, "removed": removed, "remaining": remaining_count}).to_string())
 }
 
 #[cfg(test)]

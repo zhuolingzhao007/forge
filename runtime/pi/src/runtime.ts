@@ -262,6 +262,15 @@ const TOOL_SCHEMAS: Record<string, { description: string; parameters: TSchema }>
       evidence: Type.Optional(Type.Any()),
     }),
   },
+  ask_user: {
+    description:
+      "Ask the user a concise clarification question when a decision or missing requirement would change the implementation and cannot be resolved from the code. Provide 2-6 short options when the answer is one of a few choices; set allowFreeText=false only if free-form answers are unacceptable. Use this instead of guessing or stalling.",
+    parameters: Type.Object({
+      question: Type.String(),
+      options: Type.Optional(Type.Array(Type.String())),
+      allowFreeText: Type.Optional(Type.Boolean()),
+    }),
+  },
   ...CONTEXT_TOOL_SCHEMAS,
 };
 const ALLOWED_TOOLS = new Set(Object.keys(TOOL_SCHEMAS));
@@ -365,6 +374,8 @@ export class PiRuntimeAdapter {
         return this.prompt(params);
       case "session.abort":
         return this.abort(params);
+      case "session.compact":
+        return this.compact(params);
       case "session.close":
         return this.closeSession(params);
       default:
@@ -553,6 +564,24 @@ export class PiRuntimeAdapter {
     return {};
   }
 
+  private async compact(params: any): Promise<unknown> {
+    const sessionId = requireString(params, "sessionId");
+    const record = this.sessions.get(sessionId);
+    if (!record) throw new RpcError(-32002, `session not found: ${sessionId}`);
+    if (record.streaming) throw new RpcError(-32001, `session is busy: ${sessionId}`);
+    const customInstructions =
+      typeof params.customInstructions === "string" && params.customInstructions.trim()
+        ? params.customInstructions.trim()
+        : undefined;
+    const result = await record.session.compact(customInstructions);
+    return {
+      summary: result.summary,
+      firstKeptEntryId: result.firstKeptEntryId,
+      tokensBefore: result.tokensBefore,
+      contextUsage: record.session.getContextUsage() ?? null,
+    };
+  }
+
   private async closeSession(params: any): Promise<unknown> {
     const sessionId = requireString(params, "sessionId");
     const record = this.sessions.get(sessionId);
@@ -692,12 +721,52 @@ export class PiRuntimeAdapter {
           },
         };
         record.currentRequest = undefined;
+        const contextUsage = record.session.getContextUsage() ?? null;
         if (message.usage) {
-          this.peer.notify("agent.usage", { ...base, usage: message.usage, timing });
+          this.peer.notify("agent.usage", { ...base, usage: message.usage, timing, contextUsage });
         } else {
-          this.peer.notify("agent.usage", { ...base, timing });
+          this.peer.notify("agent.usage", { ...base, timing, contextUsage });
         }
       }
+      return;
+    }
+
+    if (event.type === "compaction_start") {
+      this.peer.notify("agent.compactionStart", { ...base, reason: event.reason });
+      return;
+    }
+
+    if (event.type === "compaction_end") {
+      this.peer.notify("agent.compactionEnd", {
+        ...base,
+        reason: event.reason,
+        result: event.result ?? null,
+        aborted: event.aborted,
+        willRetry: event.willRetry,
+        errorMessage: event.errorMessage ?? null,
+        contextUsage: record.session.getContextUsage() ?? null,
+      });
+      return;
+    }
+
+    if (event.type === "auto_retry_start") {
+      this.peer.notify("agent.retryStart", {
+        ...base,
+        attempt: event.attempt,
+        maxAttempts: event.maxAttempts,
+        delayMs: event.delayMs,
+        errorMessage: event.errorMessage,
+      });
+      return;
+    }
+
+    if (event.type === "auto_retry_end") {
+      this.peer.notify("agent.retryEnd", {
+        ...base,
+        success: event.success,
+        attempt: event.attempt,
+        finalError: event.finalError ?? null,
+      });
       return;
     }
 

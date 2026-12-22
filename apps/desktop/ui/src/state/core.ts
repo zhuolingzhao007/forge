@@ -4,6 +4,7 @@ import { groupTasks } from "../lib/tasks";
 import type {
   ChatAttachment,
   ChatTurn,
+  ContextUsage,
   EventItem,
   ExperienceItem,
   FileItem,
@@ -27,7 +28,7 @@ import type {
   VerificationItem,
 } from "../types";
 
-export type NavPage = "chat" | "runs" | "team" | "verify" | "knowledge" | "fabric" | "graph" | "evolution" | "lab";
+export type NavPage = "chat" | "runs" | "team" | "verify" | "knowledge" | "fabric" | "graph" | "evolution" | "lab" | "git";
 
 export const DEFAULT_SETTINGS: UiSettings = {
   model: "auto",
@@ -63,6 +64,10 @@ export function createCore() {
   /** Follow-ups queued while the active run is executing; auto-sent in order when it finishes. */
   const followUps = signal<QueuedFollowUp[]>([]);
   const live = signal<LiveRun | null>(null);
+  /** Run ids currently executing across all tasks (background-aware, drives live polling). */
+  const activeRuns = signal<string[]>([]);
+  /** Latest /live map of all runs, used to hydrate a running task when switching to it. */
+  const liveRuns = signal<Record<string, LiveRun>>({});
   const events = signal<EventItem[]>([]);
   const toolCalls = signal<ToolCallItem[]>([]);
   const files = signal<FileItem[]>([]);
@@ -71,6 +76,7 @@ export function createCore() {
   const plan = signal<RunPlan | null>(null);
   const runMeta = signal<RunMeta | null>(null);
   const usage = signal<Usage | null>(null);
+  const contextUsage = signal<ContextUsage | null>(null);
   const settingsOpen = signal(false);
   const dataDir = signal("");
   const appVersion = signal("");
@@ -98,6 +104,8 @@ export function createCore() {
   const reviewError = signal("");
   const reviewLoading = signal(false);
   const notice = signal("");
+  /** Attention markers for background tasks: finished, failed, or waiting for input. */
+  const taskAlerts = signal<Record<string, "done" | "failed" | "needs_input">>({});
   const backendOk = signal(true);
   const knowledgeItems = signal<KnowledgeItem[]>([]);
   const experiences = signal<ExperienceItem[]>([]);
@@ -133,7 +141,7 @@ export function createCore() {
   };
 
   const teamRunning = () => !!(teamRun() && teamRun()!.running);
-  const anyBusy = () => busy() || teamRunning();
+  const anyBusy = () => busy() || activeRuns().length > 0 || teamRunning();
 
   const modelSpec = (): { provider: string; id: string } | null => parseModelValue(model());
 
@@ -150,6 +158,7 @@ export function createCore() {
     plan.set(null);
     runMeta.set(null);
     usage.set(null);
+    contextUsage.set(null);
     if (!keepVerifyResult) verifyResult.set(null);
   };
 
@@ -157,6 +166,7 @@ export function createCore() {
   const clearRunState = (keepVerifyResult = false) => {
     currentRun.set(null);
     live.set(null);
+    busy.set(false);
     turns.set([]);
     followUps.set([]);
     clearRunDetail(keepVerifyResult);
@@ -181,6 +191,7 @@ export function createCore() {
     plan.set(detail.plan || null);
     runMeta.set(detail.run || null);
     usage.set(detail.usage || null);
+    contextUsage.set(detail.contextUsage || null);
   };
 
   const resetTeam = () => {
@@ -196,10 +207,10 @@ export function createCore() {
 
   return {
     projects, runs, models, providers, settings, project, model, approvalPolicy, thinkingLevel, draft, busy, currentRun, selectedRun,
-    threadId, currentPrompt, turns, followUps, live, events, toolCalls, files, report, verification, plan, runMeta, usage,
+    threadId, currentPrompt, turns, followUps, live, activeRuns, liveRuns, events, toolCalls, files, report, verification, plan, runMeta, usage, contextUsage,
     settingsOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav, inspectorOpen,
     inspectorTab, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
-    reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, backendOk,
+    reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, taskAlerts, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
     pendingDelete, deleteBusy, deleteError,
     teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, teamApprovalPolicy,

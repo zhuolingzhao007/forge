@@ -4,7 +4,7 @@ import { diffLineClass, parseDiffLines } from "../lib/diff";
 import { diffStats } from "../lib/tools";
 import type { ChangeItem, VerificationItem } from "../types";
 import { formatDuration, outcomeLabel } from "./format";
-import { Chip } from "./primitives";
+import { Btn, Chip } from "./primitives";
 
 /** Per-file change summary; every file can be opened to its complete diff. */
 export function DiffCard(props: {
@@ -12,6 +12,10 @@ export function DiffCard(props: {
   changes: () => ChangeItem[];
   expanded: (key: string) => boolean | undefined;
   onExpandedChange: (key: string, value: boolean) => void;
+  /** Restores the files touched by this run to their pre-run contents. */
+  onUndo?: () => void;
+  /** Restores a single file to its pre-run contents, keeping the other changes. */
+  onUndoFile?: (path: string) => void;
 }) {
   const cardKey = () => props.turnId() + ":change";
   const fileKey = (path: string) => cardKey() + ":" + path;
@@ -59,6 +63,16 @@ export function DiffCard(props: {
 
       <If when={open()}>
         <View class="flex-col border-t border-border">
+          <If when={!!props.onUndo}>
+            <View class="flex-row items-center gap-2 border-b border-border bg-surface-2 px-3 py-1.5">
+              <Text class="text-[11px] text-muted-foreground flex-1">
+                撤销将把这些文件恢复为本次运行前的内容
+              </Text>
+              <Btn variant="pill" onPress={() => props.onUndo && props.onUndo()} testID="undo-run">
+                <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>撤销本轮修改</Text>
+              </Btn>
+            </View>
+          </If>
           <Each of={props.changes()} key={(change) => change.path}>
             {(change) => {
               const c = () => change();
@@ -101,6 +115,17 @@ export function DiffCard(props: {
 
                   <If when={isFileOpen(c().path)}>
                     <View class="border-t border-border bg-surface-2 px-3 py-2">
+                      <If when={!!props.onUndoFile}>
+                        <View class="flex-row items-center justify-end pb-1.5">
+                          <Btn
+                            variant="pill"
+                            onPress={() => props.onUndoFile && props.onUndoFile(c().path)}
+                            testID={"undo-file:" + c().path}
+                          >
+                            <Text class="text-[11px] text-foreground" style={{ fontWeight: 550 }}>撤销此文件</Text>
+                          </Btn>
+                        </View>
+                      </If>
                       <If when={c().diff !== ""}>
                         <Each of={parseDiffLines(c().diff)} key="index">
                           {(line) => (

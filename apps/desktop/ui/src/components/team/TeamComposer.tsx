@@ -25,7 +25,7 @@ export function TeamComposer(props: { s: AppState }) {
       onThinkingChange={(v) => s.teamThinkingLevel.set(v)}
       policy={s.teamApprovalPolicy}
       onPolicyChange={(v) => s.teamApprovalPolicy.set(v)}
-      locked={() => s.anyBusy() || s.teamPlanning()}
+      locked={() => s.teamRunning() || s.teamPlanning()}
       attachments={{
         list: s.teamAttachments,
         remove: s.removeTeamAttachment,
