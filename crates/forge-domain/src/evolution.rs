@@ -194,6 +194,13 @@ pub struct PromotionRecord {
     pub created_at: i64,
     #[serde(default)]
     pub rolled_back_at: Option<i64>,
+    /// Reason recorded when a proposal is promoted without experiment evidence.
+    #[serde(default)]
+    pub override_reason: Option<String>,
+    /// Snapshot of the evaluation evidence backing this promotion (experiment,
+    /// samples, decision, linked observation kind) or `{"override": true}`.
+    #[serde(default)]
+    pub evidence_json: Value,
 }
 
 /// Default action scope for active revision pointers when no project/team scope
@@ -276,4 +283,79 @@ impl AutoEvolutionReport {
     pub fn created_count(&self) -> usize {
         self.created_proposals.len()
     }
+}
+
+/// An aggregated opportunity group offered to a proposal planner (deterministic
+/// rules or an LLM drafter). `suggested_target_kind` is the deterministic
+/// default; a planned draft may choose a different supported target.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProposalDraftInput {
+    pub observation_kind: String,
+    pub category: String,
+    pub occurrences: u32,
+    pub distinct_runs: u32,
+    pub confidence: f32,
+    pub suggested_target_kind: String,
+    #[serde(default)]
+    pub evidence: Vec<Value>,
+}
+
+/// A proposal draft. The LLM planner emits these; deterministic rules produce
+/// the same shape. `observation_kind` binds the draft to an opportunity group.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProposalDraft {
+    pub observation_kind: String,
+    #[serde(default)]
+    pub target_kind: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub rule: String,
+    #[serde(default)]
+    pub hypothesis: String,
+    #[serde(default)]
+    pub skill_id: Option<String>,
+    #[serde(default)]
+    pub content: Option<String>,
+    #[serde(default)]
+    pub mutation: Option<Value>,
+    #[serde(default)]
+    pub config: Option<Value>,
+    #[serde(default)]
+    pub risk: Option<String>,
+    /// `rule` (deterministic) or `llm`; recorded on the proposal for auditability.
+    #[serde(default)]
+    pub generated_by: Option<String>,
+}
+
+/// Before/after effect of a promotion measured against stored observations and
+/// runs, plus usage stats for knowledge targets.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct EvolutionEffectivenessRow {
+    pub target_kind: String,
+    pub target_id: String,
+    pub title: String,
+    pub observation_kind: String,
+    pub promoted_at: i64,
+    #[serde(default)]
+    pub rolled_back_at: Option<i64>,
+    pub occurrences_before: u32,
+    pub occurrences_after: u32,
+    pub runs_before: u32,
+    pub runs_after: u32,
+    pub rate_before: f32,
+    pub rate_after: f32,
+    /// Percent change in occurrences per run (negative = improvement).
+    #[serde(default)]
+    pub change_pct: Option<f32>,
+    /// `improved` | `neutral` | `regressed` | `no_data`.
+    pub verdict: String,
+    pub applied_count: u32,
+    #[serde(default)]
+    pub confidence: Option<f32>,
+    #[serde(default)]
+    pub status: Option<String>,
+    pub rollback_recommended: bool,
 }

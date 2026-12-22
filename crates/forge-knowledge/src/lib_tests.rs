@@ -159,6 +159,73 @@
         assert!(fragment.contains("Always read first"));
     }
 
+    #[test]
+    fn project_scoped_experience_is_not_injected_into_other_projects() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let service = KnowledgeService::new(storage.clone());
+        let (scoped, _) = service
+            .add_experience_candidate("Project A rule", "Only for project A.", json!({"projectId": "project-a"}), json!({}))
+            .unwrap();
+        let (global, _) = service
+            .add_experience_candidate("Global rule", "Applies everywhere.", json!({}), json!({}))
+            .unwrap();
+        service.set_experience_status(&scoped.id, ExperienceStatus::Active).unwrap();
+        service.set_experience_status(&global.id, ExperienceStatus::Active).unwrap();
+
+        let (fragment_a, ids_a) = service.context_fragment_with_ids(Some("project-a"), 5).unwrap();
+        assert!(fragment_a.contains("Only for project A."));
+        assert!(fragment_a.contains("Applies everywhere."));
+        assert!(ids_a.contains(&scoped.id));
+
+        let (fragment_b, ids_b) = service.context_fragment_with_ids(Some("project-b"), 5).unwrap();
+        assert!(!fragment_b.contains("Only for project A."), "project-scoped experience leaked: {fragment_b}");
+        assert!(fragment_b.contains("Applies everywhere."));
+        assert!(!ids_b.contains(&scoped.id));
+
+        // Auto-promotion records become visible to the Evolution Center.
+        storage
+            .upsert_project(&Project {
+                id: ProjectId::from("project-a"),
+                name: "project-a".into(),
+                root: "/tmp/project-a".into(),
+                created_at: now_millis(),
+                updated_at: now_millis(),
+            })
+            .unwrap();
+        storage
+            .insert_run(&Run {
+                id: RunId::new(),
+                project_id: ProjectId::from("project-a"),
+                request: "x".into(),
+                strategy: ExecutionStrategy::Focused,
+                status: RunStatus::Completed,
+                risk: RiskLevel::Low,
+                base_revision: None,
+                plan_revision: 0,
+                created_at: now_millis(),
+                updated_at: now_millis(),
+            })
+            .unwrap();
+        for _ in 0..5 {
+            service
+                .add_experience_candidate("Auto active", "Auto activate me.", json!({"projectId": "project-a"}), json!({}))
+                .unwrap();
+        }
+        let run_id = storage.list_runs(None, 1).unwrap()[0].id.to_string();
+        let _ = service.complete_evolution(&run_id).unwrap();
+        let _ = service.complete_evolution(&run_id).unwrap();
+        let active = service
+            .list_experiences(None, 20)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.title == "Auto active")
+            .unwrap();
+        assert_eq!(active.status, ExperienceStatus::Active);
+        assert!(storage.get_active_revision("knowledge", &active.id, "global", "*").unwrap().is_some());
+        let promotions = storage.list_promotions(20).unwrap();
+        assert!(promotions.iter().any(|p| p.target_id == active.id && p.approved_by.as_deref() == Some("auto:retro")));
+    }
+
     #[tokio::test]
     async fn readiness_writes_report_and_measurements() {
         let base = std::env::temp_dir().join(format!("forge-ready-{}-{}", std::process::id(), uuid::Uuid::new_v4()));

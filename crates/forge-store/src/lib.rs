@@ -55,6 +55,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0022_context_mode", include_str!("../../../migrations/0022_context_mode.sql")),
     ("0023_run_resume", include_str!("../../../migrations/0023_run_resume.sql")),
     ("0024_team_tasks", include_str!("../../../migrations/0024_team_tasks.sql")),
+    ("0025_evolution_evidence", include_str!("../../../migrations/0025_evolution_evidence.sql")),
 ];
 
 pub struct Storage {

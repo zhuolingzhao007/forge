@@ -143,9 +143,14 @@
             approved_by: Some("tester".into()),
             created_at: now,
             rolled_back_at: None,
+            override_reason: Some("manual test override".into()),
+            evidence_json: serde_json::json!({"experiment_id": "exp-1"}),
         };
         storage.insert_promotion(&promotion).unwrap();
-        assert_eq!(storage.list_promotions(10).unwrap().len(), 1);
+        let stored = storage.list_promotions(10).unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].override_reason.as_deref(), Some("manual test override"));
+        assert_eq!(stored[0].evidence_json["experiment_id"], serde_json::json!("exp-1"));
         assert!(storage.mark_latest_promotion_rolled_back("agent", "builtin:general", now).unwrap());
         assert!(storage.list_promotions(10).unwrap()[0].rolled_back_at.is_some());
     }

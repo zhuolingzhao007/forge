@@ -27,6 +27,58 @@ fn scope_params(params: &Value) -> (String, String) {
     )
 }
 
+fn auto_evolution_policy(params: &Value) -> forge_domain::AutoEvolutionPolicy {
+    let default = forge_domain::AutoEvolutionPolicy::default();
+    forge_domain::AutoEvolutionPolicy {
+        min_confidence: params
+            .get("min_confidence")
+            .and_then(|v| v.as_f64())
+            .map(|v| v as f32)
+            .unwrap_or(default.min_confidence),
+        min_occurrences: params
+            .get("min_occurrences")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as u32)
+            .unwrap_or(default.min_occurrences),
+        max_proposals: params
+            .get("max_proposals")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as usize)
+            .unwrap_or(default.max_proposals),
+    }
+}
+
+fn promotion_policy(params: &Value) -> forge_evaluation::PromotionPolicy {
+    let default = forge_evaluation::PromotionPolicy::default();
+    forge_evaluation::PromotionPolicy {
+        min_paired_samples: params
+            .get("min_paired_samples")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as usize)
+            .unwrap_or(default.min_paired_samples),
+        allow_new_regressions: params
+            .get("allow_new_regressions")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as usize)
+            .unwrap_or(default.allow_new_regressions),
+        require_independent_acceptance: params
+            .get("require_independent_acceptance")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(default.require_independent_acceptance),
+        requires_approval: params
+            .get("requires_approval")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(default.requires_approval),
+        min_relative_improvement: params
+            .get("min_relative_improvement")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(default.min_relative_improvement),
+        primary_metric: str_param(params, "primary_metric")
+            .unwrap_or(&default.primary_metric)
+            .to_string(),
+    }
+}
+
 fn safe_segment(raw: &str) -> Result<&str, String> {
     if raw.is_empty() || !raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err("invalid id for path".into());
@@ -186,26 +238,65 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             };
             Ok(json!({"opportunities": opportunities}).to_string())
         }
+        "/evolution/draft_inputs" => {
+            let policy = auto_evolution_policy(params);
+            let inputs = forge.evolution().draft_inputs(&policy).map_err(|e| e.to_string())?;
+            Ok(json!({"inputs": inputs}).to_string())
+        }
         "/evolution/auto_evolve" => {
-            let policy = forge_domain::AutoEvolutionPolicy {
-                min_confidence: params
-                    .get("min_confidence")
-                    .and_then(|v| v.as_f64())
-                    .map(|v| v as f32)
-                    .unwrap_or(forge_domain::AutoEvolutionPolicy::default().min_confidence),
-                min_occurrences: params
-                    .get("min_occurrences")
-                    .and_then(|v| v.as_u64())
-                    .map(|v| v as u32)
-                    .unwrap_or(forge_domain::AutoEvolutionPolicy::default().min_occurrences),
-                max_proposals: params
-                    .get("max_proposals")
-                    .and_then(|v| v.as_u64())
-                    .map(|v| v as usize)
-                    .unwrap_or(forge_domain::AutoEvolutionPolicy::default().max_proposals),
+            let policy = auto_evolution_policy(params);
+            let service = forge.evolution();
+            let mut drafts: Vec<forge_domain::ProposalDraft> = params
+                .get("drafts")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            let mut drafted_by = if drafts.is_empty() { "rule" } else { "provided" }.to_string();
+            let use_model = params.get("use_model").and_then(|v| v.as_bool()).unwrap_or(false);
+            let mut model_error: Option<String> = None;
+            if drafts.is_empty() && use_model {
+                match service.draft_inputs(&policy) {
+                    Ok(inputs) if !inputs.is_empty() => {
+                        let model = crate::team::parse_model_param(params);
+                        let thinking = str_param(params, "thinkingLevel").map(str::to_string);
+                        match crate::evolution_ai::draft_proposals_with_model(
+                            data_dir,
+                            &inputs,
+                            model,
+                            thinking,
+                        ) {
+                            Ok(llm_drafts) if !llm_drafts.is_empty() => {
+                                drafts = llm_drafts;
+                                drafted_by = "llm".to_string();
+                            }
+                            Ok(_) => {}
+                            Err(err) => model_error = Some(err),
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(err) => model_error = Some(err.to_string()),
+                }
+            }
+            let report = if drafts.is_empty() {
+                service.auto_evolve(&policy).map_err(|e| e.to_string())?
+            } else {
+                service
+                    .auto_evolve_with_drafts(&policy, &drafts)
+                    .map_err(|e| e.to_string())?
             };
-            let report = forge.evolution().auto_evolve(&policy).map_err(|e| e.to_string())?;
-            Ok(json!({"report": report}).to_string())
+            Ok(json!({
+                "report": report,
+                "drafts": drafts.len(),
+                "drafted_by": drafted_by,
+                "model_error": model_error,
+            })
+            .to_string())
+        }
+        "/evolution/effectiveness" => {
+            let rows = forge
+                .evolution()
+                .effectiveness(limit_param(params, 50, 500))
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"rows": rows}).to_string())
         }
         "/evolution/proposals" => {
             let limit = limit_param(params, 50, 500);
@@ -245,11 +336,92 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             let proposal_id = str_param(params, "proposal_id").ok_or("missing proposal_id")?;
             let approved_by = str_param(params, "approved_by");
             let (scope_kind, scope_id) = scope_params(params);
+            let force = params.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
+            let reason = str_param(params, "override_reason").or_else(|| str_param(params, "reason"));
             let (promotion, active) = forge
                 .evolution()
-                .promote(proposal_id, approved_by, &scope_kind, &scope_id)
+                .promote_with_override(
+                    proposal_id,
+                    approved_by,
+                    &scope_kind,
+                    &scope_id,
+                    force,
+                    reason,
+                )
                 .map_err(|e| e.to_string())?;
             Ok(json!({"promotion": promotion, "active": active}).to_string())
+        }
+        "/evolution/experiment/create" => {
+            let proposal_id = str_param(params, "proposal_id").ok_or("missing proposal_id")?;
+            let spec = params
+                .get("specification")
+                .or_else(|| params.get("spec"))
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let experiment = forge
+                .evolution()
+                .create_experiment(proposal_id, spec)
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"experiment": experiment}).to_string())
+        }
+        "/evolution/experiment/sample" => {
+            let experiment_id = str_param(params, "experiment_id").ok_or("missing experiment_id")?;
+            let fixture_id = str_param(params, "fixture_id").ok_or("missing fixture_id")?;
+            let variant_id = str_param(params, "variant_id").ok_or("missing variant_id")?;
+            let repetition = params.get("repetition").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+            let execution_success = params
+                .get("execution_success")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            let checks_passed = params
+                .get("checks_passed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let task_success = params
+                .get("task_success")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let duration_ms = params.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+            let metrics = params
+                .get("metrics")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let sample = forge
+                .evolution()
+                .record_sample(
+                    experiment_id,
+                    fixture_id,
+                    variant_id,
+                    repetition,
+                    execution_success,
+                    checks_passed,
+                    task_success,
+                    duration_ms,
+                    metrics,
+                    str_param(params, "environment_fingerprint"),
+                    str_param(params, "runtime_fingerprint"),
+                )
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"sample": sample}).to_string())
+        }
+        "/evolution/experiment/samples" => {
+            let experiment_id = str_param(params, "experiment_id").ok_or("missing experiment_id")?;
+            let samples = forge
+                .evolution()
+                .list_samples(experiment_id)
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"samples": samples}).to_string())
+        }
+        "/evolution/experiment/compare" => {
+            let experiment_id = str_param(params, "experiment_id").ok_or("missing experiment_id")?;
+            let baseline = str_param(params, "baseline").unwrap_or("baseline");
+            let candidate = str_param(params, "candidate").unwrap_or("candidate");
+            let policy = promotion_policy(params);
+            let comparison = forge
+                .evolution()
+                .compare_experiment(experiment_id, baseline, candidate, &policy)
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"comparison": comparison}).to_string())
         }
         "/evolution/reject" => {
             let proposal_id = str_param(params, "proposal_id").ok_or("missing proposal_id")?;
@@ -414,6 +586,17 @@ mod tests {
         )
         .unwrap();
         assert!(opps["opportunities"].is_array());
+        let effectiveness: Value = serde_json::from_str(
+            &handle("/evolution/effectiveness", &json!({}), &data).unwrap(),
+        )
+        .unwrap();
+        assert!(effectiveness["rows"].is_array());
+        let draft_inputs: Value = serde_json::from_str(
+            &handle("/evolution/draft_inputs", &json!({}), &data).unwrap(),
+        )
+        .unwrap();
+        assert!(draft_inputs["inputs"].is_array());
+        assert!(handle("/evolution/experiment/create", &json!({"proposal_id": "missing"}), &data).is_err());
 
         let releases: Value = serde_json::from_str(
             &handle("/lab/releases", &json!({}), &data).unwrap(),

@@ -1,8 +1,10 @@
 use super::*;
 
 impl EvolutionService {
-    /// Promote an eligible/awaiting-approval proposal. Only Agent and Team
-    /// revisions have implemented activation; other targets return a clear error.
+    /// Promote an eligible/awaiting-approval proposal backed by a completed
+    /// experiment evaluation. Proposals without evaluation evidence are
+    /// rejected with `PROPOSAL_NOT_VALIDATED`; use `promote_with_override` to
+    /// skip validation with an explicit, recorded reason.
     pub fn promote(
         &self,
         proposal_id: &str,
@@ -10,19 +12,66 @@ impl EvolutionService {
         scope_kind: &str,
         scope_id: &str,
     ) -> Result<(PromotionRecord, ActiveRevisionPointer), ForgeError> {
+        self.promote_with_override(proposal_id, approved_by, scope_kind, scope_id, false, None)
+    }
+
+    pub fn promote_with_override(
+        &self,
+        proposal_id: &str,
+        approved_by: Option<&str>,
+        scope_kind: &str,
+        scope_id: &str,
+        allow_unvalidated: bool,
+        override_reason: Option<&str>,
+    ) -> Result<(PromotionRecord, ActiveRevisionPointer), ForgeError> {
         let proposal = self.get_proposal(proposal_id)?;
-        if !matches!(proposal.status.as_str(), "eligible" | "awaiting_approval") {
+        if proposal.status == "promoted" {
             return Err(ForgeError::InvalidInput(format!(
-                "proposal {} is not eligible for promotion (status={})",
+                "proposal {} is already promoted",
+                proposal.id
+            )));
+        }
+        if matches!(proposal.status.as_str(), "rejected" | "inconclusive") {
+            return Err(ForgeError::InvalidInput(format!(
+                "proposal {} was {} by evaluation and cannot be promoted",
                 proposal.id, proposal.status
             )));
         }
-        if proposal.status == "awaiting_approval" && approved_by.map(|s| s.trim().is_empty()).unwrap_or(true) {
-            return Err(ForgeError::InvalidInput(
-                "promotion requires explicit approval (--approved-by NAME)".into(),
-            ));
+        let evaluated = self.latest_evaluated_experiment(proposal.id.as_str())?;
+        let validated = matches!(proposal.status.as_str(), "eligible" | "awaiting_approval")
+            && evaluated.is_some();
+        let approver_missing = approved_by.map(|s| s.trim().is_empty()).unwrap_or(true);
+        if validated {
+            if proposal.status == "awaiting_approval" && approver_missing {
+                return Err(ForgeError::InvalidInput(
+                    "promotion requires explicit approval (--approved-by NAME)".into(),
+                ));
+            }
+        } else {
+            if !allow_unvalidated {
+                return Err(ForgeError::InvalidInput(format!(
+                    "PROPOSAL_NOT_VALIDATED: proposal {} has no completed experiment evaluation; run an experiment + compare first, or force promotion with a reason",
+                    proposal.id
+                )));
+            }
+            if override_reason.map(|s| s.trim().is_empty()).unwrap_or(true) {
+                return Err(ForgeError::InvalidInput(
+                    "forced promotion requires a non-empty reason".into(),
+                ));
+            }
+            if approver_missing {
+                return Err(ForgeError::InvalidInput(
+                    "promotion requires explicit approval (--approved-by NAME)".into(),
+                ));
+            }
         }
         let now = now_millis();
+        let evidence_json = self.promotion_evidence(&proposal, evaluated.as_ref(), override_reason);
+        let override_reason_value = if validated {
+            None
+        } else {
+            override_reason.map(|s| s.trim().to_string())
+        };
         if proposal.target_kind == EvolutionTargetKind::Knowledge {
             let approver = approved_by
                 .map(|s| s.trim())
@@ -57,6 +106,8 @@ impl EvolutionService {
                 approved_by: Some(approver.to_string()),
                 created_at: now,
                 rolled_back_at: None,
+                override_reason: override_reason_value.clone(),
+                evidence_json: evidence_json.clone(),
             };
             self.storage.insert_promotion(&promotion)?;
             self.storage.set_evolution_proposal_status(proposal.id.as_str(), "promoted", now)?;
@@ -130,6 +181,8 @@ impl EvolutionService {
                 approved_by: Some(approver),
                 created_at: now,
                 rolled_back_at: None,
+                override_reason: override_reason_value.clone(),
+                evidence_json: evidence_json.clone(),
             };
             self.storage.insert_promotion(&promotion)?;
             self.storage.set_evolution_proposal_status(proposal.id.as_str(), "promoted", now)?;
@@ -187,6 +240,8 @@ impl EvolutionService {
             approved_by: approved_by.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
             created_at: now,
             rolled_back_at: None,
+            override_reason: override_reason_value.clone(),
+            evidence_json: evidence_json.clone(),
         };
         self.storage.insert_promotion(&promotion)?;
         self.storage
@@ -240,6 +295,8 @@ impl EvolutionService {
                 approved_by: approved_by.map(|s| s.to_string()),
                 created_at: now,
                 rolled_back_at: None,
+                override_reason: None,
+                evidence_json: json!({}),
             };
             self.storage.insert_promotion(&record)?;
             return Ok((record, new_pointer));
@@ -275,6 +332,8 @@ impl EvolutionService {
                 approved_by: approved_by.map(|s| s.to_string()),
                 created_at: now,
                 rolled_back_at: None,
+                override_reason: None,
+                evidence_json: json!({}),
             };
             self.storage.insert_promotion(&record)?;
             return Ok((record, new_pointer));
@@ -319,8 +378,59 @@ impl EvolutionService {
             approved_by: approved_by.map(|s| s.to_string()),
             created_at: now,
             rolled_back_at: None,
+            override_reason: None,
+            evidence_json: json!({}),
         };
         self.storage.insert_promotion(&record)?;
         Ok((record, new_pointer))
+    }
+}
+
+impl EvolutionService {
+    fn latest_evaluated_experiment(&self, proposal_id: &str) -> Result<Option<EvolutionExperiment>, ForgeError> {
+        Ok(self
+            .storage
+            .list_evolution_experiments(Some(proposal_id), 50)?
+            .into_iter()
+            .find(|e| e.status == "evaluated"))
+    }
+
+    fn promotion_evidence(
+        &self,
+        proposal: &EvolutionProposal,
+        evaluated: Option<&EvolutionExperiment>,
+        override_reason: Option<&str>,
+    ) -> Value {
+        let observation_kind = proposal
+            .proposed_change
+            .get("scope")
+            .and_then(|s| s.get("observation_kind"))
+            .and_then(|v| v.as_str())
+            .or_else(|| proposal.proposed_change.get("observation_kind").and_then(|v| v.as_str()))
+            .or_else(|| proposal.proposed_change.get("auto_key").and_then(|v| v.as_str()))
+            .map(str::to_string);
+        match evaluated {
+            Some(exp) => {
+                let samples = self
+                    .storage
+                    .list_evolution_samples(exp.id.as_str())
+                    .unwrap_or_default();
+                json!({
+                    "experiment_id": exp.id.as_str(),
+                    "experiment_status": exp.status,
+                    "baseline_fingerprint": exp.baseline_fingerprint,
+                    "evaluator_fingerprint": exp.evaluator_fingerprint,
+                    "samples": samples.len(),
+                    "proposal_status": proposal.status,
+                    "observation_kind": observation_kind,
+                })
+            }
+            None => json!({
+                "override": true,
+                "reason": override_reason,
+                "proposal_status": proposal.status,
+                "observation_kind": observation_kind,
+            }),
+        }
     }
 }

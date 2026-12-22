@@ -27,6 +27,7 @@ mod approvals;
 mod attachments;
 mod compact;
 mod engineering;
+mod evolution_ai;
 mod export;
 mod files;
 mod git;

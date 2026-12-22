@@ -6,7 +6,9 @@ use std::path::PathBuf;
 
 const EVOLUTION_USAGE: &str = "usage:
   forge evolution scan [--data-dir DIR] [--json]
-  forge evolution auto [--min-confidence F] [--min-occurrences N] [--max-proposals N] [--data-dir DIR] [--json]
+  forge evolution auto [--drafts FILE] [--min-confidence F] [--min-occurrences N] [--max-proposals N] [--data-dir DIR] [--json]
+  forge evolution draft-inputs [--min-confidence F] [--min-occurrences N] [--max-proposals N] [--data-dir DIR] [--json]
+  forge evolution effectiveness [--limit N] [--data-dir DIR] [--json]
   forge evolution opportunities [--limit N] [--data-dir DIR] [--json]
   forge evolution proposal create --target-kind KIND [--target-id ID] [--opportunity ID] --hypothesis TEXT [--change JSON] [--risk LEVEL] [--data-dir DIR] [--json]
   forge evolution propose-agent <agent-id> --hypothesis TEXT --mutation JSON [--opportunity ID] [--data-dir DIR] [--json]
@@ -20,7 +22,7 @@ const EVOLUTION_USAGE: &str = "usage:
   forge evolution experiment sample <experiment-id> --fixture ID --variant ID [--repetition N] [--execution-failed] [--checks-failed] [--task-failed] [--duration-ms N] [--metrics JSON] [--env-fp S] [--runtime-fp S] [--data-dir DIR] [--json]
   forge evolution experiment compare <experiment-id> --baseline NAME --candidate NAME [--min-samples N] [--allow-regressions N] [--no-approval] [--min-improvement F] [--primary-metric M] [--data-dir DIR] [--json]
   forge evolution experiments [--proposal ID] [--limit N] [--data-dir DIR] [--json]
-  forge evolution promote <proposal-id> [--approved-by NAME] [--scope-kind global] [--scope-id *] [--data-dir DIR] [--json]
+  forge evolution promote <proposal-id> [--approved-by NAME] [--force --reason TEXT] [--scope-kind global] [--scope-id *] [--data-dir DIR] [--json]
   forge evolution rollback --target-kind KIND --target-id ID [--scope-kind global] [--scope-id *] [--approved-by NAME] [--data-dir DIR] [--json]
   forge evolution active [--data-dir DIR] [--json]
   forge evolution promotions [--limit N] [--data-dir DIR] [--json]";
@@ -47,6 +49,8 @@ pub fn cmd_evolution(args: Vec<String>) -> Result<i32, String> {
     match sub {
         "scan" => evolution_scan(rest),
         "auto" => evolution_auto(rest),
+        "draft-inputs" => evolution_draft_inputs(rest),
+        "effectiveness" => evolution_effectiveness(rest),
         "opportunities" => evolution_opportunities(rest),
         "proposal" => evolution_proposal(rest),
         "propose-agent" => evolution_propose_candidate(rest, true),
@@ -92,11 +96,13 @@ fn evolution_auto(args: Vec<String>) -> Result<i32, String> {
     let mut data_dir = default_data_dir();
     let mut as_json = false;
     let mut policy = forge_domain::AutoEvolutionPolicy::default();
+    let mut drafts_file: Option<PathBuf> = None;
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
             "--json" => as_json = true,
+            "--drafts" => drafts_file = Some(PathBuf::from(iter.next().ok_or("missing value for --drafts")?)),
             "--min-confidence" => {
                 policy.min_confidence = iter.next().ok_or("missing value for --min-confidence")?.parse().map_err(|_| "invalid --min-confidence".to_string())?
             }
@@ -110,7 +116,21 @@ fn evolution_auto(args: Vec<String>) -> Result<i32, String> {
         }
     }
     let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
-    let report = forge.evolution().auto_evolve(&policy).map_err(|e| e.to_string())?;
+    let drafts: Vec<forge_domain::ProposalDraft> = match drafts_file {
+        Some(path) => {
+            let text = std::fs::read_to_string(&path).map_err(|e| format!("read drafts: {e}"))?;
+            serde_json::from_str(&text).map_err(|e| format!("invalid drafts JSON: {e}"))?
+        }
+        None => Vec::new(),
+    };
+    let report = if drafts.is_empty() {
+        forge.evolution().auto_evolve(&policy).map_err(|e| e.to_string())?
+    } else {
+        forge
+            .evolution()
+            .auto_evolve_with_drafts(&policy, &drafts)
+            .map_err(|e| e.to_string())?
+    };
     if as_json {
         print_json(&report)?;
     } else {
@@ -131,6 +151,90 @@ fn evolution_auto(args: Vec<String>) -> Result<i32, String> {
         }
         if !report.skipped_kinds.is_empty() {
             println!("skipped: {}", report.skipped_kinds.join(", "));
+        }
+    }
+    Ok(0)
+}
+
+fn evolution_draft_inputs(args: Vec<String>) -> Result<i32, String> {
+    let mut data_dir = default_data_dir();
+    let mut as_json = false;
+    let mut policy = forge_domain::AutoEvolutionPolicy::default();
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
+            "--json" => as_json = true,
+            "--min-confidence" => {
+                policy.min_confidence = iter.next().ok_or("missing value for --min-confidence")?.parse().map_err(|_| "invalid --min-confidence".to_string())?
+            }
+            "--min-occurrences" => {
+                policy.min_occurrences = iter.next().ok_or("missing value for --min-occurrences")?.parse().map_err(|_| "invalid --min-occurrences".to_string())?
+            }
+            "--max-proposals" => {
+                policy.max_proposals = iter.next().ok_or("missing value for --max-proposals")?.parse().map_err(|_| "invalid --max-proposals".to_string())?
+            }
+            other => return Err(format!("unknown evolution draft-inputs option: {other}")),
+        }
+    }
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let inputs = forge.evolution().draft_inputs(&policy).map_err(|e| e.to_string())?;
+    if as_json {
+        print_json(&inputs)?;
+    } else if inputs.is_empty() {
+        println!("no open opportunity groups to draft");
+    } else {
+        for input in &inputs {
+            println!(
+                "{}\tocc={}\truns={}\tconfidence={:.2}\tsuggested={}\tevidence={}",
+                input.observation_kind,
+                input.occurrences,
+                input.distinct_runs,
+                input.confidence,
+                input.suggested_target_kind,
+                input.evidence.len()
+            );
+        }
+    }
+    Ok(0)
+}
+
+fn evolution_effectiveness(args: Vec<String>) -> Result<i32, String> {
+    let mut data_dir = default_data_dir();
+    let mut as_json = false;
+    let mut limit = 20usize;
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data-dir" => data_dir = PathBuf::from(iter.next().ok_or("missing value for --data-dir")?),
+            "--json" => as_json = true,
+            "--limit" => limit = iter.next().ok_or("missing value for --limit")?.parse().map_err(|_| "invalid --limit".to_string())?,
+            other => return Err(format!("unknown evolution effectiveness option: {other}")),
+        }
+    }
+    let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
+    let rows = forge.evolution().effectiveness(limit).map_err(|e| e.to_string())?;
+    if as_json {
+        print_json(&rows)?;
+    } else if rows.is_empty() {
+        println!("no promotions recorded");
+    } else {
+        for row in &rows {
+            println!(
+                "{}:{}\t{}\tkind={}\truns={}/{}\tocc={}/{}\tverdict={}\tchange={}\tapplied={}\trollback={}",
+                row.target_kind,
+                row.target_id,
+                row.title,
+                if row.observation_kind.is_empty() { "-" } else { &row.observation_kind },
+                row.runs_before,
+                row.runs_after,
+                row.occurrences_before,
+                row.occurrences_after,
+                row.verdict,
+                row.change_pct.map(|p| format!("{p:+.1}%")).unwrap_or_else(|| "-".into()),
+                row.applied_count,
+                row.rollback_recommended
+            );
         }
     }
     Ok(0)
@@ -652,6 +756,8 @@ fn evolution_promote(args: Vec<String>) -> Result<i32, String> {
     let mut approved_by: Option<String> = None;
     let mut scope_kind = "global".to_string();
     let mut scope_id = GLOBAL_SCOPE_ID.to_string();
+    let mut force = false;
+    let mut reason: Option<String> = None;
     let mut positional = Vec::new();
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
@@ -661,6 +767,8 @@ fn evolution_promote(args: Vec<String>) -> Result<i32, String> {
             "--approved-by" => approved_by = Some(iter.next().ok_or("missing value for --approved-by")?),
             "--scope-kind" => scope_kind = iter.next().ok_or("missing value for --scope-kind")?,
             "--scope-id" => scope_id = iter.next().ok_or("missing value for --scope-id")?,
+            "--force" => force = true,
+            "--reason" => reason = Some(iter.next().ok_or("missing value for --reason")?),
             other if other.starts_with('-') => return Err(format!("unknown option: {other}")),
             other => positional.push(other.to_string()),
         }
@@ -669,7 +777,14 @@ fn evolution_promote(args: Vec<String>) -> Result<i32, String> {
     let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
     let (promotion, pointer) = forge
         .evolution()
-        .promote(proposal_id, approved_by.as_deref(), &scope_kind, &scope_id)
+        .promote_with_override(
+            proposal_id,
+            approved_by.as_deref(),
+            &scope_kind,
+            &scope_id,
+            force,
+            reason.as_deref(),
+        )
         .map_err(|e| e.to_string())?;
     if as_json {
         print_json(&json!({"promotion": promotion, "active": pointer}))?;

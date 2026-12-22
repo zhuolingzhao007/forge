@@ -55,6 +55,28 @@ const EXPERIENCE_APPLIED_EVENT: &str = "evolution.applied";
 const EVOLUTION_RETRO_EVENT: &str = "evolution.retro";
 const EVOLUTION_FEEDBACK_EVENT: &str = "evolution.feedback";
 
+/// Whether an experience scoped with `scope_json` applies to `project_id`.
+/// Scopes naming a project (`projectId`/`project_id`/`projects`) only apply to
+/// that project (or when marked `global`); scopes without a project key are
+/// cross-project knowledge and apply everywhere.
+pub fn experience_in_scope(scope_json: &str, project_id: Option<&str>) -> bool {
+    let Some(project) = project_id else { return true };
+    let scope: Value = serde_json::from_str(scope_json).unwrap_or(Value::Null);
+    if scope.get("scope").and_then(|v| v.as_str()) == Some("global") {
+        return true;
+    }
+    if let Some(id) = scope.get("projectId").and_then(|v| v.as_str()) {
+        return id == "global" || id.is_empty() || id == project;
+    }
+    if let Some(id) = scope.get("project_id").and_then(|v| v.as_str()) {
+        return id == "global" || id.is_empty() || id == project;
+    }
+    if let Some(projects) = scope.get("projects").and_then(|v| v.as_array()) {
+        return projects.iter().filter_map(|v| v.as_str()).any(|id| id == "global" || id == project);
+    }
+    true
+}
+
 impl KnowledgeService {
     pub fn new(storage: Arc<Storage>) -> Self {
         Self { storage }
@@ -150,7 +172,7 @@ impl KnowledgeService {
         max_items: usize,
     ) -> Result<(String, Vec<String>), ForgeError> {
         let knowledge = self.storage.list_knowledge(project_id, max_items)?;
-        let active = self.learned_experiences(max_items)?;
+        let active = self.learned_experiences(project_id, max_items)?;
         if knowledge.is_empty() && active.is_empty() {
             return Ok((String::new(), Vec::new()));
         }
@@ -168,11 +190,58 @@ impl KnowledgeService {
         Ok((out, ids))
     }
 
-    fn learned_experiences(&self, max_items: usize) -> Result<Vec<Experience>, ForgeError> {
+    fn learned_experiences(&self, project_id: Option<&str>, max_items: usize) -> Result<Vec<Experience>, ForgeError> {
         let mut all = self.storage.list_experiences(None, 200)?;
-        all.retain(|e| matches!(e.status, ExperienceStatus::Active | ExperienceStatus::Promoted));
+        all.retain(|e| {
+            matches!(e.status, ExperienceStatus::Active | ExperienceStatus::Promoted)
+                && experience_in_scope(&e.scope_json, project_id)
+        });
         all.truncate(max_items);
         Ok(all)
+    }
+
+    /// Record an auto-promoted experience as an active revision + promotion so
+    /// the Evolution Center shows and can roll back the retro loop as well.
+    fn record_auto_activation(&self, exp: &Experience, now: i64) -> Result<(), ForgeError> {
+        let existing = self.storage.get_active_revision(
+            EvolutionTargetKind::Knowledge.as_str(),
+            &exp.id,
+            GLOBAL_SCOPE_KIND,
+            GLOBAL_SCOPE_ID,
+        )?;
+        if existing.as_ref().map(|p| p.active_revision > 0).unwrap_or(false) {
+            return Ok(());
+        }
+        let generation = existing.as_ref().map(|p| p.generation + 1).unwrap_or(1);
+        let pointer = ActiveRevisionPointer {
+            target_kind: EvolutionTargetKind::Knowledge.as_str().to_string(),
+            target_id: exp.id.clone(),
+            scope_kind: GLOBAL_SCOPE_KIND.to_string(),
+            scope_id: GLOBAL_SCOPE_ID.to_string(),
+            active_revision: 1,
+            previous_revision: None,
+            generation,
+            updated_at: now,
+        };
+        self.storage.set_active_revision(&pointer)?;
+        self.storage.insert_promotion(&PromotionRecord {
+            id: PromotionId::new(),
+            target_kind: EvolutionTargetKind::Knowledge.as_str().to_string(),
+            target_id: exp.id.clone(),
+            old_revision: None,
+            new_revision: Some(1),
+            decision: "promoted".into(),
+            approved_by: Some("auto:retro".into()),
+            created_at: now,
+            rolled_back_at: None,
+            override_reason: None,
+            evidence_json: json!({
+                "source": "retro",
+                "title": exp.title,
+                "occurrences": exp.occurrences,
+            }),
+        })?;
+        Ok(())
     }
 
     /// Record which active experiences were injected into a run so its outcome can adjust
@@ -312,6 +381,9 @@ impl KnowledgeService {
                 if next_status != exp.status {
                     promoted.push(exp.title.clone());
                 }
+                if next_status == ExperienceStatus::Active && exp.status != ExperienceStatus::Active {
+                    let _ = self.record_auto_activation(&exp, now_millis());
+                }
             }
         }
 
@@ -347,7 +419,7 @@ impl KnowledgeService {
             .storage
             .list_experiences(None, 500)?
             .into_iter()
-            .filter(|exp| project_id.map(|p| exp.scope_json.is_empty() || exp.scope_json.contains(p) || exp.scope_json.contains("\"global\"")).unwrap_or(true))
+            .filter(|exp| experience_in_scope(&exp.scope_json, project_id))
             .map(|exp| KnowledgeEffectiveness {
                 applied_count: applied.get(&exp.id).copied().unwrap_or(0),
                 id: exp.id,

@@ -356,15 +356,245 @@
         assert_eq!(report.created_proposals.len(), 1);
         let proposal = &report.created_proposals[0];
         assert_eq!(proposal.target_kind, EvolutionTargetKind::Knowledge);
-        assert_eq!(proposal.status, "awaiting_approval");
+        assert_eq!(proposal.status, "proposed");
         assert_eq!(proposal.proposed_change["auto_key"], json!("repeated_command"));
         assert_eq!(proposal.proposed_change["title"], json!("复用重复命令的结果"));
+        assert_eq!(proposal.proposed_change["generated_by"], json!("rule"));
 
-        service
+        // No experiment evidence: promotion is rejected unless forced with a reason.
+        let err = service
             .promote(proposal.id.as_str(), Some("tester"), GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("PROPOSAL_NOT_VALIDATED"), "{err}");
+        assert!(service
+            .promote_with_override(
+                proposal.id.as_str(),
+                Some("tester"),
+                GLOBAL_SCOPE_KIND,
+                GLOBAL_SCOPE_ID,
+                true,
+                None
+            )
+            .is_err());
+        let (promotion, _) = service
+            .promote_with_override(
+                proposal.id.as_str(),
+                Some("tester"),
+                GLOBAL_SCOPE_KIND,
+                GLOBAL_SCOPE_ID,
+                true,
+                Some("reviewed manually"),
+            )
             .unwrap();
+        assert_eq!(promotion.override_reason.as_deref(), Some("reviewed manually"));
+        assert_eq!(promotion.evidence_json["override"], json!(true));
 
         let second = service.auto_evolve(&AutoEvolutionPolicy::default()).unwrap();
         assert!(second.created_proposals.is_empty());
         assert_eq!(second.open_opportunities, 0);
+    }
+
+    #[test]
+    fn auto_evolve_uses_planner_drafts_and_default_target_mapping() {
+        let (storage, _registry, service) = setup();
+        let base = now_millis() - 10_000;
+        for index in 0..2 {
+            storage
+                .insert_observation(&forge_domain::Observation {
+                    id: forge_domain::ObservationId::new(),
+                    kind: forge_domain::ObservationKind::RepeatedFileRead,
+                    run_id: forge_domain::RunId::from(format!("run-{index}")),
+                    task_id: None,
+                    attempt_id: None,
+                    agent_instance_id: None,
+                    agent_genome: None,
+                    subject: json!({"message": "src/app.ts read twice"}),
+                    fingerprint: ContentId::from_bytes(format!("rfr-{index}").as_bytes()),
+                    context: json!({}),
+                    metrics: json!({"estimated_ms": 500}),
+                    evidence: vec![],
+                    severity: forge_domain::ObservationSeverity::Medium,
+                    created_at: base + index,
+                })
+                .unwrap();
+        }
+        service.aggregate_opportunities().unwrap();
+
+        // Draft inputs expose the suggested target and sample evidence.
+        let inputs = service.draft_inputs(&AutoEvolutionPolicy::default()).unwrap();
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(inputs[0].observation_kind, "repeated_file_read");
+        assert_eq!(inputs[0].suggested_target_kind, "context_policy");
+        assert!(!inputs[0].evidence.is_empty());
+
+        // Without a draft the deterministic target is a context_policy config candidate.
+        let draft = ProposalDraft {
+            observation_kind: "repeated_file_read".into(),
+            target_kind: Some("skill".into()),
+            target_id: None,
+            title: "避免重复整读文件".into(),
+            rule: "同一文件不要再次整读。".into(),
+            hypothesis: "LLM 草稿".into(),
+            skill_id: Some("evolved-context-discipline".into()),
+            content: None,
+            mutation: None,
+            config: None,
+            risk: Some("low".into()),
+            generated_by: Some("llm".into()),
+        };
+        let report = service
+            .auto_evolve_with_drafts(&AutoEvolutionPolicy::default(), &[draft])
+            .unwrap();
+        assert_eq!(report.created_proposals.len(), 1);
+        let proposal = &report.created_proposals[0];
+        assert_eq!(proposal.target_kind, EvolutionTargetKind::Skill);
+        assert_eq!(proposal.target_id.as_deref(), Some("evolved-context-discipline"));
+        assert_eq!(proposal.proposed_change["generated_by"], json!("llm"));
+        assert_eq!(proposal.proposed_change["auto_key"], json!("repeated_file_read"));
+        assert!(proposal.proposed_change["content"]
+            .as_str()
+            .unwrap()
+            .contains("同一文件不要再次整读"));
+        assert_eq!(proposal.status, "candidate");
+    }
+
+    #[test]
+    fn auto_evolve_falls_back_to_deterministic_draft_when_planner_draft_invalid() {
+        let (storage, _registry, service) = setup();
+        let base = now_millis() - 10_000;
+        for index in 0..2 {
+            storage
+                .insert_observation(&forge_domain::Observation {
+                    id: forge_domain::ObservationId::new(),
+                    kind: forge_domain::ObservationKind::RepeatedFileRead,
+                    run_id: forge_domain::RunId::from(format!("run-{index}")),
+                    task_id: None,
+                    attempt_id: None,
+                    agent_instance_id: None,
+                    agent_genome: None,
+                    subject: json!({"message": "read twice"}),
+                    fingerprint: ContentId::from_bytes(format!("rfr-b-{index}").as_bytes()),
+                    context: json!({}),
+                    metrics: json!({}),
+                    evidence: vec![],
+                    severity: forge_domain::ObservationSeverity::Medium,
+                    created_at: base + index,
+                })
+                .unwrap();
+        }
+        let broken = ProposalDraft {
+            observation_kind: "repeated_file_read".into(),
+            target_kind: Some("skill".into()),
+            target_id: None,
+            title: "   ".into(),
+            rule: String::new(),
+            hypothesis: String::new(),
+            skill_id: None,
+            content: None,
+            mutation: None,
+            config: None,
+            risk: None,
+            generated_by: Some("llm".into()),
+        };
+        let report = service
+            .auto_evolve_with_drafts(&AutoEvolutionPolicy::default(), &[broken])
+            .unwrap();
+        assert_eq!(report.created_proposals.len(), 1);
+        let proposal = &report.created_proposals[0];
+        assert_eq!(proposal.target_kind, EvolutionTargetKind::ContextPolicy);
+        assert_eq!(proposal.proposed_change["config"]["max_total_tokens"], json!(4500));
+        assert_eq!(proposal.proposed_change["generated_by"], json!("rule"));
+    }
+
+    #[test]
+    fn effectiveness_compares_observation_rate_before_and_after_promotion() {
+        let (storage, _registry, service) = setup();
+        let base = now_millis() - 10_000;
+        storage
+            .upsert_project(&forge_domain::Project {
+                id: forge_domain::ProjectId::from("eff-project"),
+                name: "eff".into(),
+                root: "/tmp/eff-project".into(),
+                created_at: base,
+                updated_at: base,
+            })
+            .unwrap();
+        for index in 0..2 {
+            let run = forge_domain::Run {
+                id: forge_domain::RunId::new(),
+                project_id: forge_domain::ProjectId::from("eff-project"),
+                request: "before".into(),
+                strategy: forge_domain::ExecutionStrategy::Focused,
+                status: forge_domain::RunStatus::Completed,
+                risk: forge_domain::RiskLevel::Low,
+                base_revision: None,
+                plan_revision: 0,
+                created_at: base + index,
+                updated_at: base + index,
+            };
+            storage.insert_run(&run).unwrap();
+            storage
+                .insert_observation(&forge_domain::Observation {
+                    id: forge_domain::ObservationId::new(),
+                    kind: forge_domain::ObservationKind::RepeatedCommand,
+                    run_id: run.id.clone(),
+                    task_id: None,
+                    attempt_id: None,
+                    agent_instance_id: None,
+                    agent_genome: None,
+                    subject: json!({"message": "same command twice"}),
+                    fingerprint: ContentId::from_bytes(format!("eff-cmd-{index}").as_bytes()),
+                    context: json!({}),
+                    metrics: json!({"estimated_ms": 700}),
+                    evidence: vec![],
+                    severity: forge_domain::ObservationSeverity::Medium,
+                    created_at: base + index,
+                })
+                .unwrap();
+        }
+        let report = service.auto_evolve(&AutoEvolutionPolicy::default()).unwrap();
+        let proposal = &report.created_proposals[0];
+        let (promotion, _) = service
+            .promote_with_override(
+                proposal.id.as_str(),
+                Some("tester"),
+                GLOBAL_SCOPE_KIND,
+                GLOBAL_SCOPE_ID,
+                true,
+                Some("validated manually"),
+            )
+            .unwrap();
+        assert_eq!(promotion.evidence_json["observation_kind"], json!("repeated_command"));
+
+        // Two runs after the promotion with no repeated-command observations.
+        for index in 0..2 {
+            let created = promotion.created_at + 500 + index;
+            storage
+                .insert_run(&forge_domain::Run {
+                    id: forge_domain::RunId::new(),
+                    project_id: forge_domain::ProjectId::from("eff-project"),
+                    request: "after".into(),
+                    strategy: forge_domain::ExecutionStrategy::Focused,
+                    status: forge_domain::RunStatus::Completed,
+                    risk: forge_domain::RiskLevel::Low,
+                    base_revision: None,
+                    plan_revision: 0,
+                    created_at: created,
+                    updated_at: created,
+                })
+                .unwrap();
+        }
+        let rows = service.effectiveness(10).unwrap();
+        let row = rows.first().expect("effectiveness row");
+        assert_eq!(row.target_kind, "knowledge");
+        assert_eq!(row.observation_kind, "repeated_command");
+        assert_eq!(row.occurrences_before, 2);
+        assert_eq!(row.occurrences_after, 0);
+        assert_eq!(row.runs_before, 2);
+        assert_eq!(row.runs_after, 2);
+        assert_eq!(row.verdict, "improved");
+        assert!(row.change_pct.unwrap() <= -20.0);
+        assert_eq!(row.status.as_deref(), Some("active"));
+        assert!(!row.rollback_recommended);
     }

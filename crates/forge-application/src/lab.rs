@@ -512,6 +512,8 @@ impl LabService {
             approved_by: Some(approver.to_string()),
             created_at: now,
             rolled_back_at: None,
+            override_reason: None,
+            evidence_json: json!({"bundle_id": bundle.id.as_str(), "revision": bundle.revision}),
         };
         self.storage.insert_promotion(&promotion)?;
         Ok((promotion, pointer))
@@ -563,6 +565,8 @@ impl LabService {
             approved_by: approved_by.map(|s| s.to_string()),
             created_at: now,
             rolled_back_at: None,
+            override_reason: None,
+            evidence_json: json!({"previous_bundle_revision": previous_revision}),
         };
         self.storage.insert_promotion(&record)?;
         Ok((record, new_pointer))

@@ -149,6 +149,8 @@ fn map_promotion(row: &rusqlite::Row<'_>) -> rusqlite::Result<PromotionRecord> {
         approved_by: row.get(6)?,
         created_at: row.get(7)?,
         rolled_back_at: row.get(8)?,
+        override_reason: row.get(9)?,
+        evidence_json: parse_json(&row.get::<_, String>(10)?, "promotion evidence")?,
     })
 }
 
@@ -365,6 +367,22 @@ impl Storage {
         Ok(changed > 0)
     }
 
+    /// Replace a proposal's `proposed_change` JSON (used to attach auto-cycle
+    /// tags such as `auto_key` / `generated_by` after candidate creation).
+    pub fn set_evolution_proposal_change(
+        &self,
+        id: &str,
+        proposed_change_json: &str,
+        updated_at: i64,
+    ) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE evolution_proposals SET proposed_change_json=?2, updated_at=?3, revision=revision+1 WHERE id=?1",
+            params![id, proposed_change_json, updated_at],
+        )?;
+        Ok(changed > 0)
+    }
+
     pub fn insert_evolution_experiment(&self, experiment: &EvolutionExperiment) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
@@ -524,8 +542,8 @@ impl Storage {
     pub fn insert_promotion(&self, record: &PromotionRecord) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO promotions(id, target_kind, target_id, old_revision, new_revision, decision, approved_by, created_at, rolled_back_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            "INSERT INTO promotions(id, target_kind, target_id, old_revision, new_revision, decision, approved_by, created_at, rolled_back_at, override_reason, evidence_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 record.id.as_str(),
                 record.target_kind,
@@ -535,7 +553,9 @@ impl Storage {
                 record.decision,
                 record.approved_by,
                 record.created_at,
-                record.rolled_back_at
+                record.rolled_back_at,
+                record.override_reason,
+                record.evidence_json.to_string()
             ],
         )?;
         Ok(())
@@ -568,7 +588,7 @@ impl Storage {
     pub fn list_promotions(&self, limit: usize) -> Result<Vec<PromotionRecord>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, target_kind, target_id, old_revision, new_revision, decision, approved_by, created_at, rolled_back_at
+            "SELECT id, target_kind, target_id, old_revision, new_revision, decision, approved_by, created_at, rolled_back_at, override_reason, evidence_json
              FROM promotions ORDER BY created_at DESC, rowid DESC LIMIT ?1",
         )?;
         let mapped = stmt.query_map(params![limit.max(1) as i64], map_promotion)?;
