@@ -283,11 +283,23 @@ export type TeamPlanTask = {
   isolation: string;
   acceptanceIds: string[];
   agent?: string;
+  consumes?: string[];
+};
+
+export type TeamContract = {
+  id: string;
+  owner?: string;
+  version?: string;
+  paths?: string[];
+  frozen?: boolean;
+  consumers?: string[];
+  description?: string;
 };
 
 export type TeamPlan = {
   objective: string;
   acceptanceCriteria: { id: string; description: string }[];
+  contracts?: TeamContract[];
   tasks: TeamPlanTask[];
 };
 

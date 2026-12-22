@@ -74,6 +74,18 @@ export function TeamPlanPreview(props: { s: AppState }) {
             </Each>
           </View>
         </If>
+        <If when={(plan()?.contracts || []).length > 0}>
+          <View class="flex-col gap-[2px]">
+            <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>契约</Text>
+            <Each of={plan()?.contracts || []} key={(c) => c.id}>
+              {(c) => (
+                <Text class="text-[11.5px] text-muted-foreground">
+                  {`${c().id}${c().owner ? " · owner " + c().owner : ""}${c().frozen ? " · frozen" : ""}${(c().paths || []).length > 0 ? " · " + (c().paths || []).join(", ") : ""}`}
+                </Text>
+              )}
+            </Each>
+          </View>
+        </If>
         <Each of={tasks()} key={(t) => t.id}>
           {(task, index) => (
             <View class="flex-col gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 py-2.5">
@@ -91,6 +103,14 @@ export function TeamPlanPreview(props: { s: AppState }) {
                   <Text class="text-[11.5px] text-muted-foreground">依赖</Text>
                   <Each of={task().dependsOn || []} key="index">
                     {(dep) => <Chip label={dep()} />}
+                  </Each>
+                </View>
+              </If>
+              <If when={(task().consumes || []).length > 0}>
+                <View class="flex-row items-center gap-1.5 flex-wrap">
+                  <Text class="text-[11.5px] text-muted-foreground">契约</Text>
+                  <Each of={task().consumes || []} key="index">
+                    {(cid) => <Chip label={cid()} />}
                   </Each>
                 </View>
               </If>
@@ -112,7 +132,7 @@ export function TeamPlanPreview(props: { s: AppState }) {
         <If when={editOpen()}>
           <View class="flex-col gap-1.5 pt-1">
             <Text class="text-[11.5px] text-muted-foreground">
-              {"JSON：objective / acceptanceCriteria / tasks[{id, objective, dependsOn, skills, kind, writeScope, resources, isolation, acceptanceIds, agent}]"}
+              {"JSON：objective / acceptanceCriteria / contracts[{id, owner, version, paths, frozen, consumers}] / tasks[{id, objective, dependsOn, skills, kind, writeScope, resources, isolation, acceptanceIds, agent, consumes}]"}
             </Text>
             <Input
               value={editText()}

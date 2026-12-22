@@ -264,3 +264,49 @@
         assert_eq!(resolve_task_model(None, None, "implement", &empty), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn contracts_add_implicit_owner_dependencies_and_validate() {
+        let plan = json!({
+            "contracts": [
+                {"id": "api", "owner": "contract", "version": "v1", "paths": ["src/types.ts"], "frozen": false},
+                {"id": "frozen-api", "owner": "contract", "paths": ["src/frozen.ts"], "frozen": true}
+            ],
+            "tasks": [
+                {"id": "contract", "objective": "Define types", "writeScope": ["src/types.ts"]},
+                {"id": "impl", "objective": "Use types", "consumes": ["api"], "writeScope": ["src/service.ts"]},
+                {"id": "frozen-impl", "objective": "Use frozen", "consumes": ["frozen-api"]}
+            ]
+        });
+        let spec = parse_plan(&plan).unwrap();
+        assert_eq!(spec.tasks[1].consumes, vec!["api"]);
+        let registry = prepare_contracts(&spec).unwrap();
+        let deps = task_dependencies_with_contracts(&spec.tasks[1], &registry).unwrap();
+        assert!(deps.contains(&"contract".to_string()), "deps: {deps:?}");
+        let frozen_deps = task_dependencies_with_contracts(&spec.tasks[2], &registry).unwrap();
+        assert!(frozen_deps.is_empty(), "frozen deps: {frozen_deps:?}");
+        let lines = contract_lines_for_task(&registry, "impl");
+        assert!(lines.iter().any(|l| l.contains("api v1")), "lines: {lines:?}");
+        assert_eq!(
+            owned_contract_ids(&registry, "contract"),
+            vec!["api".to_string(), "frozen-api".to_string()]
+        );
+
+        let unknown = json!({"tasks": [{"id": "a", "objective": "A", "consumes": ["nope"]}]});
+        assert!(parse_plan(&unknown).unwrap_err().contains("不存在的契约"));
+        let self_consume = json!({
+            "contracts": [{"id": "api", "owner": "a"}],
+            "tasks": [{"id": "a", "objective": "A", "consumes": ["api"]}]
+        });
+        let spec = parse_plan(&self_consume).unwrap();
+        let registry = prepare_contracts(&spec).unwrap();
+        assert!(task_dependencies_with_contracts(&spec.tasks[0], &registry)
+            .unwrap_err()
+            .contains("自己"));
+        let bad_owner = json!({
+            "contracts": [{"id": "api", "owner": "missing"}],
+            "tasks": [{"id": "a", "objective": "A"}]
+        });
+        let spec = parse_plan(&bad_owner).unwrap();
+        assert!(prepare_contracts(&spec).unwrap_err().contains("owner"));
+    }

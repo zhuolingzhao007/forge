@@ -81,4 +81,22 @@ describe("normalizeTeamPlan", () => {
     expect(plan!.tasks[0].agent).toBe("nsh-engineer");
     expect(plan!.tasks[1].agent).toBeUndefined();
   });
+
+  test("keeps contracts and task consumes", () => {
+    const plan = normalizeTeamPlan({
+      contracts: [
+        { id: "api", owner: "contract", version: "v1", paths: ["src/types.ts"], frozen: false },
+        { id: "", owner: "x" },
+      ],
+      tasks: [
+        { id: "contract", objective: "types" },
+        { id: "impl", objective: "service", consumes: ["api"] },
+      ],
+    });
+    expect(plan!.contracts).toEqual([
+      { id: "api", paths: ["src/types.ts"], frozen: false, consumers: [], owner: "contract", version: "v1" },
+    ]);
+    expect(plan!.tasks[0].consumes).toBeUndefined();
+    expect(plan!.tasks[1].consumes).toEqual(["api"]);
+  });
 });

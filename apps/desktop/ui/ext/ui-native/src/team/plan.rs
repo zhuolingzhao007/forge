@@ -17,12 +17,14 @@ pub(crate) struct PlanTaskSpec {
     pub(crate) isolation: String,
     pub(crate) acceptance_ids: Vec<String>,
     pub(crate) agent: Option<String>,
+    pub(crate) consumes: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct PlanSpec {
     pub(crate) objective: String,
     pub(crate) acceptance_criteria: Vec<(String, String)>,
+    pub(crate) contracts: Vec<forge_intelligence::PlanContract>,
     pub(crate) tasks: Vec<PlanTaskSpec>,
 }
 
@@ -63,6 +65,51 @@ pub(crate) fn parse_plan(value: &Value) -> Result<PlanSpec, String> {
         .get("tasks")
         .and_then(|v| v.as_array())
         .ok_or("计划缺少 tasks 数组")?;
+    let contracts: Vec<forge_intelligence::PlanContract> = value
+        .get("contracts")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let id = item.get("id").and_then(|v| v.as_str())?.trim().to_string();
+                    if id.is_empty() {
+                        return None;
+                    }
+                    Some(forge_intelligence::PlanContract {
+                        id,
+                        owner: item
+                            .get("owner")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string),
+                        version: item
+                            .get("version")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string),
+                        paths: string_list(item, &["paths"]),
+                        frozen: item.get("frozen").and_then(|v| v.as_bool()).unwrap_or(false),
+                        consumers: string_list(item, &["consumers"]),
+                        description: item
+                            .get("description")
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for contract in &contracts {
+        for path in &contract.paths {
+            if path.starts_with('/') || path.split('/').any(|s| s == "..") {
+                return Err(format!("契约 {} 的路径不安全: {path}", contract.id));
+            }
+        }
+    }
     if tasks_raw.is_empty() {
         return Err("计划至少需要一个任务".into());
     }
@@ -117,6 +164,7 @@ pub(crate) fn parse_plan(value: &Value) -> Result<PlanSpec, String> {
             .map(str::trim)
             .filter(|s| !s.is_empty() && !matches!(*s, "auto" | "default"))
             .map(str::to_string);
+        let consumes = string_list(item, &["consumes"]);
         tasks.push(PlanTaskSpec {
             local_id,
             objective,
@@ -128,6 +176,7 @@ pub(crate) fn parse_plan(value: &Value) -> Result<PlanSpec, String> {
             isolation,
             acceptance_ids,
             agent,
+            consumes,
         });
     }
     for task in &tasks {
@@ -184,7 +233,102 @@ pub(crate) fn parse_plan(value: &Value) -> Result<PlanSpec, String> {
             return Err(format!("验收标准 {id} 没有分配给任何任务"));
         }
     }
-    Ok(PlanSpec { objective, acceptance_criteria, tasks })
+    let contract_ids: HashSet<&str> = contracts.iter().map(|c| c.id.as_str()).collect();
+    for task in &tasks {
+        for cid in &task.consumes {
+            if !contract_ids.contains(cid.as_str()) {
+                return Err(format!("任务 {} 消费了不存在的契约 {cid}", task.local_id));
+            }
+        }
+    }
+    Ok(PlanSpec { objective, acceptance_criteria, contracts, tasks })
+}
+
+/// Validates contracts/consumes and builds the shared contract registry.
+pub(crate) fn prepare_contracts(
+    spec: &PlanSpec,
+) -> Result<forge_intelligence::ContractRegistry, String> {
+    let mut contracts = spec.contracts.clone();
+    for task in &spec.tasks {
+        for cid in &task.consumes {
+            let Some(contract) = contracts.iter_mut().find(|c| &c.id == cid) else {
+                return Err(format!("任务 {} 消费了不存在的契约 {cid}", task.local_id));
+            };
+            if !contract.consumers.contains(&task.local_id) {
+                contract.consumers.push(task.local_id.clone());
+            }
+        }
+    }
+    for contract in &contracts {
+        if let Some(owner) = &contract.owner {
+            if !spec.tasks.iter().any(|t| &t.local_id == owner) {
+                return Err(format!("契约 {} 的 owner 任务 {} 不存在", contract.id, owner));
+            }
+        }
+    }
+    forge_intelligence::ContractRegistry::from_plan(&contracts)
+        .map_err(|errs| format!("契约校验失败: {}", errs.join("; ")))
+}
+
+/// Task dependencies including implicit owner dependencies for non-frozen contracts.
+pub(crate) fn task_dependencies_with_contracts(
+    task: &PlanTaskSpec,
+    registry: &forge_intelligence::ContractRegistry,
+) -> Result<Vec<String>, String> {
+    let mut deps = task.depends_on.clone();
+    for cid in &task.consumes {
+        let Some(contract) = registry.get(cid) else {
+            return Err(format!("任务 {} 消费了不存在的契约 {cid}", task.local_id));
+        };
+        if contract.contract.frozen {
+            continue;
+        }
+        match &contract.contract.owner {
+            Some(owner) if owner == &task.local_id => {
+                return Err(format!("任务 {} 不能消费自己拥有的非冻结契约 {cid}", task.local_id));
+            }
+            Some(owner) => {
+                if !deps.contains(owner) {
+                    deps.push(owner.clone());
+                }
+            }
+            None => return Err(format!("任务 {} 消费的非冻结契约 {cid} 没有 owner", task.local_id)),
+        }
+    }
+    Ok(deps)
+}
+
+pub(crate) fn contract_lines_for_task(
+    registry: &forge_intelligence::ContractRegistry,
+    task_id: &str,
+) -> Vec<String> {
+    registry
+        .contracts_for_task(task_id)
+        .iter()
+        .map(|c| {
+            format!(
+                "{} {} (owner={}, ready={}, paths={}){}",
+                c.contract.id,
+                c.contract.version.clone().unwrap_or_default(),
+                c.contract.owner.clone().unwrap_or_else(|| "-".into()),
+                c.ready,
+                c.contract.paths.join(","),
+                c.contract.description.as_ref().map(|d| format!(" — {d}")).unwrap_or_default()
+            )
+        })
+        .collect()
+}
+
+pub(crate) fn owned_contract_ids(
+    registry: &forge_intelligence::ContractRegistry,
+    task_id: &str,
+) -> Vec<String> {
+    registry
+        .contracts_for_task(task_id)
+        .iter()
+        .filter(|c| c.contract.owner.as_deref() == Some(task_id))
+        .map(|c| c.contract.id.clone())
+        .collect()
 }
 
 /// A worker's `submit_result` with blocked/failed overrides a clean completion.
@@ -221,6 +365,7 @@ pub(crate) fn plan_to_value(spec: &PlanSpec) -> Value {
     json!({
         "objective": spec.objective,
         "acceptanceCriteria": spec.acceptance_criteria.iter().map(|(id, d)| json!({"id": id, "description": d})).collect::<Vec<_>>(),
+        "contracts": spec.contracts,
         "tasks": spec.tasks.iter().map(|t| json!({
             "id": t.local_id,
             "objective": t.objective,
@@ -232,6 +377,7 @@ pub(crate) fn plan_to_value(spec: &PlanSpec) -> Value {
             "isolation": t.isolation,
             "acceptanceIds": t.acceptance_ids,
             "agent": t.agent,
+            "consumes": t.consumes,
         })).collect::<Vec<_>>(),
     })
 }

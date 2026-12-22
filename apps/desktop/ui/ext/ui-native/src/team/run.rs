@@ -15,6 +15,8 @@ pub(crate) async fn run_team_background(
     acceptance_map: HashMap<String, Vec<String>>,
     task_agents: HashMap<String, forge_domain::AgentRevision>,
     task_models: HashMap<String, Option<(String, String)>>,
+    task_contracts: HashMap<String, Vec<String>>,
+    task_contract_ids: HashMap<String, Vec<String>>,
     start_snapshot: Option<forge_domain::ProjectSnapshot>,
     max_agents: usize,
     resources_caps: HashMap<String, usize>,
@@ -77,6 +79,8 @@ pub(crate) async fn run_team_background(
     let acceptance_map = Arc::new(acceptance_map);
     let task_agents = Arc::new(task_agents);
     let task_models = Arc::new(task_models);
+    let task_contracts = Arc::new(task_contracts);
+    let task_contract_ids = Arc::new(task_contract_ids);
     let final_internal_to_local = internal_to_local.clone();
     let forge_c = forge.clone();
     let data_dir_c = data_dir.clone();
@@ -102,6 +106,8 @@ pub(crate) async fn run_team_background(
             .cloned()
             .unwrap_or_else(|| task.id.to_string());
         let acceptance = acceptance_map.get(task.id.as_str()).cloned().unwrap_or_default();
+        let contracts = task_contracts.get(task.id.as_str()).cloned().unwrap_or_default();
+        let contract_ids = task_contract_ids.get(task.id.as_str()).cloned().unwrap_or_default();
         let agent = task_agents.get(task.id.as_str()).cloned();
         let task_model = task_models
             .get(task.id.as_str())
@@ -125,6 +131,8 @@ pub(crate) async fn run_team_background(
                 task,
                 local_id,
                 acceptance,
+                contracts,
+                contract_ids,
                 agent,
                 plan_objective,
                 task_model,
@@ -376,6 +384,8 @@ pub(crate) async fn execute_team_task(
     task: Task,
     local_id: String,
     acceptance: Vec<String>,
+    contracts: Vec<String>,
+    contract_ids: Vec<String>,
     agent: Option<forge_domain::AgentRevision>,
     plan_objective: String,
     model: Option<(String, String)>,
@@ -392,7 +402,7 @@ pub(crate) async fn execute_team_task(
     if is_cancelled(&run_id) {
         finalize_team_task(
             &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Cancelled,
-            Some("已取消".into()), Vec::new(), started_at, started_at,
+            Some("已取消".into()), Vec::new(), Vec::new(), started_at, started_at,
         );
         return TaskStatus::Cancelled;
     }
@@ -452,7 +462,7 @@ pub(crate) async fn execute_team_task(
                     let now = now_ms();
                     finalize_team_task(
                         &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
-                        Some(format!("准备隔离工作区失败: {err}")), Vec::new(), started_at, now,
+                        Some(format!("准备隔离工作区失败: {err}")), Vec::new(), Vec::new(), started_at, now,
                     );
                     return TaskStatus::Failed;
                 }
@@ -485,7 +495,7 @@ pub(crate) async fn execute_team_task(
             let now = now_ms();
             finalize_team_task(
                 &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
-                Some(format!("工作区网关失败: {err}")), Vec::new(), started_at, now,
+                Some(format!("工作区网关失败: {err}")), Vec::new(), Vec::new(), started_at, now,
             );
             return TaskStatus::Failed;
         }
@@ -562,6 +572,14 @@ pub(crate) async fn execute_team_task(
                 acceptance.join("\n- ")
             ),
             88, 1.0, false,
+        ));
+    }
+    if !contracts.is_empty() {
+        items.push(ContextItem::new(
+            "contracts",
+            "contract",
+            format!("Shared contracts relevant to this task:\n- {}", contracts.join("\n- ")),
+            86, 1.0, false,
         ));
     }
     items.extend(project_instruction_items(&root, 82));
@@ -677,7 +695,7 @@ pub(crate) async fn execute_team_task(
         let now = now_ms();
         finalize_team_task(
             &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
-            Some(format!("创建 Agent 会话失败: {err}")), Vec::new(), started_at, now,
+            Some(format!("创建 Agent 会话失败: {err}")), Vec::new(), Vec::new(), started_at, now,
         );
         return TaskStatus::Failed;
     }
@@ -702,7 +720,7 @@ pub(crate) async fn execute_team_task(
         let now = now_ms();
         finalize_team_task(
             &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
-            Some(format!("启动 Agent 失败: {err}")), Vec::new(), started_at, now,
+            Some(format!("启动 Agent 失败: {err}")), Vec::new(), Vec::new(), started_at, now,
         );
         return TaskStatus::Failed;
     }
@@ -848,7 +866,7 @@ pub(crate) async fn execute_team_task(
     let finished_at = now_ms();
     finalize_team_task(
         &forge, &project_id, &run_id, &task_id, &local_id, &task, outcome, error, edit_files,
-        started_at, finished_at,
+        contract_ids, started_at, finished_at,
     );
     outcome
 }
@@ -865,6 +883,7 @@ pub(crate) fn finalize_team_task(
     outcome: TaskStatus,
     error: Option<String>,
     changed_files: Vec<String>,
+    contracts: Vec<String>,
     started_at: i64,
     finished_at: i64,
 ) {
@@ -891,7 +910,7 @@ pub(crate) fn finalize_team_task(
         "status": outcome.as_str(),
         "summary": summary.clone(),
         "changed_files": changed_files,
-        "contracts": [],
+        "contracts": contracts,
         "evidence": [],
         "open_issues": if outcome == TaskStatus::Succeeded {
             Vec::<String>::new()
@@ -932,6 +951,7 @@ pub(crate) fn finalize_team_task(
             "finishedAt": finished_at,
             "durationMs": duration_ms,
             "changedFiles": changed_files,
+            "contracts": contracts,
             "usage": usage.json(),
             "tools": tools.iter().map(|t| t.json()).collect::<Vec<_>>(),
         }),

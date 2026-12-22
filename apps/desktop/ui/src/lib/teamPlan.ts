@@ -1,4 +1,4 @@
-import type { TeamPlan, TeamPlanTask } from "../types";
+import type { TeamContract, TeamPlan, TeamPlanTask } from "../types";
 
 function stringList(primary: unknown, fallback?: unknown): string[] {
   if (Array.isArray(primary)) return primary.map(String);
@@ -27,6 +27,8 @@ export function normalizeTeamPlan(raw: unknown): TeamPlan | null {
     };
     const agent = typeof t.agent === "string" ? t.agent.trim() : "";
     if (agent && agent !== "auto" && agent !== "default") task.agent = agent;
+    const consumes = stringList(t.consumes);
+    if (consumes.length > 0) task.consumes = consumes;
     return task;
   });
   const acRaw = Array.isArray(source.acceptanceCriteria)
@@ -34,7 +36,26 @@ export function normalizeTeamPlan(raw: unknown): TeamPlan | null {
     : Array.isArray(source.acceptance_criteria)
       ? source.acceptance_criteria
       : [];
-  return {
+  const contractsRaw = Array.isArray(source.contracts) ? source.contracts : [];
+  const contracts: TeamContract[] = contractsRaw
+    .map((item) => {
+      const c = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      const contract: TeamContract = {
+        id: String(c.id ?? "").trim(),
+        paths: stringList(c.paths),
+        frozen: !!c.frozen,
+        consumers: stringList(c.consumers),
+      };
+      const owner = typeof c.owner === "string" ? c.owner.trim() : "";
+      if (owner) contract.owner = owner;
+      const version = typeof c.version === "string" ? c.version.trim() : "";
+      if (version) contract.version = version;
+      const description = typeof c.description === "string" ? c.description.trim() : "";
+      if (description) contract.description = description;
+      return contract;
+    })
+    .filter((c) => c.id !== "");
+  const plan: TeamPlan = {
     objective: String(source.objective ?? ""),
     acceptanceCriteria: acRaw.map((item) => {
       const a = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
@@ -42,4 +63,6 @@ export function normalizeTeamPlan(raw: unknown): TeamPlan | null {
     }),
     tasks,
   };
+  if (contracts.length > 0) plan.contracts = contracts;
+  return plan;
 }
