@@ -142,7 +142,7 @@ export function ChatPanel(props: { state: AppState }) {
         <If when={contextLabel() !== ""}>
           <Btn
             variant="pill"
-            disabled={s.busy() || s.teamRunning()}
+            disabled={s.busy()}
             onPress={() => void s.compactContext()}
             accessibilityLabel="上下文用量，点击压缩上下文"
             testID="context-compact"
@@ -253,7 +253,7 @@ export function ChatPanel(props: { state: AppState }) {
         onThinkingChange={s.setThinkingLevel}
         policy={s.approvalPolicy}
         onPolicyChange={(v) => void s.setApprovalPolicy(v)}
-        locked={s.teamRunning}
+        locked={() => false}
         attachments={{
           list: s.attachments,
           remove: s.removeAttachment,

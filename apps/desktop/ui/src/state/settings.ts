@@ -22,7 +22,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
     projects, runs, models, providers, settings, project, model, thinkingLevel, dataDir, appVersion, piDir, legacyPiDir,
     modelConfigError, backendOk, teamMaxAgents, teamVerifyLevel, live, activeRuns, liveRuns, currentRun, turns, threadId, busy,
     teamModel, teamThinkingLevel, teamGoal, teamPlan, teamPlanning, onboardingOpen,
-    setNotice, teamRunning, resetThread, resetTeam,
+    setNotice, resetThread, resetTeam,
   } = core;
   const mcpServers = signal<McpServerInfo[]>([]);
   const mcpError = signal("");
@@ -212,10 +212,6 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
 
   const selectProject = (p: Project) => {
     if (project()?.id === p.id) return;
-    if (teamRunning()) {
-      setNotice("团队任务正在执行，请等待完成后再切换项目");
-      return;
-    }
     project.set(p);
     resetThread();
     resetTeam();
@@ -226,10 +222,6 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
   };
 
   const openProject = async () => {
-    if (teamRunning()) {
-      setNotice("团队任务正在执行，请等待完成后再打开项目");
-      return;
-    }
     try {
       const picked = await api("/pick_project");
       if (!picked.path) return;

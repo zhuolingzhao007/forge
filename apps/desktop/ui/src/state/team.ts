@@ -15,9 +15,9 @@ type TeamDeps = {
 export function createTeam(core: StoreCore, deps: TeamDeps) {
   const {
     runs, project, teamModel, teamThinkingLevel, teamAttachments, teamGoal, teamPlanning, teamPlan,
-    teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, teamApprovalPolicy,
+    teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, activeTeamRun, teamActiveRunId, teamApprovalPolicy,
     selectedRun, nav, notice, setNotice, teamRunning, applyDetail, resetTeam, clearRunState,
-    threadId,
+    threadId, taskAlerts,
   } = core;
   const teamModelSpec = () => parseModelValue(teamModel() || "auto");
 
@@ -105,6 +105,8 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
       clearRunState();
       teamRunId.set(res.runId);
       teamRun.set(res.team as TeamRunState);
+      activeTeamRun.set(res.team as TeamRunState);
+      teamActiveRunId.set(res.runId);
       selectedRun.set(res.runId);
       threadId.set(runThread);
       runs.update((list) => [
@@ -129,7 +131,7 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
   };
 
   const cancelTeam = async () => {
-    const rid = teamRunId() || (teamRun() ? teamRun()!.runId : null);
+    const rid = teamRunId() || teamActiveRunId() || (teamRun() ? teamRun()!.runId : null);
     if (!rid) return;
     setNotice("正在停止团队…");
     try {
@@ -142,6 +144,8 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
   const resetTeamForm = () => {
     if (teamRunning()) return;
     resetTeam();
+    activeTeamRun.set(null);
+    teamActiveRunId.set(null);
     deps.clearTeamAttachments();
     clearRunState(true);
     selectedRun.set(null);
@@ -155,10 +159,26 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
     teamFinishing = true;
     try {
       const detail = (await api("/events", { run_id: rid })) as RunDetail;
-      if (detail.team) teamRun.set(detail.team);
-      applyDetail(detail);
-      if (!teamRunId()) teamRunId.set(rid);
-      if (notice() === "正在停止团队…") setNotice("");
+      const viewing = teamRunId() === rid || (teamRun()?.runId === rid && teamRun() !== null);
+      const tv = detail.team;
+      if (teamActiveRunId() === rid || activeTeamRun()?.runId === rid) {
+        teamActiveRunId.set(null);
+        activeTeamRun.set(null);
+      }
+      if (viewing && tv) {
+        teamRun.set(tv);
+        teamRunId.set(rid);
+        applyDetail(detail);
+        if (notice() === "正在停止团队…") setNotice("");
+      } else {
+        const failed =
+          tv?.status === "failed" ||
+          tv?.status === "cancelled" ||
+          detail.run?.status === "failed" ||
+          detail.run?.status === "cancelled";
+        taskAlerts.update((map) => ({ ...map, [rid]: failed ? "failed" : "done" }));
+        setNotice(failed ? "后台团队任务失败，点击侧栏任务查看详情" : "后台团队任务已完成，点击侧栏任务查看结果");
+      }
       await deps.refreshRunLists();
     } catch (err) {
       setNotice("读取团队结果失败: " + String(err));

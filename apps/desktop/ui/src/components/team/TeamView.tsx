@@ -43,6 +43,20 @@ export function TeamView(props: { state: AppState }) {
 
       <NoticeBar message={() => s.notice()} />
 
+      <If when={s.teamRun() === null && s.activeTeamRun() !== null}>
+        <View class="flex-row items-center gap-2 border-b border-border bg-accent-weak px-4 py-2">
+          <View class="text-accent">
+            <Icon name="git-branch" size={13} />
+          </View>
+          <Text class="text-[12px] text-foreground flex-1 truncate">
+            团队任务在后台执行中（{(s.activeTeamRun() as TeamRunState).tasks.length} 个任务 · {statusLabel((s.activeTeamRun() as TeamRunState).status)}）
+          </Text>
+          <Btn variant="pill" onPress={() => void s.openActiveTeam()} testID="team-open-active">
+            <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>查看进度</Text>
+          </Btn>
+        </View>
+      </If>
+
       <If
         when={s.teamRun() !== null}
         else={

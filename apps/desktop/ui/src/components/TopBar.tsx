@@ -11,6 +11,7 @@ export function TopBar(props: { state: AppState }) {
     if (s.anyBusy()) return "bg-primary animate-pulse";
     return "bg-success";
   };
+  const activeTaskCount = () => s.activeRuns().length + (s.teamRunning() ? 1 : 0);
   return (
     <View
       class="flex-row items-center gap-2 border-b border-border bg-surface"
@@ -38,10 +39,10 @@ export function TopBar(props: { state: AppState }) {
         <Text class="text-[11.5px] text-muted-foreground whitespace-nowrap">
           {!s.backendOk()
             ? "后端未连接"
-            : s.teamRunning()
-              ? "团队执行中"
-              : s.activeRuns().length > 1
-                ? `执行中 · ${s.activeRuns().length} 个任务`
+            : activeTaskCount() > 1
+              ? `执行中 · ${activeTaskCount()} 个任务`
+              : s.teamRunning()
+                ? "团队执行中"
                 : s.activeRuns().length === 1 || s.busy()
                   ? "执行中"
                   : "Runtime 就绪"}

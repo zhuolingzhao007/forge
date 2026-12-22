@@ -45,7 +45,7 @@ export function createAppState() {
   let stashQueue: () => void = () => {};
   /** Switching projects invalidates the cached file tree, graph state and any file review. */
   const selectProject = (p: Project) => {
-    const switching = core.project()?.id !== p.id && !core.teamRunning();
+    const switching = core.project()?.id !== p.id;
     if (switching) stashQueue();
     settings.selectProject(p);
     if (switching) {
@@ -99,12 +99,22 @@ export function createAppState() {
         }
         if (!lv || !lv.running) await chat.finishRun(activeId);
       }
-      const trid = core.teamRunId() || (core.teamRun() ? core.teamRun()!.runId : null);
+      const trid = core.teamActiveRunId() || core.teamRunId() || (core.teamRun() ? core.teamRun()!.runId : null);
       if (trid) {
         const tv = (data.teams || {})[trid] as TeamRunState | undefined;
         if (tv) {
-          core.teamRun.set(tv);
-          if (!tv.running) await team.finishTeamRun(trid);
+          core.activeTeamRun.set(tv);
+          if (!core.teamActiveRunId()) core.teamActiveRunId.set(trid);
+          const viewingTeam = core.teamRunId() === trid && core.teamRun() !== null;
+          if (viewingTeam) core.teamRun.set(tv);
+          if (tv.running) {
+            const waiting = tv.tasks.some((t) => (t.pendingApprovals || []).length > 0);
+            if (!viewingTeam && waiting) {
+              core.taskAlerts.update((map) => ({ ...map, [trid]: "needs_input" }));
+            }
+          } else {
+            await team.finishTeamRun(trid);
+          }
         }
       }
     } catch {
@@ -119,7 +129,7 @@ export function createAppState() {
       await api("/approve", { id, allow, remember });
       if (allow && remember) core.setNotice("已批准并记住，本次对话后续同类操作将自动允许");
       core.live.update((lv) => (lv && lv.pendingApproval && lv.pendingApproval.id === id ? { ...lv, pendingApproval: null } : lv));
-      core.teamRun.update((tr) => {
+      const clearPending = (tr: TeamRunState | null) => {
         if (!tr) return tr;
         return {
           ...tr,
@@ -132,7 +142,9 @@ export function createAppState() {
             };
           }),
         };
-      });
+      };
+      core.teamRun.update(clearPending);
+      core.activeTeamRun.update(clearPending);
     } catch (err) {
       core.setNotice("审批失败: " + String(err));
     }
@@ -269,6 +281,10 @@ export function createAppState() {
   const openOnboarding = () => {
     core.onboardingOpen.set(true);
   };
+  const openActiveTeam = async () => {
+    const id = core.teamActiveRunId() || core.activeTeamRun()?.runId || null;
+    if (id) await chat.loadRun(id);
+  };
 
   void settings.refreshBootstrap();
   void agents.loadAgents();
@@ -301,13 +317,13 @@ export function createAppState() {
     pendingDelete: core.pendingDelete, deleteBusy: core.deleteBusy, deleteError: core.deleteError,
     teamGoal: core.teamGoal, teamPlanning: core.teamPlanning, teamPlan: core.teamPlan,
     teamMaxAgents: core.teamMaxAgents, teamVerifyLevel: core.teamVerifyLevel, teamRun: core.teamRun,
-    teamRunId: core.teamRunId, teamApprovalPolicy: core.teamApprovalPolicy,
+    teamRunId: core.teamRunId, activeTeamRun: core.activeTeamRun, teamActiveRunId: core.teamActiveRunId, teamApprovalPolicy: core.teamApprovalPolicy,
     teamModel: core.teamModel, teamThinkingLevel: core.teamThinkingLevel, teamAttachments: core.teamAttachments,
     // selectors
     teamRunning: core.teamRunning, anyBusy: core.anyBusy, filteredTasks: core.filteredTasks, modelSpec: core.modelSpec,
     // team
     generateTeamPlan: team.generateTeamPlan, usePlanForTeam: team.usePlanForTeam, startTeam: team.startTeam,
-    cancelTeam: team.cancelTeam, resetTeamForm: team.resetTeamForm,
+    cancelTeam: team.cancelTeam, resetTeamForm: team.resetTeamForm, openActiveTeam,
     // settings & projects
     refreshBootstrap: settings.refreshBootstrap, saveSettings: settings.saveSettings, setModel: settings.setModel,
     setThinkingLevel: settings.setThinkingLevel,

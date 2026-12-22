@@ -26,7 +26,7 @@ type ThreadConfig = {
 export function createChat(core: StoreCore, deps: ChatDeps) {
   const {
     runs, projects, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, followUps, live,
-    activeRuns, liveRuns, attachments, nav, setNotice, taskAlerts, teamRunning, modelSpec, applyDetail, resetThread, clearRunDetail,
+    activeRuns, liveRuns, attachments, nav, setNotice, taskAlerts, activeTeamRun, teamActiveRunId, modelSpec, applyDetail, resetThread, clearRunDetail,
     teamRun, teamRunId, pendingDelete, deleteBusy, deleteError, approvalPolicy, teamApprovalPolicy,
     model, thinkingLevel, agent, settings, files, toolCalls, runMeta,
   } = core;
@@ -250,10 +250,6 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
 
   /** Loads a whole task: every run in its conversation thread, oldest first. */
   const loadRun = async (taskId: string) => {
-    if (teamRunning()) {
-      setNotice("团队任务正在执行，请等待完成后再切换任务");
-      return;
-    }
     stashFollowUps();
     const view = ++viewSeq;
     live.set(null);
@@ -300,9 +296,17 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         return turnFromDetail(entry.detail, "");
       });
       if (teamEntry?.detail.team) {
-        teamRun.set(teamEntry.detail.team);
+        const tv = teamEntry.detail.team;
+        const active = activeTeamRun();
+        const liveSnapshot = active && active.runId === teamEntry.id ? active : null;
+        const shown = liveSnapshot || tv;
+        teamRun.set(shown);
         teamRunId.set(teamEntry.id);
         teamApprovalPolicy.set(teamEntry.detail.approvalPolicy || "allow");
+        if (shown.running) {
+          activeTeamRun.set(shown);
+          teamActiveRunId.set(teamEntry.id);
+        }
       } else {
         teamRun.set(null);
         teamRunId.set(null);
@@ -488,10 +492,6 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
    * The original task stays untouched.
    */
   async function forkFromTurn(turnId: string, editedPrompt?: string): Promise<boolean> {
-    if (teamRunning()) {
-      setNotice("团队任务正在执行，请等待完成后再分叉任务");
-      return false;
-    }
     const list = turns();
     const idx = list.findIndex((t) => t.id === turnId);
     if (idx < 0) return false;
@@ -530,7 +530,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     const meta = runMeta();
     const tid = threadId();
     const p = project();
-    if (!meta || !tid || !p || busy() || teamRunning()) return;
+    if (!meta || !tid || !p || busy()) return;
     const original = meta.request || currentPrompt() || turns().slice(-1)[0]?.prompt || "";
     const prompt = original
       ? `上次任务在执行中被中断（状态：${meta.status}）。请先检查工作区和已有进度，然后继续完成原任务：${original}`
@@ -560,7 +560,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
 
   /** Sends the next queued follow-up in the same thread once the active run has finished. */
   function dispatchFollowUps() {
-    if (busy() || teamRunning()) return;
+    if (busy()) return;
     const next = followUps()[0];
     if (!next) return;
     followUps.update((list) => list.slice(1));
@@ -573,10 +573,6 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     const pendingAtts = attachments();
     const prompt = text || (pendingAtts.length > 0 ? "请查看并处理我上传的附件" : "");
     if (!prompt || busy()) return;
-    if (teamRunning()) {
-      setNotice("团队任务正在执行，请等待完成或先停止团队");
-      return;
-    }
     if (!project()) {
       setNotice("请先在对话框中选择项目");
       return;
@@ -590,10 +586,6 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   const queueFollowUp = () => {
     if (!busy()) {
       void send();
-      return;
-    }
-    if (teamRunning()) {
-      setNotice("团队任务正在执行，请等待完成或先停止团队");
       return;
     }
     const text = draft().trim();
@@ -633,17 +625,11 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   };
 
   const newTask = () => {
-    if (teamRunning()) {
-      setNotice("团队任务正在执行，请等待完成后再新建任务");
-      return;
-    }
     stashFollowUps();
     viewSeq += 1;
-    if (!teamRunning()) {
-      teamRun.set(null);
-      teamRunId.set(null);
-      teamApprovalPolicy.set("allow");
-    }
+    teamRun.set(null);
+    teamRunId.set(null);
+    teamApprovalPolicy.set("allow");
     resetThread();
     deps.clearAttachments();
     draft.set("");
@@ -702,7 +688,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       setNotice("请先打开一个任务");
       return;
     }
-    if (busy() || teamRunning()) {
+    if (busy()) {
       setNotice("请等待当前任务完成后再压缩上下文");
       return;
     }

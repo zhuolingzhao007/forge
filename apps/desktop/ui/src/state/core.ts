@@ -129,6 +129,9 @@ export function createCore() {
   const teamVerifyLevel = signal("none");
   const teamRun = signal<TeamRunState | null>(null);
   const teamRunId = signal<string | null>(null);
+  /** Latest snapshot of the team run executing in the background (independent of the viewed task). */
+  const activeTeamRun = signal<TeamRunState | null>(null);
+  const teamActiveRunId = signal<string | null>(null);
   const teamApprovalPolicy = signal("allow");
   const teamModel = signal("auto");
   const teamThinkingLevel = signal("medium");
@@ -145,7 +148,7 @@ export function createCore() {
     }
   };
 
-  const teamRunning = () => !!(teamRun() && teamRun()!.running);
+  const teamRunning = () => !!(teamRun()?.running || activeTeamRun()?.running);
   const anyBusy = () => busy() || activeRuns().length > 0 || teamRunning();
 
   const modelSpec = (): { provider: string; id: string } | null => parseModelValue(model());
@@ -219,7 +222,7 @@ export function createCore() {
     reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, taskAlerts, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
     pendingDelete, deleteBusy, deleteError,
-    teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, teamApprovalPolicy,
+    teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, activeTeamRun, teamActiveRunId, teamApprovalPolicy,
     teamModel, teamThinkingLevel, teamAttachments,
     setNotice, teamRunning, anyBusy, modelSpec, filteredTasks, clearRunDetail, clearRunState, resetThread, applyDetail, resetTeam,
   };
