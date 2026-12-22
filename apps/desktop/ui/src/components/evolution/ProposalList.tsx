@@ -10,6 +10,7 @@ import {
   targetLabel,
   truncateText,
 } from "./labels";
+import { generatedLabel, proposalBody, proposalTitle } from "./model";
 
 const FILTERS: { id: "all" | "pending" | "promoted" | "closed"; label: string }[] = [
   { id: "all", label: "全部" },
@@ -23,29 +24,6 @@ const CLOSED_STATUSES = ["rejected", "inconclusive"];
 
 function canAct(status: string): boolean {
   return status !== "promoted" && !CLOSED_STATUSES.includes(status);
-}
-
-function proposalTitle(p: EvolutionProposal): string {
-  const change = p.proposed_change || {};
-  return change.title || p.target_id || p.id.slice(0, 8);
-}
-
-function generatedLabel(p: EvolutionProposal): string {
-  const generated = p.proposed_change?.generated_by;
-  if (generated === "llm") return "模型提炼";
-  if (generated === "rule") return "规则提炼";
-  return "手工创建";
-}
-
-function proposalBody(p: EvolutionProposal): string {
-  const change = p.proposed_change || {};
-  if (p.target_kind === "knowledge") return change.rule || "";
-  if (p.target_kind === "skill") {
-    return `技能 ${change.skill_id || p.target_id || ""}\n${change.content || ""}`;
-  }
-  if (change.mutation) return "变更 " + JSON.stringify(change.mutation, null, 2);
-  if (change.config) return "配置 " + JSON.stringify(change.config, null, 2);
-  return JSON.stringify(change, null, 2);
 }
 
 /** Proposals with evidence: draft preview, experiment samples, validated/override promotion. */
@@ -102,7 +80,13 @@ export function ProposalList(props: { state: AppState }) {
       </If>
       <Each of={filtered()} key={(p) => p.id}>
         {(proposal) => (
-          <View class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3">
+          <View
+            class={
+              "flex-col gap-2 rounded-[10px] border bg-surface px-3.5 py-3 " +
+              (s.evolutionSelectedId() === proposal().id ? "border-primary" : "border-border")
+            }
+            testID={"proposal-card-" + proposal().id}
+          >
             <View class="flex-row items-center gap-2">
               <Chip label={statusLabel(proposal().status)} tone={statusTone(proposal().status)} />
               <Chip label={targetLabel(proposal().target_kind)} tone="accent" />
@@ -246,6 +230,13 @@ export function ProposalList(props: { state: AppState }) {
             </View>
 
             <View class="flex-row items-center gap-2">
+              <Btn
+                variant="pill"
+                onPress={() => s.selectEvolutionProposal(proposal().id)}
+                testID={"select-proposal-" + proposal().id}
+              >
+                <Text class="text-[11.5px]">详情</Text>
+              </Btn>
               <If when={!!proposal().proposed_change?.lab_candidate_id}>
                 <Chip
                   label={"Lab 候选 " + String(proposal().proposed_change?.lab_candidate_id).slice(0, 8)}

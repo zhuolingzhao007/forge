@@ -237,6 +237,11 @@ export function createAppState() {
     if (id === "lab") void engineering.loadLab();
   };
 
+  const openCostRun = (runId?: string | null) => {
+    core.nav.set("cost");
+    void observability.loadObservability(runId || undefined);
+  };
+
   const openProject = async () => {
     if (!core.teamRunning()) stashQueue();
     files.resetProjectTree();
@@ -307,7 +312,8 @@ export function createAppState() {
     runMeta: core.runMeta, usage: core.usage, contextUsage: core.contextUsage, settingsOpen: core.settingsOpen, dataDir: core.dataDir,
     appVersion: core.appVersion, piDir: core.piDir, legacyPiDir: core.legacyPiDir,
     modelConfigError: core.modelConfigError, attachments: core.attachments, nav: core.nav,
-    inspectorOpen: core.inspectorOpen, inspectorTab: core.inspectorTab,
+    rightPanelClosed: core.rightPanelClosed, toggleRightPanel: core.toggleRightPanel,
+    inspectorTab: core.inspectorTab, inspectorTabChosen: core.inspectorTabChosen,
     projectTree: core.projectTree, projectTreeBusy: core.projectTreeBusy, projectTreeError: core.projectTreeError,
     projectTreeTruncated: core.projectTreeTruncated, treeExpanded: core.treeExpanded,
     reviewPath: core.reviewPath, reviewContent: core.reviewContent, reviewBinary: core.reviewBinary,
@@ -363,6 +369,7 @@ export function createAppState() {
     experiments: engineering.experiments, activeRevisions: engineering.activeRevisions,
     promotions: engineering.promotions, evolutionBusy: engineering.evolutionBusy,
     effectiveness: engineering.effectiveness, experimentSamples: engineering.experimentSamples,
+    evolutionSelectedId: engineering.evolutionSelectedId, selectEvolutionProposal: engineering.selectEvolutionProposal,
     evolutionFilter: engineering.evolutionFilter, evolutionUseModel: engineering.evolutionUseModel,
     evolutionOverrideTarget: engineering.evolutionOverrideTarget,
     evolutionOverrideReason: engineering.evolutionOverrideReason,
@@ -381,7 +388,8 @@ export function createAppState() {
     loadRunHunks: review.loadRunHunks, revertRunHunk: review.revertRunHunk,
     runSteps: review.runSteps, runStepsBusy: review.runStepsBusy,
     loadRunSteps: review.loadRunSteps, rollbackRunStep: review.rollbackRunStep,
-    skills: skills.skills, skillsBusy: skills.skillsBusy, loadSkills: skills.loadSkills,
+    skills: skills.skills, skillsBusy: skills.skillsBusy, skillsSelectedId: skills.skillsSelectedId,
+    selectSkill: skills.selectSkill, loadSkills: skills.loadSkills,
     saveSkill: skills.saveSkill, deleteSkill: skills.deleteSkill,
     mentionResults: mentions.mentionResults, searchMentions: mentions.searchMentions,
     clearMentions: mentions.clearMentions,
@@ -409,7 +417,7 @@ export function createAppState() {
     createLabCandidate: engineering.createLabCandidate,
     promoteBundle: engineering.promoteBundle, rollbackBundle: engineering.rollbackBundle,
     // approvals, navigation, knowledge, verification
-    approve, answerQuestion, decidePlan, undoRun, selectNav, loadKnowledge, addKnowledge, runVerify,
+    approve, answerQuestion, decidePlan, undoRun, selectNav, openCostRun, loadKnowledge, addKnowledge, runVerify,
   };
 }
 

@@ -208,9 +208,9 @@ export function ChatPanel(props: { state: AppState }) {
         </If>
         <IconBtn
           name="panel-left"
-          label="收起/展开任务概览"
+          label="收起/展开任务面板"
           size={15}
-          onPress={() => s.inspectorOpen.update((v) => !v)}
+          onPress={() => s.toggleRightPanel("chat")}
           testID="toggle-inspector"
         />
       </PageHeader>

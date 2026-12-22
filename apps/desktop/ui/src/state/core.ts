@@ -90,9 +90,12 @@ export function createCore() {
   const modelConfigError = signal<string | null>(null);
   const attachments = signal<ChatAttachment[]>([]);
   const nav = signal<NavPage>("chat");
-  const inspectorOpen = signal(true);
-  /** Right panel tab: task overview or project file tree. */
+  /** Right panels closed by the person, per page (absent = open). */
+  const rightPanelClosed = signal<Record<string, boolean>>({});
+  /** Right panel tab on chat/team: task cockpit or project file tree. */
   const inspectorTab = signal<"overview" | "tree">("overview");
+  /** Whether the person picked a tab explicitly (otherwise the default follows the state). */
+  const inspectorTabChosen = signal(false);
   /** Workspace-relative file list for the project tree tab (null = not loaded yet). */
   const projectTree = signal<string[] | null>(null);
   const projectTreeBusy = signal(false);
@@ -203,6 +206,10 @@ export function createCore() {
     contextUsage.set(detail.contextUsage || null);
   };
 
+  const toggleRightPanel = (page: string) => {
+    rightPanelClosed.update((map) => ({ ...map, [page]: map[page] !== true }));
+  };
+
   const resetTeam = () => {
     teamGoal.set("");
     teamPlanning.set(false);
@@ -217,8 +224,9 @@ export function createCore() {
   return {
     projects, runs, models, providers, settings, project, model, approvalPolicy, thinkingLevel, agent, draft, busy, currentRun, selectedRun,
     threadId, currentPrompt, turns, followUps, live, activeRuns, liveRuns, events, toolCalls, files, report, verification, plan, runMeta, usage, contextUsage,
-    settingsOpen, onboardingOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav, inspectorOpen,
-    inspectorTab, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
+    settingsOpen, onboardingOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav,
+    rightPanelClosed, toggleRightPanel,
+    inspectorTab, inspectorTabChosen, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
     reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, taskAlerts, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
     pendingDelete, deleteBusy, deleteError,

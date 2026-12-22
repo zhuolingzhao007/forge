@@ -4,7 +4,7 @@ import type { AppState } from "../../store";
 import type { TeamRunState } from "../../types";
 import { statusLabel, statusTone } from "../../ui/format";
 import { NoticeBar, PageContent, PageHeader, PageScroll, PageView } from "../../ui/page";
-import { Btn, Chip } from "../../ui/primitives";
+import { Btn, Chip, IconBtn } from "../../ui/primitives";
 import { TeamComposer } from "./TeamComposer";
 import { TeamSetup } from "./TeamSetup";
 import { TeamRunView } from "./TeamRunView";
@@ -39,6 +39,13 @@ export function TeamView(props: { state: AppState }) {
             <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>停止团队</Text>
           </Btn>
         </If>
+        <IconBtn
+          name="panel-right"
+          label="收起/展开右侧面板"
+          size={15}
+          onPress={() => s.toggleRightPanel("team")}
+          testID="toggle-right-panel-team"
+        />
       </PageHeader>
 
       <NoticeBar message={() => s.notice()} />

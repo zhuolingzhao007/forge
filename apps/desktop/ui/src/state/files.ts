@@ -4,7 +4,7 @@ import type { StoreCore } from "./core";
 /** Project tree loading and the in-app read-only file review overlay. */
 export function createFiles(core: StoreCore) {
   const {
-    project, inspectorTab, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
+    project, inspectorTab, inspectorTabChosen, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
     reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, setNotice,
   } = core;
 
@@ -38,6 +38,7 @@ export function createFiles(core: StoreCore) {
 
   const selectInspectorTab = (tab: "overview" | "tree") => {
     inspectorTab.set(tab);
+    inspectorTabChosen.set(true);
     if (tab === "tree") void loadProjectTree();
   };
 

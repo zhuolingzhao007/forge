@@ -2,7 +2,7 @@ import { describe, expect, test } from "nsh/test";
 import {
   buildInspectorModel,
   type InspectorInput,
-} from "../../src/components/inspector/presenter";
+} from "../../src/components/rightpanel/presenter";
 
 function emptyInput(overrides: Partial<InspectorInput> = {}): InspectorInput {
   return {
@@ -30,9 +30,13 @@ describe("buildInspectorModel", () => {
     expect(model).toEqual({
       files: [],
       criteria: [],
-      tools: [],
-      contexts: [],
+      attention: [],
       hasRun: false,
+      status: "idle",
+      title: "",
+      roundCount: 0,
+      verificationOutcome: null,
+      verificationLevel: null,
       durationMs: 0,
       toolCount: 0,
       tokenCount: 0,
@@ -60,11 +64,14 @@ describe("buildInspectorModel", () => {
           files: [],
           changes: [],
           tools: [],
-          skills: ["review-changes"],
+          skills: [],
         } as any,
         {
           live: false,
-          files: [{ path: "src/shared.ts", tool: "write_file" }, { path: "src/turn.ts", tool: "edit_file" }],
+          files: [
+            { path: "src/shared.ts", tool: "write_file" },
+            { path: "src/turn.ts", tool: "edit_file" },
+          ],
           changes: [{ path: "src/turn.ts", diff: DIFF, tool: "edit_file" }],
           tools: [],
         } as any,
@@ -76,7 +83,6 @@ describe("buildInspectorModel", () => {
     });
     const model = buildInspectorModel(input);
     expect(model.files.map((f) => f.path)).toEqual(["src/shared.ts", "src/live.ts", "src/turn.ts", "src/report.ts"]);
-    // shared.ts keeps the first source (team edit_file) while its diff stats come from the last turn change.
     expect(model.files[0].tool).toBe("edit_file");
     expect(model.files[0]).toMatchObject({ add: 0, del: 0 });
     expect(model.files[2]).toMatchObject({ add: 2, del: 1 });
@@ -84,72 +90,127 @@ describe("buildInspectorModel", () => {
     expect(model.fileCount).toBe(4);
   });
 
-  test("derives tool usage counts sorted by count then name, including failures", () => {
+  test("derives status, title, round count and last verification", () => {
+    const runMeta = { id: "r1", request: "修复登录页", status: "completed", strategy: "focused", createdAt: 1, updatedAt: 2 };
     const model = buildInspectorModel(
       emptyInput({
+        runMeta: runMeta as any,
+        turns: [
+          { live: false, prompt: "修复登录页", files: [], changes: [], tools: [] } as any,
+          { live: false, files: [], changes: [], tools: [] } as any,
+        ],
+        verification: [
+          { outcome: "failed", level: "L1", result: {} },
+          { outcome: "passed", level: "L2", result: {} },
+        ],
+      }),
+    );
+    expect(model.status).toBe("completed");
+    expect(model.title).toBe("修复登录页");
+    expect(model.roundCount).toBe(2);
+    expect(model.verificationOutcome).toBe("passed");
+    expect(model.verificationLevel).toBe("L2");
+    expect(model.attention).toEqual([]);
+
+    const running = buildInspectorModel(emptyInput({ live: { running: true, status: "x", tools: [] } as any }));
+    expect(running.status).toBe("running");
+    expect(running.title).toBe("");
+    expect(running.roundCount).toBe(0);
+
+    const team = buildInspectorModel(
+      emptyInput({ teamRun: { objective: "并行修复", status: "running", running: true, tasks: [] } as any }),
+    );
+    expect(team.status).toBe("running");
+    expect(team.title).toBe("并行修复");
+  });
+
+  test("attention surfaces pending approval, question and plan from the live run", () => {
+    const model = buildInspectorModel(
+      emptyInput({
+        live: {
+          running: true,
+          tools: [],
+          pendingApproval: { id: "a1", tool: "write_file", path: "src/a.ts", summary: "write a.ts" },
+          pendingQuestion: { id: "q1", question: "用哪个数据库？", options: ["pg"], allowFreeText: true },
+          pendingPlan: { id: "p1", plan: { objective: "重构登录流程" } },
+        } as any,
+      }),
+    );
+    expect(model.attention.map((a) => a.kind)).toEqual(["approval", "question", "plan"]);
+    expect(model.attention[0].label).toBe("等待审批：write_file · src/a.ts");
+    expect(model.attention[0].detail).toBe("write a.ts");
+    expect(model.attention[1].label).toBe("等待你的回答");
+    expect(model.attention[1].detail).toBe("用哪个数据库？");
+    expect(model.attention[2].label).toBe("计划等待批准");
+    expect(model.attention[2].detail).toBe("重构登录流程");
+  });
+
+  test("attention reports interrupted runs only when idle and not running", () => {
+    const runMeta = { id: "r1", status: "paused", request: "x", strategy: "focused" };
+    const interrupted = buildInspectorModel(emptyInput({ runMeta: runMeta as any }));
+    expect(interrupted.attention.map((a) => a.kind)).toEqual(["interrupted"]);
+    expect(interrupted.attention[0].label).toBe("上次运行被中断");
+
+    expect(buildInspectorModel(emptyInput({ runMeta: runMeta as any, busy: true })).attention).toEqual([]);
+    expect(
+      buildInspectorModel(emptyInput({ runMeta: runMeta as any, live: { running: true, tools: [] } as any })).attention,
+    ).toEqual([]);
+    expect(
+      buildInspectorModel(emptyInput({ runMeta: runMeta as any, teamRun: { tasks: [] } as any })).attention,
+    ).toEqual([]);
+  });
+
+  test("attention reports failed verification, failed tools and unverified edits", () => {
+    const failedTool = { name: "edit_file", arg: "src/a.ts", state: "failed" };
+    const model = buildInspectorModel(
+      emptyInput({
+        runMeta: { id: "r1", status: "completed", request: "x", strategy: "focused" } as any,
         turns: [
           {
             live: false,
-            files: [],
-            changes: [],
-            tools: [
-              { name: "read_file", arg: "a.ts", state: "done" },
-              { name: "read_file", arg: "b.ts", state: "failed" },
-              { name: "edit_file", arg: "c.ts · 1 edit", state: "done" },
-            ],
-            skills: [],
+            files: [{ path: "src/a.ts", tool: "edit_file" }],
+            changes: [{ path: "src/a.ts", diff: DIFF, tool: "edit_file" }],
+            tools: [failedTool],
           } as any,
         ],
-        teamRun: {
-          tasks: [{ tools: [{ name: "edit_file", arg: "d.ts · 1 edit", state: "done" }, { name: "run_command", arg: "cargo test", state: "failed" }] }],
-        } as any,
+        verification: [{ outcome: "failed", level: "L2", result: {} }],
       }),
     );
-    expect(model.tools).toEqual([
-      { name: "edit_file", count: 2, failed: 0 },
-      { name: "read_file", count: 2, failed: 1 },
-      { name: "run_command", count: 1, failed: 1 },
-    ]);
-    expect(model.toolCount).toBe(5);
-  });
+    expect(model.attention.map((a) => a.kind)).toEqual(["verification_failed", "failed_tools"]);
+    expect(model.attention[0].label).toBe("验证未通过（L2）");
+    expect(model.attention[1].label).toBe("1 个工具调用失败");
+    expect(model.attention[1].detail).toBe("edit_file");
 
-  test("derives context chips from enabled skills and codegraph tool calls", () => {
-    const model = buildInspectorModel(
+    const unverified = buildInspectorModel(
       emptyInput({
+        runMeta: { id: "r1", status: "completed", request: "x", strategy: "focused" } as any,
         turns: [
-          { live: false, files: [], changes: [], tools: [{ name: "codegraph_context", state: "done" }], skills: ["a", "b", "a"] } as any,
+          {
+            live: false,
+            files: [{ path: "src/a.ts", tool: "edit_file" }, { path: "src/b.ts", tool: "write_file" }],
+            changes: [],
+            tools: [],
+          } as any,
         ],
-        teamRun: {
-          plan: { tasks: [{ skills: ["b", "c"] }] },
-          tasks: [{ tools: [{ name: "engineering_context", state: "done" }, { name: "engineering_context", state: "failed" }] }],
-        } as any,
       }),
     );
-    expect(model.contexts).toEqual([
-      { kind: "skill", name: "a", count: 0 },
-      { kind: "skill", name: "b", count: 0 },
-      { kind: "skill", name: "c", count: 0 },
-      { kind: "codegraph", name: "engineering_context", count: 2 },
-      { kind: "codegraph", name: "codegraph_context", count: 1 },
-    ]);
+    expect(unverified.attention.map((a) => a.kind)).toEqual(["unverified"]);
+    expect(unverified.attention[0].label).toBe("已修改 2 个文件，尚未验证");
+
+    const verified = buildInspectorModel(
+      emptyInput({
+        runMeta: { id: "r1", status: "completed", request: "x", strategy: "focused" } as any,
+        turns: [{ live: false, files: [{ path: "src/a.ts", tool: "edit_file" }], changes: [], tools: [] } as any],
+        verification: [{ outcome: "passed", level: "L1", result: {} }],
+      }),
+    );
+    expect(verified.attention).toEqual([]);
   });
 
   test("team acceptance criteria follow task statuses", () => {
-    const baseTeam = {
-      tasks: [],
-      plan: {
-        acceptanceCriteria: [
-          { id: "a1", description: "all succeeded" },
-          { id: "a2", description: "has failure" },
-          { id: "a3", description: "running" },
-          { id: "a4", description: "unassigned" },
-        ],
-      },
-    };
     const model = buildInspectorModel(
       emptyInput({
         teamRun: {
-          ...baseTeam,
           tasks: [
             { acceptanceIds: ["a1"], status: "succeeded" },
             { acceptanceIds: ["a1"], status: "succeeded" },
@@ -157,6 +218,14 @@ describe("buildInspectorModel", () => {
             { acceptanceIds: ["a2"], status: "failed" },
             { acceptanceIds: ["a3"], status: "running" },
           ],
+          plan: {
+            acceptanceCriteria: [
+              { id: "a1", description: "all succeeded" },
+              { id: "a2", description: "has failure" },
+              { id: "a3", description: "running" },
+              { id: "a4", description: "unassigned" },
+            ],
+          },
         } as any,
       }),
     );

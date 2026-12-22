@@ -1,0 +1,297 @@
+import { computed, effect, Text, View } from "nsh";
+import { Icon } from "ui-native";
+import { isNewFileDiff } from "../../lib/diff";
+import { mergeChanges, uiToolsFromCalls } from "../../lib/turns";
+import type { AppState } from "../../store";
+import { formatCost, formatDuration, formatTokens, outcomeLabel, statusLabel, statusTone } from "../../ui/format";
+import { Btn, Chip } from "../../ui/primitives";
+import { PanelSection, RightPanel } from "./RightPanel";
+import { buildInspectorModel, type AcceptanceItem, type AttentionItem, type FileRow } from "./presenter";
+import { ProjectTree } from "./ProjectTree";
+
+function FileRowView(props: { file: () => FileRow; selected: () => boolean; onPress: () => void }) {
+  return (
+    <View
+      class={
+        "flex-row items-center gap-[7px] rounded-[6px] px-1.5 py-[5px] transition duration-150 " +
+        (props.selected() ? "bg-accent-weak" : "hover:bg-surface-2")
+      }
+      role="button"
+      accessibilityLabel={`查看文件 ${props.file().path}`}
+      onPress={props.onPress}
+    >
+      <View
+        class={
+          "rounded-[4px] px-[5px] py-[1px] " +
+          (props.file().tool === "write_file" ? "bg-success-weak" : "bg-accent-weak")
+        }
+      >
+        <Text
+          class={props.file().tool === "write_file" ? "text-success" : "text-accent"}
+          style={{ fontSize: 10, fontWeight: 550 }}
+        >
+          {props.file().tool === "write_file" ? "A" : "M"}
+        </Text>
+      </View>
+      <Text class="font-mono text-[11.5px] text-foreground flex-1 truncate">{props.file().path}</Text>
+      <If when={props.file().add > 0 || props.file().del > 0}>
+        <View class="flex-row items-center gap-1" style={{ flexShrink: 0 }}>
+          <Text class="font-mono text-[10.5px] text-success">+{props.file().add}</Text>
+          <Text class="font-mono text-[10.5px] text-danger">−{props.file().del}</Text>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+function CriterionRow(props: { item: () => AcceptanceItem }) {
+  const state = () => props.item().state;
+  return (
+    <View class="flex-row items-start gap-2">
+      <View
+        class={
+          "items-center justify-center rounded-full " +
+          (state() === "done"
+            ? "bg-success border border-success"
+            : state() === "fail"
+              ? "bg-danger border border-danger"
+              : state() === "active"
+                ? "bg-accent-weak border border-primary"
+                : "border-[1.5px] border-border-strong")
+        }
+        style={{ width: 16, height: 16, flexShrink: 0, marginTop: 1 }}
+      >
+        <If when={state() === "done"}>
+          <View class="text-primary-foreground"><Icon name="check" size={10} /></View>
+        </If>
+        <If when={state() === "fail"}>
+          <View class="text-primary-foreground"><Icon name="x" size={10} /></View>
+        </If>
+        <If when={state() === "active"}>
+          <View class="rounded-full bg-primary" style={{ width: 6, height: 6 }} />
+        </If>
+      </View>
+      <View class="flex-1 flex-col" style={{ minWidth: 0 }}>
+        <Text class="text-[11px] text-faint font-mono">{props.item().id}</Text>
+        <Text
+          class={
+            "text-[12px] " +
+            (state() === "pending" ? "text-faint" : state() === "fail" ? "text-danger" : "text-foreground")
+          }
+          style={{ lineHeight: 17.5 }}
+        >
+          {props.item().description}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+function AttentionRow(props: { item: () => AttentionItem; onResume: () => void }) {
+  const item = () => props.item();
+  const tone = () => (item().kind === "verification_failed" ? "text-danger" : "text-warning");
+  return (
+    <View class="flex-col gap-1 rounded-[8px] border border-border bg-surface-2 px-2.5 py-2">
+      <View class="flex-row items-start gap-2">
+        <View class={tone() + " pt-[1px]"} style={{ flexShrink: 0 }}>
+          <Icon name="circle-alert" size={13} />
+        </View>
+        <View class="flex-1 flex-col" style={{ minWidth: 0 }}>
+          <Text class="text-[12px] text-foreground" style={{ fontWeight: 550, lineHeight: 17 }}>
+            {item().label}
+          </Text>
+          <If when={!!item().detail}>
+            <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>
+              {item().detail || ""}
+            </Text>
+          </If>
+        </View>
+        <If when={item().kind === "interrupted"}>
+          <Btn variant="pill" onPress={props.onResume} testID="cockpit-resume">
+            <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>继续任务</Text>
+          </Btn>
+        </If>
+      </View>
+    </View>
+  );
+}
+
+/**
+ * Right panel for chat and team pages: task state, what needs attention,
+ * acceptance criteria, changed files and a one-line total. Tabs switch to the
+ * project file tree.
+ */
+export function TaskCockpit(props: { state: AppState }) {
+  const s = props.state;
+  const model = computed(() =>
+    buildInspectorModel({
+      teamRun: s.teamRun(),
+      live: s.live(),
+      busy: s.busy(),
+      selectedRun: s.selectedRun(),
+      runMeta: s.runMeta(),
+      turns: s.turns(),
+      teamChanges: mergeChanges(uiToolsFromCalls(s.toolCalls()), s.files()),
+      report: s.report(),
+      verification: s.verification(),
+      files: s.files(),
+      usage: s.usage(),
+      plan: s.plan(),
+    }),
+  );
+  const hasTask = () =>
+    s.turns().length > 0 ||
+    s.selectedRun() !== null ||
+    s.busy() ||
+    s.live() !== null ||
+    s.runMeta() !== null ||
+    s.teamRun() !== null;
+
+  /** Default tab follows the state until the person picks a tab explicitly. */
+  const effectiveTab = () => {
+    if (s.inspectorTabChosen()) return s.inspectorTab();
+    if (hasTask()) return "overview";
+    return s.project() !== null ? "tree" : "overview";
+  };
+
+  effect(() => {
+    if (effectiveTab() === "tree" && s.project() !== null && s.projectTree() === null && !s.projectTreeBusy()) {
+      void s.loadProjectTree();
+    }
+  });
+
+  const tabs = [
+    { id: "overview", label: "任务", testID: "inspector-tab-overview" },
+    { id: "tree", label: "项目目录", icon: "folder", testID: "inspector-tab-tree" },
+  ];
+  const page = () => (s.nav() === "team" ? "team" : "chat");
+  const runIdForCost = () => s.selectedRun() || s.currentRun() || null;
+  const totalsLine = () => {
+    const parts: string[] = [];
+    if (model().roundCount > 0) parts.push(`${model().roundCount} 轮`);
+    parts.push(`${model().toolCount} 次工具`);
+    parts.push(`${formatTokens(model().tokenCount)} tokens`);
+    if (model().costUsd > 0) parts.push(formatCost(model().costUsd));
+    if (model().durationMs > 0) parts.push(formatDuration(model().durationMs));
+    return parts.join(" · ");
+  };
+  const verificationTone = () => {
+    const outcome = model().verificationOutcome;
+    if (outcome === "passed") return "success" as const;
+    if (outcome === "failed" || outcome === "blocked") return "danger" as const;
+    return "default" as const;
+  };
+
+  return (
+    <RightPanel
+      testID="right-panel-task"
+      tabs={tabs}
+      activeTab={() => effectiveTab()}
+      onTab={(id) => {
+        if (id === "overview" || id === "tree") s.selectInspectorTab(id);
+      }}
+      onClose={() => s.toggleRightPanel(page())}
+      closeTestID="right-panel-close"
+    >
+      <If when={effectiveTab() === "overview"}>
+        <View class="flex-col">
+          <If when={!model().hasRun}>
+            <View class="flex-col items-center gap-2 px-4 py-8">
+              <View class="text-faint"><Icon name="list" size={24} /></View>
+              <Text class="text-[12px] text-muted-foreground text-center" style={{ lineHeight: 19 }}>
+                发送任务后，这里会显示任务状态、需要处理的事项、验收与修改文件。
+              </Text>
+              <If when={s.project() !== null}>
+                <Btn variant="pill" onPress={() => s.selectInspectorTab("tree")} testID="cockpit-open-tree">
+                  <Text class="text-[11.5px]">查看项目目录</Text>
+                </Btn>
+              </If>
+            </View>
+          </If>
+
+          <If when={model().hasRun}>
+            <View class="flex-col gap-1 border-b border-border px-3.5 py-3">
+              <View class="flex-row items-center gap-1.5">
+                <Chip label={statusLabel(model().status)} tone={statusTone(model().status)} />
+                <If when={model().roundCount > 0}>
+                  <Text class="text-[11px] text-faint">{model().roundCount} 轮</Text>
+                </If>
+                <View style={{ flex: 1 }} />
+                <If when={model().verificationOutcome !== null}>
+                  <Chip
+                    label={"验证 " + outcomeLabel(model().verificationOutcome || "")}
+                    tone={verificationTone()}
+                  />
+                </If>
+              </View>
+              <If when={model().title !== ""}>
+                <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550, lineHeight: 18 }}>
+                  {model().title}
+                </Text>
+              </If>
+            </View>
+
+            <If when={model().attention.length > 0}>
+              <PanelSection title="需要处理" extra={() => String(model().attention.length)}>
+                <View class="flex-col gap-1.5">
+                  <Each of={model().attention} key={(item) => item.kind + ":" + item.label}>
+                    {(item) => (
+                      <AttentionRow item={() => item()} onResume={() => void s.resumeInterrupted()} />
+                    )}
+                  </Each>
+                </View>
+              </PanelSection>
+            </If>
+
+            <If when={model().criteria.length > 0}>
+              <PanelSection
+                title="计划与验收"
+                extra={() => `${model().criteria.filter((c) => c.state === "done").length}/${model().criteria.length}`}
+              >
+                <View class="flex-col gap-2">
+                  <Each of={model().criteria} key={(item) => item.id}>
+                    {(item) => <CriterionRow item={() => item()} />}
+                  </Each>
+                </View>
+              </PanelSection>
+            </If>
+
+            <PanelSection title="修改文件" extra={() => (model().fileCount > 0 ? `${model().fileCount} 个` : "")}>
+              <If when={model().files.length === 0}>
+                <Text class="text-[12px] text-muted-foreground">暂无修改</Text>
+              </If>
+              <Each of={model().files} key={(f) => f.path}>
+                {(f) => (
+                  <FileRowView
+                    file={() => f()}
+                    selected={() => s.reviewPath() === f().path}
+                    onPress={() => void s.openFileReview(f().path)}
+                  />
+                )}
+              </Each>
+            </PanelSection>
+
+            <PanelSection title="本任务合计">
+              <View class="flex-row items-center gap-2">
+                <Text class="text-[11.5px] text-muted-foreground flex-1 truncate" style={{ lineHeight: 17 }}>
+                  {totalsLine()}
+                </Text>
+                <Btn
+                  variant="pill"
+                  onPress={() => s.openCostRun(runIdForCost())}
+                  testID="cockpit-open-cost"
+                >
+                  <Text class="text-[11px]">成本明细</Text>
+                </Btn>
+              </View>
+            </PanelSection>
+          </If>
+        </View>
+      </If>
+
+      <If when={effectiveTab() === "tree"}>
+        <ProjectTree s={s} files={() => model().files} />
+      </If>
+    </RightPanel>
+  );
+}

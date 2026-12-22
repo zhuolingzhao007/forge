@@ -4,7 +4,6 @@ import { createAppState } from "./src/store";
 import { TopBar } from "./src/components/TopBar";
 import { Sidebar } from "./src/components/Sidebar";
 import { ChatPanel } from "./src/components/chat/ChatPanel";
-import { Inspector } from "./src/components/inspector/Inspector";
 import { FileReview } from "./src/components/inspector/FileReview";
 import { SettingsDialog } from "./src/components/SettingsDialog";
 import { DeleteTaskDialog } from "./src/components/DeleteTaskDialog";
@@ -20,6 +19,7 @@ import { ExportDialog } from "./src/components/ExportDialog";
 import { OnboardingDialog } from "./src/components/OnboardingDialog";
 import { GraphView } from "./src/components/GraphView";
 import { EvolutionView } from "./src/components/EvolutionView";
+import { RightPanelHost } from "./src/components/rightpanel/RightPanelHost";
 import { LabView } from "./src/components/LabView";
 
 function App() {
@@ -41,7 +41,7 @@ function App() {
         <If when={state.nav() === "graph"}><GraphView state={state} /></If>
         <If when={state.nav() === "evolution"}><EvolutionView state={state} /></If>
         <If when={state.nav() === "lab"}><LabView state={state} /></If>
-        <If when={state.inspectorOpen()}><Inspector state={state} /></If>
+        <RightPanelHost state={state} />
       </View>
       <SettingsDialog state={state} />
       <DeleteTaskDialog state={state} />

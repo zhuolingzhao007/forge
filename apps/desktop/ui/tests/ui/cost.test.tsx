@@ -1,5 +1,5 @@
 import { describe, expect, test } from "nsh/test";
-import { createForgeMock, openForge, waitText } from "../support/forgeMock";
+import { createForgeMock, openForge, textIncludes, waitText } from "../support/forgeMock";
 
 const SUMMARY = {
   runs: 1,
@@ -98,7 +98,8 @@ describe("Cost & observability page", () => {
     await waitText(app, "修复登录页样式");
     expect(app.texts()).toContain("重复读 2");
     expect(app.texts()).toContain("失败工具 1");
-    await waitText(app, "这条运行还没有按请求记录");
+    await waitText(app, "在左侧选择一条运行，查看输出构成与按请求明细");
+    expect(textIncludes(app, "运行明细")).toBe(true);
     expect(mock.last("/observability")!.body).toEqual({});
 
     await app.press("id:obs-run-run-1");

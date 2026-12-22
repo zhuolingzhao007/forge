@@ -1,10 +1,30 @@
 import { diffStats } from "../../lib/tools";
-import type { ChatTurn, ChangeItem, FileItem, LiveRun, Report, RunMeta, RunPlan, TeamRunState, Usage, VerificationItem } from "../../types";
+import type {
+  ChatTurn,
+  ChangeItem,
+  FileItem,
+  LiveRun,
+  Report,
+  RunMeta,
+  RunPlan,
+  TeamRunState,
+  Usage,
+  VerificationItem,
+} from "../../types";
+
 export type AcceptanceState = "done" | "active" | "fail" | "pending";
 export type AcceptanceItem = { id: string; description: string; state: AcceptanceState };
 export type FileRow = { path: string; tool: string; add: number; del: number };
-export type ToolUsage = { name: string; count: number; failed: number };
-export type ContextChip = { kind: "skill" | "codegraph"; name: string; count: number };
+export type AttentionKind =
+  | "approval"
+  | "question"
+  | "plan"
+  | "interrupted"
+  | "failed_tools"
+  | "verification_failed"
+  | "unverified";
+export type AttentionItem = { kind: AttentionKind; label: string; detail?: string };
+
 export type InspectorInput = {
   teamRun: TeamRunState | null;
   live: LiveRun | null;
@@ -19,20 +39,26 @@ export type InspectorInput = {
   usage: Usage | null;
   plan: RunPlan | null;
 };
+
 export type InspectorModel = {
   files: FileRow[];
   criteria: AcceptanceItem[];
-  tools: ToolUsage[];
-  contexts: ContextChip[];
+  attention: AttentionItem[];
   hasRun: boolean;
+  status: string;
+  title: string;
+  roundCount: number;
+  verificationOutcome: string | null;
+  verificationLevel: string | null;
   durationMs: number;
   toolCount: number;
   tokenCount: number;
   costUsd: number;
   fileCount: number;
 };
-/** Tools that are engineering-context (codegraph) lookups rather than ordinary reads. */
-const CODEGRAPH_TOOLS = new Set(["codegraph_context", "codegraph_impact", "engineering_context"]);
+
+const INTERRUPTED_STATUSES = ["executing", "verifying", "recovering", "paused", "created"];
+
 function collectFiles(tools: { name: string; arg: string; state: string }[]): FileItem[] {
   const out: FileItem[] = [];
   for (const t of tools) {
@@ -43,6 +69,7 @@ function collectFiles(tools: { name: string; arg: string; state: string }[]): Fi
   }
   return out;
 }
+
 /** Union of files from every source, first-wins on path (a file created by write_file keeps its A badge). */
 function mergeFileItems(lists: FileItem[][]): FileItem[] {
   const out: FileItem[] = [];
@@ -53,6 +80,7 @@ function mergeFileItems(lists: FileItem[][]): FileItem[] {
   }
   return out;
 }
+
 function deriveFiles(input: InspectorInput): FileItem[] {
   const lists: FileItem[][] = [];
   const tr = input.teamRun;
@@ -70,11 +98,11 @@ function deriveFiles(input: InspectorInput): FileItem[] {
   lists.push(input.files);
   return mergeFileItems(lists);
 }
+
 /** Files with their +/− line stats from the merged diff, when one is available. */
 function deriveFileRows(input: InspectorInput, files: FileItem[]): FileRow[] {
   return files.map((f) => {
     let change: ChangeItem | null = null;
-    // Last turn that touched the file matches what the review overlay shows.
     for (let i = input.turns.length - 1; i >= 0; i -= 1) {
       const hit = input.turns[i].changes.find((c) => c.path === f.path);
       if (hit) {
@@ -87,53 +115,94 @@ function deriveFileRows(input: InspectorInput, files: FileItem[]): FileRow[] {
     return { path: f.path, tool: f.tool, add: stats.add, del: stats.del };
   });
 }
-/** Tool call counts by tool name across the task (turns, live run and team tasks). */
-function deriveToolUsage(input: InspectorInput): ToolUsage[] {
-  const map = new Map<string, ToolUsage>();
-  const add = (name: string, state: string) => {
-    if (!name) return;
-    const row = map.get(name) || { name, count: 0, failed: 0 };
-    row.count += 1;
-    if (state === "failed") row.failed += 1;
-    map.set(name, row);
-  };
+
+function toolStates(input: InspectorInput): { name: string; state: string }[] {
+  const out: { name: string; state: string }[] = [];
   for (const turn of input.turns) {
     if (turn.live) {
-      const lv = input.live;
-      if (lv) for (const t of lv.tools) add(t.name, t.state);
+      if (input.live) for (const t of input.live.tools) out.push({ name: t.name, state: t.state });
       continue;
     }
-    for (const t of turn.tools) add(t.name, t.state);
+    for (const t of turn.tools) out.push({ name: t.name, state: t.state });
   }
-  const tr = input.teamRun;
-  if (tr) {
-    for (const task of tr.tasks) {
-      for (const t of task.tools || []) add(t.name, t.state);
+  if (input.teamRun) {
+    for (const task of input.teamRun.tasks) {
+      for (const t of task.tools || []) out.push({ name: t.name, state: t.state });
     }
   }
-  return Array.from(map.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  return out;
 }
-/** Skills enabled for the task plus codegraph tools actually called. */
-function deriveContexts(input: InspectorInput, tools: ToolUsage[]): ContextChip[] {
-  const skills: string[] = [];
-  const pushSkill = (name: string) => {
-    if (name && !skills.includes(name)) skills.push(name);
-  };
-  for (const turn of input.turns) {
-    for (const s of turn.skills || []) pushSkill(s);
-  }
-  const tr = input.teamRun;
-  if (tr) {
-    for (const task of tr.plan?.tasks || []) {
-      for (const s of task.skills || []) pushSkill(s);
-    }
-  }
-  const chips: ContextChip[] = skills.map((name) => ({ kind: "skill", name, count: 0 }));
-  for (const t of tools) {
-    if (CODEGRAPH_TOOLS.has(t.name)) chips.push({ kind: "codegraph", name: t.name, count: t.count });
-  }
-  return chips;
+
+function lastVerificationOf(input: InspectorInput): VerificationItem | null {
+  return input.verification.length > 0 ? input.verification[input.verification.length - 1] : null;
 }
+
+function deriveStatus(input: InspectorInput): string {
+  if (input.live && input.live.running) return "running";
+  if (input.runMeta && input.runMeta.status) return input.runMeta.status;
+  if (input.teamRun) return input.teamRun.status || "running";
+  return input.turns.length > 0 ? "completed" : "idle";
+}
+
+function deriveTitle(input: InspectorInput): string {
+  return input.runMeta?.request || input.teamRun?.objective || input.turns[0]?.prompt || "";
+}
+
+/** Things that need a person's attention now: pending prompts, failures, interrupted runs. */
+function deriveAttention(input: InspectorInput, files: FileRow[], status: string): AttentionItem[] {
+  const out: AttentionItem[] = [];
+  const live = input.live;
+  if (live?.pendingApproval) {
+    const approval = live.pendingApproval;
+    out.push({
+      kind: "approval",
+      label: `等待审批：${approval.tool}${approval.path ? " · " + approval.path : ""}`,
+      detail: approval.summary || undefined,
+    });
+  }
+  if (live?.pendingQuestion) {
+    out.push({ kind: "question", label: "等待你的回答", detail: live.pendingQuestion.question || undefined });
+  }
+  if (live?.pendingPlan) {
+    out.push({ kind: "plan", label: "计划等待批准", detail: live.pendingPlan.plan.objective || undefined });
+  }
+  const interrupted =
+    !input.busy &&
+    !input.teamRun &&
+    input.runMeta !== null &&
+    INTERRUPTED_STATUSES.includes(input.runMeta.status) &&
+    !(live && live.running);
+  if (interrupted) {
+    out.push({ kind: "interrupted", label: "上次运行被中断", detail: "可以继续完成原任务" });
+  }
+  const lastVerification = lastVerificationOf(input);
+  if (lastVerification && (lastVerification.outcome === "failed" || lastVerification.outcome === "blocked")) {
+    out.push({
+      kind: "verification_failed",
+      label: `验证未通过（${lastVerification.level}）`,
+      detail: lastVerification.outcome,
+    });
+  }
+  const failedTools = toolStates(input).filter((t) => t.state === "failed");
+  if (failedTools.length > 0) {
+    out.push({
+      kind: "failed_tools",
+      label: `${failedTools.length} 个工具调用失败`,
+      detail: failedTools[0].name,
+    });
+  }
+  if (
+    !lastVerification &&
+    files.length > 0 &&
+    !input.busy &&
+    !(live && live.running) &&
+    status === "completed"
+  ) {
+    out.push({ kind: "unverified", label: `已修改 ${files.length} 个文件，尚未验证` });
+  }
+  return out;
+}
+
 /** Acceptance criteria from the team plan (per-task status) or chat plan (final verification). */
 function deriveCriteria(input: InspectorInput): AcceptanceItem[] {
   const tr = input.teamRun;
@@ -152,11 +221,12 @@ function deriveCriteria(input: InspectorInput): AcceptanceItem[] {
   }
   const criteria = input.plan?.plan?.acceptanceCriteria || [];
   if (criteria.length === 0) return [];
-  const v = input.verification.length > 0 ? input.verification[input.verification.length - 1] : null;
+  const v = lastVerificationOf(input);
   const state: AcceptanceState =
     v && v.outcome === "passed" ? "done" : v && v.outcome === "failed" ? "fail" : input.busy ? "active" : "pending";
   return criteria.map((c) => ({ id: c.id, description: c.description, state }));
 }
+
 /** Task-wide totals across every turn of the thread, plus the live/team run when present. */
 function deriveTotals(input: InspectorInput): { durationMs: number; toolCount: number; tokenCount: number; costUsd: number } {
   let durationMs = 0;
@@ -200,19 +270,25 @@ function deriveTotals(input: InspectorInput): { durationMs: number; toolCount: n
   }
   return { durationMs, toolCount, tokenCount, costUsd };
 }
-/** Pure view-model builder for the right-hand task overview panel. */
+
+/** Pure view-model builder for the chat/team right-hand task cockpit. */
 export function buildInspectorModel(input: InspectorInput): InspectorModel {
   const files = deriveFiles(input);
   const totals = deriveTotals(input);
-  const tools = deriveToolUsage(input);
-  const hasRun = input.turns.length > 0 || !!input.live || !!input.teamRun || !!input.runMeta || files.length > 0;
+  const status = deriveStatus(input);
+  const lastVerification = lastVerificationOf(input);
+  const fileRows = deriveFileRows(input, files);
   const fileCount = files.length > 0 ? files.length : (input.report ? input.report.files_changed : 0);
   return {
-    files: deriveFileRows(input, files),
+    files: fileRows,
     criteria: deriveCriteria(input),
-    tools,
-    contexts: deriveContexts(input, tools),
-    hasRun,
+    attention: deriveAttention(input, fileRows, status),
+    hasRun: input.turns.length > 0 || !!input.live || !!input.teamRun || !!input.runMeta || files.length > 0,
+    status,
+    title: deriveTitle(input),
+    roundCount: input.turns.length,
+    verificationOutcome: lastVerification ? lastVerification.outcome : null,
+    verificationLevel: lastVerification ? lastVerification.level : null,
     durationMs: totals.durationMs,
     toolCount: totals.toolCount,
     tokenCount: totals.tokenCount,

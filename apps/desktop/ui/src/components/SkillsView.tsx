@@ -4,7 +4,7 @@ import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import type { SkillInfo } from "../types";
 import { NoticeBar, PageHeader, PageScroll, PageView } from "../ui/page";
-import { Btn, Chip, FormSelect, inputClass } from "../ui/primitives";
+import { Btn, Chip, FormSelect, IconBtn, inputClass } from "../ui/primitives";
 
 function preview(text: string): string {
   const trimmed = text.trim();
@@ -55,7 +55,16 @@ export function SkillsView(props: { state: AppState }) {
 
   return (
     <PageView>
-      <PageHeader title="技能" sub={`${s.skills().length} 个技能 · 内置 + 数据目录覆盖`} />
+      <PageHeader title="技能" sub={`${s.skills().length} 个技能 · 内置 + 数据目录覆盖`}>
+        <View class="flex-1" />
+        <IconBtn
+          name="panel-right"
+          label="收起/展开技能内容"
+          size={15}
+          onPress={() => s.toggleRightPanel("skills")}
+          testID="toggle-right-panel-skills"
+        />
+      </PageHeader>
       <NoticeBar message={() => s.notice()} />
       <PageScroll maxWidth={880} gap={14}>
         <View class="flex-col gap-2.5 rounded-[10px] border border-border bg-surface px-3.5 py-3">
@@ -146,7 +155,12 @@ export function SkillsView(props: { state: AppState }) {
         </If>
         <Each of={s.skills()} key={(skill) => skill.id}>
           {(skill) => (
-            <View class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3">
+            <View
+              class={
+                "flex-col gap-2 rounded-[10px] border bg-surface px-3.5 py-3 " +
+                (s.skillsSelectedId() === skill().id ? "border-primary" : "border-border")
+              }
+            >
               <View class="flex-row items-center gap-2">
                 <View class="text-accent">
                   <Icon name="sparkles" size={14} />
@@ -167,6 +181,13 @@ export function SkillsView(props: { state: AppState }) {
                   tone={skill().manual ? "warning" : "default"}
                 />
                 <View class="flex-1" />
+                <Btn
+                  variant="pill"
+                  onPress={() => s.selectSkill(skill().id)}
+                  testID={"skill-select-" + skill().id}
+                >
+                  <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>预览</Text>
+                </Btn>
                 <Btn variant="pill" onPress={() => editSkill(skill())} testID={"skill-edit-" + skill().id}>
                   <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>编辑</Text>
                 </Btn>

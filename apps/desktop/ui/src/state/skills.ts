@@ -7,12 +7,22 @@ import type { StoreCore } from "./core";
 export function createSkills(core: StoreCore) {
   const skills = signal<SkillInfo[]>([]);
   const skillsBusy = signal(false);
+  const skillsSelectedId = signal<string | null>(null);
+
+  const selectSkill = (id: string | null) => {
+    skillsSelectedId.set(id);
+  };
 
   const loadSkills = async (): Promise<void> => {
     skillsBusy.set(true);
     try {
       const res = await api("/skills");
-      skills.set((res.skills || []) as SkillInfo[]);
+      const list = (res.skills || []) as SkillInfo[];
+      skills.set(list);
+      const current = skillsSelectedId();
+      if (!current || !list.some((skill) => skill.id === current)) {
+        skillsSelectedId.set(list.length > 0 ? list[0].id : null);
+      }
     } catch (err) {
       core.setNotice("读取技能失败: " + String(err));
     } finally {
@@ -54,7 +64,7 @@ export function createSkills(core: StoreCore) {
     }
   };
 
-  return { skills, skillsBusy, loadSkills, saveSkill, deleteSkill };
+  return { skills, skillsBusy, skillsSelectedId, selectSkill, loadSkills, saveSkill, deleteSkill };
 }
 
 export type SkillsState = ReturnType<typeof createSkills>;

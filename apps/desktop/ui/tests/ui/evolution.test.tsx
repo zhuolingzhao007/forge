@@ -4,7 +4,6 @@ import {
   evolutionRoutes,
   openForge,
   textIncludes,
-  waitNoText,
   waitText,
 } from "../support/forgeMock";
 
@@ -115,21 +114,26 @@ describe("Evolution Center", () => {
     await app.press("id:evolution-filter-pending");
     await waitText(app, "复用已验证的交付路径");
     await waitText(app, "收紧全局上下文预算");
-    expect(textIncludes(app, "复用重复命令的结果")).toBe(false);
-    expect(textIncludes(app, "被拒绝的候选")).toBe(false);
+    expect(app.shows("id:proposal-card-prop-knowledge-1")).toBe(false);
+    expect(app.shows("id:proposal-card-prop-rejected-1")).toBe(false);
+    expect(app.shows("id:proposal-card-prop-skill-1")).toBe(true);
+    expect(app.shows("id:proposal-card-prop-config-1")).toBe(true);
 
     await app.press("id:evolution-filter-promoted");
-    await waitNoText(app, "复用已验证的交付路径");
-    expect(textIncludes(app, "复用重复命令的结果")).toBe(true);
+    await app.waitUntil(() => !app.shows("id:proposal-card-prop-skill-1"));
+    expect(app.shows("id:proposal-card-prop-knowledge-1")).toBe(true);
+    expect(app.shows("id:proposal-card-prop-config-1")).toBe(false);
 
     await app.press("id:evolution-filter-closed");
     await waitText(app, "被拒绝的候选");
-    expect(textIncludes(app, "复用已验证的交付路径")).toBe(false);
-    expect(textIncludes(app, "复用重复命令的结果")).toBe(false);
+    expect(app.shows("id:proposal-card-prop-rejected-1")).toBe(true);
+    expect(app.shows("id:proposal-card-prop-knowledge-1")).toBe(false);
+    expect(app.shows("id:proposal-card-prop-skill-1")).toBe(false);
 
     await app.press("id:evolution-filter-all");
-    await waitText(app, "复用已验证的交付路径");
-    expect(textIncludes(app, "被拒绝的候选")).toBe(true);
+    await app.waitUntil(() => app.shows("id:proposal-card-prop-skill-1"));
+    expect(app.shows("id:proposal-card-prop-rejected-1")).toBe(true);
+    expect(app.shows("id:proposal-card-prop-knowledge-1")).toBe(true);
   });
 
   test("model toggle controls drafting mode and auto-evolve reports notices", async () => {

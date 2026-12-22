@@ -128,6 +128,7 @@ export function Sidebar(props: { state: AppState }) {
                   style={{ minWidth: 0 }}
                   role="button"
                   accessibilityLabel={task().title}
+                  testID={"task-open-" + task().id}
                   onPress={() => void s.loadRun(task().id)}
                 >
                   <View class="flex-row items-center gap-1.5">

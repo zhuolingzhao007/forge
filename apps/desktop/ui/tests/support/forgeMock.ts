@@ -129,10 +129,6 @@ export async function waitText(app: App, text: string, timeout = 4000): Promise<
   await app.waitUntil(() => textIncludes(app, text), { timeout });
 }
 
-export async function waitNoText(app: App, text: string, timeout = 4000): Promise<void> {
-  await app.waitUntil(() => !textIncludes(app, text), { timeout });
-}
-
 export const opportunity = {
   repeatedCommand: {
     id: "opp-cmd-1",

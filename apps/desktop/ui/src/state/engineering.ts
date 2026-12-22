@@ -56,6 +56,7 @@ export function createEngineering(core: StoreCore) {
   const evolutionUseModel = signal(true);
   const evolutionOverrideTarget = signal<string | null>(null);
   const evolutionOverrideReason = signal("");
+  const evolutionSelectedId = signal<string | null>(null);
   const evolutionSampleDraft = signal<
     { experimentId: string; fixture: string; variant: string; passed: boolean; durationMs: string } | null
   >(null);
@@ -294,8 +295,13 @@ export function createEngineering(core: StoreCore) {
       loadedExperiments.slice(0, 40).forEach((exp, index) => {
         sampleMap[exp.id] = sampleResults[index].samples || [];
       });
+      const loadedProposals: EvolutionProposal[] = props.proposals || [];
       opportunities.set(loadedOpportunities);
-      proposals.set(props.proposals || []);
+      proposals.set(loadedProposals);
+      const selectedProposal = evolutionSelectedId();
+      if (!selectedProposal || !loadedProposals.some((item) => item.id === selectedProposal)) {
+        evolutionSelectedId.set(loadedProposals.length > 0 ? loadedProposals[0].id : null);
+      }
       experiments.set(loadedExperiments);
       activeRevisions.set(active.active || []);
       promotions.set(promos.promotions || []);
@@ -304,6 +310,10 @@ export function createEngineering(core: StoreCore) {
     } catch (err) {
       core.setNotice("读取进化中心失败: " + String(err));
     }
+  };
+
+  const selectEvolutionProposal = (id: string | null) => {
+    evolutionSelectedId.set(id);
   };
 
   const scanOpportunities = async () => {
@@ -597,6 +607,7 @@ export function createEngineering(core: StoreCore) {
     opportunities, proposals, experiments, activeRevisions, promotions, evolutionBusy,
     effectiveness, experimentSamples, evolutionFilter, evolutionUseModel,
     evolutionOverrideTarget, evolutionOverrideReason, evolutionSampleDraft,
+    evolutionSelectedId, selectEvolutionProposal,
     labCandidates, labBundles, labActive, labBusy,
     loadFabric, forkLayer, selectLayer, writeLayerFile, materializeLayer,
     loadGraphSymbols, searchGraphSymbols, setGraphQuery, selectGraphSymbol, runGraphImpact,

@@ -1,10 +1,10 @@
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
-import type { ObservabilityRequest, ObservabilityRun } from "../types";
+import type { ObservabilityRun } from "../types";
 import { formatCost, formatDuration, formatTokens, relativeTime } from "../ui/format";
 import { NoticeBar, PageHeader, PageScroll, PageView } from "../ui/page";
-import { Btn, Chip, StatusDot } from "../ui/primitives";
+import { Btn, Chip, IconBtn, StatusDot } from "../ui/primitives";
 
 function MetricCard(props: { value: () => string; label: string; hint?: () => string }) {
   return (
@@ -28,7 +28,6 @@ export function CostView(props: { state: AppState }) {
   const obs = () => s.observability();
   const summary = () => obs()!.summary;
   const runs = () => (obs() ? obs()!.runs : []);
-  const requests = (): ObservabilityRequest[] => (obs() ? obs()!.requests : []);
   const selectedRun = (): ObservabilityRun | null => {
     const o = obs();
     if (!o) return null;
@@ -43,6 +42,13 @@ export function CostView(props: { state: AppState }) {
           <Icon name="refresh-cw" size={12} />
           <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>刷新</Text>
         </Btn>
+        <IconBtn
+          name="panel-right"
+          label="收起/展开运行明细"
+          size={15}
+          onPress={() => s.toggleRightPanel("cost")}
+          testID="toggle-right-panel-cost"
+        />
       </PageHeader>
       <NoticeBar message={() => s.notice()} />
       <PageScroll maxWidth={980} gap={14}>
@@ -144,61 +150,6 @@ export function CostView(props: { state: AppState }) {
             </Each>
           </View>
 
-          <View class="flex-col gap-2">
-            <View class="flex-row items-center gap-2">
-              <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>按请求明细</Text>
-              <Text class="text-[11px] text-faint flex-1 truncate">
-                {selectedRun() ? selectedRun()!.request : "未选择运行"}
-              </Text>
-            </View>
-            <If when={selectedRun() !== null}>
-              <View class="flex-row items-center gap-1.5 flex-wrap">
-                <Text class="text-[11px] text-faint">输出构成</Text>
-                <Chip label={`工具 ${formatTokens(selectedRun()!.outputBreakdown.toolCallTokens)}`} />
-                <Chip label={`代码 ${formatTokens(selectedRun()!.outputBreakdown.codeTokens)}`} />
-                <Chip label={`说明 ${formatTokens(selectedRun()!.outputBreakdown.explanationTokens)}`} />
-                <Chip label={`其他 ${formatTokens(selectedRun()!.outputBreakdown.otherTokens)}`} />
-                <Chip label={`输出 ${formatTokens(selectedRun()!.outputTokens)}`} />
-                <Chip label={`推理耗时 ${formatDuration(selectedRun()!.modelInferenceWallMs)}`} />
-              </View>
-            </If>
-            <If when={requests().length === 0}>
-              <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
-                这条运行还没有按请求记录（旧运行，或模型没有返回 usage）。
-              </Text>
-            </If>
-            <Each of={requests()} key="index">
-              {(req) => (
-                <View class="flex-col gap-1 rounded-[8px] border border-border bg-surface px-3 py-2">
-                  <View class="flex-row items-center gap-2">
-                    <Text class="font-mono text-[11px] text-faint truncate" style={{ maxWidth: 160 }}>
-                      {req().requestId || "-"}
-                    </Text>
-                    <Text class="text-[11.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>
-                      {req().model || "unknown model"}
-                    </Text>
-                    <Text class="font-mono text-[11.5px] text-foreground">{formatDuration(req().totalMs)}</Text>
-                  </View>
-                  <View class="flex-row items-center gap-1.5 flex-wrap">
-                    <Chip label={`入 ${formatTokens(req().inputTokens || 0)}`} />
-                    <Chip label={`出 ${formatTokens(req().outputTokens || 0)}`} />
-                    <Chip label={`缓存读 ${formatTokens(req().cacheReadTokens || 0)}`} tone={(req().cacheReadTokens || 0) > 0 ? "success" : "default"} />
-                    <Chip label={`缓存写 ${formatTokens(req().cacheWriteTokens || 0)}`} />
-                    <If when={(req().reasoningTokens || 0) > 0}>
-                      <Chip label={`思考 ${formatTokens(req().reasoningTokens || 0)}`} />
-                    </If>
-                    <If when={req().firstTokenMs !== null}>
-                      <Chip label={`首字 ${formatDuration(req().firstTokenMs || 0)}`} />
-                    </If>
-                    <Chip label={`工具 ${req().toolCallCount ?? 0}`} />
-                    <If when={!!req().stopReason}>
-                      <Chip label={req().stopReason || ""} />
-                    </If>
-                  </View>
-                </View>
-              )}
-            </Each>
-          </View>
         </If>
       </PageScroll>
     </PageView>

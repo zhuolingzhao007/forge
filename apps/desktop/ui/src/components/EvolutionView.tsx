@@ -3,7 +3,7 @@ import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import { relativeTime } from "../ui/format";
 import { NoticeBar, PageHeader, PageScroll, PageView } from "../ui/page";
-import { Btn, Chip } from "../ui/primitives";
+import { Btn, Chip, IconBtn } from "../ui/primitives";
 import { EffectivenessList } from "./evolution/EffectivenessList";
 import { ProposalList } from "./evolution/ProposalList";
 import {
@@ -125,6 +125,13 @@ export function EvolutionView(props: { state: AppState }) {
             {s.evolutionBusy() ? "处理中…" : "自动进化"}
           </Text>
         </Btn>
+        <IconBtn
+          name="panel-right"
+          label="收起/展开候选详情"
+          size={15}
+          onPress={() => s.toggleRightPanel("evolution")}
+          testID="toggle-right-panel-evolution"
+        />
       </PageHeader>
       <NoticeBar message={() => s.notice()} />
       <PageScroll maxWidth={920} gap={14}>

@@ -1,11 +1,10 @@
 import { effect, Scroll, Text, View } from "nsh";
-import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import type { GitFileStatus } from "../types";
 import { diffLineClass, parseDiffLines } from "../lib/diff";
 import { NoticeBar, PageHeader, PageView } from "../ui/page";
-import { Btn, Chip, IconBtn, inputClass } from "../ui/primitives";
+import { Btn, Chip, IconBtn } from "../ui/primitives";
 
 function DiffLines(props: { text: () => string }) {
   return (
@@ -71,6 +70,13 @@ export function GitView(props: { state: AppState }) {
           <Icon name="refresh-cw" size={12} />
           <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>刷新</Text>
         </Btn>
+        <IconBtn
+          name="panel-right"
+          label="收起/展开提交面板"
+          size={15}
+          onPress={() => s.toggleRightPanel("git")}
+          testID="toggle-right-panel-git"
+        />
       </PageHeader>
       <NoticeBar message={() => s.notice()} />
 
@@ -98,7 +104,7 @@ export function GitView(props: { state: AppState }) {
 
       <If when={s.project() !== null && s.gitError() === ""}>
         <View class="flex-1 flex-row" style={{ minHeight: 0 }}>
-          <View class="flex-col border-r border-border bg-surface" style={{ width: 330, flexShrink: 0, minHeight: 0 }}>
+          <View class="flex-col border-r border-border bg-surface" style={{ width: 280, flexShrink: 0, minHeight: 0 }}>
             <View class="flex-col gap-1 border-b border-border px-3 py-2.5">
               <View class="flex-row items-center gap-1.5">
                 <View class="text-accent">
@@ -118,29 +124,6 @@ export function GitView(props: { state: AppState }) {
                 {s.gitStatus()?.upstream ? `跟踪 ${s.gitStatus()!.upstream}` : "未设置上游分支"}
                 {s.gitStatus()?.truncated ? " · 文件较多，仅显示前 500 个" : ""}
               </Text>
-            </View>
-
-            <View class="flex-col gap-2 border-b border-border px-3 py-2.5">
-              <Input
-                value={s.gitCommitMessage()}
-                onChange={(e) => s.gitCommitMessage.set(e.value)}
-                placeholder="提交信息，例如：feat: 更新组件"
-                accessibilityLabel="提交信息"
-                testID="git-commit-message"
-                multiline
-                class={inputClass}
-                style={{ minHeight: 56, maxHeight: 120, paddingVertical: 8 }}
-              />
-              <Btn
-                variant="primary"
-                disabled={s.gitCommitBusy() || stagedCount() === 0 || s.gitCommitMessage().trim() === ""}
-                onPress={() => void s.commitGit()}
-                testID="git-commit"
-              >
-                <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>
-                  {s.gitCommitBusy() ? "提交中…" : `提交已暂存 (${stagedCount()})`}
-                </Text>
-              </Btn>
             </View>
 
             <Scroll class="flex-1" style={{ minHeight: 0 }}>
