@@ -56,11 +56,15 @@ impl Forge {
         RecoveryService::new(self.storage.clone(), &self.data_dir)
     }
 
-    /// Collect deterministic observations for a finished run and refresh the
-    /// Evolution Center opportunity aggregates. Returns (observations, opportunities).
+    /// Collect deterministic observations for a finished run, refresh the
+    /// Evolution Center opportunity aggregates and draft rule-based proposals
+    /// (still approval-gated). Returns (observations, opportunities).
     pub fn observe_run(&self, run_id: &str) -> Result<(usize, usize), ForgeError> {
         let observations = self.observations().collect_run(run_id)?;
         let opportunities = self.evolution().aggregate_opportunities()?;
+        let _ = self
+            .evolution()
+            .auto_propose(&opportunities, &forge_domain::AutoEvolutionPolicy::default());
         Ok((observations.len(), opportunities.len()))
     }
 

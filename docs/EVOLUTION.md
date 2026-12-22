@@ -11,7 +11,8 @@ Forge 的本地自我改进闭环：运行产生观测 → 机会聚合 → 候�
 run 结束
   ├─ complete_evolution (forge-knowledge)：retro 候选经验、按观测类型归因反馈、自动晋升记录
   ├─ ObservationService.collect_run：确定性 detectors → observations（附 execution manifest 归因）
-  └─ EvolutionService.aggregate_opportunities：observations → improvement_opportunities
+  └─ EvolutionService.aggregate_opportunities → auto_propose（确定性规则起草，仍需人工批准）
+      ：observations → improvement_opportunities → improvement proposals
 
 Evolution Center
   ├─ scan / auto：open opportunities → ProposalDraft（规则或 LLM 规划者）→ evolution_proposals

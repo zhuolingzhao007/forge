@@ -139,9 +139,19 @@
         assert!(observations > 0);
         assert!(opportunities > 0);
         assert!(!forge.evolution().list_opportunities(10).unwrap().is_empty());
+        assert!(
+            !forge.evolution().list_proposals(20).unwrap().is_empty(),
+            "rule-based proposals are drafted automatically on run completion"
+        );
+        let proposal_count = forge.evolution().list_proposals(20).unwrap().len();
         let (again_observations, again_opportunities) = forge.observe_run(&run_id).unwrap();
         assert_eq!(again_observations, observations);
         assert_eq!(again_opportunities, opportunities);
+        assert_eq!(
+            forge.evolution().list_proposals(20).unwrap().len(),
+            proposal_count,
+            "repeated observation collection never duplicates auto proposals"
+        );
     }
 
     #[test]
