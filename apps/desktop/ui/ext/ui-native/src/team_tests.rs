@@ -161,3 +161,44 @@
         assert_eq!(apply_submitted_outcome(TaskStatus::Succeeded, Some("completed")), TaskStatus::Succeeded);
         assert_eq!(apply_submitted_outcome(TaskStatus::Failed, Some("blocked")), TaskStatus::Failed);
     }
+
+    fn git_cmd(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git").args(args).current_dir(dir).status().unwrap();
+        assert!(status.success(), "git {args:?} failed");
+    }
+
+    #[test]
+    fn change_set_captures_delta_and_dirty_start() {
+        let base = std::env::temp_dir().join(format!("forge-team-changeset-{}", now_ms()));
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(repo.join("a.txt"), "v1").unwrap();
+        git_cmd(&repo, &["init", "-q"]);
+        git_cmd(&repo, &["add", "."]);
+        git_cmd(
+            &repo,
+            &["-c", "user.name=Forge", "-c", "user.email=forge@example.com", "commit", "-q", "-m", "init"],
+        );
+        // Pre-existing dirty + untracked files must be reported, not attributed to the run.
+        std::fs::write(repo.join("a.txt"), "v1-dirty").unwrap();
+        std::fs::write(repo.join("pre.txt"), "pre").unwrap();
+        let storage = Arc::new(forge_store::Storage::open_in_memory().unwrap());
+        let store = forge_artifacts::ObjectStore::new(&base, storage.clone());
+        let project_id = forge_domain::ProjectId::from("p1");
+        let start = store
+            .capture_snapshot(&project_id, &repo, &forge_artifacts::CaptureOptions::default())
+            .unwrap();
+        let dirty = dirty_paths_at_start(&start);
+        assert!(dirty.contains(&"a.txt".to_string()), "dirty: {dirty:?}");
+        assert!(dirty.contains(&"pre.txt".to_string()), "dirty: {dirty:?}");
+        std::fs::write(repo.join("a.txt"), "v2").unwrap();
+        std::fs::write(repo.join("b.txt"), "new").unwrap();
+        let payload = capture_team_change_set(&storage, &store, "p1", "r1", &start, &repo).expect("change set");
+        let changes = payload["changes"].as_array().unwrap();
+        assert!(changes.iter().any(|c| c["path"] == "a.txt"), "changes: {changes:?}");
+        assert!(changes.iter().any(|c| c["path"] == "b.txt"), "changes: {changes:?}");
+        assert!(!changes.iter().any(|c| c["path"] == "pre.txt"), "pre-existing file must not be a change: {changes:?}");
+        let events = storage.list_events(Some("r1"), 0, 100).unwrap();
+        assert!(events.iter().any(|e| e.event_type == "run.change_set"));
+        let _ = std::fs::remove_dir_all(&base);
+    }

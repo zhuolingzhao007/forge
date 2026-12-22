@@ -12,6 +12,7 @@ async-trait = "0.1"
 serde_json = "1"
 similar = "2"
 forge-application = { path = "../../../../../crates/forge-application" }
+forge-artifacts = { path = "../../../../../crates/forge-artifacts" }
 forge-codegraph = { path = "../../../../../crates/forge-codegraph" }
 forge-domain = { path = "../../../../../crates/forge-domain" }
 forge-execution = { path = "../../../../../crates/forge-execution" }

@@ -318,6 +318,14 @@ export type TeamFailure = {
   error?: string;
 };
 
+export type TeamChangeSet = {
+  startSnapshotId: string;
+  endSnapshotId: string;
+  fingerprint: string;
+  changes: { path: string; kind: string }[];
+  dirtyAtStart?: string[];
+};
+
 export type TeamRunState = {
   runId: string;
   running: boolean;
@@ -334,6 +342,8 @@ export type TeamRunState = {
   verification: VerificationItem | null;
   failures: TeamFailure[];
   error: string | null;
+  changeSet?: TeamChangeSet | null;
+  dirtyAtStart?: string[];
 };
 
 export type RunDetail = {

@@ -63,6 +63,13 @@ export function TeamRunView(props: { s: AppState }) {
             <Text class="text-[12px] text-danger">{tr().error || ""}</Text>
           </View>
         </If>
+        <If when={(tr().dirtyAtStart || []).length > 0}>
+          <View class="rounded-[8px] border border-warning bg-warning-weak px-2.5 py-2">
+            <Text class="text-[12px] text-warning">
+              {`启动时工作区已有 ${(tr().dirtyAtStart || []).length} 个未提交修改，团队结果可能包含运行前的改动。`}
+            </Text>
+          </View>
+        </If>
         <If when={tr().running}>
           <Text class="text-[11px] text-faint">
             并行 Agent 会按依赖与写入范围自动调度；有任务需要审批时，会显示在对应任务卡片中。

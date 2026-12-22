@@ -75,6 +75,8 @@ pub(crate) struct TeamLive {
     pub(crate) verification: Option<Value>,
     pub(crate) failures: Vec<Value>,
     pub(crate) error: Option<String>,
+    pub(crate) change_set: Option<Value>,
+    pub(crate) dirty_at_start: Vec<String>,
 }
 
 impl TeamLive {
@@ -101,6 +103,8 @@ impl TeamLive {
             "verification": self.verification,
             "failures": self.failures,
             "error": self.error,
+            "changeSet": self.change_set,
+            "dirtyAtStart": self.dirty_at_start,
         })
     }
 }
@@ -223,6 +227,73 @@ pub(crate) async fn run_team_verification(
     let result_value = serde_json::to_value(&result).map_err(|e| e.to_string())?;
     let item = json!({"outcome": outcome, "level": level_label, "result": result_value});
     Ok((passed, item))
+}
+
+/// Uncommitted/untracked paths already present when the team run started.
+pub(crate) fn dirty_paths_at_start(snapshot: &forge_domain::ProjectSnapshot) -> Vec<String> {
+    let Some(git) = snapshot.git.as_ref() else {
+        return Vec::new();
+    };
+    let mut paths = git.dirty_paths.clone();
+    for path in &git.untracked_paths {
+        if !paths.contains(path) {
+            paths.push(path.clone());
+        }
+    }
+    paths
+}
+
+/// Captures the end snapshot, diffs it against the start snapshot, records a
+/// `run.change_set` event and returns the payload (also stored in team.result).
+pub(crate) fn capture_team_change_set(
+    storage: &Arc<forge_store::Storage>,
+    object_store: &forge_artifacts::ObjectStore,
+    project_id: &str,
+    run_id: &str,
+    start: &forge_domain::ProjectSnapshot,
+    root: &Path,
+) -> Option<Value> {
+    let end = match object_store.capture_snapshot(
+        &forge_domain::ProjectId::from(project_id),
+        root,
+        &forge_artifacts::CaptureOptions {
+            mode: forge_domain::SnapshotCaptureMode::Incremental,
+            include_ignored: false,
+            parent: Some(start.id.clone()),
+        },
+    ) {
+        Ok(snapshot) => snapshot,
+        Err(err) => {
+            eprintln!("[team] final snapshot unavailable: {err}");
+            return None;
+        }
+    };
+    let diff = match object_store.diff_snapshots(start.id.as_str(), end.id.as_str()) {
+        Ok(diff) => diff,
+        Err(err) => {
+            eprintln!("[team] snapshot diff unavailable: {err}");
+            return None;
+        }
+    };
+    let dirty_at_start = dirty_paths_at_start(start);
+    let payload = json!({
+        "startSnapshotId": start.id.as_str(),
+        "endSnapshotId": end.id.as_str(),
+        "fingerprint": diff.fingerprint,
+        "changes": diff.changes,
+        "dirtyAtStart": dirty_at_start,
+    });
+    if let Err(err) = storage.append_event(NewEvent {
+        project_id: Some(project_id.to_string()),
+        run_id: Some(run_id.to_string()),
+        task_id: None,
+        attempt_id: None,
+        event_type: "run.change_set".into(),
+        payload_json: payload.to_string(),
+    }) {
+        eprintln!("[team] failed to record change set event: {err}");
+    }
+    Some(payload)
 }
 
 // ---------------------------------------------------------------------------

@@ -13,6 +13,7 @@ pub(crate) async fn run_team_background(
     graph: TaskGraph,
     local_to_internal: HashMap<String, String>,
     acceptance_map: HashMap<String, Vec<String>>,
+    start_snapshot: Option<forge_domain::ProjectSnapshot>,
     max_agents: usize,
     resources_caps: HashMap<String, usize>,
     verify_level: Option<VerificationLevel>,
@@ -264,6 +265,12 @@ pub(crate) async fn run_team_background(
     if let Err(err) = forge.observe_run(&run_id) {
         eprintln!("[team] observation collection unavailable for {run_id}: {err}");
     }
+    let change_set = if let Some(start) = &start_snapshot {
+        let object_store = forge_artifacts::ObjectStore::new(&data_dir, forge.storage.clone());
+        capture_team_change_set(&forge.storage, &object_store, &project_id, &run_id, start, &root)
+    } else {
+        None
+    };
     let result_payload = json!({
         "status": final_status,
         "durationMs": duration_ms,
@@ -271,6 +278,7 @@ pub(crate) async fn run_team_background(
         "error": error_summary.clone(),
         "verification": verification_item,
         "model": model_label.clone(),
+        "changeSet": change_set.clone(),
     });
     let _ = forge.storage.append_event(NewEvent {
         project_id: Some(project_id.clone()),
@@ -287,6 +295,7 @@ pub(crate) async fn run_team_background(
         team.duration_ms = duration_ms;
         team.failures = failures.clone();
         team.error = error_summary.clone();
+        team.change_set = change_set.clone();
         if model_label != "" {
             team.model = model_label.clone();
         }

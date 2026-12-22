@@ -433,6 +433,21 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         return Err("该工作区已有团队任务正在执行，请等待完成或先停止".into());
     }
     let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
+    // Capture the effective workspace (including uncommitted/untracked files) so
+    // the run can attribute its own changes and report pre-existing dirty state.
+    let object_store = forge_artifacts::ObjectStore::new(data_dir, forge.storage.clone());
+    let start_snapshot = match object_store.capture_snapshot(
+        &project.id,
+        &root,
+        &forge_artifacts::CaptureOptions::default(),
+    ) {
+        Ok(snapshot) => Some(snapshot),
+        Err(err) => {
+            eprintln!("[team] start snapshot unavailable: {err}");
+            None
+        }
+    };
+    let dirty_at_start: Vec<String> = start_snapshot.as_ref().map(dirty_paths_at_start).unwrap_or_default();
     let canonical_plan = plan_to_value(&spec);
     let title = if spec.objective.trim().is_empty() {
         spec.tasks.first().map(|t| t.objective.clone()).unwrap_or_else(|| "团队任务".into())
@@ -578,6 +593,8 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         "verifyLevel": verify_level.map(|l| l.as_str()),
         "model": model_label,
         "request": request,
+        "startSnapshotId": start_snapshot.as_ref().map(|s| s.id.as_str()),
+        "dirtyAtStart": dirty_at_start.clone(),
     });
     let _ = forge.storage.append_event(NewEvent {
         project_id: Some(project_id.clone()),
@@ -636,7 +653,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         "team": null,
         "team_instance": null,
         "base_revision": null,
-        "start_snapshot_id": null,
+        "start_snapshot_id": start_snapshot.as_ref().map(|s| s.id.to_string()),
     });
     let recovery = forge.recovery();
     if let Err(err) = recovery.start_run(&run_id, "team", None, &root_key, None, 0, &recovery_payload) {
@@ -698,6 +715,8 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         verification: None,
         failures: Vec::new(),
         error: None,
+        change_set: None,
+        dirty_at_start: dirty_at_start.clone(),
     };
     let initial_team_json = team.json();
     {
@@ -736,6 +755,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             graph,
             local_to_internal,
             acceptance_map,
+            start_snapshot,
             max_agents,
             resources_caps,
             verify_level,
@@ -946,6 +966,8 @@ pub(crate) fn team_detail_json(
         .last()
         .cloned()
         .or_else(|| result_payload.as_ref().and_then(|r| r.get("verification")).filter(|v| !v.is_null()).cloned());
+    let change_set = result_payload.as_ref().and_then(|r| r.get("changeSet")).filter(|v| !v.is_null()).cloned();
+    let dirty_at_start = string_list(&plan_meta, &["dirtyAtStart"]);
     let team = TeamLive {
         run_id: run_id.to_string(),
         running: false,
@@ -962,6 +984,8 @@ pub(crate) fn team_detail_json(
         verification: verification_item,
         failures,
         error,
+        change_set,
+        dirty_at_start,
     };
     Some(team.json())
 }
