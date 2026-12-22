@@ -28,6 +28,14 @@ fn auto_rule(kind: &str) -> (String, String) {
             "编辑冲突后重新读取再写入".to_string(),
             "写完文件前先读取最新内容并携带 expected_hash；遇到 EDIT_CONFLICT 后重新 read_file 再重试同一编辑。".to_string(),
         ),
+        "regression" => (
+            "验证回归后先定位再修复".to_string(),
+            "验证在同一级别出现先通过后失败时，先对照最近改动定位回归原因，补上覆盖该行为的定向测试，再重新运行验证。".to_string(),
+        ),
+        "successful_strategy" => (
+            "复用已验证的交付路径".to_string(),
+            "已验证通过的运行遵循「先定向读取 → 最小编辑 → 运行定向验证」的路径；遇到类似任务时优先复用该路径，避免无目的探索。".to_string(),
+        ),
         other => (
             format!("减少 {other} 类重复开销"),
             format!("`{other}` 类观测反复出现，说明执行路径里有可复用的重复工作；先查已有结果或结论，确认不可用再重做。"),

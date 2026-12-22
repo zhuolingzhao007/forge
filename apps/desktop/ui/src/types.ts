@@ -630,6 +630,43 @@ export type PromotionRecord = {
   approved_by?: string | null;
   created_at: number;
   rolled_back_at?: number | null;
+  override_reason?: string | null;
+  evidence_json?: any;
+};
+
+export type EvolutionSampleRecord = {
+  id: string;
+  experiment_id: string;
+  fixture_id: string;
+  variant_id: string;
+  repetition: number;
+  execution_success: boolean;
+  checks_passed: boolean;
+  task_success: boolean;
+  duration_ms: number;
+  metrics?: any;
+  created_at: number;
+};
+
+export type EvolutionEffectivenessRow = {
+  target_kind: string;
+  target_id: string;
+  title: string;
+  observation_kind: string;
+  promoted_at: number;
+  rolled_back_at?: number | null;
+  occurrences_before: number;
+  occurrences_after: number;
+  runs_before: number;
+  runs_after: number;
+  rate_before: number;
+  rate_after: number;
+  change_pct?: number | null;
+  verdict: string;
+  applied_count: number;
+  confidence?: number | null;
+  status?: string | null;
+  rollback_recommended: boolean;
 };
 
 export type LabCandidate = {

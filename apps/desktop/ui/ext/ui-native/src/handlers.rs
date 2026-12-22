@@ -402,7 +402,8 @@ pub(crate) async fn run_agent_background(
                 eprintln!("[evolve] failed to record applied experiences: {err}");
             }
         }
-        let system_prompt = assemble_context(items, 6000).map(|a| a.text).unwrap_or_else(|_| "You are Forge's coding agent.".into());
+        let budget = forge.evolution().context_budget(6000);
+        let system_prompt = assemble_context(items, budget).map(|a| a.text).unwrap_or_else(|_| "You are Forge's coding agent.".into());
         let mut tools = match &agent {
             Some(rev) => {
                 let available = session_tool_names(context_mode);

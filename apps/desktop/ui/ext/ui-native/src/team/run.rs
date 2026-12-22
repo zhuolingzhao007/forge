@@ -556,7 +556,8 @@ pub(crate) async fn execute_team_task(
             eprintln!("[evolve] failed to record applied experiences: {err}");
         }
     }
-    let system_prompt = assemble_context(items, 6000)
+    let budget = forge.evolution().context_budget(6000);
+    let system_prompt = assemble_context(items, budget)
         .map(|a| a.text)
         .unwrap_or_else(|_| "You are a Forge worker agent.".into());
     let session_dir = data_dir.join("sessions").join(&session_id);

@@ -598,3 +598,55 @@
         assert_eq!(row.status.as_deref(), Some("active"));
         assert!(!row.rollback_recommended);
     }
+
+    #[test]
+    fn promoted_context_policy_config_drives_context_budget() {
+        let (_storage, _registry, service) = setup();
+        assert_eq!(service.context_budget(6000), 6000);
+        let proposal = service
+            .create_config_candidate(
+                None,
+                "context_policy",
+                "global",
+                json!({"max_total_tokens": 4200}),
+                "tighten global context budget",
+                None,
+            )
+            .unwrap();
+        let experiment = service
+            .create_experiment(proposal.id.as_str(), json!({}))
+            .unwrap();
+        for (variant, duration) in [("baseline", 1000u64), ("candidate", 800)] {
+            service
+                .record_sample(
+                    experiment.id.as_str(),
+                    "f1",
+                    variant,
+                    0,
+                    true,
+                    true,
+                    true,
+                    duration,
+                    json!({}),
+                    None,
+                    None,
+                )
+                .unwrap();
+        }
+        let policy = PromotionPolicy {
+            min_paired_samples: 1,
+            requires_approval: false,
+            ..Default::default()
+        };
+        service
+            .compare_experiment(experiment.id.as_str(), "baseline", "candidate", &policy)
+            .unwrap();
+        service
+            .promote(proposal.id.as_str(), Some("tester"), GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)
+            .unwrap();
+        assert_eq!(service.context_budget(6000), 4200);
+        service
+            .rollback("context_policy", "global", GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID, Some("tester"))
+            .unwrap();
+        assert_eq!(service.context_budget(6000), 6000);
+    }

@@ -157,3 +157,129 @@
         assert!(!opportunities.is_empty());
         assert!(!storage.list_observations(Some(&run_id), None, 10).unwrap().is_empty());
     }
+
+    #[test]
+    fn new_detectors_cover_rejections_conflicts_regressions_and_verified_delivery_with_manifest() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let now = now_millis();
+        let project = Project {
+            id: ProjectId::from("p2"),
+            name: "detectors".into(),
+            root: "/tmp/detectors".into(),
+            created_at: now,
+            updated_at: now,
+        };
+        storage.upsert_project(&project).unwrap();
+        let run = Run {
+            id: RunId::from("r2"),
+            project_id: project.id.clone(),
+            request: "edit".into(),
+            strategy: ExecutionStrategy::Focused,
+            status: RunStatus::Completed,
+            risk: RiskLevel::Low,
+            base_revision: None,
+            plan_revision: 0,
+            created_at: now,
+            updated_at: now,
+        };
+        storage.insert_run(&run).unwrap();
+        let call = |id: &str, name: &str, result: Value, success: bool| ToolCallRecord {
+            id: id.into(),
+            session_id: "s".into(),
+            run_id: Some("r2".into()),
+            invocation_id: None,
+            tool_call_id: None,
+            name: name.into(),
+            arguments_json: "{}".into(),
+            result_json: result.to_string(),
+            success,
+            duration_ms: 30,
+            created_at: now,
+        };
+        storage
+            .insert_tool_call(&call("w1", "write_file", json!({"success": true}), true))
+            .unwrap();
+        storage
+            .insert_tool_call(&call(
+                "e1",
+                "edit_file",
+                json!({"success": false, "error": {"code": "EDIT_CONFLICT"}}),
+                false,
+            ))
+            .unwrap();
+        storage
+            .insert_tool_call(&call(
+                "c1",
+                "run_command",
+                json!({"success": false, "error": {"code": "APPROVAL_DENIED"}}),
+                false,
+            ))
+            .unwrap();
+        for (outcome, created_at) in [("passed", now + 1), ("failed", now + 2)] {
+            storage
+                .insert_verification_result(&forge_store::VerificationResultRecord {
+                    id: format!("v-{outcome}"),
+                    project_id: Some("p2".into()),
+                    run_id: Some("r2".into()),
+                    outcome: outcome.into(),
+                    executed_level: "L2".into(),
+                    plan_json: "{}".into(),
+                    result_json: "{}".into(),
+                    created_at,
+                })
+                .unwrap();
+        }
+        let manifest = forge_domain::ExecutionManifest {
+            run_id: RunId::from("r2"),
+            agent: Some(forge_domain::AgentRevisionRef {
+                agent_id: forge_domain::AgentId::from("builtin:general"),
+                revision: 3,
+                content_hash: "h".into(),
+            }),
+            agents: vec![],
+            model: Some(forge_domain::ModelIdentity {
+                provider: "magpie".into(),
+                id: "test-model".into(),
+            }),
+            skills: vec![],
+            knowledge: vec![],
+            tools: vec![],
+            providers: vec![],
+            project_snapshot: None,
+            policy_fingerprint: "p".into(),
+            context_manifest: None,
+            pi_sdk_version: None,
+            forge_version: "test".into(),
+            environment: json!({}),
+            unavailable: vec![],
+            created_at: now,
+            fingerprint: "fp-test".into(),
+        };
+        storage.upsert_execution_manifest(&manifest).unwrap();
+
+        let service = ObservationService::new(storage.clone());
+        let stored = service.collect_run("r2").unwrap();
+        let kinds: Vec<ObservationKind> = stored.iter().map(|o| o.kind).collect();
+        assert!(kinds.contains(&ObservationKind::UserRejectedChange), "{kinds:?}");
+        assert!(kinds.contains(&ObservationKind::FailedCorrection), "{kinds:?}");
+        assert!(kinds.contains(&ObservationKind::Regression), "{kinds:?}");
+        assert!(kinds.contains(&ObservationKind::SuccessfulStrategy), "{kinds:?}");
+        let genome = stored[0]
+            .agent_genome
+            .as_deref()
+            .map(|s| serde_json::from_str::<Value>(s).unwrap())
+            .expect("manifest attribution attached");
+        assert_eq!(genome["model"]["id"], json!("test-model"));
+        assert_eq!(genome["agent"]["revision"], json!(3));
+        let rejected = stored
+            .iter()
+            .find(|o| o.kind == ObservationKind::UserRejectedChange)
+            .unwrap();
+        assert!(rejected.subject["message"].as_str().unwrap().contains("run_command"));
+        let strategy = stored
+            .iter()
+            .find(|o| o.kind == ObservationKind::SuccessfulStrategy)
+            .unwrap();
+        assert_eq!(strategy.severity, forge_domain::ObservationSeverity::Low);
+        assert!(strategy.metrics.get("estimated_ms").is_none());
+    }

@@ -544,6 +544,22 @@ impl EvolutionService {
         release::read_config_revision(&self.data_dir, kind.as_str(), target_id, pointer.active_revision)
     }
 
+    /// Effective context budget for prompt assembly, read from the promoted
+    /// `context_policy/global` config revision; falls back to `default`.
+    pub fn context_budget(&self, default: usize) -> usize {
+        self.active_config(
+            EvolutionTargetKind::ContextPolicy.as_str(),
+            "global",
+            GLOBAL_SCOPE_KIND,
+            GLOBAL_SCOPE_ID,
+        )
+        .ok()
+        .flatten()
+        .and_then(|cfg| cfg.get("max_total_tokens").and_then(|v| v.as_u64()))
+        .map(|v| (v as usize).clamp(1_500, 32_000))
+        .unwrap_or(default)
+    }
+
     pub fn list_proposals(&self, limit: usize) -> Result<Vec<EvolutionProposal>, ForgeError> {
         Ok(self.storage.list_evolution_proposals(limit)?)
     }

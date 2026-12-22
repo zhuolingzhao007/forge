@@ -67,9 +67,13 @@ pub(crate) fn build_context(
             ));
         }
     }
-    if let Ok(active) = knowledge.list_experiences(Some(ExperienceStatus::Active), 5) {
+    if let Ok(active) = knowledge.list_experiences(Some(ExperienceStatus::Active), 50) {
         let mut applied_ids = Vec::new();
-        for exp in active {
+        for exp in active
+            .into_iter()
+            .filter(|exp| forge_knowledge::experience_in_scope(&exp.scope_json, Some(project_id)))
+            .take(5)
+        {
             applied_ids.push(exp.id.clone());
             items.push(ContextItem::new(
                 &exp.id,
@@ -86,7 +90,8 @@ pub(crate) fn build_context(
             }
         }
     }
-    let artifact = assemble_context(items, 6000)?;
+    let budget = forge.evolution().context_budget(6000);
+    let artifact = assemble_context(items, budget)?;
     eprintln!(
         "[forge] context tokens≈{} items={:?}",
         artifact.used_tokens,

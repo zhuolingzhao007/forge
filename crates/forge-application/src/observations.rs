@@ -31,6 +31,9 @@ pub struct ExecutionAnalysisInput {
     pub report: RunReport,
     pub waste: WasteReport,
     pub tool_calls: Vec<ToolCallRecord>,
+    /// `(outcome, executed_level, result_json)` ordered by creation time.
+    pub verification: Vec<(String, String, String)>,
+    pub run_status: Option<RunStatus>,
 }
 
 pub trait ObservationDetector: Send + Sync {
@@ -264,6 +267,164 @@ impl ObservationDetector for ExcessiveModelRequestsDetector {
     }
 }
 
+/// User rejected writes/commands (approval or permission denials). This is the
+/// highest-signal correction: the instruction or plan needs to change.
+pub struct UserRejectedChangeDetector;
+impl ObservationDetector for UserRejectedChangeDetector {
+    fn id(&self) -> &'static str {
+        "user_rejected_change"
+    }
+    fn analyze(&self, input: &ExecutionAnalysisInput, _policy: &ObservationPolicy) -> Vec<ObservationDraft> {
+        let mut counts: BTreeMap<String, (usize, i64)> = BTreeMap::new();
+        for call in &input.tool_calls {
+            let denied = call.result_json.contains("APPROVAL_DENIED")
+                || call.result_json.contains("PERMISSION_DENIED");
+            if !denied {
+                continue;
+            }
+            let entry = counts.entry(call.name.clone()).or_insert((0, 0));
+            entry.0 += 1;
+            entry.1 += call.duration_ms.max(0);
+        }
+        counts
+            .into_iter()
+            .map(|(tool, (count, ms))| ObservationDraft {
+                kind: ObservationKind::UserRejectedChange,
+                task_id: None,
+                agent_instance_id: None,
+                subject: json!({
+                    "message": format!("{tool} was denied by the user {count} time(s)"),
+                    "tool": tool,
+                }),
+                context: json!({ "source": "tool_calls" }),
+                metrics: json!({ "count": count, "estimated_ms": ms }),
+                evidence: vec![],
+                severity: ObservationSeverity::Medium,
+                subject_key: format!("{tool}:denied"),
+            })
+            .collect()
+    }
+}
+
+/// Edit conflicts: the agent wrote with a stale hash and had to re-read.
+pub struct FailedCorrectionDetector;
+impl ObservationDetector for FailedCorrectionDetector {
+    fn id(&self) -> &'static str {
+        "failed_correction"
+    }
+    fn analyze(&self, input: &ExecutionAnalysisInput, _policy: &ObservationPolicy) -> Vec<ObservationDraft> {
+        let mut counts: BTreeMap<String, (usize, i64)> = BTreeMap::new();
+        for call in &input.tool_calls {
+            if !call.result_json.contains("EDIT_CONFLICT") {
+                continue;
+            }
+            let entry = counts.entry(call.name.clone()).or_insert((0, 0));
+            entry.0 += 1;
+            entry.1 += call.duration_ms.max(0);
+        }
+        counts
+            .into_iter()
+            .map(|(tool, (count, ms))| ObservationDraft {
+                kind: ObservationKind::FailedCorrection,
+                task_id: None,
+                agent_instance_id: None,
+                subject: json!({
+                    "message": format!("{tool} hit EDIT_CONFLICT {count} time(s)"),
+                    "tool": tool,
+                }),
+                context: json!({ "source": "tool_calls" }),
+                metrics: json!({ "count": count, "estimated_ms": ms }),
+                evidence: vec![],
+                severity: if count >= 2 { ObservationSeverity::High } else { ObservationSeverity::Medium },
+                subject_key: format!("{tool}:edit_conflict"),
+            })
+            .collect()
+    }
+}
+
+/// Verification regressed at the same level: passed, then failed/blocked later.
+pub struct RegressionDetector;
+impl ObservationDetector for RegressionDetector {
+    fn id(&self) -> &'static str {
+        "regression"
+    }
+    fn analyze(&self, input: &ExecutionAnalysisInput, _policy: &ObservationPolicy) -> Vec<ObservationDraft> {
+        let mut passed_levels: BTreeMap<String, bool> = BTreeMap::new();
+        let mut regressed_levels: BTreeMap<String, usize> = BTreeMap::new();
+        for (outcome, level, _) in &input.verification {
+            match outcome.as_str() {
+                "passed" => {
+                    passed_levels.insert(level.clone(), true);
+                }
+                "failed" | "blocked" => {
+                    if passed_levels.get(level).copied().unwrap_or(false) {
+                        *regressed_levels.entry(level.clone()).or_insert(0) += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if regressed_levels.is_empty() {
+            return Vec::new();
+        }
+        let count: usize = regressed_levels.values().sum();
+        let levels: Vec<&String> = regressed_levels.keys().collect();
+        vec![ObservationDraft {
+            kind: ObservationKind::Regression,
+            task_id: None,
+            agent_instance_id: None,
+            subject: json!({
+                "message": format!("verification regressed after passing ({count} failure(s) at level(s) {levels:?})"),
+                "levels": levels,
+            }),
+            context: json!({ "source": "verification_results" }),
+            metrics: json!({ "count": count }),
+            evidence: vec![],
+            severity: ObservationSeverity::High,
+            subject_key: "verification_regression".into(),
+        }]
+    }
+}
+
+/// A completed run that edited files and passed verification: a reusable
+/// positive strategy signal (low severity, no estimated waste).
+pub struct SuccessfulStrategyDetector;
+impl ObservationDetector for SuccessfulStrategyDetector {
+    fn id(&self) -> &'static str {
+        "successful_strategy"
+    }
+    fn analyze(&self, input: &ExecutionAnalysisInput, _policy: &ObservationPolicy) -> Vec<ObservationDraft> {
+        if input.run_status != Some(RunStatus::Completed) {
+            return Vec::new();
+        }
+        let writes = input
+            .tool_calls
+            .iter()
+            .filter(|c| matches!(c.name.as_str(), "write_file" | "edit_file") && c.success)
+            .count();
+        let passed = input.verification.iter().any(|(outcome, _, _)| outcome == "passed");
+        if writes == 0 || !passed {
+            return Vec::new();
+        }
+        let tool_calls = input.tool_calls.len();
+        let duration_ms: i64 = input.tool_calls.iter().map(|c| c.duration_ms.max(0)).sum();
+        vec![ObservationDraft {
+            kind: ObservationKind::SuccessfulStrategy,
+            task_id: None,
+            agent_instance_id: None,
+            subject: json!({
+                "message": format!("verified delivery: {writes} write(s), {tool_calls} tool call(s), verification passed"),
+                "writes": writes,
+            }),
+            context: json!({ "source": "verification_results" }),
+            metrics: json!({ "writes": writes, "tool_calls": tool_calls, "duration_ms": duration_ms }),
+            evidence: vec![],
+            severity: ObservationSeverity::Low,
+            subject_key: "verified_delivery".into(),
+        }]
+    }
+}
+
 pub fn default_detectors() -> Vec<Box<dyn ObservationDetector>> {
     vec![
         Box::new(RepeatedFileReadDetector),
@@ -272,6 +433,10 @@ pub fn default_detectors() -> Vec<Box<dyn ObservationDetector>> {
         Box::new(ResourceContentionDetector),
         Box::new(ContextWasteDetector),
         Box::new(ExcessiveModelRequestsDetector),
+        Box::new(UserRejectedChangeDetector),
+        Box::new(FailedCorrectionDetector),
+        Box::new(RegressionDetector),
+        Box::new(SuccessfulStrategyDetector),
     ]
 }
 
@@ -326,11 +491,20 @@ impl ObservationService {
         let report = build_run_report(self.storage.as_ref(), run_id).map_err(ForgeError::Other)?;
         let waste = analyze_waste(self.storage.as_ref(), run_id).map_err(ForgeError::Other)?;
         let tool_calls = self.storage.list_tool_calls(run_id)?;
+        let verification = self.storage.list_verification_results(run_id).unwrap_or_default();
+        let run_status = self
+            .storage
+            .get_run(run_id)
+            .ok()
+            .flatten()
+            .map(|run| run.status);
         Ok(ExecutionAnalysisInput {
             run_id: run_id.to_string(),
             report,
             waste,
             tool_calls,
+            verification,
+            run_status,
         })
     }
 
@@ -352,6 +526,39 @@ impl ObservationService {
             ForgeError::InvalidInput(format!("run not found: {run_id}"))
         })?;
         let drafts = self.analyze(run_id)?;
+        let manifest_genome = self.storage.get_execution_manifest(run_id).ok().flatten().map(|m| {
+            let agent = m.agent.as_ref().map(|a| {
+                json!({"id": a.agent_id.as_str(), "revision": a.revision})
+            });
+            let agents: Vec<Value> = m
+                .agents
+                .iter()
+                .map(|a| json!({"id": a.agent_id.as_str(), "revision": a.revision}))
+                .collect();
+            let model = m
+                .model
+                .as_ref()
+                .map(|x| json!({"provider": x.provider, "id": x.id}));
+            let skills: Vec<Value> = m
+                .skills
+                .iter()
+                .map(|s| json!({"id": s.skill_id, "version": s.version}))
+                .collect();
+            let knowledge: Vec<Value> = m
+                .knowledge
+                .iter()
+                .map(|k| json!({"id": k.knowledge_id, "revision": k.revision}))
+                .collect();
+            json!({
+                "agent": agent,
+                "agents": agents,
+                "model": model,
+                "skills": skills,
+                "knowledge": knowledge,
+                "manifest_fingerprint": m.fingerprint,
+            })
+            .to_string()
+        });
         let now = now_millis();
         for draft in drafts {
             let fingerprint = observation_fingerprint(draft.kind, &draft.subject_key);
@@ -362,7 +569,7 @@ impl ObservationService {
                 task_id: draft.task_id.map(TaskId::from),
                 attempt_id: None,
                 agent_instance_id: draft.agent_instance_id.map(AgentInstanceId::from),
-                agent_genome: None,
+                agent_genome: manifest_genome.clone(),
                 subject: draft.subject,
                 fingerprint,
                 context: draft.context,

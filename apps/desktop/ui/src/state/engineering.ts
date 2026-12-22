@@ -4,9 +4,11 @@ import type { StoreCore } from "./core";
 import type {
   ActiveRevision,
   CodeSymbol,
+  EvolutionEffectivenessRow,
   EvolutionExperiment,
   EvolutionOpportunity,
   EvolutionProposal,
+  EvolutionSampleRecord,
   FabricSnapshot,
   GraphContextResponse,
   GraphImpactResponse,
@@ -48,6 +50,15 @@ export function createEngineering(core: StoreCore) {
   const experiments = signal<EvolutionExperiment[]>([]);
   const activeRevisions = signal<ActiveRevision[]>([]);
   const promotions = signal<PromotionRecord[]>([]);
+  const effectiveness = signal<EvolutionEffectivenessRow[]>([]);
+  const experimentSamples = signal<Record<string, EvolutionSampleRecord[]>>({});
+  const evolutionFilter = signal<"all" | "pending" | "promoted" | "closed">("all");
+  const evolutionUseModel = signal(true);
+  const evolutionOverrideTarget = signal<string | null>(null);
+  const evolutionOverrideReason = signal("");
+  const evolutionSampleDraft = signal<
+    { experimentId: string; fixture: string; variant: string; passed: boolean; durationMs: string } | null
+  >(null);
   const evolutionBusy = signal(false);
 
   const labCandidates = signal<LabCandidate[]>([]);
@@ -254,29 +265,42 @@ export function createEngineering(core: StoreCore) {
 
   const loadEvolution = async () => {
     try {
-      const [opps, props, exps, active, promos] = await Promise.all([
+      const [opps, props, exps, active, promos, eff] = await Promise.all([
         api("/evolution/opportunities", { limit: 100 }),
         api("/evolution/proposals", { limit: 100 }),
         api("/evolution/experiments", { limit: 100 }),
         api("/evolution/active", {}),
         api("/evolution/promotions", { limit: 100 }),
+        api("/evolution/effectiveness", { limit: 100 }),
       ]);
       let loadedOpportunities = opps.opportunities || [];
       if (loadedOpportunities.length === 0) {
         // Backfill observations from completed historical runs and aggregate them
         // automatically the first time the Evolution Center opens.
         try {
-          const scanned = await api("/evolution/scan", {});
-          loadedOpportunities = scanned.opportunities || [];
+          const scannedRes = await api("/evolution/scan", {});
+          loadedOpportunities = scannedRes.opportunities || [];
         } catch {
           // keep the empty list; the explicit scan button surfaces errors
         }
       }
+      const loadedExperiments: EvolutionExperiment[] = exps.experiments || [];
+      const sampleMap: Record<string, EvolutionSampleRecord[]> = {};
+      const sampleResults = await Promise.all(
+        loadedExperiments.slice(0, 40).map((exp) =>
+          api("/evolution/experiment/samples", { experiment_id: exp.id }).catch(() => ({ samples: [] })),
+        ),
+      );
+      loadedExperiments.slice(0, 40).forEach((exp, index) => {
+        sampleMap[exp.id] = sampleResults[index].samples || [];
+      });
       opportunities.set(loadedOpportunities);
       proposals.set(props.proposals || []);
-      experiments.set(exps.experiments || []);
+      experiments.set(loadedExperiments);
       activeRevisions.set(active.active || []);
       promotions.set(promos.promotions || []);
+      effectiveness.set(eff.rows || []);
+      experimentSamples.set(sampleMap);
     } catch (err) {
       core.setNotice("读取进化中心失败: " + String(err));
     }
@@ -302,9 +326,15 @@ export function createEngineering(core: StoreCore) {
     if (evolutionBusy()) return;
     evolutionBusy.set(true);
     try {
-      const res = await api("/evolution/auto_evolve", {});
+      const res = await api("/evolution/auto_evolve", { use_model: evolutionUseModel() });
       const created = res.report?.created_proposals?.length ?? 0;
-      core.setNotice(created > 0 ? "自动进化生成 " + String(created) + " 个待审批候选" : "自动进化：暂无可提炼的新经验");
+      const byModel = res.drafted_by === "llm";
+      const fallback = res.model_error ? "（模型回退：规则）" : "";
+      core.setNotice(
+        created > 0
+          ? "自动进化生成 " + String(created) + " 个待验证候选" + (byModel ? "（模型提炼）" : fallback || "（规则提炼）")
+          : "自动进化：暂无可提炼的新机会" + fallback,
+      );
       await loadEvolution();
     } catch (err) {
       core.setNotice("自动进化失败: " + String(err));
@@ -313,15 +343,132 @@ export function createEngineering(core: StoreCore) {
     }
   };
 
-  const promoteProposal = async (proposalId: string) => {
+  const promoteProposal = async (proposalId: string, force?: boolean, reason?: string) => {
     if (evolutionBusy()) return;
     evolutionBusy.set(true);
     try {
-      await api("/evolution/promote", { proposal_id: proposalId, approved_by: LOCAL_APPROVER });
-      core.setNotice("已提升 proposal " + proposalId.slice(0, 8));
+      const payload: Record<string, unknown> = {
+        proposal_id: proposalId,
+        approved_by: LOCAL_APPROVER,
+      };
+      if (force) {
+        payload.force = true;
+        payload.override_reason = reason || evolutionOverrideReason();
+      }
+      const res = await api("/evolution/promote", payload);
+      const record = res.promotion || {};
+      core.setNotice(
+        "已晋升 " + String(record.target_kind || "proposal") + " " + proposalId.slice(0, 8) +
+          (force ? "（跳过验证）" : ""),
+      );
+      evolutionOverrideTarget.set(null);
+      evolutionOverrideReason.set("");
       await loadEvolution();
     } catch (err) {
-      core.setNotice("提升失败: " + String(err));
+      const message = String(err);
+      if (message.includes("PROPOSAL_NOT_VALIDATED")) {
+        evolutionOverrideTarget.set(proposalId);
+        core.setNotice("该候选还没有实验证据：请先运行实验，或填写原因后跳过验证");
+      } else {
+        core.setNotice("晋升失败: " + message);
+      }
+    } finally {
+      evolutionBusy.set(false);
+    }
+  };
+
+  const beginOverride = (proposalId: string) => {
+    evolutionOverrideTarget.set(proposalId);
+    evolutionOverrideReason.set("");
+  };
+  const cancelOverride = () => {
+    evolutionOverrideTarget.set(null);
+    evolutionOverrideReason.set("");
+  };
+
+  const createEvolutionExperiment = async (proposalId: string) => {
+    if (evolutionBusy()) return;
+    evolutionBusy.set(true);
+    try {
+      const res = await api("/evolution/experiment/create", { proposal_id: proposalId, specification: {} });
+      const experimentId = res.experiment?.id;
+      core.setNotice("已创建实验 " + String(experimentId || "").slice(0, 8));
+      if (experimentId) {
+        evolutionSampleDraft.set({
+          experimentId,
+          fixture: "f1",
+          variant: "baseline",
+          passed: true,
+          durationMs: "",
+        });
+      }
+      await loadEvolution();
+    } catch (err) {
+      core.setNotice("创建实验失败: " + String(err));
+    } finally {
+      evolutionBusy.set(false);
+    }
+  };
+
+  const beginEvolutionSample = (experimentId: string) => {
+    evolutionSampleDraft.set({
+      experimentId,
+      fixture: "f1",
+      variant: "baseline",
+      passed: true,
+      durationMs: "",
+    });
+  };
+  const updateEvolutionSampleDraft = (
+    patch: Partial<{ experimentId: string; fixture: string; variant: string; passed: boolean; durationMs: string }>,
+  ) => {
+    const current = evolutionSampleDraft();
+    if (!current) return;
+    evolutionSampleDraft.set({ ...current, ...patch });
+  };
+  const cancelEvolutionSample = () => evolutionSampleDraft.set(null);
+  const recordEvolutionSample = async () => {
+    const draft = evolutionSampleDraft();
+    if (!draft || evolutionBusy()) return;
+    evolutionBusy.set(true);
+    try {
+      const passed = draft.passed;
+      await api("/evolution/experiment/sample", {
+        experiment_id: draft.experimentId,
+        fixture_id: draft.fixture.trim() || "f1",
+        variant_id: draft.variant,
+        repetition: 0,
+        execution_success: true,
+        checks_passed: passed,
+        task_success: passed,
+        duration_ms: Number(draft.durationMs) > 0 ? Number(draft.durationMs) : 0,
+      });
+      core.setNotice("已记录 " + draft.variant + " 样本");
+      evolutionSampleDraft.set(null);
+      await loadEvolution();
+    } catch (err) {
+      core.setNotice("记录样本失败: " + String(err));
+    } finally {
+      evolutionBusy.set(false);
+    }
+  };
+
+  const compareEvolutionExperiment = async (experimentId: string) => {
+    if (evolutionBusy()) return;
+    evolutionBusy.set(true);
+    try {
+      const res = await api("/evolution/experiment/compare", {
+        experiment_id: experimentId,
+        baseline: "baseline",
+        candidate: "candidate",
+        min_paired_samples: 1,
+        requires_approval: false,
+      });
+      const decision = res.comparison?.decision || "unknown";
+      core.setNotice("实验结果: " + String(decision));
+      await loadEvolution();
+    } catch (err) {
+      core.setNotice("对比实验失败: " + String(err));
     } finally {
       evolutionBusy.set(false);
     }
@@ -425,11 +572,18 @@ export function createEngineering(core: StoreCore) {
     snapshots, layers, selectedLayerId, layerDiff, fabricBusy,
     graphQuery, graphResults, graphResultsTruncated, graphListBusy, graphContext, graphImpact, graphTab, graphDepth, graphBusy,
     opportunities, proposals, experiments, activeRevisions, promotions, evolutionBusy,
+    effectiveness, experimentSamples, evolutionFilter, evolutionUseModel,
+    evolutionOverrideTarget, evolutionOverrideReason, evolutionSampleDraft,
     labCandidates, labBundles, labActive, labBusy,
     loadFabric, forkLayer, selectLayer, writeLayerFile, materializeLayer,
     loadGraphSymbols, searchGraphSymbols, setGraphQuery, selectGraphSymbol, runGraphImpact,
     setGraphTab, setGraphDepth, resetGraph,
     loadEvolution, scanOpportunities, autoEvolve, promoteProposal, rejectProposal, rollbackTarget,
+    beginOverride, cancelOverride, setEvolutionFilter: (value: "all" | "pending" | "promoted" | "closed") => evolutionFilter.set(value),
+    setEvolutionUseModel: (value: boolean) => evolutionUseModel.set(value),
+    setEvolutionOverrideReason: (value: string) => evolutionOverrideReason.set(value),
+    createEvolutionExperiment, beginEvolutionSample, updateEvolutionSampleDraft, cancelEvolutionSample,
+    recordEvolutionSample, compareEvolutionExperiment,
     loadLab, createLabCandidate, promoteBundle, rollbackBundle,
   };
 }
