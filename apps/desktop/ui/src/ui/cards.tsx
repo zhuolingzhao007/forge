@@ -1,8 +1,8 @@
-import { Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import { diffLineClass, parseDiffLines } from "../lib/diff";
 import { diffStats } from "../lib/tools";
-import type { ChangeItem, VerificationItem } from "../types";
+import type { ChangeItem, RunHunkState, VerificationItem } from "../types";
 import { formatDuration, outcomeLabel } from "./format";
 import { Btn, Chip } from "./primitives";
 
@@ -16,13 +16,38 @@ export function DiffCard(props: {
   onUndo?: () => void;
   /** Restores a single file to its pre-run contents, keeping the other changes. */
   onUndoFile?: (path: string) => void;
+  /** Canonical pre-run → current hunk review state for a file of this run. */
+  hunkStateFor?: (path: string) => RunHunkState | undefined;
+  onLoadHunks?: (path: string) => void;
+  onRejectHunk?: (path: string, hunkIndex: number) => Promise<boolean>;
 }) {
   const cardKey = () => props.turnId() + ":change";
   const fileKey = (path: string) => cardKey() + ":" + path;
   const open = () => !!props.expanded(cardKey());
   const isFileOpen = (path: string) => !!props.expanded(fileKey(path));
+  const acceptedHunks = signal<Record<string, boolean>>({});
+  const hunkKey = (path: string, index: number) => path + ":" + index;
+  const isAccepted = (path: string, index: number) => !!acceptedHunks()[hunkKey(path, index)];
+  const acceptHunk = (path: string, index: number) => {
+    acceptedHunks.update((map) => ({ ...map, [hunkKey(path, index)]: true }));
+  };
+  const rejectHunk = async (path: string, index: number) => {
+    if (!props.onRejectHunk) return;
+    const ok = await props.onRejectHunk(path, index);
+    if (!ok) return;
+    acceptedHunks.update((map) => {
+      const next: Record<string, boolean> = {};
+      for (const key of Object.keys(map)) {
+        const cut = key.lastIndexOf(":");
+        if ((cut >= 0 ? key.slice(0, cut) : key) !== path) next[key] = map[key];
+      }
+      return next;
+    });
+  };
   const toggleFile = (path: string) => {
-    props.onExpandedChange(fileKey(path), !isFileOpen(path));
+    const next = !isFileOpen(path);
+    props.onExpandedChange(fileKey(path), next);
+    if (next && props.onLoadHunks) props.onLoadHunks(path);
   };
   const totals = () =>
     props.changes().reduce(
@@ -76,6 +101,7 @@ export function DiffCard(props: {
           <Each of={props.changes()} key={(change) => change.path}>
             {(change) => {
               const c = () => change();
+              const st = () => (props.hunkStateFor ? props.hunkStateFor(c().path) : undefined);
               const stats = () => diffStats(c().diff);
               return (
                 <View class="flex-col border-b border-border">
@@ -126,20 +152,80 @@ export function DiffCard(props: {
                           </Btn>
                         </View>
                       </If>
-                      <If when={c().diff !== ""}>
-                        <Each of={parseDiffLines(c().diff)} key="index">
-                          {(line) => (
-                            <Text
-                              class={"font-mono text-[11px] " + diffLineClass(line().kind)}
-                              style={{ lineHeight: 17 }}
-                            >
-                              {line().text}
-                            </Text>
-                          )}
-                        </Each>
+                      <If when={!!st()?.available}>
+                        <View class="flex-col">
+                          <If when={!!st()?.loading && (st()?.hunks.length || 0) === 0}>
+                            <Text class="text-[11.5px] text-muted-foreground">正在计算逐块差异…</Text>
+                          </If>
+                          <If when={!!st()?.available && !st()?.loading && (st()?.hunks.length || 0) === 0}>
+                            <Text class="text-[11.5px] text-muted-foreground">没有可显示的差异内容</Text>
+                          </If>
+                          <Each of={st()?.hunks || []} key={(h) => String(h.index)}>
+                            {(hunk) => {
+                              const h = () => hunk();
+                              return (
+                                <View class="flex-col mb-2 rounded-[7px] border border-border bg-surface overflow-hidden">
+                                  <View class="flex-row items-center gap-1.5 border-b border-border bg-surface-2 px-2 py-1">
+                                    <Text class="font-mono text-[10.5px] text-accent flex-1 truncate">{h().header}</Text>
+                                    <If when={isAccepted(c().path, h().index)}>
+                                      <Chip label="已接受" tone="success" />
+                                    </If>
+                                    <If when={!isAccepted(c().path, h().index)}>
+                                      <Btn
+                                        variant="pill"
+                                        disabled={!!st()?.loading}
+                                        onPress={() => acceptHunk(c().path, h().index)}
+                                        testID={"hunk-accept:" + c().path + ":" + h().index}
+                                      >
+                                        <Text class="text-[11px] text-success" style={{ fontWeight: 550 }}>接受</Text>
+                                      </Btn>
+                                      <Btn
+                                        variant="pill"
+                                        disabled={!!st()?.loading}
+                                        onPress={() => void rejectHunk(c().path, h().index)}
+                                        testID={"hunk-reject:" + c().path + ":" + h().index}
+                                      >
+                                        <Text class="text-[11px] text-danger" style={{ fontWeight: 550 }}>拒绝</Text>
+                                      </Btn>
+                                    </If>
+                                  </View>
+                                  <View class="px-2 py-1.5">
+                                    <Each of={parseDiffLines(h().text)} key="index">
+                                      {(line) => (
+                                        <Text
+                                          class={"font-mono text-[11px] " + diffLineClass(line().kind)}
+                                          style={{ lineHeight: 17 }}
+                                        >
+                                          {line().text}
+                                        </Text>
+                                      )}
+                                    </Each>
+                                  </View>
+                                </View>
+                              );
+                            }}
+                          </Each>
+                        </View>
                       </If>
-                      <If when={c().diff === ""}>
-                        <Text class="text-[11.5px] text-muted-foreground">没有可显示的差异内容</Text>
+                      <If when={!st()?.available}>
+                        <If when={!!st()?.error}>
+                          <Text class="text-[10.5px] text-faint pb-1">逐块审阅不可用，显示完整差异</Text>
+                        </If>
+                        <If when={c().diff !== ""}>
+                          <Each of={parseDiffLines(c().diff)} key="index">
+                            {(line) => (
+                              <Text
+                                class={"font-mono text-[11px] " + diffLineClass(line().kind)}
+                                style={{ lineHeight: 17 }}
+                              >
+                                {line().text}
+                              </Text>
+                            )}
+                          </Each>
+                        </If>
+                        <If when={c().diff === ""}>
+                          <Text class="text-[11.5px] text-muted-foreground">没有可显示的差异内容</Text>
+                        </If>
                       </If>
                     </View>
                   </If>

@@ -370,6 +370,25 @@ export type UiTool = {
 
 export type ChangeItem = { path: string; diff: string; tool: string; diffTruncated?: boolean };
 
+export type RunHunk = {
+  index: number;
+  header: string;
+  text: string;
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+};
+
+export type RunHunksResponse = { path: string; existed: boolean; hunks: RunHunk[] };
+
+export type RunHunkState = {
+  loading: boolean;
+  available: boolean;
+  hunks: RunHunk[];
+  error: string;
+};
+
 /** Display block of an assistant turn, in chronological order (adjacent tools share one trace). */
 export type ChatBlock =
   | { kind: "text"; text: string }

@@ -5,6 +5,7 @@ import { createCore, type NavPage } from "./state/core";
 import { createEngineering } from "./state/engineering";
 import { createFiles } from "./state/files";
 import { createGit } from "./state/git";
+import { createReview } from "./state/review";
 import { createSettings } from "./state/settings";
 import { createTeam } from "./state/team";
 import type { LiveRun, Project, TeamRunState, VerificationItem } from "./types";
@@ -28,6 +29,7 @@ export function createAppState() {
   const engineering = createEngineering(core);
   const files = createFiles(core);
   const git = createGit(core);
+  const review = createReview(core);
   let stashQueue: () => void = () => {};
   /** Switching projects invalidates the cached file tree, graph state and any file review. */
   const selectProject = (p: Project) => {
@@ -39,6 +41,7 @@ export function createAppState() {
       files.closeFileReview();
       engineering.resetGraph();
       git.resetGit();
+      review.resetReviews();
     }
   };
   const chat = createChat(core, {
@@ -150,6 +153,7 @@ export function createAppState() {
         ),
       );
       const detail = `恢复 ${restored} 个文件${removed > 0 ? `，删除 ${removed} 个新文件` : ""}`;
+      review.resetReviews();
       core.setNotice(path ? `已撤销 ${path} 的修改（${detail}）` : `已撤销本轮修改（${detail}）`);
     } catch (err) {
       core.setNotice("撤销失败: " + String(err));
@@ -212,6 +216,7 @@ export function createAppState() {
     files.closeFileReview();
     engineering.resetGraph();
     git.resetGit();
+    review.resetReviews();
     await settings.openProject();
   };
 
@@ -321,6 +326,8 @@ export function createAppState() {
     gitCommitMessage: git.gitCommitMessage, gitCommitBusy: git.gitCommitBusy,
     loadGitStatus: git.loadGitStatus, selectGitFile: git.selectGitFile,
     stageGitPath: git.stageGitPath, commitGit: git.commitGit, resetGit: git.resetGit,
+    hunkReviews: review.hunkReviews, hunkStateFor: review.hunkStateFor,
+    loadRunHunks: review.loadRunHunks, revertRunHunk: review.revertRunHunk,
     loadGraphSymbols: engineering.loadGraphSymbols, searchGraphSymbols: engineering.searchGraphSymbols,
     setGraphQuery: engineering.setGraphQuery, selectGraphSymbol: engineering.selectGraphSymbol,
     runGraphImpact: engineering.runGraphImpact, setGraphTab: engineering.setGraphTab,

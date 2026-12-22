@@ -181,6 +181,13 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
               onExpandedChange={setExpanded}
               onUndo={!t().live && t().runId ? () => void s.undoRun(t().runId as string) : undefined}
               onUndoFile={!t().live && t().runId ? (path) => void s.undoRun(t().runId as string, path) : undefined}
+              hunkStateFor={!t().live && t().runId ? (path) => s.hunkStateFor(t().runId as string, path) : undefined}
+              onLoadHunks={!t().live && t().runId ? (path) => void s.loadRunHunks(t().runId as string, path) : undefined}
+              onRejectHunk={
+                !t().live && t().runId
+                  ? (path, hunkIndex) => s.revertRunHunk(t().runId as string, path, hunkIndex)
+                  : undefined
+              }
             />
           </If>
 

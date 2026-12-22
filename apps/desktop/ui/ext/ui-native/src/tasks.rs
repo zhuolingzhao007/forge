@@ -134,6 +134,31 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
     Ok(json!({"ok": true, "deleted": deleted, "taskId": task_id}).to_string())
 }
 
+/// Resolves the project root and checkpoint directory for a finished run.
+pub(crate) fn resolve_run_checkpoint(data_dir: &Path, run_id: &str) -> Result<(PathBuf, PathBuf), String> {
+    let forge = forge_for(data_dir)?;
+    let run = forge
+        .storage
+        .get_run(run_id)
+        .map_err(|e| e.to_string())?
+        .ok_or("运行记录不存在")?;
+    if let Ok(map) = live_map().lock() {
+        if map.get(run_id).map(|l| l.running).unwrap_or(false) {
+            return Err("任务正在执行，不能修改文件".into());
+        }
+    }
+    let project = forge
+        .projects
+        .list()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|p| p.id.as_str() == run.project_id.as_str())
+        .ok_or("找不到运行对应的项目")?;
+    let root = std::fs::canonicalize(&project.root).map_err(|e| format!("无法打开项目目录: {e}"))?;
+    let run_dir = data_dir.join("checkpoints").join(run_id);
+    Ok((root, run_dir))
+}
+
 /// Restores every file changed by one run (or only `paths`) from the pre-edit backups
 /// captured by the tool gateway.
 pub(crate) fn undo_run_route(data_dir: &Path, params: &Value) -> Result<String, String> {
@@ -167,26 +192,7 @@ pub(crate) fn undo_run_route(data_dir: &Path, params: &Value) -> Result<String, 
         }
         Some(_) => return Err("invalid paths".into()),
     };
-    let forge = forge_for(data_dir)?;
-    let run = forge
-        .storage
-        .get_run(run_id)
-        .map_err(|e| e.to_string())?
-        .ok_or("运行记录不存在")?;
-    if let Ok(map) = live_map().lock() {
-        if map.get(run_id).map(|l| l.running).unwrap_or(false) {
-            return Err("任务正在执行，不能撤销修改".into());
-        }
-    }
-    let project = forge
-        .projects
-        .list()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|p| p.id.as_str() == run.project_id.as_str())
-        .ok_or("找不到运行对应的项目")?;
-    let root = std::fs::canonicalize(&project.root).map_err(|e| format!("无法打开项目目录: {e}"))?;
-    let run_dir = data_dir.join("checkpoints").join(run_id);
+    let (root, run_dir) = resolve_run_checkpoint(data_dir, run_id)?;
     let manifest_text = std::fs::read_to_string(run_dir.join("manifest.json")).map_err(|_| "这轮修改没有可撤销的备份")?;
     let entries: Vec<Value> = serde_json::from_str(&manifest_text).map_err(|e| format!("撤销清单损坏: {e}"))?;
     let mut restored = 0usize;
