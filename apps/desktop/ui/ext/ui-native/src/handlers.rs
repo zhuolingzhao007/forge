@@ -305,6 +305,12 @@ pub(crate) async fn run_agent_background(
             ContextItem::new("objective", "objective", prompt.clone(), 90, 1.0, true),
         ];
         items.extend(project_instruction_items(&workspace, 85));
+        if let Some(item) = mentions::mention_items(&workspace, &prompt, 88) {
+            items.push(item);
+        }
+        if let Some(item) = mentions::repo_map_item(&workspace, 80) {
+            items.push(item);
+        }
         let agent_skill_ids = agent.as_ref().map(|r| r.skills.all()).unwrap_or_default();
         if !agent_skill_ids.is_empty() {
             for skill_id in agent_skill_ids.iter().take(4) {

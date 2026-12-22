@@ -29,6 +29,7 @@ mod engineering;
 mod files;
 mod git;
 mod history;
+mod mentions;
 mod review;
 mod skills;
 mod tasks;
@@ -544,6 +545,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         }
         "/project/tree" => files::tree_route(&data_dir, &params),
         "/file/content" => files::content_route(&data_dir, &params),
+        "/mentions" => mentions::mentions_route(&data_dir, &params),
         "/mcp/servers" => {
             let forge = forge_for(&data_dir)?;
             let root = match params

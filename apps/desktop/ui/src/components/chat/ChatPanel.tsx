@@ -225,8 +225,8 @@ export function ChatPanel(props: { state: AppState }) {
         draft={s.draft}
         inputRef={inputRef}
         placeholder={s.busy()
-          ? "输入追问，Enter 排队，当前回复结束后自动发送…"
-          : "描述你要完成的任务… 例如：修复登录后状态丢失的问题"}
+          ? "输入追问，Enter 排队，当前回复结束后自动发送…（输入 @ 引用文件或符号）"
+          : "描述你要完成的任务… 输入 @ 引用文件或符号，例如：修复登录后状态丢失的问题"}
         busy={s.busy}
         canStop={true}
         onSend={doSend}

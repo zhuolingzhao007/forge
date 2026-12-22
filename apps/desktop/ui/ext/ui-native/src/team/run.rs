@@ -512,6 +512,12 @@ pub(crate) async fn execute_team_task(
         ),
     ];
     items.extend(project_instruction_items(&root, 82));
+    if let Some(item) = mentions::mention_items(&root, &task.objective, 83) {
+        items.push(item);
+    }
+    if let Some(item) = mentions::repo_map_item(&root, 80) {
+        items.push(item);
+    }
     if let Some(handoffs) = dependency_handoffs {
         items.push(ContextItem::new(
             "dependency-results",

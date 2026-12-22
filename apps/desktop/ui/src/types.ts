@@ -704,3 +704,19 @@ export type SkillInput = {
   requiresTools?: string[];
   maxContextTokens?: number;
 };
+
+export type MentionFile = { path: string };
+
+export type MentionSymbol = {
+  name: string;
+  path: string;
+  line: number;
+  kind: string;
+  signature?: string;
+};
+
+export type MentionResults = {
+  query: string;
+  files: MentionFile[];
+  symbols: MentionSymbol[];
+};

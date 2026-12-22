@@ -1,4 +1,4 @@
-import { signal, Text, token, View } from "nsh";
+import { effect, Scroll, signal, Text, token, View } from "nsh";
 import type { InputRef, PasteEvent, Signal } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
@@ -56,6 +56,52 @@ export function Composer(props: {
   const modelOpen = signal(false);
   const thinkingOpen = signal(false);
   const policyOpen = signal(false);
+  const selection = signal(0);
+  let lastMentionKey: string | null = null;
+
+  const mentionRef = (): { start: number; end: number; query: string } | null => {
+    const value = props.draft();
+    const caret = Math.min(selection(), value.length);
+    const before = value.slice(0, caret);
+    const at = before.lastIndexOf("@");
+    if (at < 0) return null;
+    if (at > 0 && !/\s/.test(before[at - 1])) return null;
+    const fragment = before.slice(at + 1);
+    if (fragment.length > 60 || /\s/.test(fragment)) return null;
+    return { start: at, end: caret, query: fragment };
+  };
+  const mentionVisible = () => !!mentionRef() && s.project() !== null && !props.locked();
+  const mentionQueryText = () => mentionRef()?.query || "";
+  const mentionResults = () => s.mentionResults();
+  const insertMention = (token: string) => {
+    const ref = mentionRef();
+    if (!ref) return;
+    const value = props.draft();
+    const insert = "@" + token + " ";
+    const next = value.slice(0, ref.start) + insert + value.slice(ref.end);
+    props.draft.set(next);
+    const pos = ref.start + insert.length;
+    selection.set(pos);
+    setTimeout(() => {
+      const input = props.inputRef();
+      if (input) input.setSelection(pos);
+    }, 0);
+    s.clearMentions();
+  };
+
+  effect(() => {
+    const ref = mentionRef();
+    const key = ref && s.project() !== null && !props.locked() ? ref.query : null;
+    if (key === lastMentionKey) return;
+    lastMentionKey = key;
+    if (key !== null) {
+      const p = s.project();
+      if (p) s.searchMentions(p.root, key);
+      else s.clearMentions();
+    } else {
+      s.clearMentions();
+    }
+  });
 
   const insertPastedText = (text: string) => {
     const ref = props.inputRef();
@@ -92,11 +138,53 @@ export function Composer(props: {
           </View>
         </If>
 
+        <If when={mentionVisible()}>
+          <View class="flex-col border-b border-border bg-surface px-2.5 py-1.5">
+            <View class="flex-row items-center gap-1.5 pb-1">
+              <View class="text-accent">
+                <Icon name="search" size={12} />
+              </View>
+              <Text class="text-[11px] text-faint">插入引用 @{mentionQueryText()}（点击插入到光标处）</Text>
+            </View>
+            <Scroll class="flex-col" style={{ maxHeight: 170 }}>
+              <Each of={mentionResults().files.slice(0, 6)} key={(f) => "file:" + f.path}>
+                {(file) => (
+                  <Btn variant="item" onPress={() => insertMention(file().path)} testID={"mention-file-" + file().path}>
+                    <Icon name="file" size={12} />
+                    <Text class="font-mono text-[11.5px] text-foreground flex-1 truncate">{file().path}</Text>
+                    <Text class="text-[10px] text-faint">文件</Text>
+                  </Btn>
+                )}
+              </Each>
+              <Each
+                of={mentionResults().symbols.slice(0, 6)}
+                key={(sym) => "sym:" + sym.path + ":" + sym.line + ":" + sym.name}
+              >
+                {(sym) => (
+                  <Btn variant="item" onPress={() => insertMention(sym().name)} testID={"mention-symbol-" + sym().name}>
+                    <Icon name="search" size={12} />
+                    <Text class="font-mono text-[11.5px] text-foreground flex-1 truncate">{sym().name}</Text>
+                    <Text class="font-mono text-[10px] text-faint truncate">
+                      {sym().path}:{sym().line}
+                    </Text>
+                  </Btn>
+                )}
+              </Each>
+              <If when={mentionResults().files.length === 0 && mentionResults().symbols.length === 0}>
+                <Text class="text-[11.5px] text-muted-foreground px-1 py-1">
+                  {mentionQueryText() ? "没有匹配的文件或符号" : "输入文件名或符号名筛选…"}
+                </Text>
+              </If>
+            </Scroll>
+          </View>
+        </If>
+
         <View class="px-[15px] pt-[11px] pb-1">
           <Input
             ref={props.inputRef}
             value={props.draft()}
             onChange={(e) => props.draft.set(e.value)}
+            onSelectionChange={(e) => selection.set(e.start)}
             onSubmit={() => {
               if (!props.busy()) props.onSend();
               else if (props.onQueue) props.onQueue();

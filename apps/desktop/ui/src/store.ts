@@ -6,6 +6,7 @@ import { createCore, type NavPage } from "./state/core";
 import { createEngineering } from "./state/engineering";
 import { createFiles } from "./state/files";
 import { createGit } from "./state/git";
+import { createMentions } from "./state/mentions";
 import { createReview } from "./state/review";
 import { createSettings } from "./state/settings";
 import { createSkills } from "./state/skills";
@@ -34,6 +35,7 @@ export function createAppState() {
   const git = createGit(core);
   const review = createReview(core);
   const skills = createSkills(core);
+  const mentions = createMentions();
   let stashQueue: () => void = () => {};
   /** Switching projects invalidates the cached file tree, graph state and any file review. */
   const selectProject = (p: Project) => {
@@ -344,6 +346,8 @@ export function createAppState() {
     loadRunSteps: review.loadRunSteps, rollbackRunStep: review.rollbackRunStep,
     skills: skills.skills, skillsBusy: skills.skillsBusy, loadSkills: skills.loadSkills,
     saveSkill: skills.saveSkill, deleteSkill: skills.deleteSkill,
+    mentionResults: mentions.mentionResults, searchMentions: mentions.searchMentions,
+    clearMentions: mentions.clearMentions,
     loadGraphSymbols: engineering.loadGraphSymbols, searchGraphSymbols: engineering.searchGraphSymbols,
     setGraphQuery: engineering.setGraphQuery, selectGraphSymbol: engineering.selectGraphSymbol,
     runGraphImpact: engineering.runGraphImpact, setGraphTab: engineering.setGraphTab,
