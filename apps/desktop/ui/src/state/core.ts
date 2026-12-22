@@ -40,6 +40,7 @@ export const DEFAULT_SETTINGS: UiSettings = {
   showShortcutHints: false,
   thinkingLevel: "medium",
   sandboxTier: "workspace",
+  onboardingDone: true,
 };
 
 /** Shared reactive state and derived selectors used by every store slice. */
@@ -81,6 +82,7 @@ export function createCore() {
   const usage = signal<Usage | null>(null);
   const contextUsage = signal<ContextUsage | null>(null);
   const settingsOpen = signal(false);
+  const onboardingOpen = signal(false);
   const dataDir = signal("");
   const appVersion = signal("");
   const piDir = signal("");
@@ -212,7 +214,7 @@ export function createCore() {
   return {
     projects, runs, models, providers, settings, project, model, approvalPolicy, thinkingLevel, agent, draft, busy, currentRun, selectedRun,
     threadId, currentPrompt, turns, followUps, live, activeRuns, liveRuns, events, toolCalls, files, report, verification, plan, runMeta, usage, contextUsage,
-    settingsOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav, inspectorOpen,
+    settingsOpen, onboardingOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav, inspectorOpen,
     inspectorTab, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
     reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, taskAlerts, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,

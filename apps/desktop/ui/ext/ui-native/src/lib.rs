@@ -508,6 +508,9 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                     settings.sandbox_tier = Some(v.to_string());
                 }
             }
+            if let Some(v) = params.get("onboardingDone").and_then(|x| x.as_bool()) {
+                settings.onboarding_done = Some(v);
+            }
             save_ui_settings(&data_dir, &settings)?;
             let (models, providers) = load_models(&data_dir);
             Ok(json!({

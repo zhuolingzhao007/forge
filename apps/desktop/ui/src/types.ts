@@ -66,6 +66,7 @@ export type UiSettings = {
   showShortcutHints: boolean;
   thinkingLevel: string;
   sandboxTier: string;
+  onboardingDone: boolean;
 };
 
 export type AttachmentKind = "image" | "file";

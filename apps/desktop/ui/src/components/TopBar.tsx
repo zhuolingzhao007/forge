@@ -48,6 +48,7 @@ export function TopBar(props: { state: AppState }) {
         </Text>
       </View>
 
+      <IconBtn name="sparkles" label="新手引导" onPress={() => s.openOnboarding()} testID="onboarding-open" />
       <IconBtn
         name={colorScheme() === "dark" ? "sun" : "moon"}
         label="切换主题"

@@ -266,6 +266,9 @@ export function createAppState() {
   const setAgent = (value: string) => {
     core.agent.set(value);
   };
+  const openOnboarding = () => {
+    core.onboardingOpen.set(true);
+  };
 
   void settings.refreshBootstrap();
   void agents.loadAgents();
@@ -280,6 +283,7 @@ export function createAppState() {
     agents: agents.agents, agentsLoaded: agents.agentsLoaded, loadAgents: agents.loadAgents, setAgent,
     approvalRules: approvals.approvalRules, approvalRulesBusy: approvals.approvalRulesBusy,
     loadApprovalRules: approvals.loadApprovalRules, clearApprovalRules: approvals.clearApprovalRules,
+    onboardingOpen: core.onboardingOpen, openOnboarding, completeOnboarding: settings.completeOnboarding,
     currentRun: core.currentRun, selectedRun: core.selectedRun, threadId: core.threadId,
     currentPrompt: core.currentPrompt, turns: core.turns, followUps: core.followUps, live: core.live, activeRuns: core.activeRuns, liveRuns: core.liveRuns, events: core.events, toolCalls: core.toolCalls,
     files: core.files, report: core.report, verification: core.verification, plan: core.plan,

@@ -15,6 +15,7 @@ pub(crate) struct UiSettings {
     pub(crate) show_shortcut_hints: Option<bool>,
     pub(crate) thinking_level: Option<String>,
     pub(crate) sandbox_tier: Option<String>,
+    pub(crate) onboarding_done: Option<bool>,
 }
 
 pub(crate) fn settings_path(data_dir: &Path) -> PathBuf {
@@ -61,6 +62,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
     let show_shortcut_hints = v.get("showShortcutHints").and_then(|x| x.as_bool());
     let thinking_level = s("thinkingLevel").filter(|v| valid_thinking_level(v));
     let sandbox_tier = s("sandboxTier").filter(|v| valid_sandbox_tier(v));
+    let onboarding_done = v.get("onboardingDone").and_then(|x| x.as_bool());
     UiSettings {
         model: s("model"),
         project_id: s("projectId"),
@@ -71,6 +73,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
         show_shortcut_hints,
         thinking_level,
         sandbox_tier,
+        onboarding_done,
     }
 }
 
@@ -104,6 +107,9 @@ pub(crate) fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result
     if let Some(tier) = &settings.sandbox_tier {
         obj.insert("sandboxTier".into(), Value::String(tier.clone()));
     }
+    if let Some(done) = settings.onboarding_done {
+        obj.insert("onboardingDone".into(), json!(done));
+    }
     let path = settings_path(data_dir);
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, Value::Object(obj).to_string()).map_err(|e| e.to_string())?;
@@ -121,6 +127,7 @@ pub(crate) fn settings_json(settings: &UiSettings) -> Value {
         "showShortcutHints": settings.show_shortcut_hints.unwrap_or(false),
         "thinkingLevel": settings.thinking_level.clone().filter(|v| valid_thinking_level(v)).unwrap_or_else(|| "medium".into()),
         "sandboxTier": settings.sandbox_tier.clone().filter(|v| valid_sandbox_tier(v)).unwrap_or_else(|| "workspace".into()),
+        "onboardingDone": settings.onboarding_done.unwrap_or(false),
     })
 }
 

@@ -17,6 +17,7 @@ import { GitView } from "./src/components/GitView";
 import { SkillsView } from "./src/components/SkillsView";
 import { CostView } from "./src/components/CostView";
 import { ExportDialog } from "./src/components/ExportDialog";
+import { OnboardingDialog } from "./src/components/OnboardingDialog";
 import { GraphView } from "./src/components/GraphView";
 import { EvolutionView } from "./src/components/EvolutionView";
 import { LabView } from "./src/components/LabView";
@@ -46,6 +47,7 @@ function App() {
       <DeleteTaskDialog state={state} />
       <FileReview s={state} />
       <ExportDialog state={state} />
+      <OnboardingDialog state={state} />
     </View>
   );
 }

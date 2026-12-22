@@ -13,6 +13,7 @@ export type SettingsPatch = {
   showShortcutHints?: boolean;
   thinkingLevel?: string;
   sandboxTier?: string;
+  onboardingDone?: boolean;
 };
 
 /** Bootstrap, persisted preferences, model catalogue and project switching. */
@@ -20,7 +21,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
   const {
     projects, runs, models, providers, settings, project, model, thinkingLevel, dataDir, appVersion, piDir, legacyPiDir,
     modelConfigError, backendOk, teamMaxAgents, teamVerifyLevel, live, activeRuns, liveRuns, currentRun, turns, threadId, busy,
-    teamModel, teamThinkingLevel, teamGoal, teamPlan, teamPlanning,
+    teamModel, teamThinkingLevel, teamGoal, teamPlan, teamPlanning, onboardingOpen,
     setNotice, teamRunning, resetThread, resetTeam,
   } = core;
   const mcpServers = signal<McpServerInfo[]>([]);
@@ -262,9 +263,14 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
     void saveSettings({ theme: next });
   };
 
+  const completeOnboarding = async () => {
+    onboardingOpen.set(false);
+    await saveSettings({ onboardingDone: true });
+  };
+
   return {
     refreshBootstrap, refreshRunLists, saveSettings, setModel, setThinkingLevel, selectProject, openProject, openPath, openProjectFile,
     refreshModels, saveProvider, deleteProvider, importLegacyProviders, toggleTheme,
-    mcpServers, mcpError, loadMcpServers,
+    mcpServers, mcpError, loadMcpServers, completeOnboarding,
   };
 }

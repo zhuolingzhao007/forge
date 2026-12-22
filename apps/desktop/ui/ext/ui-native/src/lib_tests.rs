@@ -75,6 +75,7 @@
             show_shortcut_hints: Some(true),
             thinking_level: Some("high".into()),
             sandbox_tier: Some("strict".into()),
+            onboarding_done: Some(true),
         };
         save_ui_settings(&dir, &settings).unwrap();
         let loaded = load_ui_settings(&dir);
@@ -87,6 +88,7 @@
         assert_eq!(loaded.show_shortcut_hints, Some(true));
         assert_eq!(loaded.thinking_level.as_deref(), Some("high"));
         assert_eq!(loaded.sandbox_tier.as_deref(), Some("strict"));
+        assert_eq!(loaded.onboarding_done, Some(true));
         let json = settings_json(&loaded);
         assert_eq!(json["model"], "magpie::anyrouter/claude-opus-5-5[1M]");
         assert_eq!(json["teamMaxAgents"], 4);

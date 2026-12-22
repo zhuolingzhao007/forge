@@ -212,6 +212,10 @@ export function ChatPanel(props: { state: AppState }) {
                   )}
                 </Each>
               </View>
+              <Btn variant="pill" onPress={() => s.openOnboarding()} testID="onboarding-open-empty">
+                <Icon name="sparkles" size={12} />
+                <Text class="text-[11.5px] text-muted-foreground">查看新手引导</Text>
+              </Btn>
             </View>
           </If>
 
