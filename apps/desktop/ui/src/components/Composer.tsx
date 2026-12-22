@@ -1,5 +1,5 @@
-import { effect, Scroll, signal, Text, token, View } from "nsh";
-import type { InputRef, PasteEvent, Signal } from "nsh";
+import { effect, keymap, Scroll, signal, Text, token, View } from "nsh";
+import type { InputRef, PasteEvent, ScrollRef, Signal } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
@@ -57,7 +57,13 @@ export function Composer(props: {
   const thinkingOpen = signal(false);
   const policyOpen = signal(false);
   const selection = signal(0);
+  const slashIndex = signal(0);
+  const slashDismissed = signal(false);
+  const slashScroll = signal<ScrollRef>();
   let lastMentionKey: string | null = null;
+  let lastSlashQuery: string | null = null;
+  let lastSlashActive = -1;
+  let slashEnterConsumed = false;
 
   const mentionRef = (): { start: number; end: number; query: string } | null => {
     const value = props.draft();
@@ -114,7 +120,8 @@ export function Composer(props: {
     if (fragment.length > 40 || /\s/.test(fragment)) return null;
     return { start: at, end: caret, query: fragment };
   };
-  const slashVisible = () => !!slashRef() && !mentionRef() && !props.locked();
+  const slashVisible = () =>
+    !!slashRef() && !mentionRef() && !slashDismissed() && !props.locked();
   const slashItems = (): { kind: "command" | "skill"; id: string; label: string; desc: string; manual?: boolean }[] => {
     const ref = slashRef();
     if (!ref) return [];
@@ -139,6 +146,17 @@ export function Composer(props: {
       }));
     return [...commands, ...skills];
   };
+  const activeSlashIndex = () => {
+    const length = slashItems().length;
+    if (length === 0) return 0;
+    return Math.min(Math.max(slashIndex(), 0), length - 1);
+  };
+  const moveSlash = (delta: number) => {
+    const items = slashItems();
+    if (items.length === 0) return;
+    const next = (activeSlashIndex() + delta + items.length) % items.length;
+    slashIndex.set(next);
+  };
   const insertSlashToken = (token: string) => {
     const ref = slashRef();
     if (!ref) return;
@@ -148,11 +166,73 @@ export function Composer(props: {
     props.draft.set(next);
     const pos = ref.start + insert.length;
     selection.set(pos);
+    slashDismissed.set(false);
     setTimeout(() => {
       const input = props.inputRef();
       if (input) input.setSelection(pos);
     }, 0);
   };
+  const insertActiveSlash = () => {
+    const items = slashItems();
+    if (items.length === 0) return;
+    insertSlashToken(items[activeSlashIndex()].label);
+  };
+  const triggerSlashHint = () => {
+    const value = props.draft();
+    const caret = Math.min(selection(), value.length);
+    const next = value.slice(0, caret) + "/" + value.slice(caret);
+    const pos = caret + 1;
+    props.draft.set(next);
+    selection.set(pos);
+    slashDismissed.set(false);
+    slashIndex.set(0);
+    setTimeout(() => {
+      const input = props.inputRef();
+      if (input) {
+        input.focus();
+        input.setSelection(pos);
+      }
+    }, 0);
+  };
+
+  effect(() => {
+    const ref = slashRef();
+    const query = ref ? ref.query : null;
+    if (query !== lastSlashQuery) {
+      lastSlashQuery = query;
+      slashIndex.set(0);
+    }
+  });
+  effect(() => {
+    if (!slashVisible()) return;
+    return keymap.bind(
+      {
+        up: () => moveSlash(-1),
+        down: () => moveSlash(1),
+        enter: () => {
+          slashEnterConsumed = true;
+          insertActiveSlash();
+          setTimeout(() => {
+            slashEnterConsumed = false;
+          }, 0);
+        },
+        escape: () => slashDismissed.set(true),
+      },
+      { when: "always" },
+    );
+  });
+  effect(() => {
+    if (!slashVisible()) {
+      lastSlashActive = -1;
+      return;
+    }
+    const idx = activeSlashIndex();
+    if (idx !== lastSlashActive) {
+      lastSlashActive = idx;
+      const scroll = slashScroll();
+      if (scroll) scroll.scrollTo({ y: Math.max(0, idx - 2) * 32, animated: false });
+    }
+  });
 
   const insertPastedText = (text: string) => {
     const ref = props.inputRef();
@@ -230,19 +310,47 @@ export function Composer(props: {
           </View>
         </If>
 
+        <If
+          when={
+            props.draft().trim() === "" &&
+            !slashVisible() &&
+            !mentionVisible() &&
+            !props.locked()
+          }
+        >
+          <View class="flex-row items-center gap-2 flex-wrap px-3.5 pt-2.5">
+            <View
+              class="flex-row items-center gap-1.5 rounded-[8px] border border-accent bg-accent-weak px-2.5 py-[5px] transition duration-150 active:scale-[0.98]"
+              role="button"
+              accessibilityLabel="输入斜杠使用技能与命令"
+              onPress={triggerSlashHint}
+              testID={prefix() + "slash-hint"}
+            >
+              <Text class="font-mono text-[12px] text-accent" style={{ fontWeight: 700 }}>/</Text>
+              <Text class="text-[11.5px] text-accent" style={{ fontWeight: 600 }}>输入 / 使用技能与命令</Text>
+            </View>
+            <Text class="text-[10.5px] text-faint">↑↓ 选择 · Enter 插入 · Esc 关闭</Text>
+          </View>
+        </If>
+
         <If when={slashVisible()}>
-          <View class="flex-col border-b border-border bg-surface px-2.5 py-1.5">
+          <View class="flex-col border-b border-accent bg-surface px-2.5 py-1.5">
             <View class="flex-row items-center gap-1.5 pb-1">
               <View class="text-accent">
                 <Icon name="terminal" size={12} />
               </View>
-              <Text class="text-[11px] text-faint">命令与技能（输入 / 筛选，点击或回车选择后插入）</Text>
+              <Text class="text-[11.5px] text-accent" style={{ fontWeight: 650 }}>命令与技能</Text>
+              <Text class="text-[10.5px] text-faint flex-1 truncate">
+                {slashItems().length > 0 ? `${activeSlashIndex() + 1}/${slashItems().length} · ` : ""}
+                ↑↓ 选择 · Enter 插入 · Esc 关闭
+              </Text>
             </View>
-            <Scroll class="flex-col" style={{ maxHeight: 190 }}>
+            <Scroll ref={slashScroll} class="flex-col" style={{ maxHeight: 190 }}>
               <Each of={slashItems()} key={(item) => item.kind + ":" + item.id}>
-                {(item) => (
+                {(item, index) => (
                   <Btn
                     variant="item"
+                    active={slashVisible() && activeSlashIndex() === index()}
                     onPress={() => insertSlashToken(item().label)}
                     testID={"slash-item-" + item().kind + "-" + item().id}
                   >
@@ -268,12 +376,21 @@ export function Composer(props: {
           <Input
             ref={props.inputRef}
             value={props.draft()}
-            onChange={(e) => props.draft.set(e.value)}
-            onSelectionChange={(e) => selection.set(e.start)}
+            onChange={(e) => {
+              if (slashDismissed()) slashDismissed.set(false);
+              props.draft.set(e.value);
+            }}
+            onSelectionChange={(e) => {
+              selection.set(e.start);
+              if (slashDismissed()) slashDismissed.set(false);
+            }}
             onSubmit={() => {
+              if (slashEnterConsumed) {
+                slashEnterConsumed = false;
+                return;
+              }
               if (slashVisible()) {
-                const items = slashItems();
-                if (items.length > 0) insertSlashToken(items[0].label);
+                insertActiveSlash();
                 return;
               }
               if (!props.busy()) props.onSend();
