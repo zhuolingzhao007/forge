@@ -55,56 +55,25 @@ pub(crate) fn build_context(
         items.push(ContextItem::new(&item.id, &item.kind, item.content, item.priority, item.relevance, item.required));
     }
     let knowledge = forge.knowledge();
-    let mut applied_knowledge_ids: Vec<String> = Vec::new();
-    if let Ok(facts) = knowledge.list_enabled_knowledge(Some(project_id), 6) {
-        for item in facts {
-            applied_knowledge_ids.push(item.id.clone());
-            items.push(ContextItem::new(
-                &item.id,
-                &item.kind,
-                format!("{}: {}", item.title, item.content),
-                72,
-                0.8,
-                false,
-            ));
-        }
-    }
-    let mut applied_experience_ids: Vec<String> = Vec::new();
-    if let Ok(experiences) = knowledge.list_experiences(None, 200) {
-        for exp in experiences
-            .into_iter()
-            .filter(|exp| matches!(exp.status, ExperienceStatus::Active | ExperienceStatus::Promoted))
-            .filter(|exp| forge_knowledge::experience_in_scope(&exp.scope_json, Some(project_id)))
-            .take(5)
-        {
-            applied_experience_ids.push(exp.id.clone());
-            items.push(ContextItem::new(
-                &exp.id,
-                "experience",
-                format!("{} — {}", exp.title, exp.rule),
-                72,
-                0.75,
-                false,
-            ));
-        }
+    let (fragment, applied_experience_ids, applied_knowledge_ids) = knowledge
+        .context_fragment_with_refs(Some(project_id), 6)
+        .unwrap_or_default();
+    let mut applied_memory: Option<(Vec<String>, Vec<String>)> = None;
+    if !fragment.trim().is_empty() {
+        items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 72, 0.8, false));
+        applied_memory = Some((applied_experience_ids, applied_knowledge_ids));
     }
     let budget = forge.evolution().context_budget(8000);
     let artifact = assemble_context(items, budget)?;
     if let Some(run_id) = run_id {
-        let included: std::collections::HashSet<&str> =
-            artifact.manifest.iter().map(|(_, id, _)| id.as_str()).collect();
-        let experiences: Vec<String> = applied_experience_ids
-            .into_iter()
-            .filter(|id| included.contains(id.as_str()))
-            .collect();
-        let knowledge_ids: Vec<String> = applied_knowledge_ids
-            .into_iter()
-            .filter(|id| included.contains(id.as_str()))
-            .collect();
-        if let Err(err) =
-            knowledge.record_applied_memory(run_id, Some(project_id), &experiences, &knowledge_ids)
-        {
-            eprintln!("[evolve] failed to record applied memory: {err}");
+        if artifact.manifest.iter().any(|(_, id, _)| id == "project-knowledge") {
+            if let Some((experiences, knowledge_ids)) = &applied_memory {
+                if let Err(err) =
+                    knowledge.record_applied_memory(run_id, Some(project_id), experiences, knowledge_ids)
+                {
+                    eprintln!("[evolve] failed to record applied memory: {err}");
+                }
+            }
         }
         forge.record_context_manifest(
             run_id,

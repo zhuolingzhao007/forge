@@ -13,6 +13,7 @@ forge-project = { path = "../forge-project" }
 forge-environment = { path = "../forge-environment" }
 forge-intelligence = { path = "../forge-intelligence" }
 forge-codegraph = { path = "../forge-codegraph" }
+forge-knowledge = { path = "../forge-knowledge" }
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true

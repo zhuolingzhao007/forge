@@ -103,6 +103,42 @@
                     .to_string(),
             })
             .unwrap();
+        forge
+            .storage
+            .append_event(NewEvent {
+                project_id: Some(project.id.to_string()),
+                run_id: Some(run.id.to_string()),
+                task_id: None,
+                attempt_id: None,
+                event_type: "memory.cited".into(),
+                payload_json: json!({"experienceIds": [exp.id.clone()], "knowledgeIds": [id.clone()]})
+                    .to_string(),
+            })
+            .unwrap();
+        forge
+            .storage
+            .insert_playbook_revision(&forge_domain::PlaybookRevision {
+                id: "pb-1".into(),
+                project_id: project.id.to_string(),
+                revision: 1,
+                content: "## 读取与上下文\n- 同一文件不要重复整读。".into(),
+                source_ids_json: "[\"e1\"]".into(),
+                created_at: now_ms(),
+            })
+            .unwrap();
+        forge
+            .storage
+            .set_active_revision(&forge_domain::ActiveRevisionPointer {
+                target_kind: "playbook".into(),
+                target_id: project.id.to_string(),
+                scope_kind: "global".into(),
+                scope_id: "*".into(),
+                active_revision: 1,
+                previous_revision: None,
+                generation: 1,
+                updated_at: now_ms(),
+            })
+            .unwrap();
 
         let listed: Value =
             serde_json::from_str(&knowledge_list(&data_dir, &json!({"project_id": project.id.as_str()})).unwrap()).unwrap();
@@ -110,12 +146,17 @@
         assert_eq!(items.len(), 2);
         assert!(items
             .iter()
-            .any(|item| item["id"] == json!(id) && item["content"] == json!("use snake_case")));
+            .any(|item| item["id"] == json!(id) && item["content"] == json!("use snake_case") && item["citedCount"] == json!(1)));
         let experiences = listed["experiences"].as_array().unwrap();
         assert_eq!(experiences.len(), 1);
         assert_eq!(experiences[0]["status"], json!("active"));
         assert_eq!(experiences[0]["scope"], json!("project"));
         assert_eq!(experiences[0]["appliedCount"], json!(1));
+        assert_eq!(experiences[0]["policy"], json!("auto"));
+        assert_eq!(experiences[0]["injected"], json!(true));
+        assert_eq!(experiences[0]["citedCount"], json!(1));
+        assert_eq!(listed["playbook"]["revision"], json!(1));
+        assert!(listed["playbook"]["content"].as_str().unwrap().contains("同一文件不要重复整读"));
 
         let instructions = listed["instructions"].as_array().unwrap();
         assert_eq!(instructions.len(), 2);
@@ -186,12 +227,84 @@
         )
         .unwrap();
         assert_eq!(status["status"], json!("deprecated"));
+        assert_eq!(status["policy"], json!("muted"));
         assert!(experience_status(&data_dir, &json!({"id": exp.id, "status": "bogus"})).is_err());
+        let after_mute: Value =
+            serde_json::from_str(&knowledge_list(&data_dir, &json!({"project_id": project.id.as_str()})).unwrap()).unwrap();
+        let muted = &after_mute["experiences"][0];
+        assert_eq!(muted["policy"], json!("muted"));
+        assert_eq!(muted["injected"], json!(false));
+        let pinned: Value = serde_json::from_str(
+            &experience_status(&data_dir, &json!({"id": exp.id, "status": "active"})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(pinned["policy"], json!("pinned"));
+        let policy: Value = serde_json::from_str(
+            &experience_policy(&data_dir, &json!({"id": exp.id, "policy": "auto"})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(policy["policy"], json!("auto"));
+        assert!(experience_policy(&data_dir, &json!({"id": exp.id, "policy": "bogus"})).is_err());
 
         // Delete removes the item; deleting again fails.
         let deleted: Value = serde_json::from_str(&knowledge_delete(&data_dir, &json!({"id": id})).unwrap()).unwrap();
         assert_eq!(deleted["ok"], json!(true));
         assert!(knowledge_delete(&data_dir, &json!({"id": id})).is_err());
 
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn memory_curate_compiles_playbook_candidate_and_accepts_draft() {
+        let base = std::env::temp_dir().join(format!("forge-memory-curate-{}", now_ms()));
+        let root = base.join("project");
+        let data_dir = base.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let forge = forge_for(&data_dir).unwrap();
+        let project = forge.projects.open_project(&root).unwrap();
+        // Without experiences there is nothing to compile.
+        assert!(curate(&data_dir, &json!({"project_id": project.id.as_str()})).is_err());
+
+        let (exp, _) = forge
+            .knowledge()
+            .add_experience_candidate(
+                "复用命令",
+                "相同命令直接复用上一次输出。",
+                json!({"projectId": project.id.as_str(), "observation_kind": "repeated_command"}),
+                json!({}),
+            )
+            .unwrap();
+        forge
+            .knowledge()
+            .set_experience_status(&exp.id, ExperienceStatus::Active)
+            .unwrap();
+
+        let compiled: Value = serde_json::from_str(
+            &curate(&data_dir, &json!({"project_id": project.id.as_str()})).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(compiled["proposal"]["target_kind"], json!("playbook"));
+        assert_eq!(compiled["proposal"]["status"], json!("candidate"));
+        assert_eq!(compiled["used_model"], json!(false));
+        let content = compiled["proposal"]["proposed_change"]["content"].as_str().unwrap();
+        assert!(content.contains("## 命令与工具") && content.contains("相同命令直接复用上一次输出"), "{content}");
+        assert_eq!(
+            compiled["proposal"]["proposed_change"]["generated_by"],
+            json!("curator")
+        );
+
+        let drafted: Value = serde_json::from_str(
+            &curate(
+                &data_dir,
+                &json!({
+                    "project_id": project.id.as_str(),
+                    "draft": {"title": "模型手册", "content": "## 读取\n- 先读再写"},
+                }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(drafted["proposal"]["proposed_change"]["title"], json!("模型手册"));
+        assert_eq!(drafted["proposal"]["proposed_change"]["content"], json!("## 读取\n- 先读再写"));
         let _ = std::fs::remove_dir_all(&base);
     }

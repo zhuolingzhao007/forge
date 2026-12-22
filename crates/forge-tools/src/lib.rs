@@ -21,6 +21,7 @@ mod tools_codegraph;
 mod tools_context;
 mod tools_read;
 mod tools_run;
+mod tools_memory;
 mod tools_web;
 mod tools_write;
 
@@ -86,6 +87,8 @@ pub const TOOL_NAMES: &[&str] = &[
     "mcp_read_resource",
     "web_search",
     "screenshot",
+    "memory_search",
+    "memory_get",
 ];
 
 const MAX_READ_BYTES: u64 = 1_000_000;
@@ -686,6 +689,8 @@ impl ToolGateway {
             "mcp_read_resource" => self.mcp_read_resource(args),
             "web_search" => self.web_search(args).await,
             "screenshot" => self.screenshot(args).await,
+            "memory_search" => self.memory_search(args),
+            "memory_get" => self.memory_get(args),
             other => Err(ToolFailure::new("UNKNOWN_TOOL", format!("unknown tool: {other}"))),
         };
         match outcome {
@@ -814,3 +819,7 @@ mod context_tool_tests;
 #[cfg(test)]
 #[path = "sandbox_tests.rs"]
 mod sandbox_tests;
+
+#[cfg(test)]
+#[path = "memory_tool_tests.rs"]
+mod memory_tool_tests;

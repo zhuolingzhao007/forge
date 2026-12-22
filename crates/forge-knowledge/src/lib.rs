@@ -7,6 +7,10 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
+mod memory;
+
+pub use memory::{compile_playbook, experience_is_injected, MemoryBriefOptions, MemoryHit};
+
 pub struct KnowledgeService {
     storage: Arc<Storage>,
 }
@@ -212,6 +216,8 @@ impl KnowledgeService {
             confidence: 0.5,
             created_at: now_millis(),
             last_applied_at: None,
+            policy: "auto".into(),
+            facets_json: "{}".into(),
         };
         self.storage.insert_experience(&exp)?;
         Ok((exp, true))
@@ -251,34 +257,18 @@ impl KnowledgeService {
         project_id: Option<&str>,
         max_items: usize,
     ) -> Result<(String, Vec<String>, Vec<String>), ForgeError> {
-        let knowledge = self.storage.list_enabled_knowledge(project_id, max_items)?;
-        let active = self.learned_experiences(project_id, max_items)?;
-        if knowledge.is_empty() && active.is_empty() {
-            return Ok((String::new(), Vec::new(), Vec::new()));
-        }
-        let mut out = String::from("\n\nProject knowledge (verified by the team):\n");
-        for item in &knowledge {
-            out.push_str(&format!("- [{}] {}: {}\n", item.kind, item.title, item.content));
-        }
-        if !active.is_empty() {
-            out.push_str("\nActive engineering experiences:\n");
-            for exp in &active {
-                out.push_str(&format!("- {} (confidence {:.2}, {} uses)\n", exp.rule, exp.confidence, exp.occurrences));
-            }
-        }
-        let experience_ids = active.into_iter().map(|e| e.id).collect();
-        let knowledge_ids = knowledge.into_iter().map(|k| k.id).collect();
-        Ok((out, experience_ids, knowledge_ids))
+        self.context_brief(project_id, max_items, &MemoryBriefOptions::default())
     }
 
-    fn learned_experiences(&self, project_id: Option<&str>, max_items: usize) -> Result<Vec<Experience>, ForgeError> {
-        let mut all = self.storage.list_experiences(None, 200)?;
-        all.retain(|e| {
-            matches!(e.status, ExperienceStatus::Active | ExperienceStatus::Promoted)
-                && experience_in_scope(&e.scope_json, project_id)
-        });
-        all.truncate(max_items);
-        Ok(all)
+    /// Same as `context_fragment_with_refs`, but ranks/filters by the task
+    /// query and agent/skill context (facets) and prepends the active playbook.
+    pub fn context_fragment_with_refs_for(
+        &self,
+        project_id: Option<&str>,
+        max_items: usize,
+        opts: &MemoryBriefOptions,
+    ) -> Result<(String, Vec<String>, Vec<String>), ForgeError> {
+        self.context_brief(project_id, max_items, opts)
     }
 
     /// Record an auto-promoted experience as an active revision + promotion so

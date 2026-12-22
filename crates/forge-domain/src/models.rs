@@ -416,6 +416,32 @@ pub struct Experience {
     pub confidence: f32,
     pub created_at: i64,
     pub last_applied_at: Option<i64>,
+    /// Injection policy: `auto` (follow status/confidence) | `pinned` (always
+    /// inject) | `muted` (never inject). Learning status stays independent.
+    #[serde(default = "default_experience_policy")]
+    pub policy: String,
+    /// Structured trigger facets (`{"when":{"agent":..,"skills":[..],"paths":[..],"keywords":[..]}}`).
+    #[serde(default = "default_facets_json")]
+    pub facets_json: String,
+}
+
+fn default_experience_policy() -> String {
+    "auto".into()
+}
+
+fn default_facets_json() -> String {
+    "{}".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlaybookRevision {
+    pub id: String,
+    pub project_id: String,
+    pub revision: u64,
+    pub content: String,
+    #[serde(default)]
+    pub source_ids_json: String,
+    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

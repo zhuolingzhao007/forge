@@ -466,6 +466,7 @@ export type KnowledgeItem = {
   enabled: boolean;
   appliedCount: number;
   lastAppliedAt: number | null;
+  citedCount?: number;
   createdAt: number;
   updatedAt: number;
 };
@@ -480,8 +481,18 @@ export type ExperienceItem = {
   createdAt: number;
   lastAppliedAt?: number | null;
   appliedCount?: number;
+  citedCount?: number;
+  policy?: "auto" | "pinned" | "muted";
+  injected?: boolean;
   projectId?: string | null;
   scope?: "project" | "global";
+};
+
+export type MemoryPlaybook = {
+  revision: number;
+  content: string;
+  sourceIds?: string[];
+  updatedAt: number;
 };
 
 export type MemoryInstruction = {

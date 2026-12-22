@@ -13,7 +13,7 @@
     #[test]
     fn migrations_apply_once_and_roundtrip_run_and_events() {
         let storage = Storage::open_in_memory().unwrap();
-        assert_eq!(storage.applied_migrations().unwrap().len(), 25);
+        assert_eq!(storage.applied_migrations().unwrap().len(), 26);
         let project = sample_project();
         storage.upsert_project(&project).unwrap();
         let run = Run {

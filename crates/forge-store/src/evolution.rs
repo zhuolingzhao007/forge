@@ -505,6 +505,25 @@ impl Storage {
         .map_err(Into::into)
     }
 
+    /// Most recently updated active pointer for a target across scopes.
+    pub fn latest_active_revision_for_target(
+        &self,
+        target_kind: &str,
+        target_id: &str,
+    ) -> Result<Option<ActiveRevisionPointer>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT target_kind, target_id, scope_kind, scope_id, active_revision, previous_revision, generation, updated_at
+             FROM evolution_active_revisions
+             WHERE target_kind=?1 AND target_id=?2
+             ORDER BY updated_at DESC LIMIT 1",
+            params![target_kind, target_id],
+            map_active,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
     pub fn list_active_revisions(&self) -> Result<Vec<ActiveRevisionPointer>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(

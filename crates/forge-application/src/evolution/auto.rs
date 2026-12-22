@@ -444,6 +444,11 @@ impl EvolutionService {
                     .ok_or_else(|| ForgeError::InvalidInput("team draft requires mutation".into()))?;
                 self.create_team_candidate(Some(group.top.id.as_str()), &team_id, &hypothesis, &mutation)?
             }
+            EvolutionTargetKind::Playbook => {
+                return Err(ForgeError::InvalidInput(
+                    "playbook targets are created by the memory curator".into(),
+                ))
+            }
             EvolutionTargetKind::Tool
             | EvolutionTargetKind::Provider
             | EvolutionTargetKind::Workflow

@@ -26,7 +26,7 @@ Notifications: `agent.started`, `agent.textDelta {sequence, text}`, `agent.think
 
 Idle timeout: if an invocation produces no session events while no tool is executing for 180 s (override with `FORGE_PI_IDLE_TIMEOUT_MS`), Pi aborts the SDK request and emits `agent.failed` with an idle-timeout error. Tool execution pauses the timer; `run_command` has its own timeout.
 
-Tools exposed (allowlisted in `session.create.tools`): `read_file`, `inspect_file`, `read_files`, `read_ranges`, `query_json`, `get_file_outline`, `read_symbols`, `get_public_api`, `read_reference`, `codegraph_context`, `codegraph_impact`, `engineering_context`, `replace_symbol_body`, `list_files`, `search_code`, `write_file`, `edit_file`, `run_command`, `get_project_info`, `submit_plan`, `submit_result`, `ask_user`.
+Tools exposed (allowlisted in `session.create.tools`): `read_file`, `inspect_file`, `read_files`, `read_ranges`, `query_json`, `get_file_outline`, `read_symbols`, `get_public_api`, `read_reference`, `codegraph_context`, `codegraph_impact`, `engineering_context`, `replace_symbol_body`, `list_files`, `search_code`, `write_file`, `edit_file`, `run_command`, `get_project_info`, `submit_plan`, `submit_result`, `ask_user`, `web_search`, `screenshot`, `mcp_list_tools`, `mcp_call`, `mcp_list_resources`, `mcp_read_resource`, `memory_search`, `memory_get`.
 
 Source tools:
 - `inspect_file {path}` — metadata/shape only (bytes, lines, language, BLAKE3, minified flag, top-level symbols, suggested next tool).
@@ -38,6 +38,7 @@ Source tools:
 - `codegraph_context {symbol, depth?, include?, max_tokens?}` — local CodeGraph lookup returning definition excerpt, signature, consumers/callers, imports, related symbols and tests as structured JSON. `codegraph_impact {symbol, depth?}` returns transitive affected files, distances and tests. The provider boundary is replaceable (`ToolGateway::with_codegraph`).
 - `engineering_context {symbols?, files?, include?, objective?, depth?, max_tokens?}` — high-level Engineering Graph tool: resolves multiple symbols (or files' top symbols), splits the token budget across them, and returns `{metadata: {providers, freshness, incomplete_reasons}, results: [GraphContext], symbols_not_found, truncated}`. Missing symbols are reported instead of failing the request; provider limitations are stated explicitly in `incomplete_reasons`.
 - `replace_symbol_body {path, symbol, body, expected_hash}` — semantic body replacement for brace-delimited declarations (Rust/TS/JS/Swift/Go/Kotlin/Java/C); requires the current whole-file BLAKE3 `sha256`; keeps the signature, verifies balanced braces, and uses the same write scope/protected path/approval/edit journal as `edit_file`.
+- `memory_search {query, kind?, limit?}` / `memory_get {id}` — read-only project memory lookup (knowledge items + engineering experiences; `id` accepts a unique prefix of at least 4 chars, e.g. the `[memory #abcd1234]` tag inlined in the prompt). Results carry ids and are recorded as `memory.cited` events on the run (for the Memory page's citation counter).
 
 `read_file` / `read_reference` deduplicate identical, unchanged reads within a session (a short `[unchanged read]` notice carrying the whole-file `sha256`); pass `force: true` to re-read the text. `read_file` metadata includes BLAKE3 `sha256`; edits require that exact `expected_hash`.
 

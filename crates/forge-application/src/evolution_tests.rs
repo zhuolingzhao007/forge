@@ -746,3 +746,98 @@
         assert_eq!(updated.proposed_change["lab_snapshot_id"], json!(candidate.base_snapshot_id.as_str()));
         let _ = std::fs::remove_dir_all(&workspace);
     }
+
+    #[test]
+    fn playbook_candidate_promotes_injects_and_rolls_back() {
+        let (storage, _registry, service) = setup();
+        let now = now_millis();
+        storage
+            .upsert_project(&forge_domain::Project {
+                id: forge_domain::ProjectId::from("proj-pb"),
+                name: "pb".into(),
+                root: "/tmp/pb".into(),
+                created_at: now,
+                updated_at: now,
+            })
+            .unwrap();
+        let knowledge = KnowledgeService::new(storage.clone());
+        let (exp, _) = knowledge
+            .add_experience_candidate(
+                "复用命令",
+                "相同命令直接复用上一次输出。",
+                json!({"projectId": "proj-pb"}),
+                json!({}),
+            )
+            .unwrap();
+        knowledge.set_experience_status(&exp.id, forge_domain::ExperienceStatus::Active).unwrap();
+        let experiences = knowledge.list_experiences(None, 10).unwrap();
+        let (content, source_ids) = forge_knowledge::compile_playbook(&experiences);
+        assert!(content.contains("相同命令直接复用上一次输出"));
+        let proposal = service
+            .create_playbook_candidate("proj-pb", "记忆手册", &content, &source_ids, "整理经验")
+            .unwrap();
+        assert_eq!(proposal.target_kind, EvolutionTargetKind::Playbook);
+        assert_eq!(proposal.status, "candidate");
+        assert_eq!(proposal.candidate_revision, Some(1));
+        assert_eq!(proposal.proposed_change["generated_by"], json!("curator"));
+        assert!(service
+            .promote(proposal.id.as_str(), Some("tester"), GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)
+            .is_err());
+
+        let exp1 = service.create_experiment(proposal.id.as_str(), json!({})).unwrap();
+        for (variant, duration) in [("baseline", 1000u64), ("candidate", 800u64)] {
+            service
+                .record_sample(exp1.id.as_str(), "f1", variant, 0, true, true, true, duration, json!({}), None, None)
+                .unwrap();
+        }
+        let policy = PromotionPolicy { min_paired_samples: 1, requires_approval: false, ..Default::default() };
+        service.compare_experiment(exp1.id.as_str(), "baseline", "candidate", &policy).unwrap();
+        let (promotion, pointer) = service
+            .promote(proposal.id.as_str(), Some("tester"), GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)
+            .unwrap();
+        assert_eq!(promotion.target_kind, "playbook");
+        assert_eq!(pointer.active_revision, 1);
+        assert_eq!(knowledge.active_playbook("proj-pb").unwrap().unwrap().revision, 1);
+        assert!(storage.get_playbook_revision("proj-pb", 1).unwrap().is_some());
+        let (fragment, _, _) = knowledge.context_fragment_with_refs(Some("proj-pb"), 4).unwrap();
+        assert!(
+            fragment.contains("Project memory playbook") && fragment.contains("相同命令直接复用上一次输出"),
+            "{fragment}"
+        );
+
+        let (exp2, _) = knowledge
+            .add_experience_candidate(
+                "编辑前读取",
+                "编辑前重新读取文件。",
+                json!({"projectId": "proj-pb"}),
+                json!({}),
+            )
+            .unwrap();
+        knowledge.set_experience_status(&exp2.id, forge_domain::ExperienceStatus::Active).unwrap();
+        let experiences2 = knowledge.list_experiences(None, 20).unwrap();
+        let (content2, source_ids2) = forge_knowledge::compile_playbook(&experiences2);
+        assert!(content2.contains("编辑前重新读取文件"));
+        let proposal2 = service
+            .create_playbook_candidate("proj-pb", "记忆手册 v2", &content2, &source_ids2, "整理经验 v2")
+            .unwrap();
+        assert_eq!(proposal2.candidate_revision, Some(2));
+        let exp3 = service.create_experiment(proposal2.id.as_str(), json!({})).unwrap();
+        for (variant, duration) in [("baseline", 1000u64), ("candidate", 800u64)] {
+            service
+                .record_sample(exp3.id.as_str(), "f1", variant, 0, true, true, true, duration, json!({}), None, None)
+                .unwrap();
+        }
+        service.compare_experiment(exp3.id.as_str(), "baseline", "candidate", &policy).unwrap();
+        service
+            .promote(proposal2.id.as_str(), Some("tester"), GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)
+            .unwrap();
+        let rev2 = knowledge.active_playbook("proj-pb").unwrap().unwrap();
+        assert_eq!(rev2.revision, 2);
+        assert!(rev2.content.contains("编辑前重新读取文件"));
+        service
+            .rollback("playbook", "proj-pb", GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID, Some("tester"))
+            .unwrap();
+        let rev1 = knowledge.active_playbook("proj-pb").unwrap().unwrap();
+        assert_eq!(rev1.revision, 1);
+        assert!(!rev1.content.contains("编辑前重新读取文件"));
+    }

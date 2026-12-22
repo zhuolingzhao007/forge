@@ -525,6 +525,58 @@ impl EvolutionService {
         Ok(proposal)
     }
 
+    /// Create a compiled memory-playbook candidate for a project. Promotion
+    /// stores the immutable `memory_playbooks` revision and points the active
+    /// revision at it; rollback switches back to the previous revision.
+    pub fn create_playbook_candidate(
+        &self,
+        project_id: &str,
+        title: &str,
+        content: &str,
+        source_ids: &[String],
+        hypothesis: &str,
+    ) -> Result<EvolutionProposal, ForgeError> {
+        let title = title.trim();
+        let content = content.trim();
+        if project_id.trim().is_empty() || title.is_empty() || content.is_empty() || hypothesis.trim().is_empty() {
+            return Err(ForgeError::InvalidInput(
+                "project_id, title, content and hypothesis are required".into(),
+            ));
+        }
+        let now = now_millis();
+        let latest = self.storage.latest_playbook_revision(project_id)?;
+        let candidate_revision = latest.map(|revision| revision.revision).unwrap_or(0) + 1;
+        let baseline_revision = self
+            .storage
+            .latest_active_revision_for_target(EvolutionTargetKind::Playbook.as_str(), project_id)?
+            .map(|pointer| pointer.active_revision)
+            .filter(|revision| *revision > 0)
+            .unwrap_or(0);
+        let proposal = EvolutionProposal {
+            id: EvolutionProposalId::new(),
+            opportunity_id: None,
+            target_kind: EvolutionTargetKind::Playbook,
+            target_id: Some(project_id.to_string()),
+            baseline_revision: Some(baseline_revision),
+            candidate_revision: Some(candidate_revision),
+            hypothesis: hypothesis.trim().to_string(),
+            proposed_change: json!({
+                "kind": "playbook",
+                "title": title,
+                "content": content,
+                "source_ids": source_ids,
+                "generated_by": "curator",
+            }),
+            risk: "low".into(),
+            status: "candidate".into(),
+            revision: 1,
+            created_at: now,
+            updated_at: now,
+        };
+        self.storage.insert_evolution_proposal(&proposal)?;
+        Ok(proposal)
+    }
+
     pub fn active_config(
         &self,
         target_kind: &str,

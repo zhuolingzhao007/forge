@@ -2,6 +2,7 @@
 //! Pi runtime, live per-task streaming, approvals and history reconstruction.
 
 use super::*;
+use forge_knowledge::MemoryBriefOptions;
 
 use forge_context::{assemble_context, format_dependency_handoffs, ContextItem};
 use forge_domain::{
@@ -140,8 +141,13 @@ async fn plan_team_worker(
         }
         let knowledge = forge.knowledge();
         let mut applied_memory: Option<(Vec<String>, Vec<String>)> = None;
+        let memory_opts = MemoryBriefOptions {
+            query: &prompt,
+            agent: None,
+            skills: &[],
+        };
         if let Ok((fragment, experience_ids, knowledge_ids)) =
-            knowledge.context_fragment_with_refs(Some(project_id), 4)
+            knowledge.context_fragment_with_refs_for(Some(project_id), 4, &memory_opts)
         {
             if !fragment.trim().is_empty() {
                 items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 65, 0.75, false));
@@ -188,6 +194,8 @@ async fn plan_team_worker(
                     "list_files".into(),
                     "read_file".into(),
                     "search_code".into(),
+                    "memory_search".into(),
+                    "memory_get".into(),
                     "submit_plan".into(),
                     "submit_result".into(),
                 ],

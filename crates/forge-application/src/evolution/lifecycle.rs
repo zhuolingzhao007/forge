@@ -191,6 +191,77 @@ impl EvolutionService {
             }
             return Ok((promotion, pointer));
         }
+        if proposal.target_kind == EvolutionTargetKind::Playbook {
+            let approver = approved_by
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("approved")
+                .to_string();
+            let project_id = proposal
+                .target_id
+                .clone()
+                .ok_or_else(|| ForgeError::InvalidInput("playbook proposal has no project_id".into()))?;
+            let candidate_revision = proposal
+                .candidate_revision
+                .ok_or_else(|| ForgeError::InvalidInput("playbook proposal has no candidate_revision".into()))?;
+            let content = proposal
+                .proposed_change
+                .get("content")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| ForgeError::InvalidInput("playbook proposal missing content".into()))?;
+            let source_ids = proposal
+                .proposed_change
+                .get("source_ids")
+                .cloned()
+                .unwrap_or_else(|| json!([]));
+            if self.storage.get_playbook_revision(&project_id, candidate_revision)?.is_none() {
+                self.storage.insert_playbook_revision(&PlaybookRevision {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    project_id: project_id.clone(),
+                    revision: candidate_revision,
+                    content: content.to_string(),
+                    source_ids_json: source_ids.to_string(),
+                    created_at: now,
+                })?;
+            }
+            let existing_pointer = self
+                .storage
+                .latest_active_revision_for_target(EvolutionTargetKind::Playbook.as_str(), &project_id)?;
+            let old_active = existing_pointer.as_ref().map(|p| p.active_revision).unwrap_or(0);
+            let pointer = ActiveRevisionPointer {
+                target_kind: EvolutionTargetKind::Playbook.as_str().to_string(),
+                target_id: project_id.clone(),
+                scope_kind: scope_kind.to_string(),
+                scope_id: scope_id.to_string(),
+                active_revision: candidate_revision,
+                previous_revision: if old_active > 0 { Some(old_active) } else { None },
+                generation: existing_pointer.as_ref().map(|p| p.generation + 1).unwrap_or(1),
+                updated_at: now,
+            };
+            self.storage.set_active_revision(&pointer)?;
+            let promotion = PromotionRecord {
+                id: PromotionId::new(),
+                target_kind: EvolutionTargetKind::Playbook.as_str().to_string(),
+                target_id: project_id,
+                old_revision: if old_active > 0 { Some(old_active) } else { None },
+                new_revision: Some(candidate_revision),
+                decision: "promoted".into(),
+                approved_by: Some(approver),
+                created_at: now,
+                rolled_back_at: None,
+                override_reason: override_reason_value.clone(),
+                evidence_json: evidence_json.clone(),
+            };
+            self.storage.insert_promotion(&promotion)?;
+            self.storage
+                .set_evolution_proposal_status(proposal.id.as_str(), "promoted", now)?;
+            if let Some(opp_id) = &proposal.opportunity_id {
+                let _ = self
+                    .storage
+                    .set_opportunity_status(opp_id.as_str(), OpportunityStatus::Promoted, now);
+            }
+            return Ok((promotion, pointer));
+        }
         let target_id = proposal
             .target_id
             .clone()
@@ -310,6 +381,36 @@ impl EvolutionService {
                     if previous > 0 { Some(previous) } else { None },
                 )?;
             }
+            self.storage.mark_latest_promotion_rolled_back(kind.as_str(), target_id, now)?;
+            let new_pointer = ActiveRevisionPointer {
+                target_kind: kind.as_str().to_string(),
+                target_id: target_id.to_string(),
+                scope_kind: scope_kind.to_string(),
+                scope_id: scope_id.to_string(),
+                active_revision: previous,
+                previous_revision: Some(pointer.active_revision),
+                generation: pointer.generation + 1,
+                updated_at: now,
+            };
+            self.storage.set_active_revision(&new_pointer)?;
+            let record = PromotionRecord {
+                id: PromotionId::new(),
+                target_kind: kind.as_str().to_string(),
+                target_id: target_id.to_string(),
+                old_revision: Some(pointer.active_revision),
+                new_revision: Some(previous),
+                decision: "rolled_back".into(),
+                approved_by: approved_by.map(|s| s.to_string()),
+                created_at: now,
+                rolled_back_at: None,
+                override_reason: None,
+                evidence_json: json!({}),
+            };
+            self.storage.insert_promotion(&record)?;
+            return Ok((record, new_pointer));
+        }
+        if kind == EvolutionTargetKind::Playbook {
+            let previous = pointer.previous_revision.unwrap_or(0);
             self.storage.mark_latest_promotion_rolled_back(kind.as_str(), target_id, now)?;
             let new_pointer = ActiveRevisionPointer {
                 target_kind: kind.as_str().to_string(),

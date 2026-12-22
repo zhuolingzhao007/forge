@@ -10,6 +10,7 @@ import {
   InstructionsCard,
   KnowledgeCard,
   ManifestCard,
+  PlaybookCard,
 } from "./knowledge/MemoryCards";
 
 const KIND_ITEMS = [
@@ -63,7 +64,9 @@ export function KnowledgeView(props: { state: AppState }) {
     if (ok) resetForm();
   };
   const activeExperiences = () =>
-    s.experiences().filter((item) => item.status === "active" || item.status === "promoted").length;
+    s.experiences().filter(
+      (item) => item.injected ?? (item.status === "active" || item.status === "promoted"),
+    ).length;
 
   return (
     <PageView>
@@ -73,6 +76,7 @@ export function KnowledgeView(props: { state: AppState }) {
       />
       <NoticeBar message={() => s.notice()} />
       <PageScroll maxWidth={920} gap={14}>
+        <PlaybookCard state={s} />
         <ManifestCard state={s} />
         <InstructionsCard state={s} />
 

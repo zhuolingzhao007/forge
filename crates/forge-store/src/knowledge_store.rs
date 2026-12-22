@@ -139,11 +139,12 @@ impl Storage {
     pub fn insert_experience(&self, exp: &Experience) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO experiences(id, title, rule, scope_json, status, evidence_json, occurrences, confidence, created_at, last_applied_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            "INSERT INTO experiences(id, title, rule, scope_json, status, evidence_json, occurrences, confidence, created_at, last_applied_at, policy, facets_json)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
             params![
                 exp.id, exp.title, exp.rule, exp.scope_json, exp.status.as_str(), exp.evidence_json,
-                exp.occurrences as i64, exp.confidence as f64, exp.created_at, exp.last_applied_at
+                exp.occurrences as i64, exp.confidence as f64, exp.created_at, exp.last_applied_at,
+                exp.policy, exp.facets_json
             ],
         )?;
         Ok(())
@@ -152,7 +153,7 @@ impl Storage {
     pub fn find_experience_by_title(&self, title: &str) -> Result<Option<Experience>, StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, title, rule, scope_json, status, evidence_json, occurrences, confidence, created_at, last_applied_at FROM experiences WHERE title=?1",
+            &format!("SELECT {EXPERIENCE_COLUMNS} FROM experiences WHERE title=?1"),
             params![title],
             map_experience,
         ).optional().map_err(Into::into)
@@ -170,7 +171,7 @@ impl Storage {
     pub fn get_experience(&self, id: &str) -> Result<Option<Experience>, StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, title, rule, scope_json, status, evidence_json, occurrences, confidence, created_at, last_applied_at FROM experiences WHERE id=?1",
+            &format!("SELECT {EXPERIENCE_COLUMNS} FROM experiences WHERE id=?1"),
             params![id],
             map_experience,
         )
@@ -210,20 +211,77 @@ impl Storage {
         let mut rows = Vec::new();
         if let Some(status) = status {
             let mut stmt = conn.prepare(
-                "SELECT id, title, rule, scope_json, status, evidence_json, occurrences, confidence, created_at, last_applied_at
-                 FROM experiences WHERE status=?1 ORDER BY confidence DESC, occurrences DESC LIMIT ?2",
+                &format!("SELECT {EXPERIENCE_COLUMNS} FROM experiences WHERE status=?1 ORDER BY confidence DESC, occurrences DESC LIMIT ?2"),
             )?;
             let mapped = stmt.query_map(params![status.as_str(), limit as i64], map_experience)?;
             for r in mapped { rows.push(r?); }
         } else {
             let mut stmt = conn.prepare(
-                "SELECT id, title, rule, scope_json, status, evidence_json, occurrences, confidence, created_at, last_applied_at
-                 FROM experiences ORDER BY confidence DESC, occurrences DESC LIMIT ?1",
+                &format!("SELECT {EXPERIENCE_COLUMNS} FROM experiences ORDER BY confidence DESC, occurrences DESC LIMIT ?1"),
             )?;
             let mapped = stmt.query_map(params![limit as i64], map_experience)?;
             for r in mapped { rows.push(r?); }
         }
         Ok(rows)
+    }
+
+    pub fn set_experience_policy(&self, id: &str, policy: &str) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE experiences SET policy=?2 WHERE id=?1",
+            params![id, policy],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn set_experience_facets(&self, id: &str, facets_json: &str) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE experiences SET facets_json=?2 WHERE id=?1",
+            params![id, facets_json],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn insert_playbook_revision(&self, revision: &PlaybookRevision) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO memory_playbooks(id, project_id, revision, content, source_ids_json, created_at)
+             VALUES (?1,?2,?3,?4,?5,?6)",
+            params![
+                revision.id,
+                revision.project_id,
+                revision.revision as i64,
+                revision.content,
+                revision.source_ids_json,
+                revision.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_playbook_revision(&self, project_id: &str, revision: u64) -> Result<Option<PlaybookRevision>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, project_id, revision, content, source_ids_json, created_at FROM memory_playbooks
+             WHERE project_id=?1 AND revision=?2",
+            params![project_id, revision as i64],
+            map_playbook,
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn latest_playbook_revision(&self, project_id: &str) -> Result<Option<PlaybookRevision>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, project_id, revision, content, source_ids_json, created_at FROM memory_playbooks
+             WHERE project_id=?1 ORDER BY revision DESC LIMIT 1",
+            params![project_id],
+            map_playbook,
+        )
+        .optional()
+        .map_err(Into::into)
     }
 
     pub fn insert_measurement(&self, m: &Measurement) -> Result<(), StorageError> {
@@ -273,6 +331,9 @@ fn map_knowledge(row: &rusqlite::Row<'_>) -> rusqlite::Result<KnowledgeItem> {
     })
 }
 
+const EXPERIENCE_COLUMNS: &str =
+    "id, title, rule, scope_json, status, evidence_json, occurrences, confidence, created_at, last_applied_at, policy, facets_json";
+
 fn map_experience(row: &rusqlite::Row<'_>) -> rusqlite::Result<Experience> {
     let status_raw: String = row.get(4)?;
     let status = ExperienceStatus::parse(&status_raw).ok_or_else(|| {
@@ -293,6 +354,19 @@ fn map_experience(row: &rusqlite::Row<'_>) -> rusqlite::Result<Experience> {
         confidence: row.get::<_, f64>(7)? as f32,
         created_at: row.get(8)?,
         last_applied_at: row.get(9)?,
+        policy: row.get(10)?,
+        facets_json: row.get(11)?,
+    })
+}
+
+fn map_playbook(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlaybookRevision> {
+    Ok(PlaybookRevision {
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        revision: row.get::<_, i64>(2)? as u64,
+        content: row.get(3)?,
+        source_ids_json: row.get(4)?,
+        created_at: row.get(5)?,
     })
 }
 

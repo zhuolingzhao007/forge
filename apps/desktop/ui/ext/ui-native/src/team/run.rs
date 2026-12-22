@@ -1,4 +1,5 @@
 use super::*;
+use forge_knowledge::MemoryBriefOptions;
 use super::plan::*;
 use super::live::*;
 
@@ -544,13 +545,19 @@ pub(crate) async fn execute_team_task(
     if selected_skills.is_empty() {
         selected_skills = registry.select_for_phase("implement").into_iter().take(1).collect();
     }
+    let memory_skill_ids: Vec<String> = selected_skills.iter().map(|skill| skill.id.clone()).collect();
     for skill in selected_skills {
         items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 60, 0.85, false));
     }
     let knowledge = forge.knowledge();
     let mut applied_memory: Option<(Vec<String>, Vec<String>)> = None;
+    let memory_opts = MemoryBriefOptions {
+        query: &task.objective,
+        agent: None,
+        skills: &memory_skill_ids,
+    };
     if let Ok((fragment, experience_ids, knowledge_ids)) =
-        knowledge.context_fragment_with_refs(Some(&project_id), 4)
+        knowledge.context_fragment_with_refs_for(Some(&project_id), 4, &memory_opts)
     {
         if !fragment.trim().is_empty() {
             items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 65, 0.75, false));

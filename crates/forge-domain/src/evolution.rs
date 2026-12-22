@@ -67,6 +67,7 @@ pub enum EvolutionTargetKind {
     Workflow,
     ContextPolicy,
     RuntimeComponent,
+    Playbook,
 }
 
 impl EvolutionTargetKind {
@@ -81,6 +82,7 @@ impl EvolutionTargetKind {
             Self::Workflow => "workflow",
             Self::ContextPolicy => "context_policy",
             Self::RuntimeComponent => "runtime_component",
+            Self::Playbook => "playbook",
         }
     }
 
@@ -95,6 +97,7 @@ impl EvolutionTargetKind {
             "workflow" => Self::Workflow,
             "context_policy" => Self::ContextPolicy,
             "runtime_component" => Self::RuntimeComponent,
+            "playbook" => Self::Playbook,
             _ => return None,
         })
     }

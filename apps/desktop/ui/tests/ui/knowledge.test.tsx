@@ -22,6 +22,7 @@ function memoryResponse() {
         enabled: true,
         appliedCount: 3,
         lastAppliedAt: 1_700_000_004_000,
+        citedCount: 1,
         createdAt: 1_700_000_000_000,
         updatedAt: 1_700_000_001_000,
       },
@@ -35,6 +36,7 @@ function memoryResponse() {
         enabled: false,
         appliedCount: 0,
         lastAppliedAt: null,
+        citedCount: 0,
         createdAt: 1_700_000_000_000,
         updatedAt: 1_700_000_002_000,
       },
@@ -50,6 +52,9 @@ function memoryResponse() {
         createdAt: 1_700_000_000_000,
         lastAppliedAt: 1_700_000_004_000,
         appliedCount: 5,
+        citedCount: 2,
+        policy: "pinned",
+        injected: true,
         projectId: "proj-1",
         scope: "project",
       },
@@ -57,16 +62,20 @@ function memoryResponse() {
         id: "e2",
         title: "旧经验",
         rule: "已经过时的经验。",
-        status: "deprecated",
+        status: "active",
         occurrences: 2,
         confidence: 0.3,
         createdAt: 1_700_000_000_000,
         lastAppliedAt: null,
         appliedCount: 1,
+        citedCount: 0,
+        policy: "muted",
+        injected: false,
         projectId: null,
         scope: "global",
       },
     ],
+    playbook: null,
     instructions: [
       {
         name: "CLAUDE.md",
@@ -163,16 +172,19 @@ describe("Memory Center", () => {
     // Project knowledge cards show scope, enabled state and usage counters.
     await waitText(app, "接口字段使用 camelCase");
     expect(textIncludes(app, "已注入 3 次")).toBe(true);
+    expect(textIncludes(app, "引用 1 次")).toBe(true);
     expect(textIncludes(app, "本项目")).toBe(true);
     expect(textIncludes(app, "全局")).toBe(true);
     expect(textIncludes(app, "已停用")).toBe(true);
     expect(app.shows("id:knowledge-edit-k1")).toBe(true);
     expect(app.shows("id:knowledge-delete-k1")).toBe(true);
 
-    // Auto experiences are localized with confidence and usage stats.
+    // Auto experiences are localized with policy, confidence and usage stats.
     await waitText(app, "同一文件不重复整读");
     expect(textIncludes(app, "置信 95%")).toBe(true);
     expect(textIncludes(app, "出现 8 次 · 已注入 5 次")).toBe(true);
+    expect(textIncludes(app, "引用 2 次")).toBe(true);
+    expect(textIncludes(app, "固定注入")).toBe(true);
     expect(textIncludes(app, "旧经验")).toBe(true);
     expect(textIncludes(app, "deprecated")).toBe(false);
     expect(app.shows("id:experience-toggle-e1")).toBe(true);
@@ -265,6 +277,7 @@ describe("Memory Center", () => {
           experiences: [],
           instructions: [],
           lastManifest: null,
+          playbook: null,
         },
       }),
     });
@@ -277,6 +290,8 @@ describe("Memory Center", () => {
     expect(textIncludes(app, "还没有自动经验")).toBe(true);
     expect(textIncludes(app, "还没有记录。发送一次对话或运行团队任务后")).toBe(true);
     expect(textIncludes(app, "未选择项目，将保存为全局知识")).toBe(true);
+    expect(textIncludes(app, "先在对话页选择项目，再整理该项目的记忆手册")).toBe(true);
+    expect(app.enabled("id:memory-curate")).toBe(false);
 
     await app.type("id:knowledge-title", "全局约定");
     await app.type("id:knowledge-content", "适用于所有项目。");
@@ -289,5 +304,47 @@ describe("Memory Center", () => {
       title: "全局约定",
       content: "适用于所有项目。",
     });
+  });
+
+  test("shows the active playbook and curates memory into an evolution proposal", async () => {
+    const playbookResponse = {
+      ...memoryResponse(),
+      playbook: {
+        revision: 2,
+        content: "## 读取与上下文\n- 同一文件不要重复整读。",
+        sourceIds: ["e1"],
+        updatedAt: 1_700_000_006_000,
+      },
+    };
+    const { mock, app } = await openMemory(undefined, {
+      "/knowledge": playbookResponse,
+      "/memory/curate": {
+        proposal: { id: "prop-pb-12345678", status: "candidate", target_kind: "playbook" },
+        used_model: true,
+        model_error: null,
+      },
+    });
+    await waitText(app, "记忆手册 (Playbook)");
+    await waitText(app, "rev 2");
+    expect(textIncludes(app, "## 读取与上下文")).toBe(true);
+    expect(textIncludes(app, "同一文件不要重复整读")).toBe(true);
+    expect(textIncludes(app, "编译自 1 条经验")).toBe(true);
+
+    await app.press("id:memory-curate");
+    await app.waitUntil(() => mock.count("/memory/curate") >= 1);
+    expect(mock.last("/memory/curate")!.body).toEqual({ project_id: "proj-1", use_model: true });
+    await waitText(app, "已生成记忆手册候选 prop-pb-");
+    expect(textIncludes(app, "（模型整理）")).toBe(true);
+    expect(textIncludes(app, "进化中心")).toBe(true);
+
+    // Model failure falls back to the deterministic compiler.
+    mock.set("/memory/curate", {
+      proposal: { id: "prop-pb-22345678", status: "candidate", target_kind: "playbook" },
+      used_model: false,
+      model_error: "timeout",
+    });
+    await app.press("id:memory-curate");
+    await app.waitUntil(() => mock.count("/memory/curate") >= 2);
+    await waitText(app, "模型回退：规则整理");
   });
 });

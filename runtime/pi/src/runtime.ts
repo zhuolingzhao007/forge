@@ -318,6 +318,22 @@ const TOOL_SCHEMAS: Record<string, { description: string; parameters: TSchema }>
       window_id: Type.Optional(Type.Number({ description: "Optional CGWindowID to capture a single window" })),
     }),
   },
+  memory_search: {
+    description:
+      "Search project memory (knowledge items and engineering experiences) by keywords. Returns matching entries as `[memory #id] (type) title: content`. Use it when a rule you need is not inlined in the prompt context.",
+    parameters: Type.Object({
+      query: Type.String({ description: "Keywords describing the topic or rule to find" }),
+      kind: Type.Optional(Type.String({ description: "Filter: knowledge | experience | all (default all)" })),
+      limit: Type.Optional(Type.Number({ description: "Maximum results (1-20, default 8)" })),
+    }),
+  },
+  memory_get: {
+    description:
+      "Read one project memory entry in full by its id or unique #id prefix (from memory_search or an inline [memory #id] tag).",
+    parameters: Type.Object({
+      id: Type.String({ description: "Memory id or unique prefix (at least 4 characters)" }),
+    }),
+  },
   ...CONTEXT_TOOL_SCHEMAS,
 };
 const ALLOWED_TOOLS = new Set(Object.keys(TOOL_SCHEMAS));

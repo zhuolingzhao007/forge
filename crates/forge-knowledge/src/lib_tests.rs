@@ -430,3 +430,147 @@
         assert!(service.delete_knowledge(&created.id).unwrap());
         assert!(service.get_knowledge(&created.id).unwrap().is_none());
     }
+
+    #[test]
+    fn memory_brief_ranks_filters_policies_facets_and_playbook_and_search() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let service = KnowledgeService::new(storage.clone());
+        let now = now_millis();
+        storage
+            .upsert_project(&Project {
+                id: ProjectId::from("p1"),
+                name: "p1".into(),
+                root: "/tmp/p1".into(),
+                created_at: now,
+                updated_at: now,
+            })
+            .unwrap();
+
+        let k_db = service.add_knowledge(Some("p1"), "fact", "数据库迁移规范", "迁移只能新增，不改旧文件。", Some("ui")).unwrap();
+        let k_ui = service.add_knowledge(Some("p1"), "convention", "界面间距规范", "卡片间距统一为 8px。", Some("ui")).unwrap();
+        let k_global = service.add_knowledge(None, "fact", "全局测试约定", "所有项目都要跑测试。", None).unwrap();
+
+        let (auto_active, _) = service
+            .add_experience_candidate("自动启用经验", "相同命令直接复用上一次输出。", json!({"projectId": "p1"}), json!({}))
+            .unwrap();
+        service.set_experience_status(&auto_active.id, ExperienceStatus::Active).unwrap();
+        let (pinned_candidate, _) = service
+            .add_experience_candidate("固定注入经验", "编辑前重新读取文件。", json!({"projectId": "p1"}), json!({}))
+            .unwrap();
+        service.set_experience_policy(&pinned_candidate.id, "pinned").unwrap();
+        let (muted_active, _) = service
+            .add_experience_candidate("已停用经验", "这条经验被停用了。", json!({"projectId": "p1"}), json!({}))
+            .unwrap();
+        service.set_experience_status(&muted_active.id, ExperienceStatus::Active).unwrap();
+        service.set_experience_policy(&muted_active.id, "muted").unwrap();
+        let (facet_skill, _) = service
+            .add_experience_candidate("技能专属经验", "NSH 技能里专用规则。", json!({"projectId": "p1"}), json!({}))
+            .unwrap();
+        service.set_experience_status(&facet_skill.id, ExperienceStatus::Active).unwrap();
+        service.set_experience_facets(&facet_skill.id, &json!({"when": {"skills": ["nsh-engineer"]}})).unwrap();
+        let (facet_keyword, _) = service
+            .add_experience_candidate("关键词专属经验", "遇到 bill 任务时的规则。", json!({"projectId": "p1"}), json!({}))
+            .unwrap();
+        service.set_experience_status(&facet_keyword.id, ExperienceStatus::Active).unwrap();
+        service.set_experience_facets(&facet_keyword.id, &json!({"when": {"keywords": ["bill"]}})).unwrap();
+
+        let opts = MemoryBriefOptions {
+            query: "数据库迁移",
+            agent: None,
+            skills: &["nsh-engineer".to_string()],
+        };
+        let (fragment, exp_ids, knowledge_ids) = service.context_fragment_with_refs_for(Some("p1"), 4, &opts).unwrap();
+        assert!(fragment.contains("[memory #"), "{fragment}");
+        assert!(fragment.contains("数据库迁移规范"));
+        assert!(knowledge_ids.contains(&k_db.id));
+        assert!(!fragment.contains("界面间距规范"), "non-matching knowledge should be ranked out");
+        assert!(exp_ids.contains(&facet_skill.id), "skill facet matched");
+        assert!(!exp_ids.contains(&facet_keyword.id), "keyword facet not matched");
+        assert!(!exp_ids.contains(&muted_active.id), "muted experience never injected");
+        assert!(exp_ids.contains(&pinned_candidate.id), "pinned candidate injected");
+        assert!(fragment.contains("pinned, confidence"), "pinned marker present: {fragment}");
+
+        let opts_kw = MemoryBriefOptions { query: "please fix bill page", agent: None, skills: &[] };
+        let (_, exp_ids_kw, _) = service.context_fragment_with_refs_for(Some("p1"), 4, &opts_kw).unwrap();
+        assert!(exp_ids_kw.contains(&facet_keyword.id));
+        assert!(!exp_ids_kw.contains(&facet_skill.id), "skill facet not matched without the skill");
+        let (_kw_fragment, _, kw_knowledge_ids) = service.context_fragment_with_refs_for(Some("p1"), 4, &opts_kw).unwrap();
+        assert!(kw_knowledge_ids.contains(&k_ui.id) || kw_knowledge_ids.contains(&k_global.id));
+
+        let (brief, _, _) = service.context_fragment_with_refs_for(Some("p1"), 1, &MemoryBriefOptions::default()).unwrap();
+        assert!(brief.contains("more memory entries are not inlined") && brief.contains("memory_search"), "{brief}");
+
+        let (dup, _) = service
+            .add_experience_candidate("重复经验", "相同命令直接复用上一次输出", json!({"projectId": "p1"}), json!({}))
+            .unwrap();
+        service.set_experience_status(&dup.id, ExperienceStatus::Active).unwrap();
+        let (_, exp_ids_dedupe, _) = service.context_fragment_with_refs_for(Some("p1"), 10, &MemoryBriefOptions::default()).unwrap();
+        let auto_injected = exp_ids_dedupe.iter().filter(|id| *id == &auto_active.id).count();
+        let dup_injected = exp_ids_dedupe.iter().filter(|id| *id == &dup.id).count();
+        assert_eq!(auto_injected + dup_injected, 1, "normalized duplicate rules collapse to one");
+
+        let all_experiences = service.list_experiences(None, 50).unwrap();
+        let current = |id: &str| all_experiences.iter().find(|exp| exp.id == id).unwrap().clone();
+        let (content, source_ids) = compile_playbook(&[
+            current(&auto_active.id),
+            current(&pinned_candidate.id),
+            current(&muted_active.id),
+        ]);
+        assert!(content.contains("相同命令直接复用上一次输出"));
+        assert!(content.contains("编辑前重新读取文件"));
+        assert!(!content.contains("这条经验被停用了"));
+        assert_eq!(source_ids.len(), 2);
+        assert!(source_ids.contains(&pinned_candidate.id));
+
+        storage
+            .insert_playbook_revision(&PlaybookRevision {
+                id: "pb-1".into(),
+                project_id: "p1".into(),
+                revision: 1,
+                content: "## 读取与上下文\n- 同一文件不要重复整读。".into(),
+                source_ids_json: "[\"x\"]".into(),
+                created_at: now,
+            })
+            .unwrap();
+        storage
+            .set_active_revision(&ActiveRevisionPointer {
+                target_kind: "playbook".into(),
+                target_id: "p1".into(),
+                scope_kind: "global".into(),
+                scope_id: "*".into(),
+                active_revision: 1,
+                previous_revision: None,
+                generation: 1,
+                updated_at: now,
+            })
+            .unwrap();
+        assert_eq!(service.active_playbook("p1").unwrap().unwrap().revision, 1);
+        let (with_playbook, _, _) = service.context_fragment_with_refs(Some("p1"), 4).unwrap();
+        assert!(with_playbook.contains("Project memory playbook") && with_playbook.contains("同一文件不要重复整读"));
+
+        let hits = service.search_memory(Some("p1"), "数据库", None, 5).unwrap();
+        assert!(hits.iter().any(|hit| hit.id == k_db.id && hit.kind == "knowledge"));
+        assert!(service.search_memory(Some("p1"), "相同命令", Some("experience"), 5).unwrap().iter().all(|hit| hit.kind == "experience"));
+        assert!(service.search_memory(Some("p1"), "相同命令", None, 10).unwrap().iter().all(|hit| hit.id != muted_active.id));
+        let got = service.get_memory(Some("p1"), &auto_active.id[..8]).unwrap().unwrap();
+        assert_eq!(got.id, auto_active.id);
+        assert!(service.get_memory(Some("p1"), "abc").is_err());
+        assert!(service.get_memory(Some("p1"), "deadbeef").unwrap().is_none());
+
+        let run = Run {
+            id: RunId::from("run-mem"),
+            project_id: ProjectId::from("p1"),
+            request: "x".into(),
+            strategy: ExecutionStrategy::Focused,
+            status: RunStatus::Completed,
+            risk: RiskLevel::Low,
+            base_revision: None,
+            plan_revision: 0,
+            created_at: now,
+            updated_at: now,
+        };
+        storage.insert_run(&run).unwrap();
+        service.record_citations("run-mem", Some("p1"), &[k_db.id.clone()], &[auto_active.id.clone()]).unwrap();
+        let cited = storage.list_events(Some("run-mem"), 0, 20).unwrap();
+        assert!(cited.iter().any(|event| event.event_type == "memory.cited" && event.payload_json.contains(&k_db.id)));
+    }

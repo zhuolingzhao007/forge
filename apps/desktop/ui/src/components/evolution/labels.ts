@@ -34,6 +34,7 @@ export const TARGET_LABELS: Record<string, string> = {
   context_policy: "上下文策略",
   runtime_component: "运行时组件",
   runtime_bundle: "运行时包",
+  playbook: "记忆手册",
 };
 
 export const STATUS_LABELS: Record<string, string> = {

@@ -15,7 +15,7 @@ import { createReview } from "./state/review";
 import { createSettings } from "./state/settings";
 import { createSkills } from "./state/skills";
 import { createTeam } from "./state/team";
-import type { ContextManifest, LiveRun, MemoryInstruction, Project, TeamRunState, VerificationItem } from "./types";
+import type { ContextManifest, LiveRun, MemoryInstruction, MemoryPlaybook, Project, TeamRunState, VerificationItem } from "./types";
 
 export type { NavPage };
 
@@ -28,6 +28,7 @@ export function createAppState() {
   const core = createCore();
   const knowledgeInstructions = signal<MemoryInstruction[]>([]);
   const knowledgeManifest = signal<ContextManifest | null>(null);
+  const memoryPlaybook = signal<MemoryPlaybook | null>(null);
   const agents = createAgents(core);
   const approvals = createApprovals(core);
   const attachments = createAttachments(core, core.attachments, core.busy);
@@ -205,6 +206,7 @@ export function createAppState() {
       core.experiences.set(data.experiences || []);
       knowledgeInstructions.set(data.instructions || []);
       knowledgeManifest.set(data.lastManifest || null);
+      memoryPlaybook.set(data.playbook || null);
     } catch (err) {
       core.setNotice("读取记忆失败: " + String(err));
     }
@@ -302,6 +304,29 @@ export function createAppState() {
       core.setNotice(status === "active" ? "已启用经验" : "已停用经验");
     } catch (err) {
       core.setNotice("切换经验状态失败: " + String(err));
+    }
+  };
+
+  const curateMemory = async (): Promise<void> => {
+    const p = core.project();
+    if (!p) {
+      core.setNotice("请先在对话页选择项目，再整理记忆");
+      return;
+    }
+    core.knowledgeBusy.set(true);
+    try {
+      const res = await api("/memory/curate", {
+        project_id: p.id,
+        use_model: true,
+      });
+      const proposalId = String(res.proposal?.id || "");
+      const fallback = res.used_model ? "（模型整理）" : res.model_error ? "（模型回退：规则整理）" : "（规则整理）";
+      core.setNotice("已生成记忆手册候选 " + proposalId.slice(0, 8) + fallback + "，可在「进化中心」审批");
+      await loadKnowledge();
+    } catch (err) {
+      core.setNotice("整理记忆失败: " + String(err));
+    } finally {
+      core.knowledgeBusy.set(false);
     }
   };
 
@@ -415,7 +440,7 @@ export function createAppState() {
     reviewTruncated: core.reviewTruncated, reviewError: core.reviewError, reviewLoading: core.reviewLoading,
     notice: core.notice, setNotice: core.setNotice, taskAlerts: core.taskAlerts, backendOk: core.backendOk,
     knowledgeItems: core.knowledgeItems, experiences: core.experiences, knowledgeBusy: core.knowledgeBusy,
-    knowledgeInstructions, knowledgeManifest,
+    knowledgeInstructions, knowledgeManifest, memoryPlaybook,
     verifyBusy: core.verifyBusy, verifyResult: core.verifyResult, expandedTools: core.expandedTools,
     pendingDelete: core.pendingDelete, deleteBusy: core.deleteBusy, deleteError: core.deleteError,
     teamGoal: core.teamGoal, teamPlanning: core.teamPlanning, teamPlan: core.teamPlan,
@@ -514,7 +539,7 @@ export function createAppState() {
     promoteBundle: engineering.promoteBundle, rollbackBundle: engineering.rollbackBundle,
     // approvals, navigation, knowledge, verification
     approve, answerQuestion, decidePlan, undoRun, selectNav, openCostRun, loadKnowledge, addKnowledge, runVerify,
-    updateKnowledge, deleteKnowledge, toggleKnowledge, setExperienceStatus, knowledgeFromExperience,
+    updateKnowledge, deleteKnowledge, toggleKnowledge, setExperienceStatus, knowledgeFromExperience, curateMemory,
   };
 }
 

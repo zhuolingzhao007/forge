@@ -413,6 +413,7 @@ dependencies = [
  "forge-domain",
  "forge-environment",
  "forge-intelligence",
+ "forge-knowledge",
  "forge-observability",
  "forge-project",
  "forge-protocol",

@@ -5,7 +5,6 @@ use super::*;
 
 use forge_domain::{ProposalDraft, ProposalDraftInput};
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
 
 const PLANNER_SYSTEM_PROMPT: &str = r#"You are Forge's evolution planner. You receive aggregated execution observations (waste signals) from a local coding agent. Draft concrete, reviewable improvement proposals and return ONLY a JSON array (no prose, no code fences). Each element must be an object:
 {
@@ -116,75 +115,16 @@ async fn draft_worker(
     model: Option<(String, String)>,
     thinking_level: String,
 ) -> Result<Vec<ProposalDraft>, String> {
-    let runtime = shared_runtime(data_dir).await?;
-    let session_id = format!("session-evo-{}", now_ms());
-    let invocation_id = format!("invocation-evo-{}", now_ms());
     let payload = serde_json::to_string(inputs).map_err(|e| e.to_string())?;
-    let created = runtime
-        .create_session(forge_protocol::runtime::SessionCreateParams {
-            session_id: session_id.clone(),
-            workspace_id: "workspace-local".into(),
-            cwd: data_dir.to_string_lossy().into_owned(),
-            system_prompt: PLANNER_SYSTEM_PROMPT.into(),
-            model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
-            thinking_level: Some(thinking_level),
-            skills: vec![],
-            tools: vec![],
-            persistence: None,
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-    let _ = created;
-    let mut events = runtime.subscribe();
-    let accepted = runtime
-        .prompt_with_images(
-            &session_id,
-            &invocation_id,
-            &format!("Opportunity groups to draft proposals for:\n{payload}"),
-            Vec::new(),
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    if !accepted.accepted {
-        let _ = runtime.close_session(&session_id).await;
-        return Err("runtime rejected evolution planner prompt".into());
-    }
-    let deadline = Instant::now() + Duration::from_secs(120);
-    let mut text = String::new();
-    let outcome: Result<(), String> = loop {
-        if Instant::now() >= deadline {
-            break Err("evolution planner timed out after 120s".into());
-        }
-        let event = match tokio::time::timeout(Duration::from_millis(250), events.recv()).await {
-            Err(_) => continue,
-            Ok(Ok(event)) => event,
-            Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
-            Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
-                break Err("runtime event stream closed".into())
-            }
-        };
-        let params = &event.params;
-        if event_field(params, "sessionId") != session_id
-            || event_field(params, "invocationId") != invocation_id
-        {
-            continue;
-        }
-        match event.method.as_str() {
-            "agent.textDelta" => text.push_str(event_field(params, "text")),
-            "agent.completed" => break Ok(()),
-            "agent.failed" => {
-                let err = event_field(params, "error");
-                break Err(format!(
-                    "evolution planner model failed: {}",
-                    if err.is_empty() { "model error" } else { err }
-                ));
-            }
-            "agent.aborted" => break Err("evolution planner aborted".into()),
-            _ => {}
-        }
-    };
-    let _ = runtime.close_session(&session_id).await;
-    outcome?;
+    let text = model_once::prompt_model_once(
+        data_dir,
+        PLANNER_SYSTEM_PROMPT,
+        &format!("Opportunity groups to draft proposals for:\n{payload}"),
+        model,
+        thinking_level,
+        120,
+    )
+    .await?;
     Ok(parse_drafts(&text, inputs))
 }
 

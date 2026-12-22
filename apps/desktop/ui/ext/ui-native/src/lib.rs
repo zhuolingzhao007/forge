@@ -34,6 +34,8 @@ mod git;
 mod history;
 mod mentions;
 mod memory;
+mod memory_curator;
+mod model_once;
 mod observability;
 mod review;
 mod skills;
@@ -676,6 +678,8 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         "/knowledge_toggle" => memory::knowledge_toggle(&data_dir, &params),
         "/experience_status" => memory::experience_status(&data_dir, &params),
         "/knowledge/from_experience" => memory::knowledge_from_experience(&data_dir, &params),
+        "/experience_policy" => memory::experience_policy(&data_dir, &params),
+        "/memory/curate" => memory::curate(&data_dir, &params),
         other if other.starts_with("/fabric/") || other.starts_with("/graph/") || other.starts_with("/evolution/") || other.starts_with("/lab/") => {
             engineering::handle(other, &params, &data_dir)
         }

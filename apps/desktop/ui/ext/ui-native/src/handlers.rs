@@ -1,4 +1,5 @@
 use super::*;
+use forge_knowledge::MemoryBriefOptions;
 
 pub(crate) const INSTRUCTION_FILES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", ".agent/memory.md"];
 pub(crate) const MAX_INSTRUCTION_FILE_CHARS: usize = 8000;
@@ -618,8 +619,13 @@ pub(crate) async fn run_agent_background(
         }
         let knowledge = forge.knowledge();
         let mut applied_memory: Option<(Vec<String>, Vec<String>)> = None;
+        let memory_opts = MemoryBriefOptions {
+            query: &prompt,
+            agent: agent_id_value.as_deref(),
+            skills: &skill_ids,
+        };
         if let Ok((fragment, experience_ids, knowledge_ids)) =
-            knowledge.context_fragment_with_refs(Some(project_id.as_str()), 6)
+            knowledge.context_fragment_with_refs_for(Some(project_id.as_str()), 6, &memory_opts)
         {
             if !fragment.trim().is_empty() {
                 items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 72, 0.8, false));

@@ -12,6 +12,53 @@ const SOURCE_LABELS: Record<string, string> = {
   "cli-run": "来自 CLI 运行",
 };
 
+/** Compiled memory playbook: active revision plus the "curate" action. */
+export function PlaybookCard(props: { state: AppState }) {
+  const s = props.state;
+  const playbook = () => s.memoryPlaybook();
+  return (
+    <View class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3" testID="memory-playbook-card">
+      <View class="flex-row items-center gap-2">
+        <View class="text-accent"><Icon name="sparkles" size={14} /></View>
+        <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>记忆手册 (Playbook)</Text>
+        <If when={playbook() !== null}>
+          <Chip label={`rev ${playbook()!.revision}`} tone="accent" />
+          <Text class="text-[11px] text-faint">更新于 {relativeTime(playbook()!.updatedAt)}</Text>
+        </If>
+        <View style={{ flex: 1 }} />
+        <Btn
+          variant="pill"
+          disabled={s.knowledgeBusy() || s.project() === null}
+          onPress={() => void s.curateMemory()}
+          testID="memory-curate"
+        >
+          <Text class="text-[11.5px]">{s.knowledgeBusy() ? "整理中…" : "整理记忆"}</Text>
+        </Btn>
+      </View>
+      <If when={s.project() === null}>
+        <Text class="text-[12px] text-muted-foreground">先在对话页选择项目，再整理该项目的记忆手册。</Text>
+      </If>
+      <If when={s.project() !== null && playbook() === null}>
+        <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
+          还没有生效的记忆手册。点「整理记忆」把启用 / 固定的经验合并去重、压缩成分节的运行手册；生成的候选会进入「进化中心」，审批通过后才生效。
+        </Text>
+      </If>
+      <If when={playbook() !== null}>
+        <View class="flex-col gap-1.5">
+          <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
+            编译自 {Array.isArray(playbook()!.sourceIds) ? playbook()!.sourceIds!.length : 0} 条经验；每次装配上下文时优先注入。原始经验保留在下方，可在进化中心回滚到旧版本。
+          </Text>
+          <View class="rounded-[8px] border border-border bg-surface-2 px-2.5 py-2">
+            <Text class="font-mono text-[11.5px] text-foreground" style={{ lineHeight: 17 }}>
+              {playbook()!.content}
+            </Text>
+          </View>
+        </View>
+      </If>
+    </View>
+  );
+}
+
 /** What the last prompt assembly actually injected and what the budget dropped. */
 export function ManifestCard(props: { state: AppState }) {
   const s = props.state;
@@ -172,6 +219,7 @@ export function KnowledgeCard(props: {
       <View class="flex-row items-center gap-2">
         <Text class="text-[11px] text-faint flex-1 truncate">
           已注入 {item().appliedCount} 次
+          {item().citedCount ? ` · 引用 ${item().citedCount} 次` : ""}
           {item().lastAppliedAt ? " · 最近 " + relativeTime(item().lastAppliedAt!) : ""}
         </Text>
         <Btn variant="pill" onPress={() => props.onEdit(item())} testID={"knowledge-edit-" + item().id}>
@@ -211,14 +259,23 @@ export function isEnabledExperience(status: string): boolean {
 export function ExperienceCard(props: { state: AppState; item: () => ExperienceItem }) {
   const s = props.state;
   const exp = () => props.item();
-  const enabled = () => isEnabledExperience(exp().status);
+  const enabled = () =>
+    exp().policy === "pinned" || (exp().policy !== "muted" && isEnabledExperience(exp().status));
   return (
     <View
       class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3.5 py-3"
       testID={"experience-card-" + exp().id}
     >
       <View class="flex-row items-center gap-1.5 flex-wrap">
-        <Chip label={experienceStatusMeta(exp().status).label} tone={experienceStatusMeta(exp().status).tone} />
+        <If when={exp().policy === "pinned"}>
+          <Chip label="固定注入" tone="accent" />
+        </If>
+        <If when={exp().policy === "muted"}>
+          <Chip label="已停用" tone="warning" />
+        </If>
+        <If when={exp().policy !== "pinned" && exp().policy !== "muted"}>
+          <Chip label={experienceStatusMeta(exp().status).label} tone={experienceStatusMeta(exp().status).tone} />
+        </If>
         <Chip label={exp().scope === "project" ? "本项目" : "全局"} />
         <Text class="flex-1 text-[12.5px] text-foreground truncate" style={{ fontWeight: 550 }}>
           {exp().title}
@@ -229,6 +286,7 @@ export function ExperienceCard(props: { state: AppState; item: () => ExperienceI
       <View class="flex-row items-center gap-2">
         <Text class="text-[11px] text-faint flex-1 truncate">
           出现 {exp().occurrences} 次 · 已注入 {exp().appliedCount ?? 0} 次
+          {exp().citedCount ? ` · 引用 ${exp().citedCount} 次` : ""}
           {exp().lastAppliedAt ? " · 最近 " + relativeTime(exp().lastAppliedAt!) : ""}
         </Text>
         <Btn
