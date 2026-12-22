@@ -75,6 +75,10 @@ collect_observations = true
         assert!(resolution.tools.contains(&"list_files".to_string()));
         assert!(resolution.tools.contains(&"run_command".to_string()));
         assert!(resolution.tools.contains(&"submit_result".to_string()));
+        // source.edit maps to both edit_file and write_file so agents can create new files.
+        let with_write = resolve_agent_tools(&rev, &["edit_file", "write_file"]);
+        assert!(with_write.tools.contains(&"edit_file".to_string()));
+        assert!(with_write.tools.contains(&"write_file".to_string()));
         // codegraph.context is optional and unavailable in this build; ignored with warning
         assert!(resolution.warnings.iter().any(|w| w.contains("codegraph.context")));
         let with_memory = resolve_agent_tools(

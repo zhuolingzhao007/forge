@@ -1,7 +1,11 @@
     use super::*;
 
     fn setup() -> (Arc<Storage>, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("forge-team-tools-{}", forge_domain::now_millis()));
+        let dir = std::env::temp_dir().join(format!(
+            "forge-team-tools-{}-{}",
+            forge_domain::now_millis(),
+            uuid::Uuid::new_v4()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let root = dir.canonicalize().unwrap();
         let storage = Arc::new(Storage::open_in_memory().unwrap());

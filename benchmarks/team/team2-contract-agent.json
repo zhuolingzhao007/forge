@@ -1,0 +1,6 @@
+{"objective":"Create a shared type file and consume it","contracts":[
+ {"id":"types","owner":"contract","version":"v1","paths":["src/types.txt"],"frozen":false}
+],"tasks":[
+ {"id":"contract","objective":"Create src/types.txt containing exactly the line TYPE=widget.","write_scope":["src/types.txt"],"kind":"implement"},
+ {"id":"impl","objective":"Read src/types.txt and create src/impl.txt containing exactly the line IMPL=widget (the value after TYPE=). Do not modify other files.","consumes":["types"],"write_scope":["src/impl.txt"],"kind":"implement","agent":"builtin:implementer"}
+]}

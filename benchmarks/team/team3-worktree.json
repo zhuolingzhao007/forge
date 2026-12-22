@@ -1,0 +1,4 @@
+{"objective":"Create src/a.txt and src/b.txt in isolated worktrees","tasks":[
+ {"id":"a","objective":"Create src/a.txt containing exactly the text alpha (one line). Do not modify other files.","write_scope":["src/a.txt"],"isolation":"worktree"},
+ {"id":"b","objective":"Create src/b.txt containing exactly the text beta (one line). Do not modify other files.","write_scope":["src/b.txt"],"isolation":"worktree"}
+]}

@@ -18,7 +18,7 @@ pub fn tool_aliases(name: &str) -> &'static [&'static str] {
         "source.symbols" => &["read_symbols"],
         "source.outline" => &["get_file_outline"],
         "source.query_data" => &["query_json"],
-        "source.edit" | "source.apply_edits" => &["edit_file"],
+        "source.edit" | "source.apply_edits" => &["edit_file", "write_file"],
         "source.replace_symbol_body" | "source.edit_symbol" => &["replace_symbol_body"],
         "source.write" => &["write_file"],
         "source.search" => &["search_code"],

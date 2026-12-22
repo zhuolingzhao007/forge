@@ -153,6 +153,16 @@ fn looks_like_file_write(code: &str) -> bool {
     opens_file && write_mode
 }
 
+fn shell_write_verb(code: &str) -> bool {
+    const VERBS: &[&str] = &[
+        "touch ", "cp ", "mv ", "rm ", "ln ", "truncate ", "install ", "dd ", "mkdir ",
+    ];
+    code.split(|c| matches!(c, ';' | '&' | '|' | '\n'))
+        .map(str::trim)
+        .filter(|seg| !seg.is_empty())
+        .any(|seg| VERBS.iter().any(|verb| seg.starts_with(verb)))
+}
+
 /// Deterministic guard for the observed bypass: scoped team workers editing source
 /// through inline shell/interpreter commands instead of edit_file/write_file.
 /// Script-file invocations (build/test scripts) stay allowed.
@@ -160,9 +170,15 @@ fn shell_edit_reason(program: &str, args: &[String]) -> Option<&'static str> {
     let exe = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
     let exe = exe.trim_end_matches(".exe").trim_end_matches(".cmd");
     let inline = args.iter().any(|a| {
-        matches!(a.as_str(), "-c" | "-e" | "--eval" | "-p" | "--print")
-            || a.starts_with("-c")
-            || a.starts_with("-e")
+        if matches!(a.as_str(), "-c" | "-e" | "--eval" | "-p" | "--print") {
+            return true;
+        }
+        if !a.starts_with('-') || a.starts_with("--") || a.len() < 2 {
+            return false;
+        }
+        // Combined short flags such as `bash -lc`, `sh -ec`, `python -uc`, `node -pe`.
+        let flags = &a[1..];
+        flags.contains('c') || flags.contains('e') || flags.contains('p')
     });
     let in_place = args.iter().any(|a| {
         a == "-i" || a.starts_with("-i") || a == "--in-place" || a.starts_with("--in-place=")
@@ -177,8 +193,15 @@ fn shell_edit_reason(program: &str, args: &[String]) -> Option<&'static str> {
         return None;
     }
     let code = args.join(" ").to_ascii_lowercase();
+    let script = args
+        .iter()
+        .filter(|a| !a.starts_with('-'))
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
     if matches!(exe, "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "cmd" | "powershell" | "pwsh") {
-        if has_output_redirect(&code) || looks_like_file_write(&code) {
+        if has_output_redirect(&script) || looks_like_file_write(&script) || shell_write_verb(&script) {
             return Some("shell file writing");
         }
         return None;

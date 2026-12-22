@@ -54,3 +54,11 @@ worker pool, model router, output classification, variant scoring, build fingerp
 in-flight dedup), `forge-tools` (source tools, read dedup, probe limit, cache guard),
 `forge-verification` (check-level cache, diagnostics), and `forge-observability`
 (profile/waste/critical path/compare).
+
+## Team mode clean-workspace benchmark
+
+See [`team/README.md`](team/README.md) for the small real-model `forge team` vs single
+`forge run` comparison (parallel, contract+agent, worktree isolation) on fresh temp
+repositories, including recorded wall time / requests / tokens and the two defects the
+benchmark exposed and fixed (`source.edit` missing `write_file`; `bash -lc` combined
+flag bypassing the shell-edit guard).

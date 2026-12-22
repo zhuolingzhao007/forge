@@ -124,6 +124,10 @@
         assert!(shell_edit_reason("python3", &args(&["-c", "open('x.txt', 'w').write('x')"])).is_some());
         assert!(shell_edit_reason("node", &args(&["-e", "require('fs').writeFileSync('x.txt','x')"])).is_some());
         assert!(shell_edit_reason("sh", &args(&["-c", "echo hi > other.txt"])).is_some());
+        assert!(shell_edit_reason("bash", &args(&["-lc", "printf 'x' > other.txt"])).is_some());
+        assert!(shell_edit_reason("bash", &args(&["-lc", "touch other.txt"])).is_some());
+        assert!(shell_edit_reason("bash", &args(&["-lc", "echo hi"])).is_none());
+        assert!(shell_edit_reason("python3", &args(&["-uc", "open('x.txt','w').write('x')"])).is_some());
         assert!(shell_edit_reason("sed", &args(&["-i", "s/a/b/", "other.txt"])).is_some());
         assert!(shell_edit_reason("tee", &args(&["other.txt"])).is_some());
         assert!(shell_edit_reason("python3", &args(&["-c", "import json; print(json.load(open('a.json')))"])).is_none());
