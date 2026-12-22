@@ -389,6 +389,18 @@ export type RunHunkState = {
   error: string;
 };
 
+export type RunStep = { step: number; path: string; existed: boolean; tool: string };
+
+export type RunStepsResponse = { steps: RunStep[] };
+
+export type RollbackStepResponse = {
+  ok: boolean;
+  step: number;
+  steps: number;
+  restored: number;
+  clearedPaths: string[];
+};
+
 /** Display block of an assistant turn, in chronological order (adjacent tools share one trace). */
 export type ChatBlock =
   | { kind: "text"; text: string }

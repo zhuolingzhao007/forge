@@ -328,6 +328,8 @@ export function createAppState() {
     stageGitPath: git.stageGitPath, commitGit: git.commitGit, resetGit: git.resetGit,
     hunkReviews: review.hunkReviews, hunkStateFor: review.hunkStateFor,
     loadRunHunks: review.loadRunHunks, revertRunHunk: review.revertRunHunk,
+    runSteps: review.runSteps, runStepsBusy: review.runStepsBusy,
+    loadRunSteps: review.loadRunSteps, rollbackRunStep: review.rollbackRunStep,
     loadGraphSymbols: engineering.loadGraphSymbols, searchGraphSymbols: engineering.searchGraphSymbols,
     setGraphQuery: engineering.setGraphQuery, selectGraphSymbol: engineering.selectGraphSymbol,
     runGraphImpact: engineering.runGraphImpact, setGraphTab: engineering.setGraphTab,

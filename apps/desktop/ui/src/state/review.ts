@@ -1,6 +1,12 @@
 import { signal } from "nsh";
 import { api } from "../api";
-import type { RunHunksResponse, RunHunkState } from "../types";
+import type {
+  RollbackStepResponse,
+  RunHunksResponse,
+  RunHunkState,
+  RunStep,
+  RunStepsResponse,
+} from "../types";
 import type { StoreCore } from "./core";
 
 /** Per-file hunk review state for finished chat runs (keyed by run id + path). */
@@ -11,6 +17,8 @@ export function runHunkKey(runId: string, path: string): string {
 export function createReview(core: StoreCore) {
   const { turns, setNotice } = core;
   const hunkReviews = signal<Record<string, RunHunkState>>({});
+  const runSteps = signal<Record<string, RunStep[]>>({});
+  const runStepsBusy = signal<Record<string, boolean>>({});
   const seqByKey = new Map<string, number>();
 
   const setReview = (key: string, value: RunHunkState | null) => {
@@ -85,12 +93,71 @@ export function createReview(core: StoreCore) {
     }
   };
 
+  const setStepsBusy = (runId: string, busy: boolean) => {
+    runStepsBusy.update((map) => ({ ...map, [runId]: busy }));
+  };
+
+  const loadRunSteps = async (runId: string): Promise<void> => {
+    setStepsBusy(runId, true);
+    try {
+      const res = (await api("/run/steps", { runId })) as RunStepsResponse;
+      runSteps.update((map) => ({ ...map, [runId]: res.steps || [] }));
+    } catch {
+      runSteps.update((map) => ({ ...map, [runId]: map[runId] || [] }));
+    } finally {
+      setStepsBusy(runId, false);
+    }
+  };
+
+  const rollbackRunStep = async (runId: string, step: number): Promise<boolean> => {
+    setStepsBusy(runId, true);
+    try {
+      const res = (await api("/run/rollback-step", { runId, step })) as RollbackStepResponse;
+      const cleared = res.clearedPaths || [];
+      if (cleared.length > 0) {
+        turns.update((list) =>
+          list.map((t) =>
+            t.runId === runId
+              ? {
+                  ...t,
+                  changes: t.changes.filter((c) => !cleared.includes(c.path)),
+                  files: t.files.filter((f) => !cleared.includes(f.path)),
+                }
+              : t,
+          ),
+        );
+      }
+      const paths = Object.keys(hunkReviews())
+        .filter((key) => key.startsWith(runId + ":"))
+        .map((key) => key.slice(runId.length + 1));
+      for (const path of paths) {
+        if (cleared.includes(path)) setReview(runHunkKey(runId, path), null);
+        else void loadRunHunks(runId, path);
+      }
+      await loadRunSteps(runId);
+      const clearedText = cleared.length > 0 ? `，清除 ${cleared.length} 个已还原文件的变更` : "";
+      setNotice(`已回滚到步骤 ${step}（恢复 ${Number(res.restored || 0)} 个文件${clearedText}）`);
+      return true;
+    } catch (err) {
+      setNotice("回滚步骤失败: " + String(err));
+      return false;
+    } finally {
+      setStepsBusy(runId, false);
+    }
+  };
+
   const resetReviews = () => {
     seqByKey.clear();
     hunkReviews.set({});
+    runSteps.set({});
+    runStepsBusy.set({});
   };
 
-  return { hunkReviews, loadRunHunks, hunkStateFor, revertRunHunk, resetReviews };
+  return {
+    hunkReviews, runSteps, runStepsBusy,
+    loadRunHunks, hunkStateFor, revertRunHunk,
+    loadRunSteps, rollbackRunStep, resetReviews,
+  };
 }
 
 export type ReviewState = ReturnType<typeof createReview>;

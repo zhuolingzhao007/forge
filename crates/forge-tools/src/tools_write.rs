@@ -59,7 +59,7 @@ impl ToolGateway {
             std::fs::create_dir_all(parent).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
         }
         let after_hash = hash_text(&args.content);
-        self.checkpoint_before_write(&rel);
+        self.checkpoint_before_write(&rel, "write_file");
         let intent = self.begin_edit_intent("write_file", &rel, current.as_deref(), &after_hash, session_id);
         std::fs::write(&resolved, &args.content).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
         self.finish_edit(intent, &rel, &after_hash);
@@ -105,7 +105,7 @@ impl ToolGateway {
         }
         self.approve_write("edit_file", &rel, &format!("edit {rel} ({} edits)", args.edits.len())).await?;
         let after_hash = hash_text(&updated);
-        self.checkpoint_before_write(&rel);
+        self.checkpoint_before_write(&rel, "edit_file");
         let intent = self.begin_edit_intent("edit_file", &rel, Some(&original), &after_hash, session_id);
         std::fs::write(&resolved, &updated).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
         self.finish_edit(intent, &rel, &after_hash);
@@ -150,7 +150,7 @@ impl ToolGateway {
         )
         .await?;
         let after_hash = hash_text(&updated);
-        self.checkpoint_before_write(&rel);
+        self.checkpoint_before_write(&rel, "replace_symbol_body");
         let intent = self.begin_edit_intent("replace_symbol_body", &rel, Some(&original), &after_hash, session_id);
         std::fs::write(&resolved, &updated).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
         self.finish_edit(intent, &rel, &after_hash);
@@ -171,37 +171,57 @@ impl ToolGateway {
         ))
     }
 
-    /// Records the pre-edit state of `rel` once per run: a backup copy for existing
-    /// files, or `existed: false` so undo deletes newly created files.
-    pub(crate) fn checkpoint_before_write(&self, rel: &str) {
+    /// Records the pre-edit state of `rel`: a run-start backup once per file for
+    /// undo/review, plus a per-write step entry for multi-step rollback.
+    pub(crate) fn checkpoint_before_write(&self, rel: &str, tool: &str) {
         let (Some(base), Some(run_id)) = (&self.checkpoint_dir, &self.run_id) else { return };
         let run_dir = base.join(run_id.as_str());
-        {
-            let Ok(mut seen) = self.checkpoint_paths.lock() else { return };
-            if !seen.insert(rel.to_string()) {
-                return;
-            }
-        }
+        let is_first = match self.checkpoint_paths.lock() {
+            Ok(mut seen) => seen.insert(rel.to_string()),
+            Err(_) => false,
+        };
         if std::fs::create_dir_all(&run_dir).is_err() {
             return;
         }
         let source = self.root.join(rel);
         let existed = source.exists();
-        let manifest_path = run_dir.join("manifest.json");
-        let mut entries: Vec<Value> = std::fs::read_to_string(&manifest_path)
+        if is_first {
+            let manifest_path = run_dir.join("manifest.json");
+            let mut entries: Vec<Value> = std::fs::read_to_string(&manifest_path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok())
+                .unwrap_or_default();
+            entries.push(json!({"path": rel, "existed": existed}));
+            if let Ok(text) = serde_json::to_string_pretty(&entries) {
+                let _ = std::fs::write(&manifest_path, text);
+            }
+            if existed {
+                let backup = run_dir.join("files").join(rel);
+                if let Some(parent) = backup.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::copy(&source, &backup);
+            }
+        }
+        let Ok(_guard) = self.checkpoint_history_lock.lock() else { return };
+        let history_path = run_dir.join("history.json");
+        let mut history: Vec<Value> = std::fs::read_to_string(&history_path)
             .ok()
             .and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok())
             .unwrap_or_default();
-        entries.push(json!({"path": rel, "existed": existed}));
-        if let Ok(text) = serde_json::to_string_pretty(&entries) {
-            let _ = std::fs::write(&manifest_path, text);
-        }
+        let step = history.iter().filter_map(|e| e.get("step").and_then(|v| v.as_u64())).max().unwrap_or(0) + 1;
         if existed {
-            let backup = run_dir.join("files").join(rel);
-            if let Some(parent) = backup.parent() {
-                let _ = std::fs::create_dir_all(parent);
+            let history_dir = run_dir.join("history");
+            if std::fs::create_dir_all(&history_dir).is_err() {
+                return;
             }
-            let _ = std::fs::copy(&source, &backup);
+            if std::fs::copy(&source, history_dir.join(format!("{step}.bak"))).is_err() {
+                return;
+            }
+        }
+        history.push(json!({"step": step, "path": rel, "existed": existed, "tool": tool}));
+        if let Ok(text) = serde_json::to_string_pretty(&history) {
+            let _ = std::fs::write(&history_path, text);
         }
     }
 

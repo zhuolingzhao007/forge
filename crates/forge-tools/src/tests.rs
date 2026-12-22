@@ -507,6 +507,17 @@
         assert_eq!(manifest.len(), 1, "one entry per file: {manifest:?}");
         assert_eq!(manifest[0]["path"], "new.txt");
         assert_eq!(manifest[0]["existed"], false);
+        let history: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(run_dir.join("history.json")).unwrap()).unwrap();
+        assert_eq!(history.len(), 3, "one entry per write: {history:?}");
+        assert_eq!(history[0]["step"], 1);
+        assert_eq!(history[0]["existed"], false);
+        assert_eq!(history[0]["tool"], "write_file");
+        assert_eq!(history[1]["step"], 2);
+        assert_eq!(history[1]["existed"], true);
+        assert_eq!(history[1]["tool"], "edit_file");
+        assert_eq!(std::fs::read_to_string(run_dir.join("history/2.bak")).unwrap(), "v1");
+        assert_eq!(std::fs::read_to_string(run_dir.join("history/3.bak")).unwrap(), "v2");
         let _ = std::fs::remove_dir_all(root);
         let _ = std::fs::remove_dir_all(store);
     }

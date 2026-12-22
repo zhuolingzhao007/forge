@@ -86,7 +86,7 @@ fn load_current(root: &Path, rel: &str) -> Result<String, String> {
     }
 }
 
-fn remove_checkpoint_entry(run_dir: &Path, rel: &str) {
+pub(crate) fn remove_checkpoint_entry(run_dir: &Path, rel: &str) {
     let manifest_path = run_dir.join("manifest.json");
     let Ok(text) = std::fs::read_to_string(&manifest_path) else {
         return;

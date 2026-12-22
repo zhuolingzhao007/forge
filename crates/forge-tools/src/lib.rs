@@ -242,6 +242,7 @@ pub struct ToolGateway {
     /// Optional directory where pre-edit file backups are stored per run for undo.
     checkpoint_dir: Option<PathBuf>,
     checkpoint_paths: Mutex<HashSet<String>>,
+    checkpoint_history_lock: Mutex<()>,
     plan_gate: Option<Arc<dyn PlanApprovalGate>>,
 }
 
@@ -436,6 +437,7 @@ impl ToolGateway {
             question_gate: None,
             checkpoint_dir: None,
             checkpoint_paths: Mutex::new(HashSet::new()),
+            checkpoint_history_lock: Mutex::new(()),
             plan_gate: None,
         })
     }

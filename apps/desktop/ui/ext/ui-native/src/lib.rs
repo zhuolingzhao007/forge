@@ -27,6 +27,7 @@ mod compact;
 mod engineering;
 mod files;
 mod git;
+mod history;
 mod review;
 mod tasks;
 mod team;
@@ -555,6 +556,8 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         "/run/undo" => undo_run_route(&data_dir, &params),
         "/run/hunks" => review::hunks_route(&data_dir, &params),
         "/run/revert-hunk" => review::revert_hunk_route(&data_dir, &params),
+        "/run/steps" => history::steps_route(&data_dir, &params),
+        "/run/rollback-step" => history::rollback_step_route(&data_dir, &params),
         "/thread/compact" => {
             let data_dir = data_dir.clone();
             let (tx, rx) = std::sync::mpsc::channel();

@@ -188,6 +188,12 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
                   ? (path, hunkIndex) => s.revertRunHunk(t().runId as string, path, hunkIndex)
                   : undefined
               }
+              steps={!t().live && t().runId ? () => s.runSteps()[t().runId as string] || [] : undefined}
+              stepsLoading={!t().live && t().runId ? () => !!s.runStepsBusy()[t().runId as string] : undefined}
+              onLoadSteps={!t().live && t().runId ? () => void s.loadRunSteps(t().runId as string) : undefined}
+              onRollbackStep={
+                !t().live && t().runId ? (step) => s.rollbackRunStep(t().runId as string, step) : undefined
+              }
             />
           </If>
 

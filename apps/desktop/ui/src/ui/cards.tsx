@@ -2,7 +2,7 @@ import { signal, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import { diffLineClass, parseDiffLines } from "../lib/diff";
 import { diffStats } from "../lib/tools";
-import type { ChangeItem, RunHunkState, VerificationItem } from "../types";
+import type { ChangeItem, RunHunkState, RunStep, VerificationItem } from "../types";
 import { formatDuration, outcomeLabel } from "./format";
 import { Btn, Chip } from "./primitives";
 
@@ -20,11 +20,22 @@ export function DiffCard(props: {
   hunkStateFor?: (path: string) => RunHunkState | undefined;
   onLoadHunks?: (path: string) => void;
   onRejectHunk?: (path: string, hunkIndex: number) => Promise<boolean>;
+  /** Multi-step write history for this run (step 0 = before the run). */
+  steps?: () => RunStep[];
+  stepsLoading?: () => boolean;
+  onLoadSteps?: () => void;
+  onRollbackStep?: (step: number) => Promise<boolean>;
 }) {
   const cardKey = () => props.turnId() + ":change";
   const fileKey = (path: string) => cardKey() + ":" + path;
   const open = () => !!props.expanded(cardKey());
   const isFileOpen = (path: string) => !!props.expanded(fileKey(path));
+  const historyOpen = signal(false);
+  const toggleHistory = () => {
+    const next = !historyOpen();
+    historyOpen.set(next);
+    if (next && props.onLoadSteps) props.onLoadSteps();
+  };
   const acceptedHunks = signal<Record<string, boolean>>({});
   const hunkKey = (path: string, index: number) => path + ":" + index;
   const isAccepted = (path: string, index: number) => !!acceptedHunks()[hunkKey(path, index)];
@@ -88,14 +99,66 @@ export function DiffCard(props: {
 
       <If when={open()}>
         <View class="flex-col border-t border-border">
-          <If when={!!props.onUndo}>
+          <If when={!!props.onUndo || !!props.onLoadSteps}>
             <View class="flex-row items-center gap-2 border-b border-border bg-surface-2 px-3 py-1.5">
               <Text class="text-[11px] text-muted-foreground flex-1">
                 撤销将把这些文件恢复为本次运行前的内容
               </Text>
-              <Btn variant="pill" onPress={() => props.onUndo && props.onUndo()} testID="undo-run">
-                <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>撤销本轮修改</Text>
-              </Btn>
+              <If when={!!props.onLoadSteps}>
+                <Btn variant="pill" onPress={toggleHistory} testID="run-steps-toggle">
+                  <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>
+                    {historyOpen() ? "收起步骤历史" : "步骤历史"}
+                  </Text>
+                </Btn>
+              </If>
+              <If when={!!props.onUndo}>
+                <Btn variant="pill" onPress={() => props.onUndo && props.onUndo()} testID="undo-run">
+                  <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>撤销本轮修改</Text>
+                </Btn>
+              </If>
+            </View>
+          </If>
+          <If when={historyOpen()}>
+            <View class="flex-col gap-1 border-b border-border bg-surface px-3 py-2">
+              <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>
+                回滚会恢复所选步骤之后修改过的文件；更晚的编辑记录会被丢弃，无法再向前恢复。
+              </Text>
+              <If when={!!(props.stepsLoading && props.stepsLoading())}>
+                <Text class="text-[11.5px] text-muted-foreground">正在读取步骤历史…</Text>
+              </If>
+              <If when={!(props.stepsLoading && props.stepsLoading())}>
+                <View class="flex-row items-center gap-2 rounded-[6px] border border-border bg-surface-2 px-2 py-1">
+                  <Text class="font-mono text-[11px] text-foreground flex-1">步骤 0 · 运行前</Text>
+                  <Btn
+                    variant="pill"
+                    onPress={() => void props.onRollbackStep?.(0)}
+                    testID="rollback-step-0"
+                  >
+                    <Text class="text-[11px] text-foreground" style={{ fontWeight: 550 }}>回滚到此步</Text>
+                  </Btn>
+                </View>
+                <Each of={props.steps ? props.steps() : []} key={(s) => String(s.step)}>
+                  {(step) => (
+                    <View class="flex-row items-center gap-2 rounded-[6px] border border-border bg-surface-2 px-2 py-1">
+                      <Text class="font-mono text-[11px] text-faint" style={{ width: 48, flexShrink: 0 }}>
+                        步骤 {step().step}
+                      </Text>
+                      <Chip label={step().tool || (step().existed ? "编辑" : "新建")} />
+                      <Text class="font-mono text-[11px] text-foreground flex-1 truncate">{step().path}</Text>
+                      <Btn
+                        variant="pill"
+                        onPress={() => void props.onRollbackStep?.(step().step)}
+                        testID={"rollback-step-" + step().step}
+                      >
+                        <Text class="text-[11px] text-foreground" style={{ fontWeight: 550 }}>回滚到此步</Text>
+                      </Btn>
+                    </View>
+                  )}
+                </Each>
+                <If when={(props.steps ? props.steps().length : 0) === 0}>
+                  <Text class="text-[11.5px] text-muted-foreground">没有步骤记录（旧版本运行或尚未发生写入）。</Text>
+                </If>
+              </If>
             </View>
           </If>
           <Each of={props.changes()} key={(change) => change.path}>
