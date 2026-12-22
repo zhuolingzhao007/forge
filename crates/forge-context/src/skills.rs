@@ -95,6 +95,28 @@ impl SkillRegistry {
             .collect()
     }
 
+    /// Skill ids for one team worker task: explicit task skills win (ignoring
+    /// `verify:<level>` markers); otherwise the default skill for the task kind's
+    /// phase, falling back to the implement-phase skill.
+    pub fn task_skill_ids(&self, phase: &str, explicit: &[String]) -> Vec<String> {
+        let explicit: Vec<String> = explicit
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.starts_with("verify:"))
+            .collect();
+        if !explicit.is_empty() {
+            return explicit;
+        }
+        if let Some(skill) = self.select_for_phase(phase).into_iter().next() {
+            return vec![skill.id.clone()];
+        }
+        self.select_for_phase("implement")
+            .into_iter()
+            .next()
+            .map(|s| vec![s.id.clone()])
+            .unwrap_or_default()
+    }
+
     pub fn get(&self, id: &str) -> Option<&Skill> {
         self.skills.iter().find(|s| s.id == id)
     }
@@ -163,6 +185,40 @@ mod tests {
         assert!(skill.content.contains("Check behavior"));
         assert_eq!(reg.select_for_phase("review").len(), 1);
         assert_eq!(reg.select_for_phase("implement").len(), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn task_skill_ids_prefer_explicit_and_fall_back_to_the_kind_phase() {
+        let dir = std::env::temp_dir().join(format!("forge-task-skill-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
+        for (id, phases, manual) in [
+            ("implement-feature", "[\"implement\"]", false),
+            ("model-check", "[\"verify\"]", false),
+            ("review-changes", "[\"review\"]", false),
+            ("verify-sync", "[]", true),
+        ] {
+            let sub = dir.join(id);
+            std::fs::create_dir_all(&sub).unwrap();
+            std::fs::write(sub.join("SKILL.md"), format!("---\nname: {id}\ndescription: d\n---\nbody\n")).unwrap();
+            std::fs::write(
+                sub.join("manifest.toml"),
+                format!("id = \"{id}\"\nphases = {phases}\nmanual = {manual}\n"),
+            )
+            .unwrap();
+        }
+        let reg = SkillRegistry::load_dir(&dir).unwrap();
+        assert_eq!(reg.task_skill_ids("verify", &[]), vec!["model-check"]);
+        assert_eq!(reg.task_skill_ids("review", &[]), vec!["review-changes"]);
+        assert_eq!(reg.task_skill_ids("other", &[]), vec!["implement-feature"]);
+        assert_eq!(
+            reg.task_skill_ids("implement", &["verify-sync".into()]),
+            vec!["verify-sync"]
+        );
+        // `verify:<level>` markers select the engine, not a prompt skill.
+        assert_eq!(
+            reg.task_skill_ids("verify", &["verify:L4".into()]),
+            vec!["model-check"]
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

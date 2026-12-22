@@ -80,3 +80,53 @@ fn skills_routes_save_override_delete_and_validate() {
     }
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn bundled_default_skills_cover_implement_and_plan() {
+    let data_dir = std::env::temp_dir().join(format!("forge-skills-defaults-{}", now_ms()));
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let registry = load_registry(&data_dir).unwrap();
+
+    let chat: Vec<&str> = registry
+        .select_for_phase("chat")
+        .into_iter()
+        .map(|s| s.id.as_str())
+        .collect();
+    assert_eq!(chat, vec!["clarify-requirements"]);
+    let implement: Vec<&str> = registry
+        .select_for_phase("implement")
+        .into_iter()
+        .map(|s| s.id.as_str())
+        .collect();
+    assert_eq!(implement, vec!["implement-feature"]);
+    let plan: Vec<&str> = registry
+        .select_for_phase("plan")
+        .into_iter()
+        .take(1)
+        .map(|s| s.id.as_str())
+        .collect();
+    assert_eq!(plan, vec!["plan-changes"]);
+    let verify: Vec<&str> = registry
+        .select_for_phase("verify")
+        .into_iter()
+        .map(|s| s.id.as_str())
+        .collect();
+    assert_eq!(verify, vec!["model-check"]);
+    assert!(registry.get("verify-sync").unwrap().manual);
+    assert_eq!(
+        default_chat_skill_ids(&registry),
+        vec!["clarify-requirements", "implement-feature"]
+    );
+    assert_eq!(registry.skills.len(), 7, "built-in skills stay minimal; extras belong in the data-dir overlay");
+
+    // Every bundled skill must carry a single-line, unquoted description and a body
+    // so the prompt injection cannot ship a broken reference block.
+    for skill in &registry.skills {
+        assert!(!skill.id.is_empty());
+        assert!(!skill.description.trim().is_empty(), "{} missing description", skill.id);
+        assert!(!skill.description.starts_with('"'), "{} description keeps quotes", skill.id);
+        assert!(!skill.description.contains('>'), "{} description is not folded YAML", skill.id);
+        assert!(!skill.content.trim().is_empty(), "{} empty body", skill.id);
+    }
+    let _ = std::fs::remove_dir_all(&data_dir);
+}

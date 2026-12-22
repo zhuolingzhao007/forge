@@ -371,14 +371,15 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 }
             }
         }
+        let task_kind = task_kind(pt.kind.as_deref());
         let task = Task {
             id: TaskId::from(pt.id.as_str()),
             run_id: run.id.clone(),
             objective: pt.objective.clone(),
-            kind: task_kind(pt.kind.as_deref()),
+            kind: task_kind,
             status: TaskStatus::Pending,
             dependencies: dependencies.iter().map(|d| TaskId::from(d.as_str())).collect(),
-            profile: "worker".into(),
+            profile: task_kind.profile(&pt.skills).into(),
             skills: pt.skills.clone(),
             scope: FileScope { read: vec!["**".into()], write: pt.write_scope.clone(), exclude: vec![], protected: vec![".agent/**".into()] },
             isolation,
@@ -494,6 +495,19 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             (skill.id.clone(), format!("{}\n{}", skill.description, content))
         })
         .collect();
+    let stable_skill_ids: Vec<String> = stable_skills.iter().map(|(id, _)| id.clone()).collect();
+    let task_skill_texts: Arc<HashMap<String, String>> = Arc::new(
+        skills_registry
+            .skills
+            .iter()
+            .map(|skill| {
+                let content: String =
+                    skill.content.chars().take(skill.max_context_tokens.saturating_mul(3)).collect();
+                (skill.id.clone(), format!("{}\n{}", skill.description, content))
+            })
+            .collect(),
+    );
+    let skills_registry_for_tasks = skills_registry.clone();
     let knowledge_fragment = forge_knowledge::KnowledgeService::new(forge.storage.clone())
         .context_fragment(Some(project.id.as_str()), 4)
         .unwrap_or_default();
@@ -595,7 +609,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     let verification_commands: Vec<String> = env_config
         .commands
         .iter()
-        .filter(|c| matches!(c.capability.as_str(), "type-check" | "lint" | "test" | "targeted-test" | "integration-test" | "verify"))
+        .filter(|c| matches!(c.capability.as_str(), "type-check" | "lint" | "test" | "targeted-test" | "integration-test" | "verify" | "model-check"))
         .map(|c| format!("{} {}", c.program, c.args.join(" ")))
         .collect();
     let reference_lines: Vec<String> = env_config.references.iter().map(|r| format!("{}: {}", r.id, r.path)).collect();
@@ -622,6 +636,9 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             let project_id_c = project_id_c.clone();
             let summaries = summaries.clone();
             let stable_system_prompt = stable_system_prompt.clone();
+            let stable_skill_ids = stable_skill_ids.clone();
+            let task_skill_texts = task_skill_texts.clone();
+            let skills_registry_for_tasks = skills_registry_for_tasks.clone();
             let progress_policy = progress_policy.clone();
             let facts = facts.clone();
             let contracts_state = contracts_state.clone();
@@ -672,15 +689,41 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         .iter()
                         .find_map(|s| s.strip_prefix("verify:").and_then(VerificationLevel::parse))
                         .unwrap_or(VerificationLevel::L2);
-                    let plan = match engine.plan(&root, level, &[]) {
+                    // Fork the integration branch so the check sees changes merged by upstream
+                    // LayerFS tasks instead of the stale main workspace.
+                    let verify_ws = if task.isolation == "layerfs" {
+                        match layerfs_run.as_ref() {
+                            Some(run) => match run.fork_task(&task_id, &task_id).await {
+                                Ok(ws) => Some(ws),
+                                Err(err) => {
+                                    eprintln!("[team][{task_id}] verification workspace fork failed: {err}");
+                                    task_persistence.finish(TaskStatus::Failed);
+                                    return TaskStatus::Failed;
+                                }
+                            },
+                            None => None,
+                        }
+                    } else {
+                        None
+                    };
+                    let verify_root = verify_ws.as_ref().map(|ws| ws.path.clone()).unwrap_or_else(|| root.clone());
+                    let plan = match engine.plan(&verify_root, level, &[]) {
                         Ok(p) => p,
                         Err(err) => {
                             eprintln!("[team][{task_id}] verification plan error: {err}");
+                            if let (Some(ws), Some(run)) = (&verify_ws, layerfs_run.as_ref()) {
+                                run.abort_task(ws).await;
+                            }
                             task_persistence.finish(TaskStatus::Failed);
                             return TaskStatus::Failed;
                         }
                     };
-                    match engine.execute(&root, &plan, Some(project_id_c.as_str()), Some(run_id.as_str())).await {
+                    let result =
+                        engine.execute(&verify_root, &plan, Some(project_id_c.as_str()), Some(run_id.as_str())).await;
+                    if let (Some(ws), Some(run)) = (&verify_ws, layerfs_run.as_ref()) {
+                        run.abort_task(ws).await;
+                    }
+                    match result {
                         Ok(res) if res.outcome == VerificationOutcome::Passed => {
                             eprintln!("[team][{task_id}] verification {} passed", level.as_str());
                             task_persistence.finish(TaskStatus::Succeeded);
@@ -790,6 +833,12 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 pack.references = reference_lines.clone();
                 pack.handoffs = handoffs_for_task.iter().map(|h| h.render()).collect();
                 pack.verification = verification_commands.clone();
+                pack.skills = skills_registry_for_tasks
+                    .task_skill_ids(task.kind.skill_phase(), &task.skills)
+                    .iter()
+                    .filter(|id| !stable_skill_ids.contains(id))
+                    .filter_map(|id| task_skill_texts.get(id).cloned())
+                    .collect();
                 let mut notes = vec![format!(
                     "Workspace: {} ({})",
                     task_root.display(),

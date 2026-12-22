@@ -202,6 +202,25 @@ impl TaskKind {
             Self::Custom => "custom",
         }
     }
+
+    /// Worker tasks run an LLM agent. A `Verify` task whose skills carry a
+    /// `verify:<level>` marker runs Forge's deterministic verification engine instead.
+    pub fn profile(&self, skills: &[String]) -> &'static str {
+        if *self == Self::Verify && skills.iter().any(|s| s.trim().starts_with("verify:")) {
+            "verification"
+        } else {
+            "worker"
+        }
+    }
+
+    /// Default skill phase for a worker task of this kind.
+    pub fn skill_phase(&self) -> &'static str {
+        match self {
+            Self::Verify | Self::Test | Self::Audit => "verify",
+            Self::Review => "review",
+            _ => "implement",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -473,4 +492,22 @@ pub enum TaskTransition {
     ExecutionFailed,
     RetryRequested,
     SkipApproved,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_tasks_with_level_marker_use_the_verification_engine() {
+        let marker = vec!["verify:L4".to_string()];
+        assert_eq!(TaskKind::Verify.profile(&marker), "verification");
+        assert_eq!(TaskKind::Verify.profile(&["model-check".into()]), "worker");
+        assert_eq!(TaskKind::Implement.profile(&marker), "worker");
+        assert_eq!(TaskKind::Verify.skill_phase(), "verify");
+        assert_eq!(TaskKind::Test.skill_phase(), "verify");
+        assert_eq!(TaskKind::Audit.skill_phase(), "verify");
+        assert_eq!(TaskKind::Review.skill_phase(), "review");
+        assert_eq!(TaskKind::Implement.skill_phase(), "implement");
+    }
 }

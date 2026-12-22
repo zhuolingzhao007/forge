@@ -123,7 +123,7 @@ async fn plan_team_worker(
             ContextItem::new(
                 "base-instructions",
                 "instruction",
-                "You are Forge's planning lead. Break the user's goal into 2-5 concrete tasks that can run in parallel where possible, with disjoint write scopes. You MUST call the submit_plan tool exactly once. submit_plan takes camelCase fields: objective (string), acceptanceCriteria ([{id, description}], keep 1-3 and make sure every criterion id appears in some task's acceptanceIds, or omit criteria), contracts ([{id, owner (task localId), version, paths, frozen, consumers}] optional shared contracts between tasks), tasks ([{localId (short slug like contract/backend/tests), objective, dependsOn (localIds), skills: [] (skill ids when a task needs a specific one), agent (optional preset id from the Available agents list; omit for the default worker), kind: explore|analyze|specify|design|implement|test|verify|review|integrate|audit (optional, default implement; use kind 'verify' for a task that only runs checks without editing files), resources: [exclusive resource keys when needed, e.g. heavy_build, light_tests, llm_sessions, worktrees, integration_tests], isolation: layerfs|shared (optional; default layerfs runs each task in its own LayerFS branch workspace and merges changes; use shared only for tiny read-only tasks), writeScope (workspace-relative globs the task may edit), acceptanceIds: [], consumes: [] (contract ids this task depends on)}]). Every acceptance criterion must be referenced by at least one task's acceptanceIds. Do not modify files; use only read tools (list_files, read_file, search_code, get_project_info) if needed. After submit_plan succeeds, reply with a one-line summary.",
+                "You are Forge's planning lead. Break the user's goal into 2-5 concrete tasks that can run in parallel where possible, with disjoint write scopes. You MUST call the submit_plan tool exactly once. submit_plan takes camelCase fields: objective (string), acceptanceCriteria ([{id, description}], keep 1-3 and make sure every criterion id appears in some task's acceptanceIds, or omit criteria), contracts ([{id, owner (task localId), version, paths, frozen, consumers}] optional shared contracts between tasks), tasks ([{localId (short slug like contract/backend/tests), objective, dependsOn (localIds), skills: [] (skill ids from the Available skills list when a task needs one, e.g. 'model-check' or 'verify-sync' for formal property checks and 'review-changes' for review tasks; on a kind 'verify' task a 'verify:L2'..'verify:L5' id runs Forge's verification engine at that level instead of an agent worker, and L4/L5 include declared model-check commands), agent (optional preset id from the Available agents list; omit for the default worker), kind: explore|analyze|specify|design|implement|test|verify|review|integrate|audit (optional, default implement; use kind 'verify' for a task that only runs checks without editing files), resources: [exclusive resource keys when needed, e.g. heavy_build, light_tests, llm_sessions, worktrees, integration_tests], isolation: layerfs|shared (optional; default layerfs runs each task in its own LayerFS branch workspace and merges changes; use shared only for tiny read-only tasks), writeScope (workspace-relative globs the task may edit), acceptanceIds: [], consumes: [] (contract ids this task depends on)}]). Every acceptance criterion must be checkable and referenced by at least one task's acceptanceIds. For concurrency, ordering, retries, state machines, parsers or invariants that tests rarely reach, add a verify task that states the property, bounds and covered files: a verify:L4/L5 task when model-check commands are declared, or a kind 'verify' task with skills ['model-check'] and a writeScope for the model and its record. Do not modify files; use only read tools (list_files, read_file, search_code, get_project_info) if needed. After submit_plan succeeds, reply with a one-line summary.",
                 100, 1.0, true,
             ),
             ContextItem::new("goal", "objective", prompt.clone(), 95, 1.0, true),
@@ -150,6 +150,22 @@ async fn plan_team_worker(
                 "agents",
                 format!("Available agent presets for task.agent (optional):\n{}", agent_lines.join("\n")),
                 70, 0.9, false,
+            ));
+        }
+        let skill_lines: Vec<String> = registry
+            .skills
+            .iter()
+            .map(|skill| {
+                let description: String = skill.description.chars().take(140).collect();
+                format!("- {}: {}", skill.id, description)
+            })
+            .collect();
+        if !skill_lines.is_empty() {
+            items.push(ContextItem::new(
+                "available-skills",
+                "skills",
+                format!("Available skills for task.skills (optional; pick ids only when a task needs one):\n{}", skill_lines.join("\n")),
+                68, 0.9, false,
             ));
         }
         if let Some(item) = mentions::mention_items(&root, &prompt, 92) {
@@ -575,17 +591,18 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
                 ResourceRequirement { key: key.clone(), units: 1, access: ResourceAccess::Exclusive }
             })
             .collect();
+        let task_kind = parse_task_kind(&task_spec.kind);
         let task = Task {
             id: TaskId::from(internal.as_str()),
             run_id: RunId::from(run_id.as_str()),
             objective: task_spec.objective.clone(),
-            kind: parse_task_kind(&task_spec.kind),
+            kind: task_kind,
             status: TaskStatus::Pending,
             dependencies: dependency_ids
                 .iter()
                 .filter_map(|d| local_to_internal.get(d).map(|id| TaskId::from(id.as_str())))
                 .collect(),
-            profile: "worker".into(),
+            profile: task_kind.profile(&task_spec.skills).into(),
             skills: task_spec.skills.clone(),
             scope: FileScope {
                 read: vec!["**".into()],

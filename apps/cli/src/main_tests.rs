@@ -794,3 +794,26 @@
         assert_eq!(candidate_code, 0);
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn build_context_injects_default_implement_skill_only() {
+        let dir = temp_data_dir("default-skills");
+        let workspace = dir.join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let forge = Forge::open(&dir).unwrap();
+        let project = forge.projects.open_project(&workspace).unwrap();
+        let prompt = crate::run_cmd::build_context(
+            "implement",
+            "base instructions",
+            &forge,
+            project.id.as_str(),
+            &workspace,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(prompt.contains("implement-feature"), "default implement phase should inject implement-feature");
+        assert!(prompt.contains("Fix root causes"), "implement-feature body should carry the engineering discipline");
+        assert!(!prompt.contains("plan-changes"), "plan phase skill must not leak into implement phase");
+        let _ = std::fs::remove_dir_all(&dir);
+    }

@@ -580,10 +580,31 @@ pub(crate) async fn execute_team_task(
             .iter()
             .find_map(|s| s.strip_prefix("verify:").and_then(VerificationLevel::parse))
             .unwrap_or(VerificationLevel::L2);
+        // Fork the integration branch so the check sees changes merged by upstream
+        // LayerFS tasks instead of the stale main workspace.
+        let verify_ws = if task.isolation == "layerfs" {
+            match layerfs_run.as_ref() {
+                Some(run) => match run.fork_task(&task_id, &local_id).await {
+                    Ok(ws) => Some(ws),
+                    Err(err) => {
+                        let now = now_ms();
+                        finalize_team_task(
+                            &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
+                            Some(format!("准备验证工作区失败: {err}")), Vec::new(), Vec::new(), started_at, now,
+                        );
+                        return TaskStatus::Failed;
+                    }
+                },
+                None => None,
+            }
+        } else {
+            None
+        };
+        let verify_root = verify_ws.as_ref().map(|ws| ws.path.clone()).unwrap_or_else(|| root.clone());
         let engine = (*forge.verification).clone();
-        let (outcome, error) = match engine.plan(&root, level, &[]) {
+        let (outcome, error) = match engine.plan(&verify_root, level, &[]) {
             Ok(plan) => match engine
-                .execute(&root, &plan, Some(project_id.as_str()), Some(run_id.as_str()))
+                .execute(&verify_root, &plan, Some(project_id.as_str()), Some(run_id.as_str()))
                 .await
             {
                 Ok(res) if res.outcome.as_str() == "passed" => (TaskStatus::Succeeded, None),
@@ -602,6 +623,9 @@ pub(crate) async fn execute_team_task(
             },
             Err(err) => (TaskStatus::Failed, Some(format!("验证计划失败: {err}"))),
         };
+        if let (Some(ws), Some(run)) = (&verify_ws, layerfs_run.as_ref()) {
+            run.abort_task(ws).await;
+        }
         let finished_at = now_ms();
         finalize_team_task(
             &forge, &project_id, &run_id, &task_id, &local_id, &task, outcome, error, Vec::new(),
@@ -824,15 +848,15 @@ pub(crate) async fn execute_team_task(
             76, 0.9, false,
         ));
     }
-    let mut selected_skills = if task.skills.is_empty() {
-        let agent_skills = agent.as_ref().map(|r| r.skills.all()).unwrap_or_default();
-        if !agent_skills.is_empty() {
-            agent_skills.iter().take(4).filter_map(|id| registry.get(id)).collect::<Vec<_>>()
-        } else {
-            registry.select_for_phase("implement").into_iter().take(1).collect::<Vec<_>>()
-        }
+    let agent_skills = agent.as_ref().map(|r| r.skills.all()).unwrap_or_default();
+    let mut selected_skills: Vec<&forge_context::Skill> = if task.skills.is_empty() && !agent_skills.is_empty() {
+        agent_skills.iter().take(4).filter_map(|id| registry.get(id)).collect()
     } else {
-        task.skills.iter().filter_map(|id| registry.get(id)).collect::<Vec<_>>()
+        registry
+            .task_skill_ids(task.kind.skill_phase(), &task.skills)
+            .iter()
+            .filter_map(|id| registry.get(id))
+            .collect()
     };
     if selected_skills.is_empty() {
         selected_skills = registry.select_for_phase("implement").into_iter().take(1).collect();

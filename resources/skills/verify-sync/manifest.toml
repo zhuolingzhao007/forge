@@ -1,0 +1,7 @@
+id = "verify-sync"
+version = "1.0.0"
+category = "verification"
+phases = []
+requires_tools = ["read_file", "write_file", "edit_file", "run_command"]
+max_context_tokens = 650
+manual = true

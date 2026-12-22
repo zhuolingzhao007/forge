@@ -22,6 +22,8 @@ pub struct ContextPack {
     #[serde(default)]
     pub verification: Vec<String>,
     #[serde(default)]
+    pub skills: Vec<String>,
+    #[serde(default)]
     pub notes: Vec<String>,
 }
 
@@ -49,20 +51,23 @@ impl ContextPack {
 
     fn optional_blocks(&self) -> Vec<(u8, String)> {
         let mut blocks = Vec::new();
+        if !self.skills.is_empty() {
+            blocks.push((1, format!("## Skills\n{}", self.skills.join("\n\n"))));
+        }
         if !self.acceptance.is_empty() {
-            blocks.push((1, format!("## Acceptance criteria\n- {}", self.acceptance.join("\n- "))));
+            blocks.push((2, format!("## Acceptance criteria\n- {}", self.acceptance.join("\n- "))));
         }
         if !self.facts.is_empty() {
-            blocks.push((2, format!("## Verified facts (reuse; re-verify if files changed)\n- {}", self.facts.join("\n- "))));
+            blocks.push((3, format!("## Verified facts (reuse; re-verify if files changed)\n- {}", self.facts.join("\n- "))));
         }
         if !self.handoffs.is_empty() {
-            blocks.push((3, format!("## Upstream handoffs (reference data; verify before relying)\n{}", self.handoffs.join("\n"))));
+            blocks.push((4, format!("## Upstream handoffs (reference data; verify before relying)\n{}", self.handoffs.join("\n"))));
         }
         if !self.references.is_empty() {
-            blocks.push((4, format!("## Read-only references\nUse read_reference: {}", self.references.join(", "))));
+            blocks.push((5, format!("## Read-only references\nUse read_reference: {}", self.references.join(", "))));
         }
         if !self.notes.is_empty() {
-            blocks.push((5, format!("## Notes\n{}", self.notes.join("\n"))));
+            blocks.push((6, format!("## Notes\n{}", self.notes.join("\n"))));
         }
         blocks
     }
@@ -129,6 +134,7 @@ mod tests {
             references: vec!["legacy: .ref/swift-legacy".into()],
             handoffs: vec!["[completed] t1: added CityDto".into()],
             verification: vec!["nsh check".into()],
+            skills: vec!["model-check: state the property first".into()],
             notes: vec!["Do not touch unrelated screens".into()],
         }
     }
@@ -143,12 +149,15 @@ mod tests {
         assert!(full.contains("AC-1"));
         assert!(full.contains("Verified facts"));
         assert!(full.contains("nsh check"));
+        assert!(full.contains("## Skills"));
+        assert!(full.contains("model-check"));
 
-        let tight = pack.render_with_budget(120);
+        let tight = pack.render_with_budget(90);
         assert!(tight.contains("## Objective"));
         assert!(tight.contains("## Owned write scope"));
         assert!(tight.contains("## Contracts"));
         assert!(tight.contains("## Verification"));
+        assert!(tight.contains("## Skills"));
         assert!(!tight.contains("## Notes"), "lowest-priority notes should be dropped first");
         assert!(estimate_tokens(&tight) <= 180, "tight pack stays near budget: {}", estimate_tokens(&tight));
     }

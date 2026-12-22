@@ -227,6 +227,32 @@ Team plan `plan.json` additionally accepts `contracts` (id/owner/version/paths/f
 consumers/description) and per-task `consumes`, `affinity`, `acceptance`.
 See `docs/execution-engine.project.toml` for a copyable example.
 
+### Formal verification in team mode
+
+Formal checks sit on the existing L1–L5 ladder rather than a parallel system:
+L1 = `type-check`/`lint`, L2–L3 = + `targeted-test`/`test`, L4–L5 =
++ `integration-test`/`verify` and the declared `model-check` capability. All of them run
+through the same `VerificationEngine` (`forge verify`, team `verify_level`, shift-left
+`verifyNodes`).
+
+- **Declare model checks** as `[[commands]]` with `capability = "model-check"` in
+  `.agent/project.toml` (for example `program = "bash"`, `args = ["scripts/model-check.sh"]`,
+  or a direct TLC invocation). They run at **L4/L5** in `forge verify`, the team
+  `verify_level` / `verifyNodes` (shift-left) verification, and appear in the CLI team
+  worker `Verification` block. `model-check` commands are skipped at L1–L3.
+- **Deterministic verify tasks**: a task with `kind: "verify"` and a `skills` entry
+  `verify:L2` … `verify:L5` runs Forge's verification engine at that level instead of an
+  LLM worker (requires a `verify:<level>` marker; without one a `verify` task runs a
+  worker agent, which defaults to the `model-check` skill). In the desktop planner, the
+  planner adds such tasks for concurrency, ordering, retries, state machines, parsers or
+  invariants that tests rarely reach, and sees the skill list as `Available skills`.
+- **Built-in skills**: `model-check` (`phases = ["verify"]`, default for verify/test/audit
+  team tasks) covers stating the property, bounds and covered files, declaring the
+  `model-check` command, proving the check can fail, and keeping findings as findings.
+  `verify-sync` (manual) restores a check after code changes and classifies drift vs bug.
+  Model files and the coverage/sync record live inside the task write scope, e.g.
+  `.agent/formal/<id>.tla`, `<id>.cfg`, `<id>.md`.
+
 ## Verification run for this refactor
 
 ```bash

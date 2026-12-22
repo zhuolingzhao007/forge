@@ -602,12 +602,7 @@ pub(crate) async fn run_agent_background(
             Vec::new()
         };
         if skill_ids.is_empty() {
-            skill_ids = registry
-                .select_for_phase("implement")
-                .into_iter()
-                .take(2)
-                .map(|s| s.id.clone())
-                .collect();
+            skill_ids = skills::default_chat_skill_ids(&registry);
         }
         for skill_id in &skill_ids {
             if let Some(skill) = registry.get(skill_id) {

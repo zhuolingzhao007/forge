@@ -1,0 +1,7 @@
+id = "plan-changes"
+version = "1.0.0"
+category = "planning"
+phases = ["plan"]
+requires_tools = ["list_files", "search_code", "read_file"]
+max_context_tokens = 400
+manual = false

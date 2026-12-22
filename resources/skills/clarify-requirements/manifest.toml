@@ -1,0 +1,7 @@
+id = "clarify-requirements"
+version = "1.0.0"
+category = "chat"
+phases = ["chat"]
+requires_tools = ["ask_user", "submit_plan"]
+max_context_tokens = 500
+manual = false

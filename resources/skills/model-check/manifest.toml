@@ -1,0 +1,7 @@
+id = "model-check"
+version = "1.0.0"
+category = "verification"
+phases = ["verify"]
+requires_tools = ["read_file", "write_file", "edit_file", "run_command"]
+max_context_tokens = 750
+manual = false

@@ -286,3 +286,26 @@ args = ["-c", "echo 'error: boom at src/main.rs:7' >&2; exit 1"]
         assert!(feedback.format_for_prompt().contains("unit"));
         let _ = std::fs::remove_dir_all(root);
     }
+
+    #[tokio::test]
+    async fn model_check_commands_run_at_l4_and_l5_only() {
+        let root = temp_project(
+            "model-check",
+            r#"
+[[commands]]
+id = "model-check-inv"
+capability = "model-check"
+program = "sh"
+args = ["-c", "echo invariant-holds"]
+"#,
+        );
+        let engine = VerificationEngine::new(None);
+        assert!(engine.plan(&root, VerificationLevel::L3, &[]).unwrap().checks.is_empty());
+        let l4 = engine.plan(&root, VerificationLevel::L4, &[]).unwrap();
+        assert_eq!(l4.checks.len(), 1);
+        assert_eq!(l4.checks[0].kind, "model-check");
+        let l5 = engine.plan(&root, VerificationLevel::L5, &[]).unwrap();
+        let result = engine.execute(&root, &l5, None, None).await.unwrap();
+        assert_eq!(result.outcome, VerificationOutcome::Passed);
+        let _ = std::fs::remove_dir_all(root);
+    }

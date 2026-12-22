@@ -71,6 +71,17 @@ pub(crate) fn load_registry(data_dir: &Path) -> Result<SkillRegistry, String> {
     Ok(registry)
 }
 
+/// Default chat skills: align on the request first, then engineering practice.
+pub(crate) fn default_chat_skill_ids(registry: &SkillRegistry) -> Vec<String> {
+    registry
+        .select_for_phase("chat")
+        .into_iter()
+        .chain(registry.select_for_phase("implement"))
+        .take(2)
+        .map(|s| s.id.clone())
+        .collect()
+}
+
 fn overlay_ids(data_dir: &Path) -> std::collections::HashSet<String> {
     SkillRegistry::load_dir(&data_dir.join("skills"))
         .map(|reg| reg.skills.into_iter().map(|s| s.id).collect())

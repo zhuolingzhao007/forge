@@ -206,7 +206,15 @@ impl VerificationEngine {
                 &["type-check", "lint", "targeted-test", "test"]
             }
             VerificationLevel::L4 | VerificationLevel::L5 => {
-                &["type-check", "lint", "targeted-test", "test", "integration-test", "verify"]
+                &[
+                    "type-check",
+                    "lint",
+                    "targeted-test",
+                    "test",
+                    "integration-test",
+                    "verify",
+                    "model-check",
+                ]
             }
         };
 
