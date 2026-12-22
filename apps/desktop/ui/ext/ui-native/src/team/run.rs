@@ -21,6 +21,7 @@ pub(crate) async fn run_team_background(
     max_agents: usize,
     resources_caps: HashMap<String, usize>,
     verify_level: Option<VerificationLevel>,
+    verify_nodes: Option<VerificationLevel>,
     model: Option<(String, String)>,
     started_at: i64,
     context_mode: bool,
@@ -69,6 +70,37 @@ pub(crate) async fn run_team_background(
             return;
         }
     };
+    let uses_layerfs = spec.tasks.iter().any(|t| t.isolation == "layerfs");
+    let layerfs_run: Option<Arc<forge_workspace::LayerFsRun>> = if uses_layerfs {
+        let started = match forge_workspace::LayerFsConfig::for_data_dir(&data_dir) {
+            Ok(cfg) => {
+                forge_workspace::LayerFsRun::start(cfg, forge.storage.clone(), &data_dir, &project_id, &root, &run_id)
+                    .await
+            }
+            Err(err) => Err(err),
+        };
+        match started {
+            Ok(run) => Some(Arc::new(run)),
+            Err(err) => {
+                finalize_team_failure(&forge, &run_id, &format!("LayerFS 工作区启动失败: {err}"), started_at).await;
+                let _ = recovery.finish(
+                    &run_id,
+                    Some(generation),
+                    "failed",
+                    "failed",
+                    &json!({"error": err.to_string(), "source": "desktop"}),
+                );
+                heartbeat_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                heartbeat_task.abort();
+                lease_guard.release();
+                remove_active_team(&root);
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    let layerfs_run_exec = layerfs_run.clone();
     let internal_to_local: Arc<HashMap<String, String>> = Arc::new(
         local_to_internal
             .iter()
@@ -130,6 +162,8 @@ pub(crate) async fn run_team_background(
         let context_mode = context_mode_c;
         let worker_pool_c = worker_pool_exec.clone();
         let live_sessions_c = live_sessions_exec.clone();
+        let layerfs_run = layerfs_run_exec.clone();
+        let verify_nodes = verify_nodes;
         async move {
             let task_id_str = task.id.to_string();
             let mut attempt_no = 0u32;
@@ -159,6 +193,8 @@ pub(crate) async fn run_team_background(
                     team_images.clone(),
                     worker_pool_c.clone(),
                     live_sessions_c.clone(),
+                    layerfs_run.clone(),
+                    verify_nodes,
                     feedback.clone(),
                 )
                 .await;
@@ -272,6 +308,27 @@ pub(crate) async fn run_team_background(
         }
     }
 
+    if let Some(run) = layerfs_run.as_ref() {
+        match run.finish().await {
+            Ok(summary) => {
+                eprintln!(
+                    "[team] layerfs published={:?} copied={} files={}",
+                    summary.published_commit,
+                    summary.copied,
+                    summary.changed_paths.join(",")
+                );
+            }
+            Err(err) => {
+                eprintln!("[team] layerfs finish failed: {err}");
+                failures.push(json!({
+                    "localId": "layerfs",
+                    "taskId": "",
+                    "status": "failed",
+                    "error": format!("LayerFS 收尾失败: {err}"),
+                }));
+            }
+        }
+    }
     let mut final_status = if cancelled {
         "cancelled".to_string()
     } else if failures.is_empty() {
@@ -426,11 +483,30 @@ pub(crate) async fn finalize_team_failure(forge: &Arc<Forge>, run_id: &str, err:
     release_approvals_for_run(run_id);
 }
 
-pub(crate) async fn cleanup_task_worktree(project_root: &Path, worktree: &Option<PathBuf>, task_id: &str) {
-    if let Some(wt) = worktree {
-        if let Err(err) = WorkspaceManager::remove_worktree(project_root, wt, true).await {
-            eprintln!("[team][{task_id}] worktree cleanup failed: {err}");
+async fn run_shift_left_verify(
+    forge: &Arc<Forge>,
+    workspace: &Path,
+    level: VerificationLevel,
+    changed: &[String],
+    project_id: &str,
+    run_id: &str,
+) -> Result<Option<String>, String> {
+    let engine = (*forge.verification).clone();
+    let plan = engine.plan(workspace, level, changed).map_err(|e| e.to_string())?;
+    if plan.checks.is_empty() {
+        return Ok(None);
+    }
+    match engine.execute(workspace, &plan, Some(project_id), Some(run_id)).await {
+        Ok(res) if res.outcome.as_str() == "passed" => Ok(None),
+        Ok(res) => {
+            let feedback = res
+                .feedback
+                .as_ref()
+                .map(|f| f.format_for_prompt())
+                .unwrap_or_else(|| res.outcome.as_str().to_string());
+            Ok(Some(format!("验证 {} 未通过: {}", level.as_str(), feedback)))
         }
+        Err(err) => Err(err.to_string()),
     }
 }
 
@@ -457,6 +533,8 @@ pub(crate) async fn execute_team_task(
     team_images: Vec<PromptImage>,
     worker_pool: Arc<Mutex<forge_intelligence::WorkerPool>>,
     live_sessions: Arc<Mutex<HashSet<String>>>,
+    layerfs_run: Option<Arc<forge_workspace::LayerFsRun>>,
+    verify_nodes: Option<VerificationLevel>,
     retry_feedback: Option<String>,
 ) -> TaskStatus {
     let task_id = task.id.to_string();
@@ -542,35 +620,40 @@ pub(crate) async fn execute_team_task(
         })),
         _ => WritePolicy::Allow,
     };
-    let worktree = if task.isolation == "worktree" {
-        if !WorkspaceManager::is_git_repo(&root).await {
-            eprintln!("[team][{task_id}] worktree isolation requested but workspace is not a git repository; using shared workspace");
-            None
-        } else {
-            let wt = WorkspaceManager::worktree_path(
-                &data_dir,
-                &project_id,
-                &format!("{}-{}", run_id, task_id),
-            );
-            match WorkspaceManager::prepare_worktree(&root, &wt).await {
-                Ok(()) => {
-                    eprintln!("[team][{task_id}] worktree={}", wt.display());
-                    Some(wt)
+    let layerfs_task = if task.isolation == "layerfs" {
+        match layerfs_run.as_ref() {
+            Some(run) => match run.fork_task(&task_id, &local_id).await {
+                Ok(ws) => {
+                    eprintln!(
+                        "[team][{task_id}] layerfs branch={} workspace={} path={}",
+                        ws.branch,
+                        ws.workspace,
+                        ws.path.display()
+                    );
+                    Some(ws)
                 }
                 Err(err) => {
                     let now = now_ms();
                     finalize_team_task(
                         &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
-                        Some(format!("准备隔离工作区失败: {err}")), Vec::new(), Vec::new(), started_at, now,
+                        Some(format!("准备 LayerFS 工作区失败: {err}")), Vec::new(), Vec::new(), started_at, now,
                     );
                     return TaskStatus::Failed;
                 }
+            },
+            None => {
+                let now = now_ms();
+                finalize_team_task(
+                    &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
+                    Some("LayerFS 隔离已请求但当前运行没有 LayerFS 工作区".into()), Vec::new(), Vec::new(), started_at, now,
+                );
+                return TaskStatus::Failed;
             }
         }
     } else {
         None
     };
-    let task_root = worktree.clone().unwrap_or_else(|| root.clone());
+    let task_root = layerfs_task.as_ref().map(|ws| ws.path.clone()).unwrap_or_else(|| root.clone());
     let remembered = approvals::load(&data_dir, &run_id);
     let sandbox_tier = load_ui_settings(&data_dir)
         .sandbox_tier
@@ -591,7 +674,11 @@ pub(crate) async fn execute_team_task(
     {
         Ok(g) => Arc::new(g),
         Err(err) => {
-            cleanup_task_worktree(&root, &worktree, &task_id).await;
+            if let Some(ws) = &layerfs_task {
+                if let Some(run) = layerfs_run.as_ref() {
+                    run.abort_task(ws).await;
+                }
+            }
             let now = now_ms();
             finalize_team_task(
                 &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
@@ -648,8 +735,8 @@ pub(crate) async fn execute_team_task(
             _ => None,
         })
         .collect();
-    let workspace_kind = if worktree.is_some() {
-        "an isolated git worktree for this task"
+    let workspace_kind = if layerfs_task.is_some() {
+        "an isolated LayerFS branch workspace for this task"
     } else {
         "a multi-agent team sharing one workspace"
     };
@@ -811,7 +898,7 @@ pub(crate) async fn execute_team_task(
         Err(_) => (String::new(), 0),
     };
     let model_key = model.as_ref().map(|(p, i)| format!("{p}/{i}")).unwrap_or_else(|| "default".into());
-    let affinity = worker_affinity(worktree.is_some(), &task_id, agent_id.as_deref(), &model_key);
+    let affinity = worker_affinity(layerfs_task.is_some(), &task_id, agent_id.as_deref(), &model_key);
     let estimated_tokens = dynamic_used + 200;
     let assignment = worker_pool
         .lock()
@@ -871,7 +958,11 @@ pub(crate) async fn execute_team_task(
             if let Ok(mut pool) = worker_pool.lock() {
                 pool.complete(&worker_id, false, 0);
             }
-            cleanup_task_worktree(&root, &worktree, &task_id).await;
+            if let Some(ws) = &layerfs_task {
+                if let Some(run) = layerfs_run.as_ref() {
+                    run.abort_task(ws).await;
+                }
+            }
             let now = now_ms();
             finalize_team_task(
                 &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
@@ -917,7 +1008,11 @@ pub(crate) async fn execute_team_task(
             pool.complete(&worker_id, false, estimated_tokens);
         }
         tool_router().unregister(&session_id);
-        cleanup_task_worktree(&root, &worktree, &task_id).await;
+        if let Some(ws) = &layerfs_task {
+            if let Some(run) = layerfs_run.as_ref() {
+                run.abort_task(ws).await;
+            }
+        }
         let now = now_ms();
         finalize_team_task(
             &forge, &project_id, &run_id, &task_id, &local_id, &task, TaskStatus::Failed,
@@ -1046,24 +1141,88 @@ pub(crate) async fn execute_team_task(
         outcome = TaskStatus::Failed;
         error = Some("worker 未成功修改任何文件（implement 任务需要 write_file/edit_file）".into());
     }
-    if let Some(wt) = &worktree {
-        if outcome == TaskStatus::Succeeded {
-            match WorkspaceManager::merge_worktree_changes(wt, &root).await {
-                Ok(files) => {
-                    eprintln!("[team][{task_id}] merged {} file(s) from worktree", files.len());
-                    if !files.is_empty() {
-                        edit_files = files;
+    if let Some(ws) = &layerfs_task {
+        if let Some(run) = layerfs_run.as_ref() {
+            if outcome == TaskStatus::Succeeded {
+                match run.commit_task(ws, &format!("task {local_id}")).await {
+                    Ok(commit) => {
+                        eprintln!(
+                            "[team][{task_id}] layerfs committed={:?} unchanged={}",
+                            commit.commit, commit.unchanged
+                        );
+                        if let Ok(paths) = run.task_changed_paths(ws).await {
+                            if !paths.is_empty() {
+                                edit_files = paths;
+                            }
+                        }
+                        if let Some(level) = verify_nodes {
+                            if task.kind != TaskKind::Verify && !task.scope.write.is_empty() {
+                                match run_shift_left_verify(
+                                    &forge,
+                                    &ws.path,
+                                    level,
+                                    &edit_files,
+                                    &project_id,
+                                    &run_id,
+                                )
+                                .await
+                                {
+                                    Ok(None) => {
+                                        eprintln!("[team][{task_id}] shift-left verification {} passed/skipped", level.as_str());
+                                    }
+                                    Ok(Some(msg)) => {
+                                        outcome = TaskStatus::Failed;
+                                        error = Some(msg);
+                                    }
+                                    Err(err) => {
+                                        outcome = TaskStatus::Failed;
+                                        error = Some(format!("验证执行失败: {err}"));
+                                    }
+                                }
+                            }
+                        }
+                        if outcome == TaskStatus::Succeeded {
+                            if let Err(err) = run.merge_task(ws, &format!("task {local_id}")).await {
+                                eprintln!("[team][{task_id}] layerfs merge failed: {err}");
+                                outcome = TaskStatus::Failed;
+                                error = Some(format!("合并 LayerFS 分支失败: {err}"));
+                            }
+                        } else {
+                            run.abort_task(ws).await;
+                        }
                     }
+                    Err(err) => {
+                        eprintln!("[team][{task_id}] layerfs commit failed: {err}");
+                        outcome = TaskStatus::Failed;
+                        error = Some(format!("提交 LayerFS 工作区失败: {err}"));
+                        run.abort_task(ws).await;
+                    }
+                }
+            } else {
+                run.abort_task(ws).await;
+            }
+        }
+    } else if outcome == TaskStatus::Succeeded
+        && task.kind != TaskKind::Verify
+        && !task.scope.write.is_empty()
+    {
+        if let Some(level) = verify_nodes {
+            match run_shift_left_verify(&forge, &root, level, &edit_files, &project_id, &run_id).await {
+                Ok(None) => {
+                    eprintln!("[team][{task_id}] shift-left verification {} passed/skipped", level.as_str());
+                }
+                Ok(Some(msg)) => {
+                    outcome = TaskStatus::Failed;
+                    error = Some(msg);
                 }
                 Err(err) => {
                     outcome = TaskStatus::Failed;
-                    error = Some(format!("合并隔离工作区失败: {err}"));
+                    error = Some(format!("验证执行失败: {err}"));
                 }
             }
         }
-        cleanup_task_worktree(&root, &worktree, &task_id).await;
     }
-    let keep_session = outcome == TaskStatus::Succeeded && worktree.is_none();
+    let keep_session = outcome == TaskStatus::Succeeded && layerfs_task.is_none();
     if keep_session {
         if let Ok(mut pool) = worker_pool.lock() {
             pool.complete(&worker_id, true, estimated_tokens);

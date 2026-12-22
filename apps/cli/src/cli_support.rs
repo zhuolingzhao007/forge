@@ -6,7 +6,6 @@ use forge_domain::*;
 use forge_tools::{ApprovalGate, ApprovalRequest, ToolGateway, WritePolicy};
 use forge_protocol::tools::*;
 use forge_runtime::{model_ref, ToolHandler};
-use forge_workspace::WorkspaceManager;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -250,14 +249,6 @@ pub(crate) fn remembered_thinking_level(data_dir: &Path) -> Option<String> {
     let value: Value = serde_json::from_str(&text).ok()?;
     let raw = value.get("thinkingLevel")?.as_str()?;
     matches!(raw, "off" | "minimal" | "low" | "medium" | "high" | "xhigh").then(|| raw.to_string())
-}
-
-pub(crate) async fn remove_task_worktree(project_root: &Path, worktree: &Option<PathBuf>, task_id: &str) {
-    if let Some(wt) = worktree {
-        if let Err(err) = WorkspaceManager::remove_worktree(project_root, wt, true).await {
-            eprintln!("[team][{task_id}] worktree cleanup failed: {err}");
-        }
-    }
 }
 
 pub(crate) fn pick_worker_summary<'a>(last: &'a str, all: &'a str, fallback: &'a str) -> &'a str {

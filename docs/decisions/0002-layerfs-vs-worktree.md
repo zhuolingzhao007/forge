@@ -61,3 +61,31 @@ inspected at `a3845491`) as an alternative isolation and caching layer.
   serialized by write-scope leases.
 - Worktree + APFS clone caching remains the planned low-risk isolation upgrade.
 - LayerFS is tracked as an optional future backend, not an immediate replacement.
+
+
+## Update (2026-12-22): LayerFS adopted for unified team isolation
+
+The team workspace backend was migrated from git worktree to LayerFS v2.0.0
+(host mode on macOS, loopback NFSv3). `crates/forge-workspace/src/layerfs.rs`
+implements `LayerFsRun` (project init/sync → per-task Branch fork → host Workspace
+mount → commit → merge into a per-run integration Branch → publish `main` → copy
+changed files back) plus a `layerfs` `WorkspaceBackend` adapter. CLI `forge team`,
+the desktop team bridge and `forge run --worktree` all use it; `isolation: "layerfs"`
+is the default and legacy `worktree` plans route through LayerFS while `shared`
+remains an explicit opt-out.
+
+Operational notes from the migration:
+
+- LayerFS v2.0.0 is source-only: build `layerfs` + `layerfs-daemon` and expose them
+  via `PATH` or `FORGE_LAYERFS_BIN`; Store/home state lives under
+  `$FORGE_DATA_DIR/layerfs` (`LAYERFS_ROOT`).
+- `.git` is hidden in LayerFS projects (`project hide-path /.git`): on macOS host
+  mode a live `.git` directory on the NFS mount stalls Pi model requests and makes
+  `workspace unmount` return EBUSY. The real workspace keeps git; LayerFS workspaces
+  are non-git trees.
+- Workspace changes are synced from the real workspace before a run (snapshot diff →
+  `file apply` on a sync branch → publish), and copied back to the real workspace at
+  run end; per-task verification (`--verify-nodes`) runs shift-left inside each task
+  workspace before commit/merge.
+- LayerFS `/.lww` rules and three-way merge replace the old worktree all-or-nothing
+  copy-back; conflicts fail the task with paths and trigger the existing single retry.

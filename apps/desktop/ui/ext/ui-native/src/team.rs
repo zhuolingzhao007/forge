@@ -13,7 +13,6 @@ use forge_execution::{AsyncFnExecutor, SchedulerConfig, SchedulerHandle, TaskExe
 use forge_protocol::runtime::{SessionCreateParams, SessionPersistence};
 use forge_store::NewEvent;
 use forge_tools::{ToolGateway, WritePolicy};
-use forge_workspace::WorkspaceManager;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -124,7 +123,7 @@ async fn plan_team_worker(
             ContextItem::new(
                 "base-instructions",
                 "instruction",
-                "You are Forge's planning lead. Break the user's goal into 2-5 concrete tasks that can run in parallel where possible, with disjoint write scopes. You MUST call the submit_plan tool exactly once. submit_plan takes camelCase fields: objective (string), acceptanceCriteria ([{id, description}], keep 1-3 and make sure every criterion id appears in some task's acceptanceIds, or omit criteria), contracts ([{id, owner (task localId), version, paths, frozen, consumers}] optional shared contracts between tasks), tasks ([{localId (short slug like contract/backend/tests), objective, dependsOn (localIds), skills: [] (skill ids when a task needs a specific one), agent (optional preset id from the Available agents list; omit for the default worker), kind: explore|analyze|specify|design|implement|test|verify|review|integrate|audit (optional, default implement; use kind 'verify' for a task that only runs checks without editing files), resources: [exclusive resource keys when needed, e.g. heavy_build, light_tests, llm_sessions, worktrees, integration_tests], isolation: shared|worktree (optional; use worktree for independent build-heavy tasks that should run in parallel; omit for shared), writeScope (workspace-relative globs the task may edit), acceptanceIds: [], consumes: [] (contract ids this task depends on)}]). Every acceptance criterion must be referenced by at least one task's acceptanceIds. Do not modify files; use only read tools (list_files, read_file, search_code, get_project_info) if needed. After submit_plan succeeds, reply with a one-line summary.",
+                "You are Forge's planning lead. Break the user's goal into 2-5 concrete tasks that can run in parallel where possible, with disjoint write scopes. You MUST call the submit_plan tool exactly once. submit_plan takes camelCase fields: objective (string), acceptanceCriteria ([{id, description}], keep 1-3 and make sure every criterion id appears in some task's acceptanceIds, or omit criteria), contracts ([{id, owner (task localId), version, paths, frozen, consumers}] optional shared contracts between tasks), tasks ([{localId (short slug like contract/backend/tests), objective, dependsOn (localIds), skills: [] (skill ids when a task needs a specific one), agent (optional preset id from the Available agents list; omit for the default worker), kind: explore|analyze|specify|design|implement|test|verify|review|integrate|audit (optional, default implement; use kind 'verify' for a task that only runs checks without editing files), resources: [exclusive resource keys when needed, e.g. heavy_build, light_tests, llm_sessions, worktrees, integration_tests], isolation: layerfs|shared (optional; default layerfs runs each task in its own LayerFS branch workspace and merges changes; use shared only for tiny read-only tasks), writeScope (workspace-relative globs the task may edit), acceptanceIds: [], consumes: [] (contract ids this task depends on)}]). Every acceptance criterion must be referenced by at least one task's acceptanceIds. Do not modify files; use only read tools (list_files, read_file, search_code, get_project_info) if needed. After submit_plan succeeds, reply with a one-line summary.",
                 100, 1.0, true,
             ),
             ContextItem::new("goal", "objective", prompt.clone(), 95, 1.0, true),
@@ -613,14 +612,8 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
     if !lint.errors.is_empty() {
         return Err(format!("计划校验失败: {}", lint.errors.join("; ")));
     }
-    if let Some(level) = verify_nodes {
-        graph = forge_execution::expand_with_verification(graph, level);
-        for task in graph.tasks.values() {
-            if !local_to_internal.values().any(|id| id == task.id.as_str()) {
-                let _ = forge.storage.save_task(task);
-            }
-        }
-    }
+    // Shift-left: verifyNodes runs inline inside each task workspace before merge
+    // instead of expanding separate post-hoc verification nodes.
     let acceptance_map: HashMap<String, Vec<String>> = ordered
         .iter()
         .filter_map(|t| {
@@ -870,6 +863,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             max_agents,
             resources_caps,
             verify_level,
+            verify_nodes,
             model,
             started_at,
             context_mode,

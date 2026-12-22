@@ -29,7 +29,7 @@ cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" nsh test   
 
 ```bash
 forge run [--workspace DIR] [options] <prompt>
-  --read-only | --ask | --worktree | --verify L1..L5
+  --read-only | --ask | --worktree (LayerFS isolated export kept after run) | --verify L1..L5
   --context-mode               # expose ctx_* tools, index large output locally (see docs/CONTEXT_MODE.md)
   --resume SESSION_ID          # continue a persisted Pi session (history restored)
   --resume-run RUN_ID          # resume an interrupted run from its persisted checkpoint/lease
@@ -72,14 +72,14 @@ forge doctor [--workspace DIR]  # DB/Node/Pi entry/project preflight
   "tasks": [
     { "id": "contract", "objective": "Define the shared type", "write_scope": ["src/types.ts"], "acceptance": ["type compiles"] },
     { "id": "impl", "objective": "Use the type", "depends_on": ["contract"], "consumes": ["api"], "write_scope": ["src/service.ts"], "resources": ["heavy_build"] },
-    { "id": "parallel-build", "objective": "Independent build-heavy task", "write_scope": ["src/other.ts"], "isolation": "worktree", "affinity": "frontend" }
+    { "id": "parallel-build", "objective": "Independent build-heavy task", "write_scope": ["src/other.ts"], "isolation": "layerfs", "affinity": "frontend" }
   ]
 }
 ```
 
 The scheduler is event-driven: dependencies (including implicit owner dependency for non-frozen contracts), file ownership (overlapping write scopes serialize; actual writes are also scope-checked in the tool gateway), resource capacities, weighted critical-path priority with affinity tie-break, plan performance lint warnings, and blocked detection. Team workers run in pooled persistent Pi sessions (`worker-N`) with a stable system prefix and a per-task layered ContextPack; successful shared tasks can reuse the worker session until its task/context budget, failure, or contract change resets it. Sessions are persisted under `$FORGE_DATA_DIR/sessions/<id>`.
 
-Tasks default to the shared workspace. Set `"isolation": "worktree"` for independent build-heavy tasks: Forge creates a detached git worktree under `$FORGE_DATA_DIR/worktrees/...`, copies the main workspace's uncommitted state into a temporary base commit, symlinks declared `[[references]]` into it, runs the worker there (so e.g. Swift/Cargo builds get their own build directory and can run concurrently), then copies changed files back on success and removes the worktree. Because each isolated task has its own build directory, omit shared `heavy_build` resource requirements when you want such tasks to run in parallel. Non-git workspaces fall back to shared mode.
+Team isolation is unified on **LayerFS** (`isolation: "layerfs"`, the default; legacy `"worktree"` plans are routed through LayerFS; `"isolation": "shared"` remains an explicit opt-out). Forge imports the workspace once into a local LayerFS Store under `$FORGE_DATA_DIR/layerfs` (`LAYERFS_ROOT`), forks a Branch per task, mounts it as a host Workspace (loopback NFSv3 on macOS), commits the task's changes, merges into a per-run integration Branch, publishes to `main` and copies changed files back to the real workspace at the end. Conflicts fail the task with the conflicting paths (retry once with feedback). `.git` is hidden inside LayerFS projects because a live `.git` on the NFS mount stalls model requests and makes unmount busy on macOS; the real workspace keeps git. Prerequisite: build LayerFS v2.0.0 (`cargo build --locked -p layerfs-cli -p layerfs-daemon` in the layerfs repo) and put `layerfs` + `layerfs-daemon` on `PATH` or set `FORGE_LAYERFS_BIN`. `forge run --worktree` uses the same LayerFS project/branch flow and exports the branch to `$FORGE_DATA_DIR/layerfs/worktrees/<project>/<run>` (kept after the run).
 
 ### Tools (all through Rust ToolGateway)
 
@@ -87,7 +87,7 @@ Tasks default to the shared workspace. Set `"isolation": "worktree"` for indepen
 
 Team workers for `implement` tasks fail if they finish without any successful `write_file`/`edit_file` call, so a worker cannot claim success by only summarizing a plan. A worker's `submit_result` with `status: "blocked"` or `"failed"` also overrides a clean exit and marks the task `blocked`/`failed`. Identical failing commands are blocked after 3 failures until an edit resets the probe ledger; workers with no source edit after a configurable number of model requests are aborted.
 
-Desktop Team mode (`apps/desktop/ui/ext/ui-native/src/team*.rs`) now matches the CLI on the core safety gates and plan features: per-task `agent` presets (instructions/skills/tools/model policy), `contracts`/`consumes` with implicit owner dependencies, acceptance criteria passed to workers, `implement` tasks with a write scope fail without a successful write/edit, `submit_result` blocked/failed overrides completion, failed tasks retry once with the failure reason (attempts recorded in `attempts`), `verifyNodes` expands write tasks with independent verification nodes, worktree merges refuse conflicting overwrites, start/end snapshots record `run.change_set` plus `dirtyAtStart`, and workers can share notes via `team_publish`/`team_inbox` (structured handoffs include changed files and contracts). Desktop reuses worker sessions through `WorkerPool` for same-agent/model shared tasks (stable system prompt + per-task dynamic context in the prompt); it still uses its own prompt/context path rather than the CLI ContextPack, contract registry readiness and preflight.
+Desktop Team mode (`apps/desktop/ui/ext/ui-native/src/team*.rs`) now matches the CLI on the core safety gates and plan features: per-task `agent` presets (instructions/skills/tools/model policy), `contracts`/`consumes` with implicit owner dependencies, acceptance criteria passed to workers, `implement` tasks with a write scope fail without a successful write/edit, `submit_result` blocked/failed overrides completion, failed tasks retry once with the failure reason (attempts recorded in `attempts`), `verifyNodes` runs shift-left verification inside each write task workspace before merge (skipped when no checks are discovered), start/end snapshots record `run.change_set` plus `dirtyAtStart`, and workers can share notes via `team_publish`/`team_inbox` (structured handoffs include changed files and contracts). Desktop reuses worker sessions through `WorkerPool` for same-agent/model shared tasks (stable system prompt + per-task dynamic context in the prompt); it still uses its own prompt/context path rather than the CLI ContextPack, contract registry readiness and preflight.
 
 ### Context Mode (opt-in, native)
 
@@ -198,7 +198,7 @@ See `docs/FORGE_ADVANCED.md` for the full mapping. Implemented this round:
 
 - Project Model index (`forge-project::index`): Cargo/npm workspace component discovery, incremental content-hash file indexing, symbol extraction (Rust/TS/JS/Python/Go), SQLite tables `indexed_files/project_components/project_symbols/project_index_meta`, ToolGateway edit invalidation; CLI `forge project index|inspect|symbols <query>` (verified on repo: 103 files, 17 components, 800 symbols).
 - Mission automation: `forge run --mission ID` injects handoff context and auto-records handoff; `forge team --mission ID` auto records remaining failed tasks.
-- Per-task Verification DAG nodes: `forge team --verify-nodes L1..L5` expands write-task graphs with independent Verify nodes executed by VerificationEngine (not inside Pi sessions); tested graph expansion.
+- Shift-left per-task verification: `forge team --verify-nodes L1..L5` runs VerificationEngine inside each write task workspace before commit/merge/finalize (skipped when no checks are discovered); graph expansion helper `expand_with_verification` remains tested in `forge-execution`.
 - Retention GC: `[retention] session_days/evaluation_days` in `<data>/config.toml`; `forge storage gc` removes only aged orphan session dirs and expired evaluation records (`--dry-run` supported, tested).
 - NSH bridge: added `OpenProject`, `RecoverRun`, `ResumeRun` commands; UI run detail shows observability metrics summary; NSH check passes.
 
@@ -223,7 +223,7 @@ crates/
   forge-store        SQLite migrations, repositories, durable events, edit journal, snapshots
   forge-runtime      Pi child process, RPC client, Mock/Replay runtime
   forge-tools        ToolGateway, policies/approvals, scoped tools, SessionToolRouter
-  forge-workspace    git worktrees + WorktreePool + pluggable workspace backends (shared / native-clone / git-worktree)
+  forge-workspace    LayerFS team workspace backend (branches/mount/merge/publish/copy-back) + WorkspaceBackend seam (shared / native-clone / git-worktree / layerfs)
   forge-verification VerificationEngine, cache + in-flight dedup
   forge-context      Context Engine + Skill Registry + layered ContextPack
   forge-knowledge    Knowledge/Experience/Retro/Readiness/Effectiveness

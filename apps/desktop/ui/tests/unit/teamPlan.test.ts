@@ -29,13 +29,13 @@ describe("normalizeTeamPlan", () => {
       kind: "implement",
       writeScope: ["crates/**"],
       resources: ["heavy_build"],
-      isolation: "worktree",
+      isolation: "layerfs",
       acceptanceIds: ["a1"],
     });
     expect(plan!.tasks[1].id).toBe("task-2");
     expect(plan!.tasks[1].objective).toBe("no id");
     expect(plan!.tasks[1].kind).toBe("implement");
-    expect(plan!.tasks[1].isolation).toBe("shared");
+    expect(plan!.tasks[1].isolation).toBe("layerfs");
     expect(plan!.tasks[1].writeScope).toEqual([]);
   });
 

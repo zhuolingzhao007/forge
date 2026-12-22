@@ -268,10 +268,13 @@ data and caveats.
   shared caches (shell/`mv`/`rm`/`cp`/`sed -i` forms). It intentionally allows toolchains
   such as `cargo`/`node`/`pnpm` to write their own caches; a hostile script executed by
   `node /tmp/x.js` could still touch those paths, so this is not an OS sandbox.
-- The desktop (`ui-native`) team bridge supports agents, acceptance criteria, contracts,
-  retries, per-task verification nodes, team notes and WorkerPool session reuse, but still
-  uses its own prompt/context path rather than the CLI team's ContextPack, contract
-  registry readiness and preflight wiring.
+- Team workspace isolation is unified on LayerFS (CLI `forge team`, desktop team bridge and
+  `forge run --worktree`); `forge-workspace::LayerFsRun` manages per-task branches, host
+  workspaces, commit/merge/publish and copy-back. `.git` is hidden in LayerFS projects on
+  macOS host mode (a live `.git` on the NFS mount stalls Pi model requests and leaves
+  unmount EBUSY); the real workspace keeps git. `verify-nodes` runs shift-left inside each
+  write task before merge. The desktop bridge still uses its own prompt/context path
+  rather than the CLI team's ContextPack, contract registry readiness and preflight.
 - `ResourceCoordinator` capacity is fixed when a slot is first created in a process, and
   cross-process advisory file locking covers capacity-1 resources; capacity > 1 is
   enforced in-process only.

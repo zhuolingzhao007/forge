@@ -99,5 +99,5 @@
         assert_eq!(default_backend_ids()[0], "git-worktree");
         assert!(backend_by_id("native-clone").is_some());
         assert!(backend_by_id("shared").is_some());
-        assert!(backend_by_id("layerfs").is_none());
+        assert!(backend_by_id("layerfs").is_some());
     }

@@ -22,7 +22,11 @@ export function normalizeTeamPlan(raw: unknown): TeamPlan | null {
       kind: String(t.kind ?? "implement"),
       writeScope: stringList(t.writeScope, t.write_scope),
       resources: stringList(t.resources),
-      isolation: String(t.isolation ?? "shared"),
+      isolation: (() => {
+        const raw = String(t.isolation ?? "layerfs").trim().toLowerCase();
+        if (raw === "" || raw === "layerfs" || raw === "layer-fs" || raw === "worktree") return "layerfs";
+        return raw;
+      })(),
       acceptanceIds: stringList(t.acceptanceIds, t.acceptance_ids),
     };
     const agent = typeof t.agent === "string" ? t.agent.trim() : "";

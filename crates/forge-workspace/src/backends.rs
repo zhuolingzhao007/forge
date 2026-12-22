@@ -3,8 +3,9 @@
 //! `SharedWorkspaceBackend`, `NativeCloneBackend` (APFS CoW on macOS with copy
 //! fallback) and `GitWorktreeBackend` implement the same `WorkspaceBackend`
 //! boundary. Base snapshots are content manifests (path -> BLAKE3), used for
-//! diffing and cross-backend contract tests. LayerFS and remote backends are not
-//! implemented in this build.
+//! diffing and cross-backend contract tests. `LayerFsBackend` (external `layerfs`
+//! CLI, v2.0.0 host mode) is implemented in `crate::layerfs`; remote backends are
+//! not implemented in this build.
 
 use crate::WorkspaceManager;
 use async_trait::async_trait;
@@ -105,11 +106,12 @@ pub fn backend_by_id(id: &str) -> Option<Box<dyn WorkspaceBackend>> {
         "shared" | "shared-workspace" => Some(Box::new(SharedWorkspaceBackend)),
         "native-clone" | "apfs-clone" => Some(Box::new(NativeCloneBackend)),
         "git-worktree" | "worktree" => Some(Box::new(GitWorktreeBackend)),
+        "layerfs" | "layer-fs" => Some(Box::new(crate::layerfs::LayerFsBackend::from_env())),
         _ => None,
     }
 }
 
-fn manifest_fingerprint(manifest: &BTreeMap<String, String>) -> String {
+pub(crate) fn manifest_fingerprint(manifest: &BTreeMap<String, String>) -> String {
     let mut hasher = blake3::Hasher::new();
     for (path, hash) in manifest {
         hasher.update(path.as_bytes());
@@ -120,7 +122,7 @@ fn manifest_fingerprint(manifest: &BTreeMap<String, String>) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
-fn changes_fingerprint(changes: &[WorkspaceChange]) -> String {
+pub(crate) fn changes_fingerprint(changes: &[WorkspaceChange]) -> String {
     let canonical = serde_json::to_string(changes).unwrap_or_default();
     blake3::hash(canonical.as_bytes()).to_hex().to_string()
 }
@@ -203,7 +205,7 @@ async fn git_listing(root: &Path) -> Option<Vec<String>> {
     Some(files)
 }
 
-async fn capture_manifest(root: &Path, include_ignored: bool) -> Result<BTreeMap<String, String>, ForgeError> {
+pub(crate) async fn capture_manifest(root: &Path, include_ignored: bool) -> Result<BTreeMap<String, String>, ForgeError> {
     let mut manifest = BTreeMap::new();
     if !include_ignored && WorkspaceManager::is_git_repo(root).await {
         if let Some(files) = git_listing(root).await {
@@ -227,7 +229,7 @@ async fn capture_manifest(root: &Path, include_ignored: bool) -> Result<BTreeMap
     Ok(manifest)
 }
 
-async fn capture_base(root: &Path, options: &BaseSnapshotOptions) -> Result<BaseSnapshot, ForgeError> {
+pub(crate) async fn capture_base(root: &Path, options: &BaseSnapshotOptions) -> Result<BaseSnapshot, ForgeError> {
     let root = root.canonicalize()?;
     let manifest = capture_manifest(&root, options.include_ignored).await?;
     let fingerprint = manifest_fingerprint(&manifest);
@@ -242,7 +244,7 @@ async fn capture_base(root: &Path, options: &BaseSnapshotOptions) -> Result<Base
     })
 }
 
-fn compute_diff(base: &BTreeMap<String, String>, current: &BTreeMap<String, String>) -> WorkspaceDiff {
+pub(crate) fn compute_diff(base: &BTreeMap<String, String>, current: &BTreeMap<String, String>) -> WorkspaceDiff {
     let mut changes = Vec::new();
     for (path, hash) in current {
         match base.get(path) {
@@ -264,7 +266,7 @@ fn compute_diff(base: &BTreeMap<String, String>, current: &BTreeMap<String, Stri
     WorkspaceDiff { changes, fingerprint }
 }
 
-async fn make_snapshot(handle: &WorkspaceHandle, include_ignored: bool) -> Result<WorkspaceSnapshot, ForgeError> {
+pub(crate) async fn make_snapshot(handle: &WorkspaceHandle, include_ignored: bool) -> Result<WorkspaceSnapshot, ForgeError> {
     let manifest = capture_manifest(&handle.root, include_ignored).await?;
     let fingerprint = manifest_fingerprint(&manifest);
     Ok(WorkspaceSnapshot {

@@ -8,7 +8,45 @@ pub(crate) struct PlanFile {
 }
 
 pub(crate) fn default_isolation() -> String {
-    "shared".into()
+    "layerfs".into()
+}
+
+/// Unified team workspace isolation: `layerfs` (default, replaces git worktree) or
+/// explicit `shared`. Legacy `worktree` plans are routed through LayerFS.
+pub(crate) fn normalize_isolation(raw: &str) -> Result<String, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "layerfs" | "layer-fs" | "worktree" => Ok("layerfs".into()),
+        "shared" => Ok("shared".into()),
+        other => Err(format!("unsupported isolation '{other}' (expected layerfs or shared)")),
+    }
+}
+
+/// Shift-left per-task verification: runs in the task workspace before merge/finalize.
+/// Returns Ok(None) when passed or no checks were discovered, Ok(Some(feedback)) on failure.
+pub(crate) async fn shift_left_verify(
+    engine: &forge_verification::VerificationEngine,
+    workspace: &Path,
+    level: VerificationLevel,
+    changed: &[String],
+    project_id: &str,
+    run_id: &str,
+) -> Result<Option<String>, String> {
+    let plan = engine.plan(workspace, level, changed).map_err(|e| e.to_string())?;
+    if plan.checks.is_empty() {
+        return Ok(None);
+    }
+    match engine.execute(workspace, &plan, Some(project_id), Some(run_id)).await {
+        Ok(res) if res.outcome == VerificationOutcome::Passed => Ok(None),
+        Ok(res) => {
+            let feedback = res
+                .feedback
+                .as_ref()
+                .map(|f| f.format_for_prompt())
+                .unwrap_or_else(|| res.outcome.as_str().to_string());
+            Ok(Some(format!("shift-left verification {} failed: {feedback}", level.as_str())))
+        }
+        Err(err) => Err(err.to_string()),
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

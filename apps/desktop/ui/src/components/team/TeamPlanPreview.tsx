@@ -95,6 +95,9 @@ export function TeamPlanPreview(props: { s: AppState }) {
                 <If when={!!task().agent}>
                   <Chip label={task().agent || ""} tone="accent" />
                 </If>
+                <If when={task().isolation && task().isolation !== "layerfs"}>
+                  <Chip label={task().isolation} />
+                </If>
                 <Chip label={task().kind} />
                 <Chip label={task().id} />
               </View>
@@ -132,7 +135,7 @@ export function TeamPlanPreview(props: { s: AppState }) {
         <If when={editOpen()}>
           <View class="flex-col gap-1.5 pt-1">
             <Text class="text-[11.5px] text-muted-foreground">
-              {"JSON：objective / acceptanceCriteria / contracts[{id, owner, version, paths, frozen, consumers}] / tasks[{id, objective, dependsOn, skills, kind, writeScope, resources, isolation, acceptanceIds, agent, consumes}]"}
+              {"JSON：objective / acceptanceCriteria / contracts[{id, owner, version, paths, frozen, consumers}] / tasks[{id, objective, dependsOn, skills, kind, writeScope, resources, isolation (layerfs|shared), acceptanceIds, agent, consumes}]"}
             </Text>
             <Input
               value={editText()}

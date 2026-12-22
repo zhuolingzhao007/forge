@@ -20,6 +20,44 @@
     
     use std::sync::atomic::{AtomicU64, Ordering};
 
+    #[test]
+    fn team_isolation_defaults_to_layerfs_and_maps_legacy_worktree() {
+        assert_eq!(crate::team_run::default_isolation(), "layerfs");
+        assert_eq!(crate::team_run::normalize_isolation("").unwrap(), "layerfs");
+        assert_eq!(crate::team_run::normalize_isolation("worktree").unwrap(), "layerfs");
+        assert_eq!(crate::team_run::normalize_isolation("layerfs").unwrap(), "layerfs");
+        assert_eq!(crate::team_run::normalize_isolation("shared").unwrap(), "shared");
+        assert!(crate::team_run::normalize_isolation("container").is_err());
+    }
+
+    #[tokio::test]
+    async fn shift_left_verify_runs_checks_before_merge_and_skips_when_no_checks() {
+        let dir = temp_data_dir("shift-left-verify");
+        let engine = forge_verification::VerificationEngine::new(None).with_cache(false);
+        // No project config => no discovered checks => skipped (Ok(None)).
+        let skipped = crate::team_run::shift_left_verify(&engine, &dir, VerificationLevel::L2, &[], "p", "r").await;
+        assert_eq!(skipped, Ok(None));
+
+        std::fs::create_dir_all(dir.join(".agent")).unwrap();
+        std::fs::write(
+            dir.join(".agent/project.toml"),
+            "[[commands]]\nid = \"ok\"\ncapability = \"test\"\nprogram = \"sh\"\nargs = [\"-c\", \"exit 0\"]\n",
+        )
+        .unwrap();
+        let passed = crate::team_run::shift_left_verify(&engine, &dir, VerificationLevel::L2, &[], "p", "r").await;
+        assert_eq!(passed, Ok(None), "passing check should return None: {passed:?}");
+
+        std::fs::write(
+            dir.join(".agent/project.toml"),
+            "[[commands]]\nid = \"bad\"\ncapability = \"test\"\nprogram = \"sh\"\nargs = [\"-c\", \"exit 1\"]\n",
+        )
+        .unwrap();
+        let failed = crate::team_run::shift_left_verify(&engine, &dir, VerificationLevel::L2, &[], "p", "r").await;
+        let msg = failed.expect("check should fail").expect("failure feedback expected");
+        assert!(msg.contains("shift-left verification L2 failed"), "msg: {msg}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn temp_data_dir(tag: &str) -> PathBuf {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);

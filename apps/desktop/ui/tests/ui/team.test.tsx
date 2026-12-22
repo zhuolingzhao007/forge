@@ -49,7 +49,7 @@ describe("Team page plan preview", () => {
     expect(textIncludes(app, "nsh-engineer")).toBe(true);
     expect(textIncludes(app, "api · owner api · src/types.ts")).toBe(true);
     expect(textIncludes(app, "ac1: API file exists")).toBe(true);
-    expect(textIncludes(app, "每任务完成后验证")).toBe(true);
+    expect(textIncludes(app, "每任务合并前验证（shift-left）")).toBe(true);
     expect(app.shows("id:team-verify-nodes")).toBe(true);
     expect(app.shows("id:team-start")).toBe(true);
   });

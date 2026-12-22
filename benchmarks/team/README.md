@@ -29,7 +29,7 @@ pre-existing uncommitted changes.
 |---|---|---|
 | team1 | `team1-parallel.json` | 2 independent tasks in parallel, final `--verify L2` |
 | team2 | `team2-contract-agent.json` | contract owner + consumer (implicit dependency), `agent: builtin:implementer`, `team_publish`/`team_inbox`, final `--verify L2` |
-| team3 | `team3-worktree.json` | 2 parallel tasks with `isolation: worktree`, merge back, final `--verify L2` |
+| team3 | `team3-worktree.json` | 2 parallel tasks with legacy `isolation: worktree` (now routed through LayerFS), merge, final `--verify L2` |
 | single1 | `forge run` prompt | one agent asked to create both `src/a.txt` and `src/b.txt`, `--verify L2` |
 
 Example:
@@ -42,6 +42,10 @@ forge run --workspace /tmp/eval/single1 --verify L2 --provider magpie --model wo
 ```
 
 ## Recorded results (2026-12-22, one sample per scenario)
+
+### Unified LayerFS default (after replacing worktree)
+
+`forge team` with the default `layerfs` isolation on a clean 2-file repo (`src/a.txt=alpha`, `src/b.txt=beta`), `--max-agents 2 --verify L2 --verify-nodes L1`: **29.8s wall, both tasks succeeded, both shift-left L1 checks skipped (no L1 commands), L2 passed, published commit + copied 2 files back**. Earlier rows below were recorded before the LayerFS unification (shared/worktree paths) and remain as baseline comparisons.
 
 | Run | Status | Wall (s) | Model requests | Input tokens | Output tokens | Cache read | Verification | Change set |
 |---|---|---|---|---|---|---|---|---|

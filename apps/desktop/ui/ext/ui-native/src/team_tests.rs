@@ -43,10 +43,10 @@
         assert_eq!(spec.objective, "Ship feature");
         assert_eq!(spec.tasks.len(), 2);
         assert_eq!(spec.tasks[1].depends_on, vec!["api"]);
-        assert_eq!(spec.tasks[0].isolation, "worktree");
-        assert_eq!(spec.tasks[1].isolation, "shared");
+        assert_eq!(spec.tasks[0].isolation, "layerfs");
+        assert_eq!(spec.tasks[1].isolation, "layerfs");
         let round = plan_to_value(&spec);
-        assert_eq!(round["tasks"][0]["isolation"], "worktree");
+        assert_eq!(round["tasks"][0]["isolation"], "layerfs");
         assert_eq!(round["tasks"][0]["id"], "api");
         assert_eq!(round["acceptanceCriteria"][0]["id"], "ac1");
 
@@ -85,6 +85,14 @@
 
         let bad_isolation = json!({"tasks": [{"id": "a", "objective": "A", "isolation": "container"}]});
         assert!(parse_plan(&bad_isolation).unwrap_err().contains("isolation"));
+
+        let legacy = json!({"tasks": [
+            {"id": "a", "objective": "A", "isolation": "worktree"},
+            {"id": "b", "objective": "B", "isolation": "shared"}
+        ]});
+        let legacy_spec = parse_plan(&legacy).unwrap();
+        assert_eq!(legacy_spec.tasks[0].isolation, "layerfs");
+        assert_eq!(legacy_spec.tasks[1].isolation, "shared");
 
         assert!(parse_plan(&json!({"tasks": []})).is_err());
     }
@@ -275,7 +283,7 @@
 
     #[test]
     fn worker_affinity_separates_worktrees_agents_and_models() {
-        assert_eq!(worker_affinity(true, "t1", None, "p/m"), "worktree:t1");
+        assert_eq!(worker_affinity(true, "t1", None, "p/m"), "layerfs:t1");
         assert_eq!(worker_affinity(false, "t1", Some("nsh-engineer"), "p/m"), "agent:nsh-engineer:p/m");
         assert_eq!(worker_affinity(false, "t1", None, "p/m"), "shared:p/m");
     }

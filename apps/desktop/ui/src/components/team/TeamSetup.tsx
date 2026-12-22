@@ -47,7 +47,7 @@ export function TeamSetup(props: { s: AppState }) {
             <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 19 }}>
               1. 在下方输入框描述目标（可附图片 / 文本），点击「生成团队计划」{"\n"}
               2. 审阅任务、并行度与验证级别，也可以直接编辑 JSON{"\n"}
-              3. 启动团队：独立 Agent 并行执行，实时查看每个任务的输出、工具调用与审批
+              3. 启动团队：每个任务在独立 LayerFS 分支工作区并行执行，完成后自动合并回工作区，实时查看输出、工具调用与审批
             </Text>
             <Text class="text-[11.5px] text-faint" style={{ lineHeight: 17 }}>
               提示：也可以在对话中让 Agent 提交计划，再点击计划卡片上的「以团队执行」；团队任务会作为独立任务出现在最近任务中。
@@ -82,12 +82,12 @@ export function TeamSetup(props: { s: AppState }) {
                 />
               </View>
               <View class="flex-col gap-[5px]" style={{ width: 160 }}>
-                <Text class="text-[11.5px] text-muted-foreground">每任务完成后验证</Text>
+                <Text class="text-[11.5px] text-muted-foreground">每任务合并前验证（shift-left）</Text>
                 <FormSelect
                   value={s.teamVerifyNodes()}
                   items={TEAM_VERIFY_OPTIONS}
                   onChange={(v) => s.teamVerifyNodes.set(v)}
-                  accessibilityLabel="每任务完成后验证"
+                  accessibilityLabel="每任务合并前验证"
                   testID="team-verify-nodes"
                 />
               </View>
@@ -101,7 +101,7 @@ export function TeamSetup(props: { s: AppState }) {
                 <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>清空</Text>
               </Btn>
               <Text class="text-[11px] text-faint flex-1">
-                最多 {s.teamMaxAgents()} 个 Agent 并行；相同写入范围的任务会自动串行。
+                最多 {s.teamMaxAgents()} 个 Agent 并行；默认每个任务使用独立 LayerFS 分支，写入范围重叠的任务串行调度。
               </Text>
             </View>
           </View>

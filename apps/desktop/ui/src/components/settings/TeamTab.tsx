@@ -51,7 +51,7 @@ export function TeamTab(props: { s: AppState; draft: SettingsDraft }) {
         </View>
         <InfoBox>
           <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
-            相同写入范围的任务会自动串行；验证等级越高耗时越长。团队运行中修改默认值不会影响正在执行的任务。审批策略在团队页按本次团队任务单独选择。
+            团队任务默认在独立 LayerFS 分支工作区执行；相同写入范围的任务会自动串行；每任务验证在合并前运行（shift-left），验证等级越高耗时越长。团队运行中修改默认值不会影响正在执行的任务。审批策略在团队页按本次团队任务单独选择。
           </Text>
         </InfoBox>
       </Section>

@@ -28,6 +28,16 @@ pub(crate) struct PlanSpec {
     pub(crate) tasks: Vec<PlanTaskSpec>,
 }
 
+/// Unified team workspace isolation: `layerfs` (default, replaces git worktree)
+/// or explicit `shared`; legacy `worktree` plans route through LayerFS.
+pub(crate) fn normalize_isolation(raw: &str) -> Result<String, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "layerfs" | "layer-fs" | "worktree" => Ok("layerfs".into()),
+        "shared" => Ok("shared".into()),
+        other => Err(format!("不支持的 isolation: {other}（可选 layerfs 或 shared）")),
+    }
+}
+
 pub(crate) fn string_list(item: &Value, keys: &[&str]) -> Vec<String> {
     for key in keys {
         if let Some(arr) = item.get(*key).and_then(|v| v.as_array()) {
@@ -148,15 +158,9 @@ pub(crate) fn parse_plan(value: &Value) -> Result<PlanSpec, String> {
             }
         }
         let resources = string_list(item, &["resources"]);
-        let isolation = item
-            .get("isolation")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim().to_ascii_lowercase())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "shared".into());
-        if isolation != "shared" && isolation != "worktree" {
-            return Err(format!("任务 {local_id} 的 isolation 不支持: {isolation}"));
-        }
+        let raw_isolation = item.get("isolation").and_then(|v| v.as_str()).unwrap_or("layerfs");
+        let isolation = normalize_isolation(raw_isolation)
+            .map_err(|err| format!("任务 {local_id}: {err}"))?;
         let acceptance_ids = string_list(item, &["acceptanceIds", "acceptance_ids"]);
         let agent = item
             .get("agent")
@@ -366,7 +370,7 @@ pub(crate) fn worker_affinity(
     model_key: &str,
 ) -> String {
     if has_worktree {
-        format!("worktree:{task_id}")
+        format!("layerfs:{task_id}")
     } else if let Some(agent) = agent_id {
         format!("agent:{agent}:{model_key}")
     } else {
