@@ -44,22 +44,18 @@ export function draftHighlightSegments(text: string): DraftSegment[] {
 function HighlightedDraft(props: { text: () => string }) {
   return (
     <Text class="text-[13.5px]" style={{ lineHeight: 21.5, color: token("foreground") }}>
-      <Each of={draftHighlightSegments(props.text())} key="index">
-        {(seg) =>
-          seg().highlight ? (
-            <Text
-              style={{
-                color: token("accent"),
-                backgroundColor: token("accent-weak"),
-                borderRadius: 4,
-              }}
-            >
-              {seg().text}
-            </Text>
-          ) : (
-            <Text style={{ color: token("foreground") }}>{seg().text}</Text>
-          )
-        }
+      <Each of={draftHighlightSegments(props.text())} key={(seg, index) => String(index)}>
+        {(seg) => (
+          <Text
+            style={{
+              color: seg().highlight ? token("accent") : token("foreground"),
+              backgroundColor: seg().highlight ? token("accent-weak") : "transparent",
+              borderRadius: 4,
+            }}
+          >
+            {seg().text}
+          </Text>
+        )}
       </Each>
     </Text>
   );
@@ -167,20 +163,35 @@ export function Composer(props: {
   };
   const slashVisible = () =>
     !!slashRef() && !mentionRef() && !slashDismissed() && !props.locked() && props.enableSlash !== false;
+  const usedSlashTokens = (ref: { start: number; end: number }): Set<string> => {
+    const used = new Set<string>();
+    const value = props.draft();
+    const pattern = /(^|\s)\/([A-Za-z0-9_-]+)/g;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(value)) !== null) {
+      const tokenStart = match.index + match[1].length;
+      const tokenEnd = tokenStart + 1 + match[2].length;
+      if (tokenStart >= ref.start && tokenEnd <= ref.end) continue;
+      used.add(match[2]);
+    }
+    return used;
+  };
   const slashItems = (): { kind: "command" | "skill"; id: string; label: string; desc: string; manual?: boolean }[] => {
     const ref = slashRef();
     if (!ref || props.enableSlash === false) return [];
     const q = ref.query.toLowerCase();
+    const used = usedSlashTokens(ref);
     const commands = [
       { kind: "command" as const, id: "compact", label: "/compact", desc: "压缩当前对话上下文" },
       { kind: "command" as const, id: "new", label: "/new", desc: "新建对话任务" },
       { kind: "command" as const, id: "stop", label: "/stop", desc: "停止当前任务" },
-    ].filter((c) => c.id.includes(q) || c.desc.toLowerCase().includes(q));
+    ].filter((c) => !used.has(c.id) && (c.id.includes(q) || c.desc.toLowerCase().includes(q)));
     const skills = s
       .skills()
       .filter(
         (skill) =>
-          skill.id.toLowerCase().includes(q) || (skill.description || "").toLowerCase().includes(q),
+          !used.has(skill.id) &&
+          (skill.id.toLowerCase().includes(q) || (skill.description || "").toLowerCase().includes(q)),
       )
       .map((skill) => ({
         kind: "skill" as const,
