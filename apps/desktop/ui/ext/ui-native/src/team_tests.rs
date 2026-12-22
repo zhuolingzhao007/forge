@@ -274,6 +274,13 @@
     }
 
     #[test]
+    fn worker_affinity_separates_worktrees_agents_and_models() {
+        assert_eq!(worker_affinity(true, "t1", None, "p/m"), "worktree:t1");
+        assert_eq!(worker_affinity(false, "t1", Some("nsh-engineer"), "p/m"), "agent:nsh-engineer:p/m");
+        assert_eq!(worker_affinity(false, "t1", None, "p/m"), "shared:p/m");
+    }
+
+    #[test]
     fn contracts_add_implicit_owner_dependencies_and_validate() {
         let plan = json!({
             "contracts": [
