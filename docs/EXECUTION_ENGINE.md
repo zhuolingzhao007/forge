@@ -268,9 +268,10 @@ data and caveats.
   shared caches (shell/`mv`/`rm`/`cp`/`sed -i` forms). It intentionally allows toolchains
   such as `cargo`/`node`/`pnpm` to write their own caches; a hostile script executed by
   `node /tmp/x.js` could still touch those paths, so this is not an OS sandbox.
-- The desktop (`ui-native`) team bridge gains the new allowlisted tools via `TOOL_NAMES`
-  but still uses its existing plan/session prompt path rather than the CLI team's
-  ContextPack, worker session pool, contract registry and preflight wiring.
+- The desktop (`ui-native`) team bridge supports agents, acceptance criteria, contracts,
+  retries, per-task verification nodes and team notes, but still uses its own per-task
+  session/prompt path rather than the CLI team's ContextPack, worker session pool,
+  contract registry readiness and preflight wiring.
 - `ResourceCoordinator` capacity is fixed when a slot is first created in a process, and
   cross-process advisory file locking covers capacity-1 resources; capacity > 1 is
   enforced in-process only.
