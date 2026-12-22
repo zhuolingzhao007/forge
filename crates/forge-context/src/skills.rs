@@ -92,6 +92,17 @@ impl SkillRegistry {
     pub fn get(&self, id: &str) -> Option<&Skill> {
         self.skills.iter().find(|s| s.id == id)
     }
+
+    /// Merge a user data-dir overlay into this registry, replacing skills by id.
+    pub fn merge_overlay(&mut self, overlay: SkillRegistry) {
+        for skill in overlay.skills {
+            if let Some(existing) = self.skills.iter_mut().find(|s| s.id == skill.id) {
+                *existing = skill;
+            } else {
+                self.skills.push(skill);
+            }
+        }
+    }
 }
 
 fn parse_frontmatter(text: &str) -> (Option<String>, Option<String>, String) {

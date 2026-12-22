@@ -3,7 +3,7 @@
 
 use super::*;
 
-use forge_context::{assemble_context, format_dependency_handoffs, ContextItem, SkillRegistry};
+use forge_context::{assemble_context, format_dependency_handoffs, ContextItem};
 use forge_domain::{
     ExecutionStrategy, FileScope, ResourceAccess, ResourceRequirement, RiskLevel, RunId, RunStatus,
     Task, TaskGraph, TaskId, TaskKind, TaskStatus, VerificationLevel,
@@ -118,7 +118,7 @@ async fn plan_team_worker(
         );
         tool_router().register(&session_id, gateway);
         let runtime = shared_runtime(data_dir).await?;
-        let registry = SkillRegistry::load_dir(&resources_dir().join("skills")).unwrap_or_default();
+        let registry = skills::load_registry(data_dir).unwrap_or_default();
         let mut items = vec![
             ContextItem::new(
                 "base-instructions",

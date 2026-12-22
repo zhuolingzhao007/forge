@@ -19,6 +19,7 @@ const NAV_GROUPS: { label?: string; items: NavItem[] }[] = [
   {
     label: "工程",
     items: [
+      { id: "skills", label: "技能", icon: "sparkles" },
       { id: "git", label: "Git", icon: "git-branch" },
       { id: "fabric", label: "工作区", icon: "folder-open" },
       { id: "graph", label: "代码图", icon: "search" },

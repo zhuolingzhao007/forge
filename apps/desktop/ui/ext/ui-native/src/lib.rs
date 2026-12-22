@@ -3,7 +3,7 @@
 
 use async_trait::async_trait;
 use forge_application::{default_data_dir, Forge};
-use forge_context::{assemble_context, ContextItem, SkillRegistry};
+use forge_context::{assemble_context, ContextItem};
 use forge_domain::{ExecutionStrategy, RiskLevel, RunStatus, VerificationLevel};
 use forge_observability::build_run_report;
 use forge_protocol::runtime::{PromptImage, SessionCreateParams, SessionPersistence};
@@ -29,6 +29,7 @@ mod files;
 mod git;
 mod history;
 mod review;
+mod skills;
 mod tasks;
 mod team;
 mod tool_retry;
@@ -572,6 +573,9 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         "/run/revert-hunk" => review::revert_hunk_route(&data_dir, &params),
         "/run/steps" => history::steps_route(&data_dir, &params),
         "/run/rollback-step" => history::rollback_step_route(&data_dir, &params),
+        "/skills" => skills::list_route(&data_dir),
+        "/skills/save" => skills::save_route(&data_dir, &params),
+        "/skills/delete" => skills::delete_route(&data_dir, &params),
         "/thread/compact" => {
             let data_dir = data_dir.clone();
             let (tx, rx) = std::sync::mpsc::channel();

@@ -14,6 +14,7 @@ import { VerifyView } from "./src/components/VerifyView";
 import { KnowledgeView } from "./src/components/KnowledgeView";
 import { FabricView } from "./src/components/FabricView";
 import { GitView } from "./src/components/GitView";
+import { SkillsView } from "./src/components/SkillsView";
 import { GraphView } from "./src/components/GraphView";
 import { EvolutionView } from "./src/components/EvolutionView";
 import { LabView } from "./src/components/LabView";
@@ -32,6 +33,7 @@ function App() {
         <If when={state.nav() === "knowledge"}><KnowledgeView state={state} /></If>
         <If when={state.nav() === "fabric"}><FabricView state={state} /></If>
         <If when={state.nav() === "git"}><GitView state={state} /></If>
+        <If when={state.nav() === "skills"}><SkillsView state={state} /></If>
         <If when={state.nav() === "graph"}><GraphView state={state} /></If>
         <If when={state.nav() === "evolution"}><EvolutionView state={state} /></If>
         <If when={state.nav() === "lab"}><LabView state={state} /></If>

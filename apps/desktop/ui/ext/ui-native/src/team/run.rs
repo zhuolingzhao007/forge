@@ -461,7 +461,7 @@ pub(crate) async fn execute_team_task(
     } else {
         task.scope.write.join(", ")
     };
-    let registry = SkillRegistry::load_dir(&resources_dir().join("skills")).unwrap_or_default();
+    let registry = skills::load_registry(&data_dir).unwrap_or_default();
     let dependency_handoffs = {
         let items: Vec<(String, String, String)> = team_map()
             .lock()

@@ -670,3 +670,24 @@ export type GitDiff = {
 };
 
 export type McpServerInfo = { name: string; command: string; args: string[] };
+
+export type SkillInfo = {
+  id: string;
+  version: string;
+  description: string;
+  content: string;
+  phases: string[];
+  requiresTools: string[];
+  maxContextTokens: number;
+  builtin: boolean;
+  source: "builtin" | "overlay";
+};
+
+export type SkillInput = {
+  id: string;
+  description: string;
+  content: string;
+  phases: string[];
+  requiresTools?: string[];
+  maxContextTokens?: number;
+};

@@ -7,6 +7,7 @@ import { createFiles } from "./state/files";
 import { createGit } from "./state/git";
 import { createReview } from "./state/review";
 import { createSettings } from "./state/settings";
+import { createSkills } from "./state/skills";
 import { createTeam } from "./state/team";
 import type { LiveRun, Project, TeamRunState, VerificationItem } from "./types";
 
@@ -30,6 +31,7 @@ export function createAppState() {
   const files = createFiles(core);
   const git = createGit(core);
   const review = createReview(core);
+  const skills = createSkills(core);
   let stashQueue: () => void = () => {};
   /** Switching projects invalidates the cached file tree, graph state and any file review. */
   const selectProject = (p: Project) => {
@@ -206,6 +208,7 @@ export function createAppState() {
     if (id === "graph") void engineering.loadGraphSymbols();
     if (id === "fabric") void engineering.loadFabric();
     if (id === "git") void git.loadGitStatus();
+    if (id === "skills") void skills.loadSkills();
     if (id === "evolution") void engineering.loadEvolution();
     if (id === "lab") void engineering.loadLab();
   };
@@ -331,6 +334,8 @@ export function createAppState() {
     loadRunHunks: review.loadRunHunks, revertRunHunk: review.revertRunHunk,
     runSteps: review.runSteps, runStepsBusy: review.runStepsBusy,
     loadRunSteps: review.loadRunSteps, rollbackRunStep: review.rollbackRunStep,
+    skills: skills.skills, skillsBusy: skills.skillsBusy, loadSkills: skills.loadSkills,
+    saveSkill: skills.saveSkill, deleteSkill: skills.deleteSkill,
     loadGraphSymbols: engineering.loadGraphSymbols, searchGraphSymbols: engineering.searchGraphSymbols,
     setGraphQuery: engineering.setGraphQuery, selectGraphSymbol: engineering.selectGraphSymbol,
     runGraphImpact: engineering.runGraphImpact, setGraphTab: engineering.setGraphTab,
