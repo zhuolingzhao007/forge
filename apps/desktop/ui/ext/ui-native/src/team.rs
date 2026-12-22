@@ -139,21 +139,27 @@ async fn plan_team_worker(
             items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 60, 0.85, false));
         }
         let knowledge = forge.knowledge();
+        let mut applied_memory: Option<(Vec<String>, Vec<String>)> = None;
         if let Ok((fragment, experience_ids, knowledge_ids)) =
             knowledge.context_fragment_with_refs(Some(project_id), 4)
         {
             if !fragment.trim().is_empty() {
                 items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 65, 0.75, false));
-            }
-            if let Err(err) =
-                knowledge.record_applied_memory(run_id, Some(project_id), &experience_ids, &knowledge_ids)
-            {
-                eprintln!("[evolve] failed to record applied memory: {err}");
+                applied_memory = Some((experience_ids, knowledge_ids));
             }
         }
         let budget = forge.evolution().context_budget(6000);
         let system_prompt = match assemble_context(items, budget) {
             Ok(artifact) => {
+                if artifact.manifest.iter().any(|(_, id, _)| id == "project-knowledge") {
+                    if let Some((experience_ids, knowledge_ids)) = &applied_memory {
+                        if let Err(err) =
+                            knowledge.record_applied_memory(run_id, Some(project_id), experience_ids, knowledge_ids)
+                        {
+                            eprintln!("[evolve] failed to record applied memory: {err}");
+                        }
+                    }
+                }
                 forge.record_context_manifest(
                     run_id,
                     Some(project_id),

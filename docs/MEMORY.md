@@ -22,7 +22,7 @@ Forge 的「记忆」页（侧栏「记忆」，`nav = knowledge`，组件 `Know
 
 ## 记录使用
 
-- 注入知识 + 经验时调用 `KnowledgeService::record_applied_memory(run_id, project_id, experience_ids, knowledge_ids)`：更新经验 `last_applied_at`、知识条目 `applied_count/last_applied_at`，并追加一条 `evolution.applied` 事件（payload 含 `experienceIds` 与 `knowledgeIds`）。
+- 仅当 `project-knowledge` 条目真正被预算选中进入 prompt（出现在 `context.manifest.items`）时，调用 `KnowledgeService::record_applied_memory(run_id, project_id, experience_ids, knowledge_ids)`：更新经验 `last_applied_at`、知识条目 `applied_count/last_applied_at`，并追加一条 `evolution.applied` 事件（payload 含 `experienceIds` 与 `knowledgeIds`）；被预算丢弃的条目不计数。
 - 经验反馈（`complete_evolution`）：对带 `observation_kind` 的经验按该浪费是否在本运行复发归因（成功且未复发 +0.05；失败且复发 -0.15；其余不变），无该字段沿用整次运行成败；置信度 ≤ 0.25 自动 deprecated。
 - 「沉淀为知识」(`/knowledge/from_experience`) 调用 `EvolutionService::create_knowledge_candidate` 生成 `candidate` 知识提案，需在进化中心审批/补充实验证据后才会写入 `knowledge_items`。
 

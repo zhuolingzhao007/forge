@@ -88,19 +88,24 @@ pub(crate) fn build_context(
             ));
         }
     }
-    if let Some(run_id) = run_id {
-        if let Err(err) = knowledge.record_applied_memory(
-            run_id,
-            Some(project_id),
-            &applied_experience_ids,
-            &applied_knowledge_ids,
-        ) {
-            eprintln!("[evolve] failed to record applied memory: {err}");
-        }
-    }
     let budget = forge.evolution().context_budget(8000);
     let artifact = assemble_context(items, budget)?;
     if let Some(run_id) = run_id {
+        let included: std::collections::HashSet<&str> =
+            artifact.manifest.iter().map(|(_, id, _)| id.as_str()).collect();
+        let experiences: Vec<String> = applied_experience_ids
+            .into_iter()
+            .filter(|id| included.contains(id.as_str()))
+            .collect();
+        let knowledge_ids: Vec<String> = applied_knowledge_ids
+            .into_iter()
+            .filter(|id| included.contains(id.as_str()))
+            .collect();
+        if let Err(err) =
+            knowledge.record_applied_memory(run_id, Some(project_id), &experiences, &knowledge_ids)
+        {
+            eprintln!("[evolve] failed to record applied memory: {err}");
+        }
         forge.record_context_manifest(
             run_id,
             Some(project_id),

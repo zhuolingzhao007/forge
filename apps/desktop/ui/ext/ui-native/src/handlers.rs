@@ -446,24 +446,31 @@ pub(crate) async fn run_agent_background(
             }
         }
         let knowledge = forge.knowledge();
+        let mut applied_memory: Option<(Vec<String>, Vec<String>)> = None;
         if let Ok((fragment, experience_ids, knowledge_ids)) =
             knowledge.context_fragment_with_refs(Some(project_id.as_str()), 6)
         {
             if !fragment.trim().is_empty() {
                 items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 72, 0.8, false));
-            }
-            if let Err(err) = knowledge.record_applied_memory(
-                &run_id,
-                Some(&project_id),
-                &experience_ids,
-                &knowledge_ids,
-            ) {
-                eprintln!("[evolve] failed to record applied memory: {err}");
+                applied_memory = Some((experience_ids, knowledge_ids));
             }
         }
         let budget = forge.evolution().context_budget(8000);
         let system_prompt = match assemble_context(items, budget) {
             Ok(artifact) => {
+                // Only count memory as applied when the budget actually kept it.
+                if artifact.manifest.iter().any(|(_, id, _)| id == "project-knowledge") {
+                    if let Some((experience_ids, knowledge_ids)) = &applied_memory {
+                        if let Err(err) = knowledge.record_applied_memory(
+                            &run_id,
+                            Some(&project_id),
+                            experience_ids,
+                            knowledge_ids,
+                        ) {
+                            eprintln!("[evolve] failed to record applied memory: {err}");
+                        }
+                    }
+                }
                 forge.record_context_manifest(
                     &run_id,
                     Some(&project_id),
