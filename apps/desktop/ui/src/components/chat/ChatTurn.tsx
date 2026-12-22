@@ -1,4 +1,5 @@
-import { Image, Text, View } from "nsh";
+import { Image, signal, Text, View } from "nsh";
+import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import appIcon from "../../assets/app-icon.png";
 import type { AppState } from "../../store";
@@ -15,7 +16,7 @@ import { AttachmentChip } from "../../ui/attachments";
 import { ActivityDots } from "../../ui/activity";
 import { DiffCard, VerificationCard } from "../../ui/cards";
 import { CopyButton } from "../../ui/copy";
-import { Btn, Chip } from "../../ui/primitives";
+import { Btn, Chip, inputClass } from "../../ui/primitives";
 import { PlanApprovalCard } from "./PlanApprovalCard";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
@@ -82,6 +83,16 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
   const setExpanded = (key: string, value: boolean) => {
     s.expandedTools.update((m) => ({ ...m, [key]: value }));
   };
+  const editing = signal(false);
+  const editText = signal("");
+  const startEdit = () => {
+    editText.set(prompt());
+    editing.set(true);
+  };
+  const saveEdit = async () => {
+    const ok = await s.forkFromTurn(t().id, editText());
+    if (ok) editing.set(false);
+  };
 
   return (
     <View class="flex-col gap-4">
@@ -96,16 +107,52 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
           <View class="flex-row items-center gap-1.5 mb-[3px]">
             <Text class="text-[11.5px] text-muted-foreground">你</Text>
             <View style={{ flex: 1 }} />
+            <If when={!t().live && !editing()}>
+              <Btn variant="pill" onPress={startEdit} testID={"edit-user-" + t().id} style={{ height: 24 }}>
+                <Text class="text-[11px] text-foreground">编辑</Text>
+              </Btn>
+              <Btn variant="pill" onPress={() => void s.forkFromTurn(t().id)} testID={"fork-user-" + t().id} style={{ height: 24 }}>
+                <Text class="text-[11px] text-foreground">分叉</Text>
+              </Btn>
+            </If>
             <CopyButton text={prompt} testID={"copy-user-" + t().id} />
           </View>
           <View class="rounded-[10px] border border-border bg-surface px-3 py-[9px]">
-            <Text class="text-[13px] text-foreground" style={{ lineHeight: 19.5 }}>{prompt()}</Text>
-            <If when={(t().attachments || []).length > 0}>
-              <View class="flex-row flex-wrap gap-1.5 pt-2 mt-2 border-t border-border">
-                <Each of={t().attachments || []} key={(a, i) => a.name + ":" + i}>
-                  {(att) => <AttachmentChip att={() => att()} />}
-                </Each>
+            <If when={editing()}>
+              <View class="flex-col gap-2">
+                <Input
+                  value={editText()}
+                  onChange={(e) => editText.set(e.value)}
+                  multiline
+                  accessibilityLabel="编辑消息"
+                  testID="edit-prompt-input"
+                  class={inputClass}
+                  style={{ minHeight: 70, maxHeight: 200, paddingVertical: 8 }}
+                />
+                <View class="flex-row items-center justify-end gap-2">
+                  <Btn
+                    variant="primary"
+                    disabled={editText().trim() === ""}
+                    onPress={() => void saveEdit()}
+                    testID="edit-prompt-save"
+                  >
+                    <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>保存并重跑（新分支）</Text>
+                  </Btn>
+                  <Btn variant="pill" onPress={() => editing.set(false)} testID="edit-prompt-cancel">
+                    <Text class="text-[12px] text-foreground">取消</Text>
+                  </Btn>
+                </View>
               </View>
+            </If>
+            <If when={!editing()}>
+              <Text class="text-[13px] text-foreground" style={{ lineHeight: 19.5 }}>{prompt()}</Text>
+              <If when={(t().attachments || []).length > 0}>
+                <View class="flex-row flex-wrap gap-1.5 pt-2 mt-2 border-t border-border">
+                  <Each of={t().attachments || []} key={(a, i) => a.name + ":" + i}>
+                    {(att) => <AttachmentChip att={() => att()} />}
+                  </Each>
+                </View>
+              </If>
             </If>
           </View>
         </View>
@@ -123,6 +170,11 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
             <Text class="text-[11.5px] text-muted-foreground">Forge</Text>
             <Chip label="Agent" />
             <View style={{ flex: 1 }} />
+            <If when={!t().live && !running() && prompt().trim() !== ""}>
+              <Btn variant="pill" onPress={() => void s.forkFromTurn(t().id)} testID={"regenerate-" + t().id} style={{ height: 24 }}>
+                <Text class="text-[11px] text-foreground">重新生成</Text>
+              </Btn>
+            </If>
             <If when={text() !== ""}>
               <CopyButton text={text} testID={"copy-assistant-" + t().id} />
             </If>

@@ -320,6 +320,7 @@ export function createAppState() {
     queueFollowUp: chat.queueFollowUp, removeFollowUp: chat.removeFollowUp,
     setApprovalPolicy: chat.setApprovalPolicy, compactContext: chat.compactContext,
     resumeInterrupted: chat.resumeInterrupted,
+    forkFromTurn: chat.forkFromTurn,
     askDeleteTask: chat.askDeleteTask, cancelDeleteTask: chat.cancelDeleteTask, confirmDeleteTask: chat.confirmDeleteTask,
     // attachments
     pickFiles: attachments.pickFiles, pickImages: attachments.pickImages,

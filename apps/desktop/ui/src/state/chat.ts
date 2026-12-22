@@ -369,7 +369,12 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   };
 
   /** Starts one run as a new turn in the viewed task; callers own the composer draft and attachments. */
-  async function startTurn(prompt: string, pendingAtts: ChatAttachment[], restoreText?: string): Promise<boolean> {
+  async function startTurn(
+    prompt: string,
+    pendingAtts: ChatAttachment[],
+    restoreText?: string,
+    contextPrefix?: string,
+  ): Promise<boolean> {
     const p = project();
     if (!p) {
       setNotice("请先在对话框中选择项目");
@@ -398,6 +403,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         approvalPolicy: runPolicy,
         thinkingLevel: runThinking,
         agent: runAgent === "auto" ? undefined : runAgent,
+        contextPrefix: contextPrefix && contextPrefix.trim() !== "" ? contextPrefix : undefined,
         attachments: pendingAtts.map(attachmentPayloadOf),
       });
       const runThread = res.threadId || res.runId;
@@ -453,6 +459,70 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       dispatchFollowUps();
       return false;
     }
+  }
+
+  const clipText = (text: string, max: number): string =>
+    text.length > max ? text.slice(0, max) + "…" : text;
+
+  function buildForkContext(beforeIndex: number): string {
+    const parts: string[] = [];
+    for (const turn of turns().slice(0, beforeIndex)) {
+      if (turn.live) continue;
+      const user = turn.prompt.trim();
+      if (!user) continue;
+      const answer = turn.blocks
+        .filter((b) => b.kind === "text")
+        .map((b) => (b as { kind: "text"; text: string }).text)
+        .join("")
+        .trim();
+      parts.push(`User: ${clipText(user, 1200)}\nAssistant: ${clipText(answer, 1600) || "(no text reply)"}`);
+    }
+    let context = parts.join("\n\n");
+    if (context.length > 6000) context = context.slice(context.length - 6000);
+    return context;
+  }
+
+  /**
+   * Branches the conversation before `turnId` into a new independent task.
+   * Without `editedPrompt` it regenerates the same request; with it, the user edited the message.
+   * The original task stays untouched.
+   */
+  async function forkFromTurn(turnId: string, editedPrompt?: string): Promise<boolean> {
+    if (teamRunning()) {
+      setNotice("团队任务正在执行，请等待完成后再分叉任务");
+      return false;
+    }
+    const list = turns();
+    const idx = list.findIndex((t) => t.id === turnId);
+    if (idx < 0) return false;
+    const target = list[idx];
+    if (target.live) {
+      setNotice("当前任务仍在执行，等待结束后再编辑或重新生成");
+      return false;
+    }
+    const prompt = (editedPrompt !== undefined ? editedPrompt : target.prompt).trim();
+    if (!prompt) {
+      setNotice("消息内容不能为空");
+      return false;
+    }
+    const context = buildForkContext(idx);
+    const keepModel = model();
+    const keepThinking = thinkingLevel();
+    const keepAgent = agent();
+    const keepPolicy = approvalPolicy();
+    stashFollowUps();
+    viewSeq += 1;
+    resetThread();
+    model.set(keepModel);
+    thinkingLevel.set(keepThinking);
+    agent.set(keepAgent);
+    approvalPolicy.set(keepPolicy);
+    deps.clearAttachments();
+    draft.set("");
+    nav.set("chat");
+    const ok = await startTurn(prompt, [], undefined, context);
+    if (ok) setNotice(editedPrompt !== undefined ? "已在新分支中运行编辑后的消息" : "已在新分支中重新生成");
+    return ok;
   }
 
   /** Continues an interrupted chat task in the same thread/Pi session. */
@@ -678,6 +748,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
 
   return {
     loadRun, finishRun, send, retry, cancel, newTask, setApprovalPolicy, compactContext, resumeInterrupted,
+    forkFromTurn,
     queueFollowUp, removeFollowUp, stashFollowUps,
     askDeleteTask, cancelDeleteTask, confirmDeleteTask,
   };

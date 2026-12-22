@@ -48,6 +48,15 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         return Err("prompt is empty".into());
     }
     let prompt = if raw_prompt.is_empty() { "请查看并处理我上传的附件。".to_string() } else { raw_prompt };
+    let context_prefix = params
+        .get("contextPrefix")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    if context_prefix.chars().count() > 8000 {
+        return Err("contextPrefix 不能超过 8000 个字符".into());
+    }
     let requested_thread = params
         .get("threadId")
         .and_then(|v| v.as_str())
@@ -145,7 +154,14 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
             return Err(err);
         }
     };
-    let model_prompt = format!("{prompt}{}", staged.suffix);
+    let model_prompt = if context_prefix.is_empty() {
+        format!("{prompt}{}", staged.suffix)
+    } else {
+        format!(
+            "[Forked conversation context — background only, do not repeat it]\n{context_prefix}\n\n[Current user request]\n{prompt}{}",
+            staged.suffix
+        )
+    };
     let session_id = format!("session-{thread_id}");
     let session_dir = data_dir.join("sessions").join(&session_id);
     let restore = has_session_files(&session_dir);
