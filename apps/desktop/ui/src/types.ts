@@ -695,6 +695,7 @@ export type SkillInfo = {
   phases: string[];
   requiresTools: string[];
   maxContextTokens: number;
+  manual: boolean;
   builtin: boolean;
   source: "builtin" | "overlay";
 };
@@ -706,6 +707,7 @@ export type SkillInput = {
   phases: string[];
   requiresTools?: string[];
   maxContextTokens?: number;
+  manual?: boolean;
 };
 
 export type MentionFile = { path: string };

@@ -4,7 +4,7 @@ import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import type { SkillInfo } from "../types";
 import { NoticeBar, PageHeader, PageScroll, PageView } from "../ui/page";
-import { Btn, Chip, inputClass } from "../ui/primitives";
+import { Btn, Chip, FormSelect, inputClass } from "../ui/primitives";
 
 function preview(text: string): string {
   const trimmed = text.trim();
@@ -19,6 +19,7 @@ export function SkillsView(props: { state: AppState }) {
   const description = signal("");
   const phases = signal("");
   const content = signal("");
+  const manual = signal(false);
 
   const resetForm = () => {
     editingId.set(null);
@@ -26,6 +27,7 @@ export function SkillsView(props: { state: AppState }) {
     description.set("");
     phases.set("");
     content.set("");
+    manual.set(false);
   };
 
   const editSkill = (skill: SkillInfo) => {
@@ -34,6 +36,7 @@ export function SkillsView(props: { state: AppState }) {
     description.set(skill.description);
     phases.set((skill.phases || []).join(", "));
     content.set(skill.content);
+    manual.set(skill.manual === true);
   };
 
   const submit = async () => {
@@ -45,6 +48,7 @@ export function SkillsView(props: { state: AppState }) {
         .split(",")
         .map((p) => p.trim())
         .filter(Boolean),
+      manual: manual(),
     });
     if (ok) resetForm();
   };
@@ -67,7 +71,7 @@ export function SkillsView(props: { state: AppState }) {
             </If>
           </View>
           <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
-            保存会写入数据目录的 skills/&lt;id&gt;/；相同 id 会覆盖内置技能（删除覆盖后恢复内置）。phases 用逗号分隔，留空表示所有阶段可用。
+            保存会写入数据目录的 skills/&lt;id&gt;/；相同 id 会覆盖内置技能（删除覆盖后恢复内置）。phases 用逗号分隔，留空表示所有阶段可用；需要主动触发的技能请选「仅手动」，在对话框输入 / 选择。
           </Text>
           <View class="flex-row gap-2">
             <Input
@@ -98,6 +102,21 @@ export function SkillsView(props: { state: AppState }) {
             class={inputClass}
             style={{ height: 36 }}
           />
+          <View class="flex-row items-center gap-2">
+            <Text class="text-[12px] text-muted-foreground" style={{ width: 64, flexShrink: 0 }}>触发方式</Text>
+            <View style={{ width: 220 }}>
+              <FormSelect
+                value={manual() ? "manual" : "auto"}
+                items={[
+                  { value: "auto", title: "自动（按阶段/Agent 注入）" },
+                  { value: "manual", title: "仅手动（输入 / 选择触发）" },
+                ]}
+                onChange={(v) => manual.set(v === "manual")}
+                accessibilityLabel="技能触发方式"
+                testID="skill-trigger-mode"
+              />
+            </View>
+          </View>
           <Input
             value={content()}
             onChange={(e) => content.set(e.value)}
@@ -143,6 +162,10 @@ export function SkillsView(props: { state: AppState }) {
                 <If when={skill().source === "overlay" && skill().builtin}>
                   <Chip label="覆盖内置" tone="warning" />
                 </If>
+                <Chip
+                  label={skill().manual ? `仅手动 · /${skill().id}` : "自动"}
+                  tone={skill().manual ? "warning" : "default"}
+                />
                 <View class="flex-1" />
                 <Btn variant="pill" onPress={() => editSkill(skill())} testID={"skill-edit-" + skill().id}>
                   <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>编辑</Text>

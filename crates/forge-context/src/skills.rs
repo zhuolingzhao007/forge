@@ -17,6 +17,10 @@ pub struct SkillManifest {
     pub output_schema: Option<String>,
     #[serde(default)]
     pub max_context_tokens: Option<usize>,
+    /// Manual-trigger skills are skipped by automatic phase selection and only
+    /// injected when explicitly requested (e.g. `/skill-id` in chat).
+    #[serde(default)]
+    pub manual: bool,
 }
 
 fn one() -> String {
@@ -32,6 +36,7 @@ pub struct Skill {
     pub phases: Vec<String>,
     pub requires_tools: Vec<String>,
     pub max_context_tokens: usize,
+    pub manual: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -77,6 +82,7 @@ impl SkillRegistry {
                 phases: manifest.phases,
                 requires_tools: manifest.requires_tools,
                 max_context_tokens: manifest.max_context_tokens.unwrap_or(1500),
+                manual: manifest.manual,
             });
         }
         Ok(Self { skills })
@@ -85,7 +91,7 @@ impl SkillRegistry {
     pub fn select_for_phase(&self, phase: &str) -> Vec<&Skill> {
         self.skills
             .iter()
-            .filter(|s| s.phases.is_empty() || s.phases.iter().any(|p| p == phase))
+            .filter(|s| !s.manual && (s.phases.is_empty() || s.phases.iter().any(|p| p == phase)))
             .collect()
     }
 

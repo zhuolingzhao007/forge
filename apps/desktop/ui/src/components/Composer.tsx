@@ -6,12 +6,11 @@ import type { AppState } from "../store";
 import { MAX_ATTACHMENT_BYTES } from "../state/attachments";
 import type { ChatAttachment } from "../types";
 import { PendingAttachmentTile } from "../ui/attachments";
-import { Btn, IconBtn } from "../ui/primitives";
+import { Btn, Chip, IconBtn } from "../ui/primitives";
 import { ApprovalPolicyPopover } from "./ApprovalPolicyPopover";
 import { AgentPopover } from "./AgentPopover";
 import { ModelPopover } from "./ModelPopover";
 import { ProjectPopover } from "./ProjectPopover";
-import { SkillPopover } from "./SkillPopover";
 import { ThinkingPopover } from "./ThinkingPopover";
 
 export type ComposerAttachmentSource = {
@@ -42,9 +41,6 @@ export function Composer(props: {
   onModelChange: (v: string) => void;
   agent?: () => string;
   onAgentChange?: (v: string) => void;
-  skills?: () => string[];
-  onToggleSkill?: (id: string) => void;
-  onClearSkills?: () => void;
   thinking: () => string;
   onThinkingChange: (v: string) => void;
   policy: () => string;
@@ -57,7 +53,6 @@ export function Composer(props: {
   const prefix = () => props.idPrefix || "";
   const projectOpen = signal(false);
   const agentOpen = signal(false);
-  const skillOpen = signal(false);
   const modelOpen = signal(false);
   const thinkingOpen = signal(false);
   const policyOpen = signal(false);
@@ -107,6 +102,57 @@ export function Composer(props: {
       s.clearMentions();
     }
   });
+
+  const slashRef = (): { start: number; end: number; query: string } | null => {
+    const value = props.draft();
+    const caret = Math.min(selection(), value.length);
+    const before = value.slice(0, caret);
+    const at = before.lastIndexOf("/");
+    if (at < 0) return null;
+    if (at > 0 && !/\s/.test(before[at - 1])) return null;
+    const fragment = before.slice(at + 1);
+    if (fragment.length > 40 || /\s/.test(fragment)) return null;
+    return { start: at, end: caret, query: fragment };
+  };
+  const slashVisible = () => !!slashRef() && !mentionRef() && !props.locked();
+  const slashItems = (): { kind: "command" | "skill"; id: string; label: string; desc: string; manual?: boolean }[] => {
+    const ref = slashRef();
+    if (!ref) return [];
+    const q = ref.query.toLowerCase();
+    const commands = [
+      { kind: "command" as const, id: "compact", label: "/compact", desc: "压缩当前对话上下文" },
+      { kind: "command" as const, id: "new", label: "/new", desc: "新建对话任务" },
+      { kind: "command" as const, id: "stop", label: "/stop", desc: "停止当前任务" },
+    ].filter((c) => c.id.includes(q) || c.desc.toLowerCase().includes(q));
+    const skills = s
+      .skills()
+      .filter(
+        (skill) =>
+          skill.id.toLowerCase().includes(q) || (skill.description || "").toLowerCase().includes(q),
+      )
+      .map((skill) => ({
+        kind: "skill" as const,
+        id: skill.id,
+        label: "/" + skill.id,
+        desc: skill.description || (skill.manual ? "仅手动触发" : "自动技能"),
+        manual: skill.manual === true,
+      }));
+    return [...commands, ...skills];
+  };
+  const insertSlashToken = (token: string) => {
+    const ref = slashRef();
+    if (!ref) return;
+    const value = props.draft();
+    const insert = token + " ";
+    const next = value.slice(0, ref.start) + insert + value.slice(ref.end);
+    props.draft.set(next);
+    const pos = ref.start + insert.length;
+    selection.set(pos);
+    setTimeout(() => {
+      const input = props.inputRef();
+      if (input) input.setSelection(pos);
+    }, 0);
+  };
 
   const insertPastedText = (text: string) => {
     const ref = props.inputRef();
@@ -184,6 +230,40 @@ export function Composer(props: {
           </View>
         </If>
 
+        <If when={slashVisible()}>
+          <View class="flex-col border-b border-border bg-surface px-2.5 py-1.5">
+            <View class="flex-row items-center gap-1.5 pb-1">
+              <View class="text-accent">
+                <Icon name="terminal" size={12} />
+              </View>
+              <Text class="text-[11px] text-faint">命令与技能（输入 / 筛选，点击或回车选择后插入）</Text>
+            </View>
+            <Scroll class="flex-col" style={{ maxHeight: 190 }}>
+              <Each of={slashItems()} key={(item) => item.kind + ":" + item.id}>
+                {(item) => (
+                  <Btn
+                    variant="item"
+                    onPress={() => insertSlashToken(item().label)}
+                    testID={"slash-item-" + item().kind + "-" + item().id}
+                  >
+                    <Icon name={item().kind === "skill" ? "sparkles" : "terminal"} size={12} />
+                    <Text class="font-mono text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>
+                      {item().label}
+                    </Text>
+                    <If when={!!item().manual}>
+                      <Chip label="仅手动" tone="warning" />
+                    </If>
+                    <Text class="text-[11px] text-muted-foreground flex-1 truncate">{item().desc}</Text>
+                  </Btn>
+                )}
+              </Each>
+              <If when={slashItems().length === 0}>
+                <Text class="text-[11.5px] text-muted-foreground px-1 py-1">没有匹配的命令或技能</Text>
+              </If>
+            </Scroll>
+          </View>
+        </If>
+
         <View class="px-[15px] pt-[11px] pb-1">
           <Input
             ref={props.inputRef}
@@ -191,6 +271,11 @@ export function Composer(props: {
             onChange={(e) => props.draft.set(e.value)}
             onSelectionChange={(e) => selection.set(e.start)}
             onSubmit={() => {
+              if (slashVisible()) {
+                const items = slashItems();
+                if (items.length > 0) insertSlashToken(items[0].label);
+                return;
+              }
               if (!props.busy()) props.onSend();
               else if (props.onQueue) props.onQueue();
             }}
@@ -264,17 +349,6 @@ export function Composer(props: {
                   onChange={props.onAgentChange || (() => {})}
                   open={agentOpen}
                   setOpen={agentOpen.set}
-                  disabled={selectorsDisabled()}
-                />
-              </If>
-              <If when={!!props.skills}>
-                <SkillPopover
-                  state={s}
-                  value={props.skills || (() => [])}
-                  onToggle={props.onToggleSkill || (() => {})}
-                  onClear={props.onClearSkills}
-                  open={skillOpen}
-                  setOpen={skillOpen.set}
                   disabled={selectorsDisabled()}
                 />
               </If>

@@ -92,6 +92,7 @@ fn skill_json(skill: &Skill, builtin: bool, overlaid: bool) -> Value {
         "phases": skill.phases,
         "requiresTools": skill.requires_tools,
         "maxContextTokens": skill.max_context_tokens,
+        "manual": skill.manual,
         "builtin": builtin,
         "source": if overlaid { "overlay" } else { "builtin" },
     })
@@ -110,7 +111,7 @@ pub(crate) fn list_route(data_dir: &Path) -> Result<String, String> {
     Ok(json!({"skills": skills}).to_string())
 }
 
-/// `/skills/save { id, description, content, phases?, requiresTools?, maxContextTokens? }`
+/// `/skills/save { id, description, content, phases?, requiresTools?, maxContextTokens?, manual? }`
 pub(crate) fn save_route(data_dir: &Path, params: &Value) -> Result<String, String> {
     let id = safe_skill_id(params.get("id").and_then(|v| v.as_str()).ok_or("missing id")?)?;
     let description = single_line(
@@ -134,6 +135,7 @@ pub(crate) fn save_route(data_dir: &Path, params: &Value) -> Result<String, Stri
         .and_then(|v| v.as_u64())
         .map(|n| n.clamp(100, 8000) as usize)
         .unwrap_or(1500);
+    let manual = params.get("manual").and_then(|v| v.as_bool()).unwrap_or(false);
 
     let dir = data_dir.join("skills").join(&id);
     std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建技能目录: {e}"))?;
@@ -145,11 +147,12 @@ pub(crate) fn save_route(data_dir: &Path, params: &Value) -> Result<String, Stri
     );
     std::fs::write(dir.join("SKILL.md"), frontmatter).map_err(|e| e.to_string())?;
     let manifest = format!(
-        "id = {}\nversion = \"1.0.0\"\ncategory = \"\"\nphases = [{}]\nrequires_tools = [{}]\nmax_context_tokens = {}\n",
+        "id = {}\nversion = \"1.0.0\"\ncategory = \"\"\nphases = [{}]\nrequires_tools = [{}]\nmax_context_tokens = {}\nmanual = {}\n",
         toml_string(&id),
         phases.iter().map(|p| toml_string(p)).collect::<Vec<_>>().join(", "),
         requires_tools.iter().map(|t| toml_string(t)).collect::<Vec<_>>().join(", "),
         max_tokens,
+        manual,
     );
     std::fs::write(dir.join("manifest.toml"), manifest).map_err(|e| e.to_string())?;
 

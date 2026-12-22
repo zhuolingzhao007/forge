@@ -83,12 +83,29 @@ export function ChatPanel(props: { state: AppState }) {
       void s.cancel();
       return;
     }
-    const skillMatch = command.match(/^\/skill\s+(\S+)\s+([\s\S]+)$/);
-    if (skillMatch) {
-      s.setChatSkills([skillMatch[1]]);
-      s.draft.set(skillMatch[2].trim());
+    const availableSkills = s.skills();
+    const skillIds: string[] = [];
+    let rest = command;
+    while (rest.startsWith("/") && skillIds.length < 8) {
+      const match = rest.match(/^\/([A-Za-z0-9_-]+)(?:\s+|$)/);
+      if (!match) break;
+      const id = match[1];
+      if (!availableSkills.some((skill) => skill.id === id)) break;
+      skillIds.push(id);
+      rest = rest.slice(match[0].length).trimStart();
+    }
+    if (skillIds.length > 0) {
+      if (!rest) {
+        s.setNotice("请在技能后输入任务描述，例如 /" + skillIds[0] + " 帮我审查这次改动");
+        return;
+      }
+      s.draft.set("");
       autoScroll.set(true);
-      void s.send();
+      void s.send(rest, skillIds);
+      return;
+    }
+    if (command.startsWith("/") && !command.includes(" ")) {
+      s.setNotice(`未知命令或技能：${command}（输入 / 查看可用命令与技能）`);
       return;
     }
     autoScroll.set(true);
@@ -257,9 +274,6 @@ export function ChatPanel(props: { state: AppState }) {
         onModelChange={s.setModel}
         agent={s.agent}
         onAgentChange={s.setAgent}
-        skills={s.chatSkills}
-        onToggleSkill={s.toggleChatSkill}
-        onClearSkills={s.clearChatSkills}
         thinking={s.thinkingLevel}
         onThinkingChange={s.setThinkingLevel}
         policy={s.approvalPolicy}

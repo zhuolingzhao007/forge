@@ -278,15 +278,6 @@ export function createAppState() {
   const setAgent = (value: string) => {
     core.agent.set(value);
   };
-  const setChatSkills = (ids: string[]) => {
-    core.chatSkills.set(ids);
-  };
-  const toggleChatSkill = (id: string) => {
-    core.chatSkills.update((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
-  };
-  const clearChatSkills = () => {
-    core.chatSkills.set([]);
-  };
   const openOnboarding = () => {
     core.onboardingOpen.set(true);
   };
@@ -307,7 +298,6 @@ export function createAppState() {
     projects: core.projects, runs: core.runs, models: core.models, providers: core.providers,
     settings: core.settings, project: core.project, model: core.model, thinkingLevel: core.thinkingLevel, agent: core.agent, approvalPolicy: core.approvalPolicy, draft: core.draft, busy: core.busy,
     agents: agents.agents, agentsLoaded: agents.agentsLoaded, loadAgents: agents.loadAgents, setAgent,
-    chatSkills: core.chatSkills, setChatSkills, toggleChatSkill, clearChatSkills,
     approvalRules: approvals.approvalRules, approvalRulesBusy: approvals.approvalRulesBusy,
     loadApprovalRules: approvals.loadApprovalRules, clearApprovalRules: approvals.clearApprovalRules,
     onboardingOpen: core.onboardingOpen, openOnboarding, completeOnboarding: settings.completeOnboarding,
@@ -322,7 +312,7 @@ export function createAppState() {
     projectTreeTruncated: core.projectTreeTruncated, treeExpanded: core.treeExpanded,
     reviewPath: core.reviewPath, reviewContent: core.reviewContent, reviewBinary: core.reviewBinary,
     reviewTruncated: core.reviewTruncated, reviewError: core.reviewError, reviewLoading: core.reviewLoading,
-    notice: core.notice, taskAlerts: core.taskAlerts, backendOk: core.backendOk,
+    notice: core.notice, setNotice: core.setNotice, taskAlerts: core.taskAlerts, backendOk: core.backendOk,
     knowledgeItems: core.knowledgeItems, experiences: core.experiences, knowledgeBusy: core.knowledgeBusy,
     verifyBusy: core.verifyBusy, verifyResult: core.verifyResult, expandedTools: core.expandedTools,
     pendingDelete: core.pendingDelete, deleteBusy: core.deleteBusy, deleteError: core.deleteError,

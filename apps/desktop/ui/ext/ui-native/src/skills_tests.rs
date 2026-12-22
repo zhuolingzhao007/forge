@@ -44,6 +44,16 @@ fn skills_routes_save_override_delete_and_validate() {
         &json!({"id": "review-changes", "description": "Overridden review", "content": "# Custom review"}),
     )
     .unwrap();
+    let manual = save_route(
+        &data_dir,
+        &json!({"id": "manual-only", "description": "Only via slash", "content": "# Manual", "manual": true}),
+    )
+    .unwrap();
+    let manual: Value = serde_json::from_str(&manual).unwrap();
+    assert_eq!(manual["skill"]["manual"], true);
+    let registry = load_registry(&data_dir).unwrap();
+    assert!(registry.select_for_phase("implement").iter().all(|s| s.id != "manual-only"));
+    assert_eq!(registry.get("manual-only").unwrap().manual, true);
     let listed = call_list(&data_dir);
     let review = listed["skills"].as_array().unwrap().iter().find(|s| s["id"] == "review-changes").unwrap();
     assert_eq!(review["source"], "overlay");
