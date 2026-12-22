@@ -278,6 +278,15 @@ export function createAppState() {
   const setAgent = (value: string) => {
     core.agent.set(value);
   };
+  const setChatSkills = (ids: string[]) => {
+    core.chatSkills.set(ids);
+  };
+  const toggleChatSkill = (id: string) => {
+    core.chatSkills.update((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
+  };
+  const clearChatSkills = () => {
+    core.chatSkills.set([]);
+  };
   const openOnboarding = () => {
     core.onboardingOpen.set(true);
   };
@@ -288,6 +297,7 @@ export function createAppState() {
 
   void settings.refreshBootstrap();
   void agents.loadAgents();
+  void skills.loadSkills();
   setInterval(() => {
     void pollLive();
   }, 260);
@@ -297,6 +307,7 @@ export function createAppState() {
     projects: core.projects, runs: core.runs, models: core.models, providers: core.providers,
     settings: core.settings, project: core.project, model: core.model, thinkingLevel: core.thinkingLevel, agent: core.agent, approvalPolicy: core.approvalPolicy, draft: core.draft, busy: core.busy,
     agents: agents.agents, agentsLoaded: agents.agentsLoaded, loadAgents: agents.loadAgents, setAgent,
+    chatSkills: core.chatSkills, setChatSkills, toggleChatSkill, clearChatSkills,
     approvalRules: approvals.approvalRules, approvalRulesBusy: approvals.approvalRulesBusy,
     loadApprovalRules: approvals.loadApprovalRules, clearApprovalRules: approvals.clearApprovalRules,
     onboardingOpen: core.onboardingOpen, openOnboarding, completeOnboarding: settings.completeOnboarding,

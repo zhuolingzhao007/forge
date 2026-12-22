@@ -83,6 +83,14 @@ export function ChatPanel(props: { state: AppState }) {
       void s.cancel();
       return;
     }
+    const skillMatch = command.match(/^\/skill\s+(\S+)\s+([\s\S]+)$/);
+    if (skillMatch) {
+      s.setChatSkills([skillMatch[1]]);
+      s.draft.set(skillMatch[2].trim());
+      autoScroll.set(true);
+      void s.send();
+      return;
+    }
     autoScroll.set(true);
     void s.send();
   };
@@ -249,6 +257,9 @@ export function ChatPanel(props: { state: AppState }) {
         onModelChange={s.setModel}
         agent={s.agent}
         onAgentChange={s.setAgent}
+        skills={s.chatSkills}
+        onToggleSkill={s.toggleChatSkill}
+        onClearSkills={s.clearChatSkills}
         thinking={s.thinkingLevel}
         onThinkingChange={s.setThinkingLevel}
         policy={s.approvalPolicy}

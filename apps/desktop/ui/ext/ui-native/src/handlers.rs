@@ -48,6 +48,24 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         return Err("prompt is empty".into());
     }
     let prompt = if raw_prompt.is_empty() { "请查看并处理我上传的附件。".to_string() } else { raw_prompt };
+    let selected_skills: Vec<String> = params
+        .get("skills")
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            let mut out: Vec<String> = Vec::new();
+            for item in list {
+                if let Some(id) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    if !out.iter().any(|x| x == id) {
+                        out.push(id.to_string());
+                    }
+                }
+            }
+            out
+        })
+        .unwrap_or_default();
+    if selected_skills.len() > 8 {
+        return Err("一次最多选择 8 个技能".into());
+    }
     let context_prefix = params
         .get("contextPrefix")
         .and_then(|v| v.as_str())
@@ -97,6 +115,14 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         .map(|p| if valid_approval_policy(p) { Ok(p.to_string()) } else { Err(format!("无效的审批策略: {p}")) })
         .transpose()?;
     let forge = forge_for(data_dir)?;
+    if !selected_skills.is_empty() {
+        let registry = skills::load_registry(data_dir).unwrap_or_default();
+        for id in &selected_skills {
+            if registry.get(id).is_none() {
+                return Err(format!("技能不存在: {id}"));
+            }
+        }
+    }
     let agent = match &requested_agent {
         Some(id) => {
             let registry = forge.agents();
@@ -252,6 +278,7 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
             thinking_level,
             approval_policy,
             agent,
+            selected_skills,
             lease_guard,
         )
         .await;
@@ -276,10 +303,12 @@ pub(crate) async fn run_agent_background(
     thinking_level: String,
     approval_policy: String,
     agent: Option<forge_domain::AgentRevision>,
+    selected_skills: Vec<String>,
     mut lease_guard: forge_application::RunLeaseGuard,
 ) {
     let requested_model = model.clone();
     let agent_id_value = agent.as_ref().map(|r| r.agent_id.to_string());
+    let selected_skills_payload = selected_skills.clone();
     let generation = lease_guard.generation();
     let owner = lease_guard.owner().to_string();
     let mut used_skills: Vec<String> = Vec::new();
@@ -341,19 +370,27 @@ pub(crate) async fn run_agent_background(
             items.push(item);
         }
         let agent_skill_ids = agent.as_ref().map(|r| r.skills.all()).unwrap_or_default();
-        if !agent_skill_ids.is_empty() {
-            for skill_id in agent_skill_ids.iter().take(4) {
-                if let Some(skill) = registry.get(skill_id) {
-                    if !used_skills.iter().any(|s| s == &skill.id) {
-                        used_skills.push(skill.id.clone());
-                        items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 70, 0.9, false));
-                    }
-                }
-            }
+        let mut skill_ids: Vec<String> = if !selected_skills.is_empty() {
+            selected_skills.iter().take(8).cloned().collect()
+        } else if !agent_skill_ids.is_empty() {
+            agent_skill_ids.iter().take(4).cloned().collect()
         } else {
-            for skill in registry.select_for_phase("implement").into_iter().take(2) {
-                used_skills.push(skill.id.clone());
-                items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 70, 0.9, false));
+            Vec::new()
+        };
+        if skill_ids.is_empty() {
+            skill_ids = registry
+                .select_for_phase("implement")
+                .into_iter()
+                .take(2)
+                .map(|s| s.id.clone())
+                .collect();
+        }
+        for skill_id in &skill_ids {
+            if let Some(skill) = registry.get(skill_id) {
+                if !used_skills.iter().any(|s| s == &skill.id) {
+                    used_skills.push(skill.id.clone());
+                    items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 70, 0.9, false));
+                }
             }
         }
         let knowledge = forge.knowledge();
@@ -684,6 +721,7 @@ pub(crate) async fn run_agent_background(
             "approvalPolicy": approval_policy,
             "thinkingLevel": thinking_level,
             "skills": used_skills,
+            "selectedSkills": selected_skills_payload,
             "agentId": agent_id_value,
             "modelRef": requested_model.map(|(provider, id)| json!({"provider": provider, "id": id})),
         });
@@ -786,6 +824,7 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
     let mut thread_id: Option<String> = None;
     let mut attachments: Vec<Value> = Vec::new();
     let mut skills: Vec<String> = Vec::new();
+    let mut selected_skills: Vec<String> = Vec::new();
     let mut segments: Vec<Value> = Vec::new();
     let mut context_usage: Option<Value> = None;
     for event in &events {
@@ -820,6 +859,9 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
                 }
                 if let Some(arr) = v.get("skills").and_then(|x| x.as_array()) {
                     skills = arr.iter().filter_map(|s| s.as_str()).map(str::to_string).collect();
+                }
+                if let Some(arr) = v.get("selectedSkills").and_then(|x| x.as_array()) {
+                    selected_skills = arr.iter().filter_map(|s| s.as_str()).map(str::to_string).collect();
                 }
                 if let Some(cu) = v.get("contextUsage").filter(|x| x.is_object()) {
                     context_usage = Some(cu.clone());
@@ -914,6 +956,7 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
         "model": model,
         "modelRef": model_ref,
         "skills": skills,
+        "selectedSkills": selected_skills,
         "thinkingLevel": thinking_level.unwrap_or(default_thinking),
         "approvalPolicy": approval_policy,
         "agentId": agent_id,

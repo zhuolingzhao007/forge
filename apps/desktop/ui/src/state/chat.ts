@@ -20,6 +20,7 @@ type ThreadConfig = {
   approvalPolicy: string;
   thinkingLevel: string;
   agent: string;
+  skills: string[];
 };
 
 /** Single-run chat lifecycle: sending, finishing, cancelling, loading history, parallel tasks. */
@@ -28,7 +29,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     runs, projects, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, followUps, live,
     activeRuns, liveRuns, attachments, nav, setNotice, taskAlerts, activeTeamRun, teamActiveRunId, modelSpec, applyDetail, resetThread, clearRunDetail,
     teamRun, teamRunId, pendingDelete, deleteBusy, deleteError, approvalPolicy, teamApprovalPolicy,
-    model, thinkingLevel, agent, settings, files, toolCalls, runMeta,
+    model, thinkingLevel, agent, chatSkills, settings, files, toolCalls, runMeta,
   } = core;
 
   let turnSeq = 0;
@@ -127,6 +128,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       }
       if (detail.thinkingLevel) thinkingLevel.set(detail.thinkingLevel);
       agent.set(detail.agentId || "auto");
+      chatSkills.set(detail.selectedSkills || []);
       const fallbackPrompt = currentPrompt();
       const turn = turnFromDetail(detail, fallbackPrompt);
       const activeTurnId = turns().filter((t) => t.live).slice(-1)[0]?.id || turn.id;
@@ -153,6 +155,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
           approvalPolicy: detail.approvalPolicy || existing.approvalPolicy,
           thinkingLevel: detail.thinkingLevel || existing.thinkingLevel,
           agent: detail.agentId || existing.agent,
+          skills: detail.selectedSkills || existing.skills,
         });
       }
       live.set(null);
@@ -210,6 +213,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         approvalPolicy: cfg.approvalPolicy,
         thinkingLevel: cfg.thinkingLevel,
         agent: cfg.agent === "auto" ? undefined : cfg.agent,
+        skills: cfg.skills.length > 0 ? cfg.skills : undefined,
         attachments: item.attachments.map(attachmentPayloadOf),
       });
       const runThread = res.threadId || thread;
@@ -321,6 +325,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       );
       thinkingLevel.set(latest.thinkingLevel || settings().thinkingLevel || "medium");
       agent.set(latest.agentId || "auto");
+      chatSkills.set(latest.selectedSkills || []);
       turns.set(loadedTurns);
       applyDetail(latest);
       // Keep tool calls from every run of the task so team-run diffs stay reviewable.
@@ -355,6 +360,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
           approvalPolicy: latest.approvalPolicy || "allow",
           thinkingLevel: latest.thinkingLevel || settings().thinkingLevel || "medium",
           agent: latest.agentId || "auto",
+          skills: latest.selectedSkills || [],
         });
       }
       if (runningEntry) {
@@ -389,6 +395,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     const runPolicy = approvalPolicy();
     const runThinking = thinkingLevel();
     const runAgent = agent();
+    const runSkills = chatSkills();
     const view = viewSeq;
     const turnId = "turn-" + Date.now() + "-" + (++turnSeq);
     currentPrompt.set(prompt);
@@ -407,6 +414,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         approvalPolicy: runPolicy,
         thinkingLevel: runThinking,
         agent: runAgent === "auto" ? undefined : runAgent,
+        skills: runSkills.length > 0 ? runSkills : undefined,
         contextPrefix: contextPrefix && contextPrefix.trim() !== "" ? contextPrefix : undefined,
         attachments: pendingAtts.map(attachmentPayloadOf),
       });
@@ -420,6 +428,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         approvalPolicy: runPolicy,
         thinkingLevel: runThinking,
         agent: runAgent,
+        skills: runSkills,
       });
       runs.update((list) => [
         {
@@ -509,6 +518,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     const keepModel = model();
     const keepThinking = thinkingLevel();
     const keepAgent = agent();
+    const keepSkills = chatSkills();
     const keepPolicy = approvalPolicy();
     stashFollowUps();
     viewSeq += 1;
@@ -516,6 +526,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     model.set(keepModel);
     thinkingLevel.set(keepThinking);
     agent.set(keepAgent);
+    chatSkills.set(keepSkills);
     approvalPolicy.set(keepPolicy);
     deps.clearAttachments();
     draft.set("");

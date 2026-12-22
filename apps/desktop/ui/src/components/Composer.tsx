@@ -11,6 +11,7 @@ import { ApprovalPolicyPopover } from "./ApprovalPolicyPopover";
 import { AgentPopover } from "./AgentPopover";
 import { ModelPopover } from "./ModelPopover";
 import { ProjectPopover } from "./ProjectPopover";
+import { SkillPopover } from "./SkillPopover";
 import { ThinkingPopover } from "./ThinkingPopover";
 
 export type ComposerAttachmentSource = {
@@ -41,6 +42,9 @@ export function Composer(props: {
   onModelChange: (v: string) => void;
   agent?: () => string;
   onAgentChange?: (v: string) => void;
+  skills?: () => string[];
+  onToggleSkill?: (id: string) => void;
+  onClearSkills?: () => void;
   thinking: () => string;
   onThinkingChange: (v: string) => void;
   policy: () => string;
@@ -53,6 +57,7 @@ export function Composer(props: {
   const prefix = () => props.idPrefix || "";
   const projectOpen = signal(false);
   const agentOpen = signal(false);
+  const skillOpen = signal(false);
   const modelOpen = signal(false);
   const thinkingOpen = signal(false);
   const policyOpen = signal(false);
@@ -259,6 +264,17 @@ export function Composer(props: {
                   onChange={props.onAgentChange || (() => {})}
                   open={agentOpen}
                   setOpen={agentOpen.set}
+                  disabled={selectorsDisabled()}
+                />
+              </If>
+              <If when={!!props.skills}>
+                <SkillPopover
+                  state={s}
+                  value={props.skills || (() => [])}
+                  onToggle={props.onToggleSkill || (() => {})}
+                  onClear={props.onClearSkills}
+                  open={skillOpen}
+                  setOpen={skillOpen.set}
                   disabled={selectorsDisabled()}
                 />
               </If>

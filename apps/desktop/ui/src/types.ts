@@ -353,6 +353,7 @@ export type RunDetail = {
   model: string;
   modelRef?: { provider: string; id: string } | null;
   skills?: string[];
+  selectedSkills?: string[];
   thinkingLevel?: string;
   approvalPolicy?: string;
   agentId?: string | null;
