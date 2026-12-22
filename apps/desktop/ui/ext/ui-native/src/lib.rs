@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod agents;
 mod attachments;
 mod compact;
 mod engineering;
@@ -576,6 +577,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         "/skills" => skills::list_route(&data_dir),
         "/skills/save" => skills::save_route(&data_dir, &params),
         "/skills/delete" => skills::delete_route(&data_dir, &params),
+        "/agents" => agents::list_route(&data_dir),
         "/thread/compact" => {
             let data_dir = data_dir.clone();
             let (tx, rx) = std::sync::mpsc::channel();

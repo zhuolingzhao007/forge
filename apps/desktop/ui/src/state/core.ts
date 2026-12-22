@@ -54,6 +54,8 @@ export function createCore() {
   const approvalPolicy = signal("allow");
   /** Reasoning effort of the current conversation (not global). */
   const thinkingLevel = signal("medium");
+  /** Active agent preset id for the current conversation (not global). */
+  const agent = signal("auto");
   const draft = signal("");
   const busy = signal(false);
   const currentRun = signal<string | null>(null);
@@ -179,6 +181,7 @@ export function createCore() {
     approvalPolicy.set("allow");
     model.set(settings().model || "auto");
     thinkingLevel.set(settings().thinkingLevel || "medium");
+    agent.set("auto");
     clearRunState();
   };
 
@@ -206,7 +209,7 @@ export function createCore() {
   };
 
   return {
-    projects, runs, models, providers, settings, project, model, approvalPolicy, thinkingLevel, draft, busy, currentRun, selectedRun,
+    projects, runs, models, providers, settings, project, model, approvalPolicy, thinkingLevel, agent, draft, busy, currentRun, selectedRun,
     threadId, currentPrompt, turns, followUps, live, activeRuns, liveRuns, events, toolCalls, files, report, verification, plan, runMeta, usage, contextUsage,
     settingsOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav, inspectorOpen,
     inspectorTab, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,

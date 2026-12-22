@@ -58,11 +58,17 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
             return Err("invalid threadId".into());
         }
     }
-    let model = params.get("model").and_then(|m| {
+    let mut model = params.get("model").and_then(|m| {
         let provider = m.get("provider")?.as_str()?.to_string();
         let id = m.get("id")?.as_str()?.to_string();
         Some((provider, id))
     });
+    let requested_agent = params
+        .get("agent")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !matches!(*s, "auto" | "default"))
+        .map(str::to_string);
     let settings = load_ui_settings(data_dir);
     let context_mode = settings.context_mode.unwrap_or(false);
     let default_thinking = settings
@@ -82,6 +88,35 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         .map(|p| if valid_approval_policy(p) { Ok(p.to_string()) } else { Err(format!("无效的审批策略: {p}")) })
         .transpose()?;
     let forge = forge_for(data_dir)?;
+    let agent = match &requested_agent {
+        Some(id) => {
+            let registry = forge.agents();
+            let def = registry.get(id).map_err(|e| e.to_string())?;
+            if def.status == forge_domain::AgentDefinitionStatus::Archived {
+                return Err(format!("agent 已归档: {}", def.id));
+            }
+            Some(
+                registry
+                    .revision(def.id.as_str(), def.active_revision)
+                    .map_err(|e| e.to_string())?,
+            )
+        }
+        None => None,
+    };
+    let agent_id_value = agent.as_ref().map(|r| r.agent_id.to_string());
+    if model.is_none() {
+        if let Some(rev) = &agent {
+            if let (Some(provider), Some(model_id)) = (&rev.model_policy.provider, &rev.model_policy.model) {
+                if !provider.trim().is_empty()
+                    && !model_id.trim().is_empty()
+                    && provider != "auto"
+                    && model_id != "auto"
+                {
+                    model = Some((provider.clone(), model_id.clone()));
+                }
+            }
+        }
+    }
     let project = forge.projects.open_project(&workspace).map_err(|e| e.to_string())?;
     let mut run = forge
         .runs
@@ -125,7 +160,7 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         "worktree": false,
         "verify": null,
         "mission": null,
-        "agent": null,
+        "agent": agent_id_value.clone(),
         "conversation": null,
         "prompt": prompt.clone(),
         "base_revision": null,
@@ -200,6 +235,7 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
             context_mode,
             thinking_level,
             approval_policy,
+            agent,
             lease_guard,
         )
         .await;
@@ -223,9 +259,11 @@ pub(crate) async fn run_agent_background(
     context_mode: bool,
     thinking_level: String,
     approval_policy: String,
+    agent: Option<forge_domain::AgentRevision>,
     mut lease_guard: forge_application::RunLeaseGuard,
 ) {
     let requested_model = model.clone();
+    let agent_id_value = agent.as_ref().map(|r| r.agent_id.to_string());
     let generation = lease_guard.generation();
     let owner = lease_guard.owner().to_string();
     let mut used_skills: Vec<String> = Vec::new();
@@ -252,19 +290,36 @@ pub(crate) async fn run_agent_background(
         let invocation_id = format!("invocation-{run_id}");
         let registry = skills::load_registry(&data_dir).unwrap_or_default();
         const BASE_INSTRUCTIONS: &str = "You are Forge's coding agent. Read files before editing; read_file returns a `[metadata]` JSON line whose `sha256` field (BLAKE3, whole file) must be passed verbatim as expected_hash to edit_file/write_file. Never compute hashes externally. Never modify source files through run_command (no python/sed heredocs, redirection or tee): always use edit_file/write_file so write scope, conflict checks and the edit journal apply. Stay inside the workspace. Be efficient: search first and read only relevant line ranges with read_file offset/limit; implement the change and run tests instead of reading unrelated files. For multi-step tasks or changes touching multiple files, call submit_plan first with a concise plan; the user approves or rejects it before you edit, so wait for the result and revise on rejection. When a decision or missing requirement would change the implementation and the code cannot resolve it, call ask_user with a concise question and 2-6 short options instead of guessing. Do not stop until the requested task is complete. If external tools or resources are needed, discover configured MCP servers with mcp_list_tools / mcp_list_resources, then use mcp_call / mcp_read_resource. Keep answers concise.";
-        let base_instructions = if context_mode {
+        let mut base_instructions = if context_mode {
             format!("{BASE_INSTRUCTIONS}\n\n{CONTEXT_MODE_INSTRUCTIONS}")
         } else {
             BASE_INSTRUCTIONS.to_string()
         };
+        if let Some(rev) = &agent {
+            if !rev.instructions.trim().is_empty() {
+                base_instructions = format!("{}\n\n{}", rev.instructions.trim(), base_instructions);
+            }
+        }
         let mut items = vec![
             ContextItem::new("base-instructions", "instruction", base_instructions, 100, 1.0, true),
             ContextItem::new("objective", "objective", prompt.clone(), 90, 1.0, true),
         ];
         items.extend(project_instruction_items(&workspace, 85));
-        for skill in registry.select_for_phase("implement").into_iter().take(2) {
-            used_skills.push(skill.id.clone());
-            items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 70, 0.9, false));
+        let agent_skill_ids = agent.as_ref().map(|r| r.skills.all()).unwrap_or_default();
+        if !agent_skill_ids.is_empty() {
+            for skill_id in agent_skill_ids.iter().take(4) {
+                if let Some(skill) = registry.get(skill_id) {
+                    if !used_skills.iter().any(|s| s == &skill.id) {
+                        used_skills.push(skill.id.clone());
+                        items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 70, 0.9, false));
+                    }
+                }
+            }
+        } else {
+            for skill in registry.select_for_phase("implement").into_iter().take(2) {
+                used_skills.push(skill.id.clone());
+                items.push(ContextItem::new(&skill.id, "skill", format!("{}\n{}", skill.description, skill.content), 70, 0.9, false));
+            }
         }
         let knowledge = forge.knowledge();
         if let Ok((fragment, ids)) = knowledge.context_fragment_with_ids(Some(project_id.as_str()), 6) {
@@ -276,6 +331,18 @@ pub(crate) async fn run_agent_background(
             }
         }
         let system_prompt = assemble_context(items, 6000).map(|a| a.text).unwrap_or_else(|_| "You are Forge's coding agent.".into());
+        let mut tools = match &agent {
+            Some(rev) => {
+                let available = session_tool_names(context_mode);
+                let refs: Vec<&str> = available.iter().map(String::as_str).collect();
+                forge_application::resolve_agent_tools(rev, &refs).tools
+            }
+            None => session_tool_names(context_mode),
+        };
+        if context_mode && agent.is_some() {
+            let allow_exec = tools.iter().any(|name| name == "run_command");
+            forge_tools::extend_context_tools(&mut tools, allow_exec);
+        }
         let session_dir = data_dir.join("sessions").join(&session_id);
         let created = runtime
             .create_session(SessionCreateParams {
@@ -286,7 +353,7 @@ pub(crate) async fn run_agent_background(
                 model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
                 thinking_level: Some(thinking_level.clone()),
                 skills: vec![],
-                tools: session_tool_names(context_mode),
+                tools,
                 persistence: Some(SessionPersistence {
                     mode: "persistent".into(),
                     directory: Some(session_dir.to_string_lossy().into_owned()),
@@ -581,6 +648,7 @@ pub(crate) async fn run_agent_background(
             "approvalPolicy": approval_policy,
             "thinkingLevel": thinking_level,
             "skills": used_skills,
+            "agentId": agent_id_value,
             "modelRef": requested_model.map(|(provider, id)| json!({"provider": provider, "id": id})),
         });
         let _ = forge.storage.append_event(NewEvent {
@@ -678,6 +746,7 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
     let mut model = String::new();
     let mut model_ref: Option<Value> = None;
     let mut thinking_level: Option<String> = None;
+    let mut agent_id: Option<String> = None;
     let mut thread_id: Option<String> = None;
     let mut attachments: Vec<Value> = Vec::new();
     let mut skills: Vec<String> = Vec::new();
@@ -706,6 +775,9 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
                 }
                 if let Some(t) = v.get("thinkingLevel").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
                     thinking_level = Some(t.to_string());
+                }
+                if let Some(a) = v.get("agentId").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                    agent_id = Some(a.to_string());
                 }
                 if let Some(arr) = v.get("attachments").and_then(|x| x.as_array()) {
                     attachments = arr.clone();
@@ -808,6 +880,7 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
         "skills": skills,
         "thinkingLevel": thinking_level.unwrap_or(default_thinking),
         "approvalPolicy": approval_policy,
+        "agentId": agent_id,
     })
     .to_string())
 }

@@ -19,6 +19,7 @@ type ThreadConfig = {
   model: { provider: string; id: string } | null;
   approvalPolicy: string;
   thinkingLevel: string;
+  agent: string;
 };
 
 /** Single-run chat lifecycle: sending, finishing, cancelling, loading history, parallel tasks. */
@@ -27,7 +28,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     runs, projects, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, followUps, live,
     activeRuns, liveRuns, attachments, nav, setNotice, taskAlerts, teamRunning, modelSpec, applyDetail, resetThread, clearRunDetail,
     teamRun, teamRunId, pendingDelete, deleteBusy, deleteError, approvalPolicy, teamApprovalPolicy,
-    model, thinkingLevel, settings, files, toolCalls, runMeta,
+    model, thinkingLevel, agent, settings, files, toolCalls, runMeta,
   } = core;
 
   let turnSeq = 0;
@@ -125,6 +126,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         model.set(detail.modelRef.provider + "::" + detail.modelRef.id);
       }
       if (detail.thinkingLevel) thinkingLevel.set(detail.thinkingLevel);
+      agent.set(detail.agentId || "auto");
       const fallbackPrompt = currentPrompt();
       const turn = turnFromDetail(detail, fallbackPrompt);
       const activeTurnId = turns().filter((t) => t.live).slice(-1)[0]?.id || turn.id;
@@ -150,6 +152,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
             : existing.model,
           approvalPolicy: detail.approvalPolicy || existing.approvalPolicy,
           thinkingLevel: detail.thinkingLevel || existing.thinkingLevel,
+          agent: detail.agentId || existing.agent,
         });
       }
       live.set(null);
@@ -206,6 +209,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         threadId: thread,
         approvalPolicy: cfg.approvalPolicy,
         thinkingLevel: cfg.thinkingLevel,
+        agent: cfg.agent === "auto" ? undefined : cfg.agent,
         attachments: item.attachments.map(attachmentPayloadOf),
       });
       const runThread = res.threadId || thread;
@@ -312,6 +316,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
           : settings().model || "auto",
       );
       thinkingLevel.set(latest.thinkingLevel || settings().thinkingLevel || "medium");
+      agent.set(latest.agentId || "auto");
       turns.set(loadedTurns);
       applyDetail(latest);
       // Keep tool calls from every run of the task so team-run diffs stay reviewable.
@@ -345,6 +350,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
           model: mr,
           approvalPolicy: latest.approvalPolicy || "allow",
           thinkingLevel: latest.thinkingLevel || settings().thinkingLevel || "medium",
+          agent: latest.agentId || "auto",
         });
       }
       if (runningEntry) {
@@ -373,6 +379,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     const runModel = modelSpec();
     const runPolicy = approvalPolicy();
     const runThinking = thinkingLevel();
+    const runAgent = agent();
     const view = viewSeq;
     const turnId = "turn-" + Date.now() + "-" + (++turnSeq);
     currentPrompt.set(prompt);
@@ -390,6 +397,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         threadId: tid || undefined,
         approvalPolicy: runPolicy,
         thinkingLevel: runThinking,
+        agent: runAgent === "auto" ? undefined : runAgent,
         attachments: pendingAtts.map(attachmentPayloadOf),
       });
       const runThread = res.threadId || res.runId;
@@ -401,6 +409,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         model: runModel,
         approvalPolicy: runPolicy,
         thinkingLevel: runThinking,
+        agent: runAgent,
       });
       runs.update((list) => [
         {

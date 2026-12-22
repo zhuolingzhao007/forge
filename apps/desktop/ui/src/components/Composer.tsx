@@ -8,6 +8,7 @@ import type { ChatAttachment } from "../types";
 import { PendingAttachmentTile } from "../ui/attachments";
 import { Btn, IconBtn } from "../ui/primitives";
 import { ApprovalPolicyPopover } from "./ApprovalPolicyPopover";
+import { AgentPopover } from "./AgentPopover";
 import { ModelPopover } from "./ModelPopover";
 import { ProjectPopover } from "./ProjectPopover";
 import { ThinkingPopover } from "./ThinkingPopover";
@@ -38,6 +39,8 @@ export function Composer(props: {
   onStop?: () => void;
   model: () => string;
   onModelChange: (v: string) => void;
+  agent?: () => string;
+  onAgentChange?: (v: string) => void;
   thinking: () => string;
   onThinkingChange: (v: string) => void;
   policy: () => string;
@@ -49,6 +52,7 @@ export function Composer(props: {
   const s = props.s;
   const prefix = () => props.idPrefix || "";
   const projectOpen = signal(false);
+  const agentOpen = signal(false);
   const modelOpen = signal(false);
   const thinkingOpen = signal(false);
   const policyOpen = signal(false);
@@ -160,6 +164,16 @@ export function Composer(props: {
                 setOpen={modelOpen.set}
                 disabled={selectorsDisabled()}
               />
+              <If when={!!props.agent}>
+                <AgentPopover
+                  state={s}
+                  value={props.agent || (() => "auto")}
+                  onChange={props.onAgentChange || (() => {})}
+                  open={agentOpen}
+                  setOpen={agentOpen.set}
+                  disabled={selectorsDisabled()}
+                />
+              </If>
               <ThinkingPopover
                 value={props.thinking}
                 onChange={props.onThinkingChange}

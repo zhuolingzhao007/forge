@@ -353,6 +353,19 @@ export type RunDetail = {
   skills?: string[];
   thinkingLevel?: string;
   approvalPolicy?: string;
+  agentId?: string | null;
+};
+
+export type AgentInfo = {
+  id: string;
+  alias: string;
+  name: string;
+  description: string;
+  instructions: string;
+  skills: string[];
+  tools: string[];
+  builtin: boolean;
+  revision: number;
 };
 
 export type UiTool = {

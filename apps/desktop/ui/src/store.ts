@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { createAgents } from "./state/agents";
 import { createAttachments } from "./state/attachments";
 import { createChat } from "./state/chat";
 import { createCore, type NavPage } from "./state/core";
@@ -20,6 +21,7 @@ export type { NavPage };
  */
 export function createAppState() {
   const core = createCore();
+  const agents = createAgents(core);
   const attachments = createAttachments(core, core.attachments, core.busy);
   const teamBundle = createAttachments(core, core.teamAttachments, () => core.teamRunning() || core.teamPlanning());
   const clearTeamAttachments = teamBundle.clearAttachments;
@@ -251,7 +253,12 @@ export function createAppState() {
     }
   };
 
+  const setAgent = (value: string) => {
+    core.agent.set(value);
+  };
+
   void settings.refreshBootstrap();
+  void agents.loadAgents();
   setInterval(() => {
     void pollLive();
   }, 260);
@@ -259,7 +266,8 @@ export function createAppState() {
   return {
     // signals
     projects: core.projects, runs: core.runs, models: core.models, providers: core.providers,
-    settings: core.settings, project: core.project, model: core.model, thinkingLevel: core.thinkingLevel, approvalPolicy: core.approvalPolicy, draft: core.draft, busy: core.busy,
+    settings: core.settings, project: core.project, model: core.model, thinkingLevel: core.thinkingLevel, agent: core.agent, approvalPolicy: core.approvalPolicy, draft: core.draft, busy: core.busy,
+    agents: agents.agents, agentsLoaded: agents.agentsLoaded, loadAgents: agents.loadAgents, setAgent,
     currentRun: core.currentRun, selectedRun: core.selectedRun, threadId: core.threadId,
     currentPrompt: core.currentPrompt, turns: core.turns, followUps: core.followUps, live: core.live, activeRuns: core.activeRuns, liveRuns: core.liveRuns, events: core.events, toolCalls: core.toolCalls,
     files: core.files, report: core.report, verification: core.verification, plan: core.plan,

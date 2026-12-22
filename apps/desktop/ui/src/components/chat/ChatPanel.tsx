@@ -234,6 +234,8 @@ export function ChatPanel(props: { state: AppState }) {
         onStop={() => void s.cancel()}
         model={s.model}
         onModelChange={s.setModel}
+        agent={s.agent}
+        onAgentChange={s.setAgent}
         thinking={s.thinkingLevel}
         onThinkingChange={s.setThinkingLevel}
         policy={s.approvalPolicy}
