@@ -19,6 +19,7 @@ export function TeamComposer(props: { s: AppState }) {
       canStop={false}
       busyLabel="规划中…"
       onSend={() => void s.generateTeamPlan()}
+      enableSlash={false}
       model={s.teamModel}
       onModelChange={(v) => s.teamModel.set(v)}
       thinking={s.teamThinkingLevel}

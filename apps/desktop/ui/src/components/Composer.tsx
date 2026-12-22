@@ -33,10 +33,12 @@ export function Composer(props: {
   busy: () => boolean;
   canStop?: boolean;
   busyLabel?: string;
-  onSend: () => void;
+  onSend: (skills?: string[]) => void;
   /** When set, Enter / the 追问 button queues the draft while busy instead of being ignored. */
-  onQueue?: () => void;
+  onQueue?: (skills?: string[]) => void;
   onStop?: () => void;
+  /** Whether `/` opens the command/skill palette (default true). */
+  enableSlash?: boolean;
   model: () => string;
   onModelChange: (v: string) => void;
   agent?: () => string;
@@ -60,6 +62,7 @@ export function Composer(props: {
   const slashIndex = signal(0);
   const slashDismissed = signal(false);
   const slashScroll = signal<ScrollRef>();
+  const messageSkills = signal<string[]>([]);
   let lastMentionKey: string | null = null;
   let lastSlashQuery: string | null = null;
   let lastSlashActive = -1;
@@ -121,10 +124,10 @@ export function Composer(props: {
     return { start: at, end: caret, query: fragment };
   };
   const slashVisible = () =>
-    !!slashRef() && !mentionRef() && !slashDismissed() && !props.locked();
+    !!slashRef() && !mentionRef() && !slashDismissed() && !props.locked() && props.enableSlash !== false;
   const slashItems = (): { kind: "command" | "skill"; id: string; label: string; desc: string; manual?: boolean }[] => {
     const ref = slashRef();
-    if (!ref) return [];
+    if (!ref || props.enableSlash === false) return [];
     const q = ref.query.toLowerCase();
     const commands = [
       { kind: "command" as const, id: "compact", label: "/compact", desc: "压缩当前对话上下文" },
@@ -172,27 +175,51 @@ export function Composer(props: {
       if (input) input.setSelection(pos);
     }, 0);
   };
-  const insertActiveSlash = () => {
-    const items = slashItems();
-    if (items.length === 0) return;
-    insertSlashToken(items[activeSlashIndex()].label);
-  };
-  const triggerSlashHint = () => {
+  const selectSlashSkill = (id: string) => {
+    const ref = slashRef();
+    if (!ref) return;
     const value = props.draft();
-    const caret = Math.min(selection(), value.length);
-    const next = value.slice(0, caret) + "/" + value.slice(caret);
-    const pos = caret + 1;
+    const next = value.slice(0, ref.start) + value.slice(ref.end);
     props.draft.set(next);
-    selection.set(pos);
+    selection.set(ref.start);
     slashDismissed.set(false);
-    slashIndex.set(0);
+    messageSkills.update((list) => (list.includes(id) ? list : [...list, id]));
     setTimeout(() => {
       const input = props.inputRef();
       if (input) {
         input.focus();
-        input.setSelection(pos);
+        input.setSelection(ref.start);
       }
     }, 0);
+  };
+  const insertSlashItem = (item: { kind: "command" | "skill"; id: string; label: string }) => {
+    if (item.kind === "skill") selectSlashSkill(item.id);
+    else insertSlashToken(item.label);
+  };
+  const insertActiveSlash = () => {
+    const items = slashItems();
+    if (items.length === 0) return;
+    insertSlashItem(items[activeSlashIndex()]);
+  };
+  const removeMessageSkill = (id: string) => {
+    messageSkills.update((list) => list.filter((x) => x !== id));
+  };
+  const sendNow = () => {
+    const skills = messageSkills();
+    messageSkills.set([]);
+    props.onSend(skills.length > 0 ? skills : undefined);
+  };
+  const queueNow = () => {
+    const skills = messageSkills();
+    messageSkills.set([]);
+    if (props.onQueue) props.onQueue(skills.length > 0 ? skills : undefined);
+  };
+  const submit = () => {
+    if (props.busy()) {
+      if (canQueue()) queueNow();
+      return;
+    }
+    if (canSend()) sendNow();
   };
 
   effect(() => {
@@ -310,29 +337,6 @@ export function Composer(props: {
           </View>
         </If>
 
-        <If
-          when={
-            props.draft().trim() === "" &&
-            !slashVisible() &&
-            !mentionVisible() &&
-            !props.locked()
-          }
-        >
-          <View class="flex-row items-center gap-2 flex-wrap px-3.5 pt-2.5">
-            <View
-              class="flex-row items-center gap-1.5 rounded-[8px] border border-accent bg-accent-weak px-2.5 py-[5px] transition duration-150 active:scale-[0.98]"
-              role="button"
-              accessibilityLabel="输入斜杠使用技能与命令"
-              onPress={triggerSlashHint}
-              testID={prefix() + "slash-hint"}
-            >
-              <Text class="font-mono text-[12px] text-accent" style={{ fontWeight: 700 }}>/</Text>
-              <Text class="text-[11.5px] text-accent" style={{ fontWeight: 600 }}>输入 / 使用技能与命令</Text>
-            </View>
-            <Text class="text-[10.5px] text-faint">↑↓ 选择 · Enter 插入 · Esc 关闭</Text>
-          </View>
-        </If>
-
         <If when={slashVisible()}>
           <View class="flex-col border-b border-accent bg-surface px-2.5 py-1.5">
             <View class="flex-row items-center gap-1.5 pb-1">
@@ -351,7 +355,7 @@ export function Composer(props: {
                   <Btn
                     variant="item"
                     active={slashVisible() && activeSlashIndex() === index()}
-                    onPress={() => insertSlashToken(item().label)}
+                    onPress={() => insertSlashItem(item())}
                     testID={"slash-item-" + item().kind + "-" + item().id}
                   >
                     <Icon name={item().kind === "skill" ? "sparkles" : "terminal"} size={12} />
@@ -369,6 +373,33 @@ export function Composer(props: {
                 <Text class="text-[11.5px] text-muted-foreground px-1 py-1">没有匹配的命令或技能</Text>
               </If>
             </Scroll>
+          </View>
+        </If>
+
+        <If when={messageSkills().length > 0}>
+          <View class="flex-row flex-wrap items-center gap-1.5 px-3.5 pt-2.5">
+            <Each of={messageSkills()} key={(id) => id}>
+              {(id) => (
+                <View
+                  class="flex-row items-center gap-1 rounded-[7px] border border-accent bg-accent-weak pl-2 pr-1 py-[3px]"
+                  testID={"active-skill-" + id()}
+                >
+                  <Text class="font-mono text-[11.5px] text-accent" style={{ fontWeight: 650 }}>
+                    /{id()}
+                  </Text>
+                  <View
+                    class="text-accent"
+                    role="button"
+                    accessibilityLabel={`移除技能 ${id()}`}
+                    onPress={() => removeMessageSkill(id())}
+                    testID={"remove-skill-" + id()}
+                    style={{ paddingLeft: 2, paddingRight: 2 }}
+                  >
+                    <Icon name="x" size={11} />
+                  </View>
+                </View>
+              )}
+            </Each>
           </View>
         </If>
 
@@ -393,8 +424,7 @@ export function Composer(props: {
                 insertActiveSlash();
                 return;
               }
-              if (!props.busy()) props.onSend();
-              else if (props.onQueue) props.onQueue();
+              submit();
             }}
             onPaste={onPaste}
             pasteBehavior="report"
@@ -497,7 +527,7 @@ export function Composer(props: {
             <If when={props.busy()}>
               <If when={canQueue()}>
                 <Btn
-                  onPress={() => props.onQueue && props.onQueue()}
+                  onPress={() => queueNow()}
                   accessibilityLabel="追加追问"
                   testID={prefix() + "followup-button"}
                   style={{ height: 34, borderRadius: 10, paddingLeft: 10, paddingRight: 11 }}
@@ -539,7 +569,7 @@ export function Composer(props: {
               <Btn
                 variant="send"
                 disabled={!canSend()}
-                onPress={props.onSend}
+                onPress={() => sendNow()}
                 accessibilityLabel={props.submitLabel || "发送"}
                 testID={prefix() + "send-button"}
                 style={{

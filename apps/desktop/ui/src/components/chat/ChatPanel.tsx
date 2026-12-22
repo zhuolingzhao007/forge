@@ -66,7 +66,7 @@ export function ChatPanel(props: { state: AppState }) {
     if (autoScroll()) scrollRef()?.scrollToEnd({ animated: false });
   });
 
-  const doSend = () => {
+  const doSend = (overrideSkills?: string[]) => {
     const command = s.draft().trim();
     if (command === "/compact") {
       s.draft.set("");
@@ -84,19 +84,23 @@ export function ChatPanel(props: { state: AppState }) {
       return;
     }
     const availableSkills = s.skills();
-    const skillIds: string[] = [];
+    const skillIds: string[] = overrideSkills ? [...overrideSkills] : [];
     let rest = command;
-    while (rest.startsWith("/") && skillIds.length < 8) {
-      const match = rest.match(/^\/([A-Za-z0-9_-]+)(?:\s+|$)/);
-      if (!match) break;
-      const id = match[1];
-      if (!availableSkills.some((skill) => skill.id === id)) break;
-      skillIds.push(id);
-      rest = rest.slice(match[0].length).trimStart();
+    if (skillIds.length === 0) {
+      while (rest.startsWith("/") && skillIds.length < 8) {
+        const match = rest.match(/^\/([A-Za-z0-9_-]+)(?:\s+|$)/);
+        if (!match) break;
+        const id = match[1];
+        if (!availableSkills.some((skill) => skill.id === id)) break;
+        skillIds.push(id);
+        rest = rest.slice(match[0].length).trimStart();
+      }
     }
     if (skillIds.length > 0) {
       if (!rest) {
-        s.setNotice("请在技能后输入任务描述，例如 /" + skillIds[0] + " 帮我审查这次改动");
+        s.setNotice(skillIds.length === 1 && overrideSkills
+          ? "请输入任务描述后再发送"
+          : "请在技能后输入任务描述，例如 /" + skillIds[0] + " 帮我审查这次改动");
         return;
       }
       s.draft.set("");
@@ -263,12 +267,12 @@ export function ChatPanel(props: { state: AppState }) {
         draft={s.draft}
         inputRef={inputRef}
         placeholder={s.busy()
-          ? "输入追问，Enter 排队，当前回复结束后自动发送…（输入 / 使用技能与命令，@ 引用文件或符号）"
-          : "描述你要完成的任务… 输入 / 使用技能与命令，@ 引用文件或符号，例如：修复登录后状态丢失的问题"}
+          ? "输入追问，Enter 排队，当前回复结束后自动发送…（输入 @ 引用文件或符号）"
+          : "描述你要完成的任务… 输入 @ 引用文件或符号，例如：修复登录后状态丢失的问题"}
         busy={s.busy}
         canStop={true}
-        onSend={doSend}
-        onQueue={() => s.queueFollowUp()}
+        onSend={(skills) => doSend(skills)}
+        onQueue={(skills) => s.queueFollowUp(skills)}
         onStop={() => void s.cancel()}
         model={s.model}
         onModelChange={s.setModel}

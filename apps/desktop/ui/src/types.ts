@@ -92,6 +92,7 @@ export type QueuedFollowUp = {
   id: string;
   text: string;
   attachments: ChatAttachment[];
+  skills?: string[];
 };
 
 export type Usage = {

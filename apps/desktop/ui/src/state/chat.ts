@@ -210,6 +210,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         approvalPolicy: cfg.approvalPolicy,
         thinkingLevel: cfg.thinkingLevel,
         agent: cfg.agent === "auto" ? undefined : cfg.agent,
+        skills: item.skills && item.skills.length > 0 ? item.skills : undefined,
         attachments: item.attachments.map(attachmentPayloadOf),
       });
       const runThread = res.threadId || thread;
@@ -567,7 +568,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     if (!next) return;
     followUps.update((list) => list.slice(1));
     if (queueThread !== null) saveQueueFor(queueThread, followUps());
-    void startTurn(next.text, next.attachments);
+    void startTurn(next.text, next.attachments, undefined, undefined, next.skills);
   }
 
   async function send(override?: string, skillIds?: string[]) {
@@ -585,9 +586,9 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   }
 
   /** Queues a follow-up typed while the viewed task is running; an idle composer sends normally. */
-  const queueFollowUp = () => {
+  const queueFollowUp = (skillIds?: string[]) => {
     if (!busy()) {
-      void send();
+      void send(undefined, skillIds);
       return;
     }
     const text = draft().trim();
@@ -598,6 +599,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       id: "fu-" + Date.now() + "-" + (++followUpSeq),
       text: prompt,
       attachments: pendingAtts.map((att) => ({ ...att })),
+      skills: skillIds && skillIds.length > 0 ? [...skillIds] : undefined,
     };
     followUps.update((list) => [...list, item]);
     if (queueThread !== null) saveQueueFor(queueThread, followUps());
