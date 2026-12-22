@@ -302,6 +302,22 @@ const TOOL_SCHEMAS: Record<string, { description: string; parameters: TSchema }>
       uri: Type.String(),
     }),
   },
+  web_search: {
+    description:
+      "Search the web for up-to-date information (DuckDuckGo Instant Answer). Returns titles, URLs and snippets. Requires approval under the ask policy and is denied in readonly or strict sandbox mode.",
+    parameters: Type.Object({
+      query: Type.String({ description: "Search query (max 300 chars)" }),
+      max_results: Type.Optional(Type.Number({ description: "Maximum results (1-10, default 6)" })),
+    }),
+  },
+  screenshot: {
+    description:
+      "Capture a screenshot on this macOS host into a workspace PNG file and return it inline as an image for visual verification. Requires approval under the ask policy and is denied in readonly mode. Use window_id to capture one window.",
+    parameters: Type.Object({
+      path: Type.Optional(Type.String({ description: "Workspace-relative .png output path (default .forge/screenshots/screenshot-<timestamp>.png)" })),
+      window_id: Type.Optional(Type.Number({ description: "Optional CGWindowID to capture a single window" })),
+    }),
+  },
   ...CONTEXT_TOOL_SCHEMAS,
 };
 const ALLOWED_TOOLS = new Set(Object.keys(TOOL_SCHEMAS));
@@ -330,11 +346,19 @@ function bridgeTool(record: SessionRecord, peer: RpcPeer, name: string): ReturnT
         const message = result?.error?.message ?? "tool execution failed";
         throw new Error(`${code}: ${message}`);
       }
-      const text = (result.content ?? [])
-        .map((part: any) => (part?.type === "text" ? part.text : ""))
-        .join("\n");
+      const texts: string[] = [];
+      const parts: any[] = [];
       const details = result.metadata ?? {};
-      return { content: [{ type: "text", text: formatToolResultContent(text, details) }], details };
+      for (const part of Array.isArray(result.content) ? result.content : []) {
+        if (part?.type === "text") {
+          texts.push(typeof part.text === "string" ? part.text : "");
+        } else if (part?.type === "image" && typeof part.data === "string" && part.data.length > 0) {
+          parts.push({ type: "image", data: part.data, mimeType: part.mimeType || "image/png" });
+        }
+      }
+      const text = formatToolResultContent(texts.filter((t) => t !== "").join("\n"), details);
+      parts.push({ type: "text", text });
+      return { content: parts, details };
     },
   });
 }

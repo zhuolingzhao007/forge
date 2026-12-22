@@ -21,6 +21,7 @@ mod tools_codegraph;
 mod tools_context;
 mod tools_read;
 mod tools_run;
+mod tools_web;
 mod tools_write;
 
 pub use mcp::configured_servers;
@@ -83,6 +84,8 @@ pub const TOOL_NAMES: &[&str] = &[
     "mcp_call",
     "mcp_list_resources",
     "mcp_read_resource",
+    "web_search",
+    "screenshot",
 ];
 
 const MAX_READ_BYTES: u64 = 1_000_000;
@@ -681,6 +684,8 @@ impl ToolGateway {
             "mcp_call" => self.mcp_call(args).await,
             "mcp_list_resources" => self.mcp_list_resources(args),
             "mcp_read_resource" => self.mcp_read_resource(args),
+            "web_search" => self.web_search(args).await,
+            "screenshot" => self.screenshot(args).await,
             other => Err(ToolFailure::new("UNKNOWN_TOOL", format!("unknown tool: {other}"))),
         };
         match outcome {

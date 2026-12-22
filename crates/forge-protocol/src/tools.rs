@@ -18,6 +18,11 @@ pub struct ToolContent {
     #[serde(rename = "type")]
     pub kind: String,
     pub text: String,
+    /// Optional base64 payload for image content parts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,6 +50,8 @@ impl ToolExecuteResult {
             content: vec![ToolContent {
                 kind: "text".into(),
                 text: text.into(),
+                data: None,
+                mime_type: None,
             }],
             error: None,
             metadata,
