@@ -444,7 +444,7 @@ export function createAppState() {
     verifyBusy: core.verifyBusy, verifyResult: core.verifyResult, expandedTools: core.expandedTools,
     pendingDelete: core.pendingDelete, deleteBusy: core.deleteBusy, deleteError: core.deleteError,
     teamGoal: core.teamGoal, teamPlanning: core.teamPlanning, teamPlan: core.teamPlan,
-    teamMaxAgents: core.teamMaxAgents, teamVerifyLevel: core.teamVerifyLevel, teamRun: core.teamRun,
+    teamMaxAgents: core.teamMaxAgents, teamVerifyLevel: core.teamVerifyLevel, teamVerifyNodes: core.teamVerifyNodes, teamRun: core.teamRun,
     teamRunId: core.teamRunId, activeTeamRun: core.activeTeamRun, teamActiveRunId: core.teamActiveRunId, teamApprovalPolicy: core.teamApprovalPolicy,
     teamModel: core.teamModel, teamThinkingLevel: core.teamThinkingLevel, teamAttachments: core.teamAttachments,
     // selectors

@@ -81,6 +81,16 @@ export function TeamSetup(props: { s: AppState }) {
                   testID="team-verify-level"
                 />
               </View>
+              <View class="flex-col gap-[5px]" style={{ width: 160 }}>
+                <Text class="text-[11.5px] text-muted-foreground">每任务完成后验证</Text>
+                <FormSelect
+                  value={s.teamVerifyNodes()}
+                  items={TEAM_VERIFY_OPTIONS}
+                  onChange={(v) => s.teamVerifyNodes.set(v)}
+                  accessibilityLabel="每任务完成后验证"
+                  testID="team-verify-nodes"
+                />
+              </View>
             </View>
             <View class="flex-row items-center gap-2 pt-0.5">
               <Btn variant="primary" disabled={tasks().length === 0} onPress={() => void s.startTeam()} testID="team-start">

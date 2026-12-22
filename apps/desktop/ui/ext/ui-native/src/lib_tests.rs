@@ -71,6 +71,7 @@
             theme: Some("dark".into()),
             team_max_agents: Some(4),
             team_verify_level: Some("L2".into()),
+            team_verify_nodes: Some("L3".into()),
             context_mode: Some(true),
             show_shortcut_hints: Some(true),
             thinking_level: Some("high".into()),
@@ -84,6 +85,7 @@
         assert_eq!(loaded.theme.as_deref(), Some("dark"));
         assert_eq!(loaded.team_max_agents, Some(4));
         assert_eq!(loaded.team_verify_level.as_deref(), Some("L2"));
+        assert_eq!(loaded.team_verify_nodes.as_deref(), Some("L3"));
         assert_eq!(loaded.context_mode, Some(true));
         assert_eq!(loaded.show_shortcut_hints, Some(true));
         assert_eq!(loaded.thinking_level.as_deref(), Some("high"));
@@ -92,6 +94,7 @@
         let json = settings_json(&loaded);
         assert_eq!(json["model"], "magpie::anyrouter/claude-opus-5-5[1M]");
         assert_eq!(json["teamMaxAgents"], 4);
+        assert_eq!(json["teamVerifyNodes"], "L3");
         assert_eq!(json["teamVerifyLevel"], "L2");
         assert_eq!(json["contextMode"], true);
         assert_eq!(json["showShortcutHints"], true);

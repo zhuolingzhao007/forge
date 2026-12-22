@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS: UiSettings = {
   theme: null,
   teamMaxAgents: 2,
   teamVerifyLevel: "none",
+  teamVerifyNodes: "none",
   contextMode: false,
   showShortcutHints: false,
   thinkingLevel: "medium",
@@ -130,6 +131,7 @@ export function createCore() {
   const teamPlan = signal<TeamPlan | null>(null);
   const teamMaxAgents = signal("2");
   const teamVerifyLevel = signal("none");
+  const teamVerifyNodes = signal("none");
   const teamRun = signal<TeamRunState | null>(null);
   const teamRunId = signal<string | null>(null);
   /** Latest snapshot of the team run executing in the background (independent of the viewed task). */
@@ -230,7 +232,7 @@ export function createCore() {
     reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, taskAlerts, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
     pendingDelete, deleteBusy, deleteError,
-    teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, activeTeamRun, teamActiveRunId, teamApprovalPolicy,
+    teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamVerifyNodes, teamRun, teamRunId, activeTeamRun, teamActiveRunId, teamApprovalPolicy,
     teamModel, teamThinkingLevel, teamAttachments,
     setNotice, teamRunning, anyBusy, modelSpec, filteredTasks, clearRunDetail, clearRunState, resetThread, applyDetail, resetTeam,
   };

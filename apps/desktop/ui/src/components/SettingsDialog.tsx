@@ -41,6 +41,7 @@ export function SettingsDialog(props: { state: AppState }) {
     draft.theme.set(savedTheme === "dark" || (savedTheme !== "light" && colorScheme() === "dark") ? "dark" : "light");
     draft.teamAgents.set(s.teamMaxAgents());
     draft.teamVerify.set(s.teamVerifyLevel());
+    draft.teamVerifyNodes.set(s.teamVerifyNodes());
     tab.set("general");
     draft.openErr.set("");
     draft.modelHint.set("");
@@ -57,6 +58,7 @@ export function SettingsDialog(props: { state: AppState }) {
       theme: draft.theme(),
       teamMaxAgents: Number(draft.teamAgents()) || 2,
       teamVerifyLevel: draft.teamVerify(),
+      teamVerifyNodes: draft.teamVerifyNodes(),
     });
     s.settingsOpen.set(false);
   };

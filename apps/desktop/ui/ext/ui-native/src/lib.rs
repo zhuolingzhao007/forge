@@ -497,6 +497,11 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                     settings.team_verify_level = Some(v.to_string());
                 }
             }
+            if let Some(v) = params.get("teamVerifyNodes").and_then(|x| x.as_str()) {
+                if valid_verify_level(v) {
+                    settings.team_verify_nodes = Some(v.to_string());
+                }
+            }
             if let Some(v) = params.get("contextMode").and_then(|x| x.as_bool()) {
                 settings.context_mode = Some(v);
             }

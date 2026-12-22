@@ -429,6 +429,12 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         .filter(|s| !s.is_empty() && *s != "none")
         .map(|s| VerificationLevel::parse(s).ok_or(format!("无效的验证级别: {s}")))
         .transpose()?;
+    let verify_nodes = params
+        .get("verifyNodes")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty() && *s != "none")
+        .map(|s| VerificationLevel::parse(s).ok_or(format!("无效的每任务验证级别: {s}")))
+        .transpose()?;
     let model = parse_model_param(params);
     let incoming = attachments::parse_attachments(params.get("attachments"))?;
     let settings = load_ui_settings(data_dir);
@@ -607,6 +613,14 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
     if !lint.errors.is_empty() {
         return Err(format!("计划校验失败: {}", lint.errors.join("; ")));
     }
+    if let Some(level) = verify_nodes {
+        graph = forge_execution::expand_with_verification(graph, level);
+        for task in graph.tasks.values() {
+            if !local_to_internal.values().any(|id| id == task.id.as_str()) {
+                let _ = forge.storage.save_task(task);
+            }
+        }
+    }
     let acceptance_map: HashMap<String, Vec<String>> = ordered
         .iter()
         .filter_map(|t| {
@@ -639,6 +653,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         })).collect::<Vec<_>>(),
         "maxAgents": max_agents,
         "verifyLevel": verify_level.map(|l| l.as_str()),
+        "verifyNodes": verify_nodes.map(|l| l.as_str()),
         "model": model_label,
         "request": request,
         "startSnapshotId": start_snapshot.as_ref().map(|s| s.id.as_str()),
@@ -701,7 +716,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         "ask": approval_policy == "ask",
         "context_mode": context_mode,
         "verify": verify_level.map(|level| level.as_str()),
-        "verify_nodes": null,
+        "verify_nodes": verify_nodes.map(|level| level.as_str()),
         "mission": null,
         "team": null,
         "team_instance": null,
@@ -728,7 +743,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
     };
 
     let started_at = now_ms();
-    let live_tasks: Vec<TeamLiveTask> = spec
+    let mut live_tasks: Vec<TeamLiveTask> = spec
         .tasks
         .iter()
         .map(|t| TeamLiveTask {
@@ -755,6 +770,42 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             pending_approvals: Vec::new(),
         })
         .collect();
+    let reverse_local: HashMap<String, String> = local_to_internal
+        .iter()
+        .map(|(local, internal)| (internal.clone(), local.clone()))
+        .collect();
+    for task in graph.tasks.values() {
+        if local_to_internal.values().any(|id| id == task.id.as_str()) {
+            continue;
+        }
+        live_tasks.push(TeamLiveTask {
+            task_id: task.id.to_string(),
+            local_id: task.id.to_string(),
+            objective: task.objective.clone(),
+            kind: task.kind.as_str().to_string(),
+            depends_on: task
+                .dependencies
+                .iter()
+                .filter_map(|d| reverse_local.get(d.as_str()).cloned())
+                .collect(),
+            write_scope: Vec::new(),
+            resources: Vec::new(),
+            acceptance_ids: Vec::new(),
+            agent: None,
+            changed_files: Vec::new(),
+            contracts: Vec::new(),
+            status: "pending".into(),
+            text: String::new(),
+            summary: String::new(),
+            error: None,
+            started_at: None,
+            finished_at: None,
+            duration_ms: 0,
+            usage: TokenUsage::default(),
+            tools: Vec::new(),
+            pending_approvals: Vec::new(),
+        });
+    }
     let team = TeamLive {
         run_id: run_id.clone(),
         running: true,
@@ -995,6 +1046,57 @@ pub(crate) fn team_detail_json(
             duration_ms,
             usage,
             tools,
+            pending_approvals: Vec::new(),
+        });
+    }
+    let known_ids: HashSet<String> = live_tasks
+        .iter()
+        .flat_map(|t| [t.task_id.clone(), t.local_id.clone()])
+        .collect();
+    for (tid, upd) in &task_updates {
+        if known_ids.contains(tid) {
+            continue;
+        }
+        let status = upd.get("status").and_then(|v| v.as_str()).unwrap_or("pending").to_string();
+        let summary = upd.get("summary").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let error = upd
+            .get("error")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let duration_ms = upd.get("durationMs").and_then(|v| v.as_u64()).unwrap_or(0);
+        let started_at = upd.get("startedAt").and_then(|v| v.as_i64());
+        let finished_at = upd.get("finishedAt").and_then(|v| v.as_i64());
+        let usage = upd.get("usage").map(usage_from_value).unwrap_or_default();
+        live_tasks.push(TeamLiveTask {
+            task_id: tid.clone(),
+            local_id: upd
+                .get("localId")
+                .and_then(|v| v.as_str())
+                .unwrap_or(tid.as_str())
+                .to_string(),
+            objective: upd
+                .get("objective")
+                .and_then(|v| v.as_str())
+                .unwrap_or("验证任务")
+                .to_string(),
+            kind: upd.get("kind").and_then(|v| v.as_str()).unwrap_or("verify").to_string(),
+            depends_on: Vec::new(),
+            write_scope: Vec::new(),
+            resources: Vec::new(),
+            acceptance_ids: Vec::new(),
+            agent: None,
+            changed_files: string_list(upd, &["changedFiles", "changed_files"]),
+            contracts: string_list(upd, &["contracts"]),
+            status,
+            text: summary.clone(),
+            summary,
+            error,
+            started_at,
+            finished_at,
+            duration_ms,
+            usage,
+            tools: Vec::new(),
             pending_approvals: Vec::new(),
         });
     }

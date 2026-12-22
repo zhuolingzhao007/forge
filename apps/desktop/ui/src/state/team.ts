@@ -15,7 +15,7 @@ type TeamDeps = {
 export function createTeam(core: StoreCore, deps: TeamDeps) {
   const {
     runs, project, teamModel, teamThinkingLevel, teamAttachments, teamGoal, teamPlanning, teamPlan,
-    teamMaxAgents, teamVerifyLevel, teamRun, teamRunId, activeTeamRun, teamActiveRunId, teamApprovalPolicy,
+    teamMaxAgents, teamVerifyLevel, teamVerifyNodes, teamRun, teamRunId, activeTeamRun, teamActiveRunId, teamApprovalPolicy,
     selectedRun, nav, notice, setNotice, teamRunning, applyDetail, resetTeam, clearRunState,
     threadId, taskAlerts,
   } = core;
@@ -95,6 +95,7 @@ export function createTeam(core: StoreCore, deps: TeamDeps) {
         plan: draftPlan,
         maxAgents: Number(teamMaxAgents()) || 2,
         verifyLevel: teamVerifyLevel() === "none" ? null : teamVerifyLevel(),
+        verifyNodes: teamVerifyNodes() === "none" ? null : teamVerifyNodes(),
         model: teamModelSpec(),
         thinkingLevel: teamThinkingLevel(),
         approvalPolicy: teamApprovalPolicy(),

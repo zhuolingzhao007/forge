@@ -33,6 +33,15 @@ export function TeamTab(props: { s: AppState; draft: SettingsDraft }) {
             testID="settings-team-verify"
           />
         </Field>
+        <Field label="每个写任务完成后自动验证">
+          <FormSelect
+            value={d.teamVerifyNodes()}
+            items={TEAM_VERIFY_OPTIONS}
+            onChange={(v) => d.teamVerifyNodes.set(v)}
+            accessibilityLabel="每个写任务完成后自动验证"
+            testID="settings-team-verify-nodes"
+          />
+        </Field>
       </Section>
       <Divider />
       <Section title="当前上下文">

@@ -167,7 +167,11 @@ pub(crate) async fn run_team_background(
                 if let Err(err) = forge.storage.insert_attempt(&attempt) {
                     eprintln!("[team][{task_id_str}] failed to record attempt {attempt_no}: {err}");
                 }
-                if status != TaskStatus::Failed || attempt_no >= 2 || is_cancelled(&run_id) {
+                if status != TaskStatus::Failed
+                    || attempt_no >= 2
+                    || is_cancelled(&run_id)
+                    || (task.kind == TaskKind::Verify && task.profile == "verification")
+                {
                     return status;
                 }
                 let reason = error_text.unwrap_or_else(|| "unknown failure".into());
@@ -465,6 +469,42 @@ pub(crate) async fn execute_team_task(
         &task_id,
         json!({"taskId": task_id, "localId": local_id, "status": "running", "startedAt": started_at}),
     );
+
+    if task.kind == TaskKind::Verify && task.profile == "verification" {
+        let level = task
+            .skills
+            .iter()
+            .find_map(|s| s.strip_prefix("verify:").and_then(VerificationLevel::parse))
+            .unwrap_or(VerificationLevel::L2);
+        let engine = (*forge.verification).clone();
+        let (outcome, error) = match engine.plan(&root, level, &[]) {
+            Ok(plan) => match engine
+                .execute(&root, &plan, Some(project_id.as_str()), Some(run_id.as_str()))
+                .await
+            {
+                Ok(res) if res.outcome.as_str() == "passed" => (TaskStatus::Succeeded, None),
+                Ok(res) => {
+                    let feedback = res
+                        .feedback
+                        .as_ref()
+                        .map(|f| f.format_for_prompt())
+                        .unwrap_or_else(|| res.outcome.as_str().to_string());
+                    (
+                        TaskStatus::Failed,
+                        Some(format!("验证 {} 未通过: {}", level.as_str(), feedback)),
+                    )
+                }
+                Err(err) => (TaskStatus::Failed, Some(format!("验证执行失败: {err}"))),
+            },
+            Err(err) => (TaskStatus::Failed, Some(format!("验证计划失败: {err}"))),
+        };
+        let finished_at = now_ms();
+        finalize_team_task(
+            &forge, &project_id, &run_id, &task_id, &local_id, &task, outcome, error, Vec::new(),
+            Vec::new(), started_at, finished_at,
+        );
+        return outcome;
+    }
 
     let policy = match policy_mode.as_str() {
         "readonly" => WritePolicy::Deny,

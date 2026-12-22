@@ -14,6 +14,7 @@ export type SettingsDraft = {
   theme: Signal<string>;
   teamAgents: Signal<string>;
   teamVerify: Signal<string>;
+  teamVerifyNodes: Signal<string>;
   openErr: Signal<string>;
   refreshing: Signal<boolean>;
   modelHint: Signal<string>;
@@ -30,6 +31,7 @@ export function createSettingsDraft(): SettingsDraft {
     theme: signal("light"),
     teamAgents: signal("2"),
     teamVerify: signal("none"),
+    teamVerifyNodes: signal("none"),
     openErr: signal(""),
     refreshing: signal(false),
     modelHint: signal(""),

@@ -11,6 +11,7 @@ pub(crate) struct UiSettings {
     pub(crate) theme: Option<String>,
     pub(crate) team_max_agents: Option<u8>,
     pub(crate) team_verify_level: Option<String>,
+    pub(crate) team_verify_nodes: Option<String>,
     pub(crate) context_mode: Option<bool>,
     pub(crate) show_shortcut_hints: Option<bool>,
     pub(crate) thinking_level: Option<String>,
@@ -58,6 +59,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
         .filter(|n| (1..=8).contains(n))
         .map(|n| n as u8);
     let team_verify_level = s("teamVerifyLevel").filter(|v| valid_verify_level(v));
+    let team_verify_nodes = s("teamVerifyNodes").filter(|v| valid_verify_level(v));
     let context_mode = v.get("contextMode").and_then(|x| x.as_bool());
     let show_shortcut_hints = v.get("showShortcutHints").and_then(|x| x.as_bool());
     let thinking_level = s("thinkingLevel").filter(|v| valid_thinking_level(v));
@@ -69,6 +71,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
         theme: s("theme"),
         team_max_agents,
         team_verify_level,
+        team_verify_nodes,
         context_mode,
         show_shortcut_hints,
         thinking_level,
@@ -94,6 +97,9 @@ pub(crate) fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result
     }
     if let Some(level) = &settings.team_verify_level {
         obj.insert("teamVerifyLevel".into(), Value::String(level.clone()));
+    }
+    if let Some(level) = &settings.team_verify_nodes {
+        obj.insert("teamVerifyNodes".into(), Value::String(level.clone()));
     }
     if let Some(context_mode) = settings.context_mode {
         obj.insert("contextMode".into(), json!(context_mode));
@@ -123,6 +129,7 @@ pub(crate) fn settings_json(settings: &UiSettings) -> Value {
         "theme": settings.theme,
         "teamMaxAgents": settings.team_max_agents.unwrap_or(2),
         "teamVerifyLevel": settings.team_verify_level.clone().filter(|v| valid_verify_level(v)).unwrap_or_else(|| "none".into()),
+        "teamVerifyNodes": settings.team_verify_nodes.clone().filter(|v| valid_verify_level(v)).unwrap_or_else(|| "none".into()),
         "contextMode": settings.context_mode.unwrap_or(false),
         "showShortcutHints": settings.show_shortcut_hints.unwrap_or(false),
         "thinkingLevel": settings.thinking_level.clone().filter(|v| valid_thinking_level(v)).unwrap_or_else(|| "medium".into()),

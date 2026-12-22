@@ -9,6 +9,7 @@ export type SettingsPatch = {
   projectId?: string;
   teamMaxAgents?: number;
   teamVerifyLevel?: string;
+  teamVerifyNodes?: string;
   contextMode?: boolean;
   showShortcutHints?: boolean;
   thinkingLevel?: string;
@@ -20,7 +21,7 @@ export type SettingsPatch = {
 export function createSettings(core: StoreCore, deps: { clearAttachments: () => void; clearTeamAttachments: () => void }) {
   const {
     projects, runs, models, providers, settings, project, model, thinkingLevel, dataDir, appVersion, piDir, legacyPiDir,
-    modelConfigError, backendOk, teamMaxAgents, teamVerifyLevel, live, activeRuns, liveRuns, currentRun, turns, threadId, busy,
+    modelConfigError, backendOk, teamMaxAgents, teamVerifyLevel, teamVerifyNodes, live, activeRuns, liveRuns, currentRun, turns, threadId, busy,
     teamModel, teamThinkingLevel, teamGoal, teamPlan, teamPlanning, onboardingOpen,
     setNotice, resetThread, resetTeam,
   } = core;
@@ -78,6 +79,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
         teamThinkingLevel.set(nextSettings.thinkingLevel || "medium");
         teamMaxAgents.set(String(nextSettings.teamMaxAgents || 2));
         teamVerifyLevel.set(nextSettings.teamVerifyLevel || "none");
+        teamVerifyNodes.set(nextSettings.teamVerifyNodes || "none");
         if (nextSettings.theme === "light" || nextSettings.theme === "dark") {
           setColorScheme(nextSettings.theme);
         }
@@ -124,6 +126,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
         if (patch.thinkingLevel !== undefined && freshTeamForm) teamThinkingLevel.set(next.thinkingLevel || "medium");
         if (patch.teamMaxAgents !== undefined) teamMaxAgents.set(String(next.teamMaxAgents || 2));
         if (patch.teamVerifyLevel !== undefined) teamVerifyLevel.set(next.teamVerifyLevel || "none");
+        if (patch.teamVerifyNodes !== undefined) teamVerifyNodes.set(next.teamVerifyNodes || "none");
         if (patch.theme === "light" || patch.theme === "dark") setColorScheme(patch.theme);
       }
     } catch (err) {
