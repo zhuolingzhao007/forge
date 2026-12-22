@@ -27,6 +27,7 @@ export const DEFAULT_UI_SETTINGS = {
   theme: null,
   teamMaxAgents: 2,
   teamVerifyLevel: "none",
+  teamVerifyNodes: "none",
   contextMode: false,
   showShortcutHints: false,
   thinkingLevel: "medium",

@@ -110,6 +110,8 @@ describe("Settings dialog", () => {
     await waitText(app, "模型供应商 Provider");
     await app.press("id:settings-tab-team");
     await waitText(app, "团队执行默认值");
+    await waitText(app, "每个写任务完成后自动验证");
+    expect(app.shows("id:settings-team-verify-nodes")).toBe(true);
     await app.press("id:settings-tab-data");
     await waitText(app, "存储位置");
     expect(textIncludes(app, "桌面端版本")).toBe(true);
@@ -143,6 +145,7 @@ describe("Settings dialog", () => {
     expect(body.sandboxTier).toBe("workspace");
     expect(body.teamMaxAgents).toBe(2);
     expect(body.teamVerifyLevel).toBe("none");
+    expect(body.teamVerifyNodes).toBe("none");
     await app.waitUntil(() => !app.shows("id:settings-close"));
   });
 });
