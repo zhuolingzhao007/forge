@@ -348,6 +348,15 @@ pub(crate) fn completed_without_edits(task: &Task, edit_calls: u32) -> bool {
     task.kind == TaskKind::Implement && !task.scope.write.is_empty() && edit_calls == 0
 }
 
+pub(crate) fn attempt_status_for(outcome: TaskStatus) -> forge_domain::AttemptStatus {
+    match outcome {
+        TaskStatus::Succeeded => forge_domain::AttemptStatus::Succeeded,
+        TaskStatus::Cancelled | TaskStatus::Cancelling => forge_domain::AttemptStatus::Cancelled,
+        TaskStatus::Failed | TaskStatus::Blocked => forge_domain::AttemptStatus::Failed,
+        _ => forge_domain::AttemptStatus::Inconclusive,
+    }
+}
+
 /// Acceptance criteria mapped to a task as `id: description` lines.
 pub(crate) fn acceptance_for_task(spec: &PlanSpec, task: &PlanTaskSpec) -> Vec<String> {
     task.acceptance_ids

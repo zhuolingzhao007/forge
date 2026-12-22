@@ -122,28 +122,60 @@ pub(crate) async fn run_team_background(
         let project_id = project_id_c.clone();
         let context_mode = context_mode_c;
         async move {
-            execute_team_task(
-                forge,
-                data_dir,
-                run_id,
-                root,
-                runtime,
-                task,
-                local_id,
-                acceptance,
-                contracts,
-                contract_ids,
-                agent,
-                plan_objective,
-                task_model,
-                policy_mode,
-                project_id,
-                context_mode,
-                thinking_level,
-                team_suffix,
-                team_images,
-            )
-            .await
+            let task_id_str = task.id.to_string();
+            let mut attempt_no = 0u32;
+            let mut feedback: Option<String> = None;
+            loop {
+                attempt_no += 1;
+                let attempt_started = now_ms();
+                let status = execute_team_task(
+                    forge.clone(),
+                    data_dir.clone(),
+                    run_id.clone(),
+                    root.clone(),
+                    runtime.clone(),
+                    task.clone(),
+                    local_id.clone(),
+                    acceptance.clone(),
+                    contracts.clone(),
+                    contract_ids.clone(),
+                    agent.clone(),
+                    plan_objective.clone(),
+                    task_model.clone(),
+                    policy_mode.clone(),
+                    project_id.clone(),
+                    context_mode,
+                    thinking_level.clone(),
+                    team_suffix.clone(),
+                    team_images.clone(),
+                    feedback.clone(),
+                )
+                .await;
+                let error_text = read_team_task(&run_id, task_id_str.as_str()).and_then(|t| t.error);
+                let attempt = forge_domain::Attempt {
+                    id: forge_domain::AttemptId::new(),
+                    task_id: task.id.clone(),
+                    number: attempt_no,
+                    session_id: Some(forge_domain::SessionId::from(format!("task-{task_id_str}").as_str())),
+                    workspace_id: None,
+                    status: attempt_status_for(status),
+                    input_revision: None,
+                    result_json: Some(json!({"status": status.as_str(), "error": error_text}).to_string()),
+                    started_at: attempt_started,
+                    finished_at: Some(now_ms()),
+                };
+                if let Err(err) = forge.storage.insert_attempt(&attempt) {
+                    eprintln!("[team][{task_id_str}] failed to record attempt {attempt_no}: {err}");
+                }
+                if status != TaskStatus::Failed || attempt_no >= 2 || is_cancelled(&run_id) {
+                    return status;
+                }
+                let reason = error_text.unwrap_or_else(|| "unknown failure".into());
+                eprintln!("[team][{task_id_str}] retrying after failure: {reason}");
+                feedback = Some(format!(
+                    "Retry after a failed attempt. Failure reason: {reason}. Inspect the workspace state and complete the task; do not repeat the same failing approach."
+                ));
+            }
         }
     }));
 
@@ -395,6 +427,7 @@ pub(crate) async fn execute_team_task(
     thinking_level: String,
     team_suffix: String,
     team_images: Vec<PromptImage>,
+    retry_feedback: Option<String>,
 ) -> TaskStatus {
     let task_id = task.id.to_string();
     let agent_id = agent.as_ref().map(|r| r.agent_id.to_string());
@@ -706,8 +739,12 @@ pub(crate) async fn execute_team_task(
     }
     let invocation_id = format!("inv-{task_id}");
     let mut events = runtime.subscribe();
+    let retry_suffix = retry_feedback
+        .as_deref()
+        .map(|f| format!("\n\n{f}"))
+        .unwrap_or_default();
     let prompt = format!(
-        "Task {local_id}: {}\n\nWork only inside your write scope ({scope_label}). Reply with a concise summary when finished.{team_suffix}",
+        "Task {local_id}: {}\n\nWork only inside your write scope ({scope_label}). Reply with a concise summary when finished.{team_suffix}{retry_suffix}",
         task.objective
     );
     if let Err(err) = runtime

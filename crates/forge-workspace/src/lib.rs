@@ -173,8 +173,38 @@ impl WorkspaceManager {
 
     /// Copy a worktree's changed files back into the main working tree.
     /// File-level write-scope leases make concurrent merges of disjoint tasks safe.
+    /// Refuses the whole merge when the main workspace changed the same file since
+    /// the worktree base was frozen (no silent last-writer-wins overwrite).
     pub async fn merge_worktree_changes(worktree_root: &Path, project_root: &Path) -> Result<Vec<String>, ForgeError> {
         let paths = Self::worktree_changed_files(worktree_root).await?;
+        let mut conflicts: Vec<String> = Vec::new();
+        for rel in &paths {
+            let base = git_stdout(worktree_root, &["show", &format!("HEAD:{rel}")]).await.ok();
+            let current = std::fs::read(project_root.join(rel)).ok();
+            let base_matches_current = match (&base, &current) {
+                (Some(b), Some(c)) => b == c,
+                (None, None) => true,
+                _ => false,
+            };
+            if base_matches_current {
+                continue;
+            }
+            let incoming = std::fs::read(worktree_root.join(rel)).ok();
+            let incoming_matches_current = match (&incoming, &current) {
+                (Some(i), Some(c)) => i == c,
+                (None, None) => true,
+                _ => false,
+            };
+            if !incoming_matches_current {
+                conflicts.push(rel.clone());
+            }
+        }
+        if !conflicts.is_empty() {
+            return Err(ForgeError::InvalidInput(format!(
+                "worktree merge conflict: main workspace changed since the task started: {}",
+                conflicts.join(", ")
+            )));
+        }
         for rel in &paths {
             let src = worktree_root.join(rel);
             let dst = project_root.join(rel);
@@ -277,13 +307,11 @@ impl WorktreePool {
         Ok(resolved)
     }
 
-    pub fn release(&self, path: &Path) {
-        // release is sync; slot bookkeeping happens under a try_lock or via runtime handle
-        if let Ok(mut slots) = self.slots.try_lock() {
-            for (slot_path, in_use) in slots.iter_mut() {
-                if slot_path == path {
-                    *in_use = false;
-                }
+    pub async fn release(&self, path: &Path) {
+        let mut slots = self.slots.lock().await;
+        for (slot_path, in_use) in slots.iter_mut() {
+            if slot_path == path {
+                *in_use = false;
             }
         }
     }
@@ -307,7 +335,7 @@ mod pool_tests {
         let pool = WorktreePool::new(&repo, base.join("wt"), 1);
         let first = pool.acquire(&head).await.unwrap();
         std::fs::write(first.join("dirty.txt"), "x").unwrap();
-        pool.release(&first);
+        pool.release(&first).await;
         let second = pool.acquire(&head).await.unwrap();
         assert_eq!(first, second);
         assert!(!second.join("dirty.txt").exists());
@@ -352,6 +380,27 @@ mod pool_tests {
 
         WorkspaceManager::remove_worktree(&repo, &wt1, true).await.unwrap();
         WorkspaceManager::remove_worktree(&repo, &wt2, true).await.unwrap();
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[tokio::test]
+    async fn worktree_merge_reports_conflicts_when_main_workspace_changed_same_file() {
+        let base = std::env::temp_dir().join(format!("forge-iso-conflict-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::write(repo.join("src/a.txt"), "base").unwrap();
+        git(&repo, &["init", "-q"]).await;
+        git(&repo, &["add", "."]).await;
+        git(&repo, &["-c", "user.name=Forge", "-c", "user.email=forge@example.com", "commit", "-q", "-m", "init"]).await;
+        let wt = base.join("wt");
+        WorkspaceManager::prepare_worktree(&repo, &wt).await.unwrap();
+        std::fs::write(wt.join("src/a.txt"), "task-change").unwrap();
+        // Another writer changes the same file in the main workspace while the task runs.
+        std::fs::write(repo.join("src/a.txt"), "main-change").unwrap();
+        let err = WorkspaceManager::merge_worktree_changes(&wt, &repo).await.unwrap_err();
+        assert!(err.to_string().contains("conflict"), "unexpected error: {err}");
+        assert_eq!(std::fs::read_to_string(repo.join("src/a.txt")).unwrap(), "main-change");
+        WorkspaceManager::remove_worktree(&repo, &wt, true).await.unwrap();
         let _ = std::fs::remove_dir_all(base);
     }
 }

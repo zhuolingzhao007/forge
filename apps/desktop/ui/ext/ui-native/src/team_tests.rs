@@ -266,6 +266,14 @@
     }
 
     #[test]
+    fn maps_task_status_to_attempt_status() {
+        assert_eq!(attempt_status_for(TaskStatus::Succeeded), forge_domain::AttemptStatus::Succeeded);
+        assert_eq!(attempt_status_for(TaskStatus::Failed), forge_domain::AttemptStatus::Failed);
+        assert_eq!(attempt_status_for(TaskStatus::Blocked), forge_domain::AttemptStatus::Failed);
+        assert_eq!(attempt_status_for(TaskStatus::Cancelled), forge_domain::AttemptStatus::Cancelled);
+    }
+
+    #[test]
     fn contracts_add_implicit_owner_dependencies_and_validate() {
         let plan = json!({
             "contracts": [
