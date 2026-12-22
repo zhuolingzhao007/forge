@@ -74,6 +74,15 @@ pub fn resolve_agent_tools(revision: &AgentRevision, available: &[&str]) -> Tool
             }
         }
     }
+    if !revision.tools.is_empty() {
+        // Memory lookup is read-only and referenced by the injected memory hint,
+        // so restricted agents keep it even when their manifest lists tools.
+        for name in ["memory_search", "memory_get"] {
+            if available.iter().any(|a| *a == name) && !tools.iter().any(|t| t == name) {
+                tools.push(name.to_string());
+            }
+        }
+    }
     if tools.is_empty() && !revision.tools.is_empty() {
         warnings.push(
             "agent manifest requested tools but none are available; the session starts without tools"

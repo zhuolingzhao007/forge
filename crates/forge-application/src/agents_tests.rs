@@ -77,6 +77,11 @@ collect_observations = true
         assert!(resolution.tools.contains(&"submit_result".to_string()));
         // codegraph.context is optional and unavailable in this build; ignored with warning
         assert!(resolution.warnings.iter().any(|w| w.contains("codegraph.context")));
+        let with_memory = resolve_agent_tools(
+            &rev,
+            &["read_file", "search_code", "list_files", "edit_file", "run_command", "submit_result", "memory_search", "memory_get"],
+        );
+        assert!(with_memory.tools.contains(&"memory_search".to_string()) && with_memory.tools.contains(&"memory_get".to_string()));
 
         // second manifest becomes revision 2 and leaves revision 1 intact
         let updated = MANIFEST.replace("NSH specialist", "NSH specialist v2");

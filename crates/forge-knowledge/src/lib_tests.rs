@@ -528,7 +528,7 @@
                 project_id: "p1".into(),
                 revision: 1,
                 content: "## 读取与上下文\n- 同一文件不要重复整读。".into(),
-                source_ids_json: "[\"x\"]".into(),
+                source_ids_json: json!([auto_active.id, pinned_candidate.id]).to_string(),
                 created_at: now,
             })
             .unwrap();
@@ -545,8 +545,13 @@
             })
             .unwrap();
         assert_eq!(service.active_playbook("p1").unwrap().unwrap().revision, 1);
-        let (with_playbook, _, _) = service.context_fragment_with_refs(Some("p1"), 4).unwrap();
+        let (with_playbook, pb_exp_ids, _) = service.context_fragment_with_refs(Some("p1"), 4).unwrap();
         assert!(with_playbook.contains("Project memory playbook") && with_playbook.contains("同一文件不要重复整读"));
+        assert!(!pb_exp_ids.contains(&auto_active.id) && !pb_exp_ids.contains(&pinned_candidate.id), "playbook sources are not repeated as raw experiences");
+        assert!(!with_playbook.contains("编辑前重新读取文件"), "covered experience rule should come from the playbook only: {with_playbook}");
+        let (_, pb_opts_ids, _) = service.context_fragment_with_refs_for(Some("p1"), 4, &opts).unwrap();
+        assert!(!pb_opts_ids.contains(&auto_active.id) && !pb_opts_ids.contains(&pinned_candidate.id));
+        assert!(pb_opts_ids.contains(&facet_skill.id), "experiences outside playbook source_ids still inline");
 
         let hits = service.search_memory(Some("p1"), "数据库", None, 5).unwrap();
         assert!(hits.iter().any(|hit| hit.id == k_db.id && hit.kind == "knowledge"));

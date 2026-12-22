@@ -271,11 +271,12 @@ impl KnowledgeService {
         project_id: Option<&str>,
         max_items: usize,
         opts: &MemoryBriefOptions,
+        covered_by_playbook: &HashSet<String>,
     ) -> Result<(Vec<Experience>, usize), ForgeError> {
         let terms = query_terms(opts.query);
         let mut scored: Vec<(f32, f32, u32, Experience)> = Vec::new();
         for exp in self.storage.list_experiences(None, 500)? {
-            if !experience_is_injected(&exp) {
+            if !experience_is_injected(&exp) || covered_by_playbook.contains(&exp.id) {
                 continue;
             }
             if !crate::experience_in_scope(&exp.scope_json, project_id) {
@@ -316,12 +317,21 @@ impl KnowledgeService {
         max_items: usize,
         opts: &MemoryBriefOptions,
     ) -> Result<(String, Vec<String>, Vec<String>), ForgeError> {
-        let (knowledge, knowledge_total) = self.select_knowledge(project_id, max_items, opts)?;
-        let (experiences, experience_total) = self.select_experiences(project_id, max_items, opts)?;
         let playbook = match project_id {
             Some(pid) => self.active_playbook(pid)?,
             None => None,
         };
+        // Experiences already compiled into the active playbook are not repeated
+        // as raw entries; newer experiences outside source_ids still inline.
+        let covered_by_playbook: HashSet<String> = playbook
+            .as_ref()
+            .and_then(|rev| serde_json::from_str::<Vec<String>>(&rev.source_ids_json).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        let (knowledge, knowledge_total) = self.select_knowledge(project_id, max_items, opts)?;
+        let (experiences, experience_total) =
+            self.select_experiences(project_id, max_items, opts, &covered_by_playbook)?;
         if knowledge.is_empty() && experiences.is_empty() && playbook.is_none() {
             return Ok((String::new(), Vec::new(), Vec::new()));
         }

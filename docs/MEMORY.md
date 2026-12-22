@@ -23,7 +23,7 @@ Forge 的「记忆」页（侧栏「记忆」，`nav = knowledge`，组件 `Know
   - 经验：分数 = confidence +（pinned 1.0）+ 相关性×0.6 + min(occurrences,10)×0.01；按归一化 rule 去重（忽略空格/标点）；
   - 每行带 `[memory #<id8>]` 前缀；未内联的条目会在末尾提示 `… more memory entries are not inlined; call memory_search(query) …`；
   - 调用点：chat 传 prompt + agent + 选中的 skills；团队 planner 传 prompt；团队 worker 传 task.objective + skills；CLI 用默认空 query（保持最近顺序）。
-- **`memory_search` / `memory_get` 工具**（`forge-tools/src/tools_memory.rs`，加入 `TOOL_NAMES` 与 Pi `TOOL_SCHEMAS`）：只读检索/读取当前项目（+全局）记忆；`memory_get` 支持 ≥4 字符的 id 前缀；结果返回 `[memory #id] …`，并把命中的知识/经验 id 写入 `memory.cited` 事件（每个 run 一次）。`GET /knowledge` 据此计算 `citedCount`，记忆页显示「引用 N 次」，与注入计数区分。
+- **`memory_search` / `memory_get` 工具**（`forge-tools/src/tools_memory.rs`，加入 `TOOL_NAMES` 与 Pi `TOOL_SCHEMAS`）：只读检索/读取当前项目（+全局）记忆；`memory_get` 支持 ≥4 字符的 id 前缀；结果返回 `[memory #id] …`，并把命中的知识/经验 id 写入 `memory.cited` 事件（每次工具调用一条）。受限 Agent（manifest 指定 tools 列表）即使没列这两个工具也会自动保留它们（`resolve_agent_tools`）。`GET /knowledge` 据此计算 `citedCount`，记忆页显示「引用 N 次」，与注入计数区分。
 
 ## 记忆手册（Playbook）与记忆园丁（Curator）
 
@@ -34,7 +34,7 @@ Forge 的「记忆」页（侧栏「记忆」，`nav = knowledge`，组件 `Know
   - `use_model: true` 时用 `memory_curator.rs` + 共享单轮模型会话（`model_once.rs`）让模型合并重复、改写为简短指令，返回严格 JSON `{title, content}`（≤6000 字）；失败/解析不合法时回退确定性编译并返回 `model_error`；
   - `draft: {title, content}` 可直接提交外部草稿（测试/自动化用）；
   - 结果通过 `EvolutionService::create_playbook_candidate` 写成 `playbook` 候选（`status = candidate`，`generated_by = curator`），**不会直接生效**：在进化中心补实验/批准后 `promote`，才写入 `memory_playbooks` 新 revision 并切换 active pointer；`rollback` 切回上一 revision。
-- **注入**：存在生效手册时，`context_brief` 在知识/经验列表之前注入 `Project memory playbook (compiled guidance, revision N)` + 手册内容；原始经验/知识仍按上面的规则内联或索引。
+- **注入**：存在生效手册时，`context_brief` 在知识/经验列表之前注入 `Project memory playbook (compiled guidance, revision N)` + 手册内容；手册 `source_ids_json` 已覆盖的经验不再作为原始经验重复内联（之后新增、不在 source_ids 里的经验仍正常内联），知识仍按上面的规则内联或索引。
 - 记忆页顶部新增「记忆手册 (Playbook)」卡片：显示当前 revision/content/来源经验数，`整理记忆` 按钮（testID `memory-curate`）触发 `/memory/curate`。
 
 ## 上下文预算与截断
