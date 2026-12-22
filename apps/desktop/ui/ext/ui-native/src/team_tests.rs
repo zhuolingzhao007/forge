@@ -202,3 +202,65 @@
         assert!(events.iter().any(|e| e.event_type == "run.change_set"));
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn parses_task_agent_and_resolves_model_priority() {
+        let plan = json!({"tasks": [
+            {"id": "a", "objective": "A", "agent": "nsh-engineer"},
+            {"id": "b", "objective": "B", "agent": "auto"}
+        ]});
+        let spec = parse_plan(&plan).unwrap();
+        assert_eq!(spec.tasks[0].agent.as_deref(), Some("nsh-engineer"));
+        assert_eq!(spec.tasks[1].agent, None);
+        assert_eq!(plan_to_value(&spec)["tasks"][0]["agent"], "nsh-engineer");
+
+        let dir = std::env::temp_dir().join(format!("forge-team-agent-{}", now_ms()));
+        let _ = std::fs::create_dir_all(&dir);
+        let forge = forge_for(&dir).unwrap();
+        let resolved = resolve_plan_agents(&forge, &spec).unwrap();
+        assert!(resolved.contains_key("a"));
+        assert_eq!(resolved["a"].agent_id.as_str(), "builtin:nsh-engineer");
+
+        let explicit = ("p".to_string(), "m".to_string());
+        let router = build_team_model_router(&forge_environment::ProjectConfig::default(), None, &dir);
+        assert_eq!(resolve_task_model(Some(&explicit), None, "implement", &router), Some(explicit.clone()));
+        let mut rev = resolved["a"].clone();
+        rev.model_policy.provider = Some("agent-provider".into());
+        rev.model_policy.model = Some("agent-model".into());
+        assert_eq!(
+            resolve_task_model(None, Some(&rev), "implement", &router),
+            Some(("agent-provider".into(), "agent-model".into()))
+        );
+        let mut config = forge_environment::ProjectConfig::default();
+        config.models.push(forge_environment::ModelConfig {
+            tier: "fast".into(),
+            provider: "fast-p".into(),
+            model: "fast-m".into(),
+        });
+        config.models.push(forge_environment::ModelConfig {
+            tier: "standard".into(),
+            provider: "std-p".into(),
+            model: "std-m".into(),
+        });
+        config.models.push(forge_environment::ModelConfig {
+            tier: "strong".into(),
+            provider: "strong-p".into(),
+            model: "strong-m".into(),
+        });
+        let router = build_team_model_router(&config, None, &dir);
+        assert_eq!(
+            resolve_task_model(None, None, "verify", &router),
+            Some(("fast-p".into(), "fast-m".into()))
+        );
+        assert_eq!(
+            resolve_task_model(None, None, "implement", &router),
+            Some(("std-p".into(), "std-m".into()))
+        );
+        assert_eq!(
+            resolve_task_model(None, None, "design", &router),
+            Some(("strong-p".into(), "strong-m".into()))
+        );
+        let empty = build_team_model_router(&forge_environment::ProjectConfig::default(), None, &dir);
+        assert_eq!(resolve_task_model(None, None, "implement", &empty), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }

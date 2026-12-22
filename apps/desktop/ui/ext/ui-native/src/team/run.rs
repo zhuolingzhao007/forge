@@ -13,6 +13,8 @@ pub(crate) async fn run_team_background(
     graph: TaskGraph,
     local_to_internal: HashMap<String, String>,
     acceptance_map: HashMap<String, Vec<String>>,
+    task_agents: HashMap<String, forge_domain::AgentRevision>,
+    task_models: HashMap<String, Option<(String, String)>>,
     start_snapshot: Option<forge_domain::ProjectSnapshot>,
     max_agents: usize,
     resources_caps: HashMap<String, usize>,
@@ -73,6 +75,8 @@ pub(crate) async fn run_team_background(
     );
     let plan_objective = spec.objective.clone();
     let acceptance_map = Arc::new(acceptance_map);
+    let task_agents = Arc::new(task_agents);
+    let task_models = Arc::new(task_models);
     let final_internal_to_local = internal_to_local.clone();
     let forge_c = forge.clone();
     let data_dir_c = data_dir.clone();
@@ -98,8 +102,13 @@ pub(crate) async fn run_team_background(
             .cloned()
             .unwrap_or_else(|| task.id.to_string());
         let acceptance = acceptance_map.get(task.id.as_str()).cloned().unwrap_or_default();
+        let agent = task_agents.get(task.id.as_str()).cloned();
+        let task_model = task_models
+            .get(task.id.as_str())
+            .cloned()
+            .flatten()
+            .or_else(|| model_c.clone());
         let plan_objective = plan_objective.clone();
-        let model = model_c.clone();
         let policy_mode = policy_mode_c.clone();
         let thinking_level = thinking_level_c.clone();
         let team_suffix = team_suffix_c.clone();
@@ -116,8 +125,9 @@ pub(crate) async fn run_team_background(
                 task,
                 local_id,
                 acceptance,
+                agent,
                 plan_objective,
-                model,
+                task_model,
                 policy_mode,
                 project_id,
                 context_mode,
@@ -366,6 +376,7 @@ pub(crate) async fn execute_team_task(
     task: Task,
     local_id: String,
     acceptance: Vec<String>,
+    agent: Option<forge_domain::AgentRevision>,
     plan_objective: String,
     model: Option<(String, String)>,
     policy_mode: String,
@@ -376,6 +387,7 @@ pub(crate) async fn execute_team_task(
     team_images: Vec<PromptImage>,
 ) -> TaskStatus {
     let task_id = task.id.to_string();
+    let agent_id = agent.as_ref().map(|r| r.agent_id.to_string());
     let started_at = now_ms();
     if is_cancelled(&run_id) {
         finalize_team_task(
@@ -509,7 +521,7 @@ pub(crate) async fn execute_team_task(
     } else {
         "a multi-agent team sharing one workspace"
     };
-    let base_instructions = format!(
+    let mut base_instructions = format!(
         "You are a Forge worker agent in {workspace_kind}. Read files before editing and pass the sha256 from read_file as expected_hash. Other agents may edit other files at the same time: only write files inside your write scope. You must actually modify files with write_file or edit_file when the task requires changes; finishing without any successful edit fails the task. Never paste whole minified data files into context. Keep changes minimal and report a concise summary.{}",
         if context_mode {
             format!("\n\n{CONTEXT_MODE_INSTRUCTIONS}")
@@ -517,6 +529,11 @@ pub(crate) async fn execute_team_task(
             String::new()
         }
     );
+    if let Some(rev) = &agent {
+        if !rev.instructions.trim().is_empty() {
+            base_instructions = format!("{}\n\n{}", rev.instructions.trim(), base_instructions);
+        }
+    }
     let mut items = vec![
         ContextItem::new("base-instructions", "instruction", base_instructions, 100, 1.0, true),
         ContextItem::new(
@@ -563,7 +580,12 @@ pub(crate) async fn execute_team_task(
         ));
     }
     let mut selected_skills = if task.skills.is_empty() {
-        registry.select_for_phase("implement").into_iter().take(1).collect::<Vec<_>>()
+        let agent_skills = agent.as_ref().map(|r| r.skills.all()).unwrap_or_default();
+        if !agent_skills.is_empty() {
+            agent_skills.iter().take(4).filter_map(|id| registry.get(id)).collect::<Vec<_>>()
+        } else {
+            registry.select_for_phase("implement").into_iter().take(1).collect::<Vec<_>>()
+        }
     } else {
         task.skills.iter().filter_map(|id| registry.get(id)).collect::<Vec<_>>()
     };
@@ -578,7 +600,7 @@ pub(crate) async fn execute_team_task(
     let mut applied_memory: Option<(Vec<String>, Vec<String>)> = None;
     let memory_opts = MemoryBriefOptions {
         query: &task.objective,
-        agent: None,
+        agent: agent_id.as_deref(),
         skills: &memory_skill_ids,
     };
     if let Ok((fragment, experience_ids, knowledge_ids)) =
@@ -618,6 +640,20 @@ pub(crate) async fn execute_team_task(
         Err(_) => "You are a Forge worker agent.".into(),
     };
     let session_dir = data_dir.join("sessions").join(&session_id);
+    let mut session_tools = match &agent {
+        Some(rev) => {
+            let available = session_tool_names(context_mode);
+            let refs: Vec<&str> = available.iter().map(String::as_str).collect();
+            forge_application::resolve_agent_tools(rev, &refs).tools
+        }
+        None => session_tool_names(false),
+    };
+    if context_mode && agent.is_some() {
+        let allow_exec = session_tools.iter().any(|name| name == "run_command");
+        extend_context_tools(&mut session_tools, allow_exec);
+    } else if context_mode {
+        extend_context_tools(&mut session_tools, false);
+    }
     let created = runtime
         .create_session(SessionCreateParams {
             session_id: session_id.clone(),
@@ -627,13 +663,7 @@ pub(crate) async fn execute_team_task(
             model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
             thinking_level: Some(thinking_level),
             skills: vec![],
-            tools: {
-                let mut tools = session_tool_names(false);
-                if context_mode {
-                    extend_context_tools(&mut tools, false);
-                }
-                tools
-            },
+            tools: session_tools,
             persistence: Some(SessionPersistence {
                 mode: "persistent".into(),
                 directory: Some(session_dir.to_string_lossy().into_owned()),

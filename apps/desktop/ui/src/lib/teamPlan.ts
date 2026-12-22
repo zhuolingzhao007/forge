@@ -14,7 +14,7 @@ export function normalizeTeamPlan(raw: unknown): TeamPlan | null {
   const tasksRaw = Array.isArray(source.tasks) ? source.tasks : [];
   const tasks: TeamPlanTask[] = tasksRaw.map((item, i) => {
     const t = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
-    return {
+    const task: TeamPlanTask = {
       id: String(t.id ?? t.localId ?? `task-${i + 1}`),
       objective: String(t.objective ?? ""),
       dependsOn: stringList(t.dependsOn, t.depends_on),
@@ -25,6 +25,9 @@ export function normalizeTeamPlan(raw: unknown): TeamPlan | null {
       isolation: String(t.isolation ?? "shared"),
       acceptanceIds: stringList(t.acceptanceIds, t.acceptance_ids),
     };
+    const agent = typeof t.agent === "string" ? t.agent.trim() : "";
+    if (agent && agent !== "auto" && agent !== "default") task.agent = agent;
+    return task;
   });
   const acRaw = Array.isArray(source.acceptanceCriteria)
     ? source.acceptanceCriteria

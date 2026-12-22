@@ -73,4 +73,12 @@ describe("normalizeTeamPlan", () => {
   test("empty object still normalizes to an empty plan", () => {
     expect(normalizeTeamPlan({})).toEqual({ objective: "", acceptanceCriteria: [], tasks: [] });
   });
+
+  test("keeps optional per-task agent presets", () => {
+    const plan = normalizeTeamPlan({
+      tasks: [{ id: "a", objective: "A", agent: " nsh-engineer " }, { id: "b", objective: "B", agent: "auto" }],
+    });
+    expect(plan!.tasks[0].agent).toBe("nsh-engineer");
+    expect(plan!.tasks[1].agent).toBeUndefined();
+  });
 });

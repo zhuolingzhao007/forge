@@ -80,6 +80,9 @@ export function TeamPlanPreview(props: { s: AppState }) {
               <View class="flex-row items-center gap-2">
                 <Text class="text-[12px] text-muted-foreground">{index() + 1}.</Text>
                 <Text class="text-[13px] text-foreground flex-1" style={{ fontWeight: 550 }}>{task().objective}</Text>
+                <If when={!!task().agent}>
+                  <Chip label={task().agent || ""} tone="accent" />
+                </If>
                 <Chip label={task().kind} />
                 <Chip label={task().id} />
               </View>
@@ -109,7 +112,7 @@ export function TeamPlanPreview(props: { s: AppState }) {
         <If when={editOpen()}>
           <View class="flex-col gap-1.5 pt-1">
             <Text class="text-[11.5px] text-muted-foreground">
-              {"JSON：objective / acceptanceCriteria / tasks[{id, objective, dependsOn, skills, kind, writeScope, resources, isolation, acceptanceIds}]"}
+              {"JSON：objective / acceptanceCriteria / tasks[{id, objective, dependsOn, skills, kind, writeScope, resources, isolation, acceptanceIds, agent}]"}
             </Text>
             <Input
               value={editText()}

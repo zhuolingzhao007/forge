@@ -282,6 +282,7 @@ export type TeamPlanTask = {
   resources: string[];
   isolation: string;
   acceptanceIds: string[];
+  agent?: string;
 };
 
 export type TeamPlan = {
@@ -299,6 +300,7 @@ export type TeamTaskState = {
   writeScope: string[];
   resources: string[];
   acceptanceIds?: string[];
+  agent?: string | null;
   status: string;
   text: string;
   summary: string;

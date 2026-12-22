@@ -16,6 +16,7 @@ pub(crate) struct PlanTaskSpec {
     pub(crate) resources: Vec<String>,
     pub(crate) isolation: String,
     pub(crate) acceptance_ids: Vec<String>,
+    pub(crate) agent: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -110,6 +111,12 @@ pub(crate) fn parse_plan(value: &Value) -> Result<PlanSpec, String> {
             return Err(format!("任务 {local_id} 的 isolation 不支持: {isolation}"));
         }
         let acceptance_ids = string_list(item, &["acceptanceIds", "acceptance_ids"]);
+        let agent = item
+            .get("agent")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !matches!(*s, "auto" | "default"))
+            .map(str::to_string);
         tasks.push(PlanTaskSpec {
             local_id,
             objective,
@@ -120,6 +127,7 @@ pub(crate) fn parse_plan(value: &Value) -> Result<PlanSpec, String> {
             resources,
             isolation,
             acceptance_ids,
+            agent,
         });
     }
     for task in &tasks {
@@ -223,8 +231,88 @@ pub(crate) fn plan_to_value(spec: &PlanSpec) -> Value {
             "resources": t.resources,
             "isolation": t.isolation,
             "acceptanceIds": t.acceptance_ids,
+            "agent": t.agent,
         })).collect::<Vec<_>>(),
     })
+}
+
+/// Resolves per-task `agent` references against the active agent registry.
+pub(crate) fn resolve_plan_agents(
+    forge: &Forge,
+    spec: &PlanSpec,
+) -> Result<HashMap<String, forge_domain::AgentRevision>, String> {
+    let registry = forge.agents();
+    let mut resolved = HashMap::new();
+    for task in &spec.tasks {
+        let Some(raw) = &task.agent else { continue };
+        let def = registry
+            .get(raw)
+            .map_err(|e| format!("任务 {} 的 agent 无效: {e}", task.local_id))?;
+        if def.status == forge_domain::AgentDefinitionStatus::Archived {
+            return Err(format!("任务 {} 的 agent 已归档: {}", task.local_id, def.id));
+        }
+        let revision = registry
+            .revision(def.id.as_str(), def.active_revision)
+            .map_err(|e| e.to_string())?;
+        resolved.insert(task.local_id.clone(), revision);
+    }
+    Ok(resolved)
+}
+
+pub(crate) fn build_team_model_router(
+    config: &forge_environment::ProjectConfig,
+    default_model: Option<&(String, String)>,
+    data_dir: &Path,
+) -> forge_intelligence::ModelRouter {
+    let mut router = forge_intelligence::ModelRouter::load(&data_dir.join("model-stats.json"));
+    let mut candidates: Vec<forge_intelligence::ModelCandidate> = config
+        .models
+        .iter()
+        .filter_map(|m| {
+            Some(forge_intelligence::ModelCandidate {
+                tier: forge_intelligence::ModelTier::parse(&m.tier)?,
+                provider: m.provider.clone(),
+                id: m.model.clone(),
+            })
+        })
+        .collect();
+    if candidates.is_empty() {
+        if let Some((provider, id)) = default_model {
+            candidates.push(forge_intelligence::ModelCandidate {
+                tier: forge_intelligence::ModelTier::Standard,
+                provider: provider.clone(),
+                id: id.clone(),
+            });
+        }
+    }
+    router.candidates = candidates;
+    router
+}
+
+/// Explicit composer model wins; otherwise the task agent's model policy, then the
+/// configured model-router tier for the task kind.
+pub(crate) fn resolve_task_model(
+    explicit: Option<&(String, String)>,
+    agent: Option<&forge_domain::AgentRevision>,
+    kind: &str,
+    router: &forge_intelligence::ModelRouter,
+) -> Option<(String, String)> {
+    if let Some(model) = explicit {
+        return Some(model.clone());
+    }
+    if let Some(rev) = agent {
+        if let (Some(provider), Some(model)) = (&rev.model_policy.provider, &rev.model_policy.model) {
+            if !provider.trim().is_empty()
+                && !model.trim().is_empty()
+                && provider != "auto"
+                && model != "auto"
+            {
+                return Some((provider.clone(), model.clone()));
+            }
+        }
+    }
+    let tier = forge_intelligence::ModelRouter::tier_for_kind(kind);
+    router.choose(tier).map(|candidate| (candidate.provider, candidate.id))
 }
 
 pub(crate) fn parse_task_kind(raw: &str) -> TaskKind {

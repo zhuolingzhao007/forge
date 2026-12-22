@@ -66,6 +66,9 @@ export function TeamTaskCard(props: {
         </View>
         <Text class="font-mono text-[11.5px] text-muted-foreground">{t().localId}</Text>
         <Text class="text-[13px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>{t().objective}</Text>
+        <If when={!!t().agent}>
+          <Chip label={t().agent || ""} tone="accent" />
+        </If>
         <If when={t().kind && t().kind !== "implement"}>
           <Chip label={t().kind} />
         </If>

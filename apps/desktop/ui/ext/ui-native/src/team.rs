@@ -124,12 +124,35 @@ async fn plan_team_worker(
             ContextItem::new(
                 "base-instructions",
                 "instruction",
-                "You are Forge's planning lead. Break the user's goal into 2-5 concrete tasks that can run in parallel where possible, with disjoint write scopes. You MUST call the submit_plan tool exactly once. submit_plan takes camelCase fields: objective (string), acceptanceCriteria ([{id, description}], keep 1-3 and make sure every criterion id appears in some task's acceptanceIds, or omit criteria), tasks ([{localId (short slug like contract/backend/tests), objective, dependsOn (localIds), skills: [] (skill ids when a task needs a specific one), kind: explore|analyze|specify|design|implement|test|verify|review|integrate|audit (optional, default implement; use kind 'verify' for a task that only runs checks without editing files), resources: [exclusive resource keys when needed, e.g. heavy_build, light_tests, llm_sessions, worktrees, integration_tests], isolation: shared|worktree (optional; use worktree for independent build-heavy tasks that should run in parallel; omit for shared), writeScope (workspace-relative globs the task may edit), acceptanceIds: []}]). Every acceptance criterion must be referenced by at least one task's acceptanceIds. Do not modify files; use only read tools (list_files, read_file, search_code, get_project_info) if needed. After submit_plan succeeds, reply with a one-line summary.",
+                "You are Forge's planning lead. Break the user's goal into 2-5 concrete tasks that can run in parallel where possible, with disjoint write scopes. You MUST call the submit_plan tool exactly once. submit_plan takes camelCase fields: objective (string), acceptanceCriteria ([{id, description}], keep 1-3 and make sure every criterion id appears in some task's acceptanceIds, or omit criteria), tasks ([{localId (short slug like contract/backend/tests), objective, dependsOn (localIds), skills: [] (skill ids when a task needs a specific one), agent (optional preset id from the Available agents list; omit for the default worker), kind: explore|analyze|specify|design|implement|test|verify|review|integrate|audit (optional, default implement; use kind 'verify' for a task that only runs checks without editing files), resources: [exclusive resource keys when needed, e.g. heavy_build, light_tests, llm_sessions, worktrees, integration_tests], isolation: shared|worktree (optional; use worktree for independent build-heavy tasks that should run in parallel; omit for shared), writeScope (workspace-relative globs the task may edit), acceptanceIds: []}]). Every acceptance criterion must be referenced by at least one task's acceptanceIds. Do not modify files; use only read tools (list_files, read_file, search_code, get_project_info) if needed. After submit_plan succeeds, reply with a one-line summary.",
                 100, 1.0, true,
             ),
             ContextItem::new("goal", "objective", prompt.clone(), 95, 1.0, true),
         ];
         items.extend(project_instruction_items(&root, 90));
+        let agent_lines: Vec<String> = forge
+            .agents()
+            .list(false)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|def| {
+                let rev = forge.agents().revision(def.id.as_str(), def.active_revision).ok()?;
+                let description = if !rev.identity.description.trim().is_empty() {
+                    rev.identity.description.trim().to_string()
+                } else {
+                    def.description.clone()
+                };
+                Some(format!("- {}: {}", def.id.as_str(), description))
+            })
+            .collect();
+        if !agent_lines.is_empty() {
+            items.push(ContextItem::new(
+                "available-agents",
+                "agents",
+                format!("Available agent presets for task.agent (optional):\n{}", agent_lines.join("\n")),
+                70, 0.9, false,
+            ));
+        }
         if let Some(item) = mentions::mention_items(&root, &prompt, 92) {
             items.push(item);
         }
@@ -426,8 +449,11 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         .map(|p| if valid_approval_policy(p) { Ok(p.to_string()) } else { Err(format!("无效的审批策略: {p}")) })
         .transpose()?;
     let forge = forge_for(data_dir)?;
+    let agent_by_local = resolve_plan_agents(&forge, &spec)?;
     let root = PathBuf::from(workspace);
     let root = root.canonicalize().map_err(|e| format!("无法打开工作区: {e}"))?;
+    let env_config = forge_environment::load_config(&root).unwrap_or_default();
+    let model_router = build_team_model_router(&env_config, model.as_ref(), data_dir);
     let root_key = root.to_string_lossy().to_string();
     if active_teams().lock().map_err(|e| e.to_string())?.contains_key(&root_key) {
         return Err("该工作区已有团队任务正在执行，请等待完成或先停止".into());
@@ -514,8 +540,16 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
         ("worktrees".into(), 3),
         ("integration_tests".into(), 1),
     ]);
+    let mut task_agents: HashMap<String, forge_domain::AgentRevision> = HashMap::new();
+    let mut task_models: HashMap<String, Option<(String, String)>> = HashMap::new();
     for task_spec in &ordered {
         let internal = local_to_internal.get(&task_spec.local_id).cloned().ok_or("task id map missing")?;
+        let agent_rev = agent_by_local.get(&task_spec.local_id).cloned();
+        if let Some(rev) = &agent_rev {
+            task_agents.insert(internal.clone(), rev.clone());
+        }
+        let task_model = resolve_task_model(model.as_ref(), agent_rev.as_ref(), &task_spec.kind, &model_router);
+        task_models.insert(internal.clone(), task_model);
         let resources: Vec<ResourceRequirement> = task_spec
             .resources
             .iter()
@@ -588,6 +622,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             "resources": t.resources,
             "isolation": t.isolation,
             "acceptanceIds": t.acceptance_ids,
+            "agent": t.agent,
         })).collect::<Vec<_>>(),
         "maxAgents": max_agents,
         "verifyLevel": verify_level.map(|l| l.as_str()),
@@ -625,7 +660,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
                     "consumes": [],
                     "affinity": null,
                     "acceptance": t.acceptance_ids,
-                    "agent": null,
+                    "agent": t.agent,
                 })
             })
             .collect::<Vec<_>>(),
@@ -687,6 +722,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             write_scope: t.write_scope.clone(),
             resources: t.resources.clone(),
             acceptance_ids: t.acceptance_ids.clone(),
+            agent: t.agent.clone(),
             status: "pending".into(),
             text: String::new(),
             summary: String::new(),
@@ -755,6 +791,8 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             graph,
             local_to_internal,
             acceptance_map,
+            task_agents,
+            task_models,
             start_snapshot,
             max_agents,
             resources_caps,
@@ -852,6 +890,11 @@ pub(crate) fn team_detail_json(
         let write_scope = string_list(pt, &["writeScope", "write_scope"]);
         let resources = string_list(pt, &["resources"]);
         let acceptance_ids = string_list(pt, &["acceptanceIds", "acceptance_ids"]);
+        let agent = pt
+            .get("agent")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         plan_json_tasks.push(json!({
             "id": local_id,
             "objective": objective,
@@ -861,6 +904,7 @@ pub(crate) fn team_detail_json(
             "writeScope": write_scope,
             "resources": resources,
             "acceptanceIds": acceptance_ids,
+            "agent": agent.clone(),
         }));
         let upd = task_updates
             .get(&task_id)
@@ -913,6 +957,7 @@ pub(crate) fn team_detail_json(
             write_scope,
             resources,
             acceptance_ids,
+            agent,
             status,
             text: summary.clone(),
             summary,

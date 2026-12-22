@@ -15,7 +15,9 @@ forge-application = { path = "../../../../../crates/forge-application" }
 forge-artifacts = { path = "../../../../../crates/forge-artifacts" }
 forge-codegraph = { path = "../../../../../crates/forge-codegraph" }
 forge-domain = { path = "../../../../../crates/forge-domain" }
+forge-environment = { path = "../../../../../crates/forge-environment" }
 forge-execution = { path = "../../../../../crates/forge-execution" }
+forge-intelligence = { path = "../../../../../crates/forge-intelligence" }
 forge-knowledge = { path = "../../../../../crates/forge-knowledge" }
 forge-evaluation = { path = "../../../../../crates/forge-evaluation" }
 forge-store = { path = "../../../../../crates/forge-store" }
