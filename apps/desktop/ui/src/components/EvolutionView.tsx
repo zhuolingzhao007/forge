@@ -207,8 +207,8 @@ export function EvolutionView(props: { state: AppState }) {
                   variant="pill"
                   disabled={
                     s.evolutionBusy() ||
-                    ptr().previous_revision === null ||
-                    ptr().previous_revision === undefined
+                    (ptr().target_kind !== "knowledge" &&
+                      (ptr().previous_revision === null || ptr().previous_revision === undefined))
                   }
                   onPress={() => void s.rollbackTarget(ptr().target_kind, ptr().target_id)}
                   testID={"rollback-" + ptr().target_id}

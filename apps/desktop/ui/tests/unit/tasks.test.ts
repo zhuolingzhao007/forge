@@ -1,0 +1,65 @@
+import { describe, expect, test } from "nsh/test";
+import { groupTasks } from "../../src/lib/tasks";
+import type { RunRow } from "../../src/types";
+
+function run(overrides: Partial<RunRow>): RunRow {
+  return {
+    id: "r",
+    projectId: "p1",
+    project: "Forge",
+    request: "request",
+    status: "completed",
+    strategy: "focused",
+    createdAt: 100,
+    updatedAt: 100,
+    ...overrides,
+  } as RunRow;
+}
+
+describe("groupTasks", () => {
+  test("groups runs by threadId and keeps the latest status and project", () => {
+    const runs = [
+      run({ id: "r1", threadId: "t1", request: "first", status: "failed", createdAt: 100, updatedAt: 110, projectId: "old", project: "Old" }),
+      run({ id: "r2", threadId: "t1", request: "second", status: "completed", createdAt: 300, updatedAt: 320, projectId: "new", project: "New" }),
+      run({ id: "r3", threadId: "t1", request: "third", status: "executing", createdAt: 200, updatedAt: 210 }),
+    ];
+    const tasks = groupTasks(runs);
+    expect(tasks).toHaveLength(1);
+    const task = tasks[0];
+    expect(task.id).toBe("t1");
+    expect(task.title).toBe("first");
+    expect(task.status).toBe("completed");
+    expect(task.projectId).toBe("new");
+    expect(task.project).toBe("New");
+    expect(task.createdAt).toBe(100);
+    expect(task.updatedAt).toBe(320);
+    expect(task.runIds).toEqual(["r1", "r3", "r2"]);
+    expect(task.latestRunId).toBe("r2");
+    expect(task.runCount).toBe(3);
+  });
+
+  test("threadless runs become single-run tasks keyed by run id", () => {
+    const tasks = groupTasks([run({ id: "solo" }), run({ id: "nothread", threadId: "" })]);
+    expect(tasks.map((t) => t.id).sort()).toEqual(["nothread", "solo"]);
+    expect(tasks.find((t) => t.id === "solo")?.runCount).toBe(1);
+    expect(tasks.find((t) => t.id === "solo")?.latestRunId).toBe("solo");
+  });
+
+  test("tasks are ordered by latest update and fall back to createdAt when updatedAt is 0", () => {
+    const tasks = groupTasks([
+      run({ id: "a", threadId: "ta", createdAt: 100, updatedAt: 0 }),
+      run({ id: "b", threadId: "tb", createdAt: 50, updatedAt: 500 }),
+      run({ id: "c", threadId: "tc", createdAt: 200, updatedAt: 250 }),
+    ]);
+    expect(tasks.map((t) => t.id)).toEqual(["tb", "tc", "ta"]);
+    expect(tasks.find((t) => t.id === "ta")?.updatedAt).toBe(100);
+  });
+
+  test("does not mutate the input array and handles an empty list", () => {
+    const runs = [run({ id: "r2", threadId: "t", createdAt: 20 }), run({ id: "r1", threadId: "t", createdAt: 10 })];
+    const snapshot = runs.map((r) => r.id);
+    groupTasks(runs);
+    expect(runs.map((r) => r.id)).toEqual(snapshot);
+    expect(groupTasks([])).toEqual([]);
+  });
+});

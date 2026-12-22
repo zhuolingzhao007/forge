@@ -21,7 +21,8 @@ Pi Runtime (runtime/pi, @mariozechner/pi-coding-agent 0.73.1)
 pnpm install && pnpm build:runtime
 PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" cargo test --workspace
 PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" pnpm --filter @forge/pi-runtime test
-cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh check  # NSH Rust app type/build check
+cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" nsh check  # NSH Rust app type/build check
+cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" nsh test   # desktop unit + headless UI tests (see apps/desktop/ui/README.md)
 ```
 
 ## CLI
@@ -237,9 +238,9 @@ crates/
   forge-nsh          NSH DTO bridge (transactional snapshot + dispatch)
 ```
 
-Run `cargo test --workspace`, `pnpm --filter @forge/pi-runtime test`, and `nsh check` for the current test totals; all pass in this environment (see `docs/FORGE_2_0.md` and `docs/EXECUTION_ENGINE.md`).
+Run `cargo test --workspace`, `pnpm --filter @forge/pi-runtime test`, `nsh check` and `nsh test` for the current test totals; all pass in this environment (see `docs/FORGE_2_0.md` and `docs/EXECUTION_ENGINE.md`). `nsh test` runs `ext/ui-native` cargo tests plus the NSH test files under `apps/desktop/ui` (`App.test.tsx`, `tests/unit/*.test.ts`, `tests/ui/*.test.tsx`, ~30s on a cold headless build and ~2-3s warm).
 
-Note: storage layer still uses `rusqlite` (not SQLx); UUIDs are v4 string IDs. Some Forge 2.0 batches are deferred or partial — see `docs/FORGE_2_0.md`. `nsh test` headless runner still times out in this environment.
+Note: storage layer still uses `rusqlite` (not SQLx); UUIDs are v4 string IDs. Some Forge 2.0 batches are deferred or partial — see `docs/FORGE_2_0.md`. `nsh test` headless runner was previously noted as timing out in this environment; it was re-verified on 2026-12-22 and now runs reliably.
 
 
 ## UI development notes

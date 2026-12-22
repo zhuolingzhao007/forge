@@ -157,7 +157,12 @@ export function ProposalList(props: { state: AppState }) {
                       <Text class="text-[11.5px] text-muted-foreground flex-1 truncate">
                         实验 {exp().id.slice(0, 8)} · 样本 {samplesFor(exp().id).length}
                       </Text>
-                      <Btn variant="pill" disabled={s.evolutionBusy()} onPress={() => s.beginEvolutionSample(exp().id)}>
+                      <Btn
+                        variant="pill"
+                        disabled={s.evolutionBusy()}
+                        onPress={() => s.beginEvolutionSample(exp().id)}
+                        testID={"record-sample-" + exp().id}
+                      >
                         <Text class="text-[11.5px]">记录样本</Text>
                       </Btn>
                       <Btn
@@ -188,12 +193,14 @@ export function ProposalList(props: { state: AppState }) {
                           class={inputClass + " h-[28px] w-[72px]"}
                           value={s.evolutionSampleDraft()!.fixture}
                           placeholder="fixture"
+                          testID="evolution-sample-fixture"
                           onChange={(e) => s.updateEvolutionSampleDraft({ fixture: e.value })}
                         />
                         <Btn
                           variant="pill"
                           active={s.evolutionSampleDraft()!.variant === "baseline"}
                           onPress={() => s.updateEvolutionSampleDraft({ variant: "baseline" })}
+                          testID="evolution-sample-variant-baseline"
                         >
                           <Text class="text-[11.5px]">baseline</Text>
                         </Btn>
@@ -201,6 +208,7 @@ export function ProposalList(props: { state: AppState }) {
                           variant="pill"
                           active={s.evolutionSampleDraft()!.variant === "candidate"}
                           onPress={() => s.updateEvolutionSampleDraft({ variant: "candidate" })}
+                          testID="evolution-sample-variant-candidate"
                         >
                           <Text class="text-[11.5px]">candidate</Text>
                         </Btn>
@@ -208,6 +216,7 @@ export function ProposalList(props: { state: AppState }) {
                           variant="pill"
                           active={s.evolutionSampleDraft()!.passed}
                           onPress={() => s.updateEvolutionSampleDraft({ passed: !s.evolutionSampleDraft()!.passed })}
+                          testID="evolution-sample-passed"
                         >
                           <Text class="text-[11.5px]">{s.evolutionSampleDraft()!.passed ? "通过" : "失败"}</Text>
                         </Btn>
@@ -215,12 +224,18 @@ export function ProposalList(props: { state: AppState }) {
                           class={inputClass + " h-[28px] w-[84px]"}
                           value={s.evolutionSampleDraft()!.durationMs}
                           placeholder="耗时 ms"
+                          testID="evolution-sample-duration"
                           onChange={(e) => s.updateEvolutionSampleDraft({ durationMs: e.value })}
                         />
-                        <Btn variant="primary" disabled={s.evolutionBusy()} onPress={() => void s.recordEvolutionSample()}>
+                        <Btn
+                          variant="primary"
+                          disabled={s.evolutionBusy()}
+                          onPress={() => void s.recordEvolutionSample()}
+                          testID="evolution-sample-save"
+                        >
                           <Text class="text-[11.5px] text-primary-foreground">保存样本</Text>
                         </Btn>
-                        <Btn variant="pill" onPress={() => s.cancelEvolutionSample()}>
+                        <Btn variant="pill" onPress={() => s.cancelEvolutionSample()} testID="evolution-sample-cancel">
                           <Text class="text-[11.5px]">取消</Text>
                         </Btn>
                       </View>
@@ -273,6 +288,7 @@ export function ProposalList(props: { state: AppState }) {
                   variant="pill"
                   disabled={s.evolutionBusy()}
                   onPress={() => void s.rejectProposal(proposal().id)}
+                  testID={"reject-" + proposal().id}
                 >
                   <Text class="text-[12px]">拒绝</Text>
                 </Btn>
@@ -284,6 +300,7 @@ export function ProposalList(props: { state: AppState }) {
                   class={inputClass + " h-[30px] flex-1"}
                   value={s.evolutionOverrideReason()}
                   placeholder="跳过验证的原因（必填，会记入晋升记录）"
+                  testID="evolution-override-reason"
                   onChange={(e) => s.setEvolutionOverrideReason(e.value)}
                 />
                 <Btn
@@ -292,10 +309,11 @@ export function ProposalList(props: { state: AppState }) {
                   onPress={() =>
                     void s.promoteProposal(proposal().id, true, s.evolutionOverrideReason())
                   }
+                  testID="evolution-override-confirm"
                 >
                   <Text class="text-[12px] text-primary-foreground">确认晋升</Text>
                 </Btn>
-                <Btn variant="pill" onPress={() => s.cancelOverride()}>
+                <Btn variant="pill" onPress={() => s.cancelOverride()} testID="evolution-override-cancel">
                   <Text class="text-[12px]">取消</Text>
                 </Btn>
               </View>

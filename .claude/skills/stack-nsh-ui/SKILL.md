@@ -9,7 +9,7 @@ description: 本项目 NSH 桌面 UI（apps/desktop/ui 的 TSX + nsh-shadcn 与 
 ## 技术栈与位置
 - 框架 / 版本：NSH 0.10.1（TSX + Rust），`nsh-shadcn ^0.1.3` 组件库，Rust bridge 在 `apps/desktop/ui/ext/ui-native`（`#[native_module("ui-native")]`）
 - 代码位置：入口 `apps/desktop/ui/App.tsx`（`mount(() => <Window id="main"><App/></Window>)`）；状态组合根 `src/store.ts` + 领域切片 `src/state/{core,attachments,chat,team,settings}.ts`；纯逻辑 `src/lib/`；共享 UI `src/ui/{primitives,page,cards,attachments,format}.tsx`；后端边界 `src/api.ts`；类型 `src/types.ts`；页面外壳在 `src/components/`（`TopBar`/`Sidebar`/`RunsView`/`VerifyView`/`KnowledgeView`/`SettingsDialog.tsx`）及功能目录 `src/components/{chat,inspector,settings,team}/`；主题 `theme.json`
-- 测试位置与写法：`apps/desktop/ui/App.test.tsx`（`nsh/test` 的 `test`/`open`/`expect`）；**注意 `nsh test` 无头运行器在当前环境会挂起**，日常用 `nsh check` 做类型检查
+- 测试位置与写法：`apps/desktop/ui/tests/unit/*.test.ts`（纯逻辑，直接 `test`/`expect`）、`tests/ui/*.test.tsx`（`openForge(mock)` + headless，桩掉 `ui-native` 的 `ForgeApi.request`）、根目录 `App.test.tsx`（冒烟）；`tests/support/forgeMock.ts` 提供 mock 与 fixture；`nsh test` 2026-12-22 复测可用（冷编译 ~30s，热 ~2-3s），已纳入 `.claude/test-command`
 
 ## 本项目的写法（附真实示例）
 - 组件：函数组件，props 收 `{ state: AppState }`，`export function ChatPanel(props: { state: AppState })`（`src/components/chat/ChatPanel.tsx`）；页面容器/页头复用 `src/ui/page.tsx`（`PageView`/`PageHeader`/`NoticeBar`/`PageContent`/`PageScroll`）；界面用 `nsh`（`View`/`Text`/`Scroll`/`If`/`Each`/`signal`/`computed`）+ `nsh-shadcn`（`Card`/`Button`/`Badge`/`Dialog`/`Select`/`Input`/`Textarea` 等）
@@ -26,8 +26,8 @@ description: 本项目 NSH 桌面 UI（apps/desktop/ui 的 TSX + nsh-shadcn 与 
 1. 需要数据：先在 `src/types.ts` 加类型，`ext/ui-native/src/lib.rs` 的 `handle` 加路由（必要时调 `Forge` facade）
 2. 在 `src/state/<领域>.ts`（如 `chat.ts`/`team.ts`/`settings.ts`）加 signal + 加载/触发函数，再在 `src/store.ts` 的 `createAppState()` 暴露到 `AppState`（参照 `loadRun`/`openProject`/`refreshBootstrap`）
 3. 新建或修改 `src/components/Xxx.tsx`，在 `App.tsx` 组装；文案按 `docs/UI_SPEC.md`，中文界面
-4. 验证：`cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh check`；需要看界面时 `PATH="$HOME/.cargo/bin:$PATH" nsh run .`（TSX 热更新，Rust 改动会重建重启）
-5. 改 UI 测试时更新 `App.test.tsx`（当前测试断言窗口文本包含 "Forge" 与 "任务对话"）
+4. 验证：`cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh check && PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" nsh test`；需要看界面时 `PATH="$HOME/.cargo/bin:$PATH" nsh run .`（TSX 热更新，Rust 改动会重建重启）
+5. 改 UI 时补对应测试：纯逻辑放 `tests/unit/`，页面交互放 `tests/ui/`（可访问性用 `testID`，关键输入/按钮要有 `testID`；mock 的 `ForgeApi.request` 用成员键 `"ForgeApi.request"`）
 
 ### 用 NSH base 组件做 diff / 只读代码查看
 1. API 以 `apps/desktop/ui/.nsh/types/nsh/base.d.ts` 为准：先 grep `interface XxxProps` / `export declare const Xxx`，再查本 skill 与 `docs/UI_SPEC.md`；**不要读 `~/.cargo/registry` 下的 `nsh-base`/`nsh-core` crate 源码**（确需核对边界行为时只读单个相关函数，读完即停）。
@@ -42,7 +42,7 @@ description: 本项目 NSH 桌面 UI（apps/desktop/ui 的 TSX + nsh-shadcn 与 
 4. 同步 `src/api.ts`/`store.ts` 的类型与调用
 
 ## 禁忌与坑
-- **`nsh test` 在本机会挂起超时**，不要把它放进 test-command 或作为阻塞验证；用 `nsh check` + `nsh run .` 启动确认
+- **`nsh test` 2026-12-22 复测已恢复正常**（之前记录的挂起未复现；热跑 ~2s、冷编译 ~30s）。测试文件在 `tests/` 下用 `openForge(mock)` 隔离后端，不要用真实 `~/.forge` 数据；同一时间只跑一个 nsh test（共享 `.nsh` 缓存，走 `scripts/agent-test.sh` 串行锁）
 - `.nsh/` 是生成目录（runner 源码/类型/产物），不要手改
 - `apps/desktop/ui` 不在根 Cargo workspace；构建统一用 `nsh`，cargo 只通过 nsh 间接使用（`PATH="$HOME/.cargo/bin:$PATH"` 用缓存版 cargo）
 - `ext/ui-native` 的依赖版本跟随本机 `nsh` 0.10.1，不要随意升级 nsh-* 或改成路径依赖
