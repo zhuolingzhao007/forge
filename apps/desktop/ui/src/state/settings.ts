@@ -12,6 +12,7 @@ export type SettingsPatch = {
   contextMode?: boolean;
   showShortcutHints?: boolean;
   thinkingLevel?: string;
+  sandboxTier?: string;
 };
 
 /** Bootstrap, persisted preferences, model catalogue and project switching. */

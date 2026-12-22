@@ -34,6 +34,7 @@ export function SettingsDialog(props: { state: AppState }) {
     draft.provider.set(resolveProviderId(mv, s.providers()));
     draft.defaultModel.set(mv);
     draft.thinkingLevel.set(s.settings().thinkingLevel || "medium");
+    draft.sandboxTier.set(s.settings().sandboxTier || "workspace");
     draft.contextMode.set(s.settings().contextMode);
     draft.shortcutHints.set(s.settings().showShortcutHints);
     const savedTheme = s.settings().theme;
@@ -50,6 +51,7 @@ export function SettingsDialog(props: { state: AppState }) {
     void s.saveSettings({
       model: draft.defaultModel(),
       thinkingLevel: draft.thinkingLevel(),
+      sandboxTier: draft.sandboxTier(),
       contextMode: draft.contextMode(),
       showShortcutHints: draft.shortcutHints(),
       theme: draft.theme(),

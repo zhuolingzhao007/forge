@@ -360,9 +360,15 @@ pub(crate) fn is_cancelled(run_id: &str) -> bool {
 // UI approval gate (Ask policy): blocks the tool until the user decides.
 // ---------------------------------------------------------------------------
 
+#[derive(Debug)]
+pub(crate) struct ApprovalDecision {
+    pub(crate) allow: bool,
+    pub(crate) remember: bool,
+}
+
 pub(crate) struct PendingEntry {
     pub(crate) run_id: String,
-    pub(crate) sender: tokio::sync::oneshot::Sender<bool>,
+    pub(crate) sender: tokio::sync::oneshot::Sender<ApprovalDecision>,
 }
 
 pub(crate) fn pending_approvals() -> &'static Mutex<HashMap<String, PendingEntry>> {
@@ -370,10 +376,23 @@ pub(crate) fn pending_approvals() -> &'static Mutex<HashMap<String, PendingEntry
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+pub(crate) fn decide_pending_approval(id: &str, allow: bool, remember: bool) -> bool {
+    let entry = pending_approvals().lock().ok().and_then(|mut map| map.remove(id));
+    match entry {
+        Some(entry) => {
+            let _ = entry.sender.send(ApprovalDecision { allow, remember });
+            true
+        }
+        None => false,
+    }
+}
+
 pub(crate) struct UiApprovalGate {
     pub(crate) run_id: String,
     /// Set for team workers: the approval shows on that task instead of the single-run slot.
     pub(crate) task_id: Option<String>,
+    pub(crate) data_dir: Option<PathBuf>,
+    pub(crate) thread_id: Option<String>,
 }
 
 #[async_trait]
@@ -398,7 +417,7 @@ impl ApprovalGate for UiApprovalGate {
         }
         let decision = match tokio::time::timeout(Duration::from_secs(600), rx).await {
             Ok(Ok(v)) => v,
-            _ => false,
+            _ => ApprovalDecision { allow: false, remember: false },
         };
         if let Ok(mut map) = pending_approvals().lock() {
             map.remove(&id);
@@ -408,7 +427,12 @@ impl ApprovalGate for UiApprovalGate {
         } else {
             update_live(&self.run_id, |l| l.pending_approval = None);
         }
-        decision
+        if decision.allow && decision.remember {
+            if let (Some(data_dir), Some(thread_id)) = (&self.data_dir, &self.thread_id) {
+                crate::approvals::remember(data_dir, thread_id, request);
+            }
+        }
+        decision.allow
     }
 }
 
@@ -417,7 +441,7 @@ pub(crate) fn release_approvals_for_run(run_id: &str) {
         let ids: Vec<String> = map.iter().filter(|(_, e)| e.run_id == run_id).map(|(k, _)| k.clone()).collect();
         for id in ids {
             if let Some(entry) = map.remove(&id) {
-                let _ = entry.sender.send(false);
+                let _ = entry.sender.send(ApprovalDecision { allow: false, remember: false });
             }
         }
     }

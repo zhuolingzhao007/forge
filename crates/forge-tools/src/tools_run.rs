@@ -9,6 +9,81 @@ pub(crate) struct CommandOutcome {
 }
 
 impl ToolGateway {
+    fn check_sandbox(&self, program: &str, args: &[String]) -> Result<(), ToolFailure> {
+        if self.sandbox_tier == SandboxTier::Off {
+            return Ok(());
+        }
+        let base = forge_environment::program_base(program);
+        if matches!(base.as_str(), "sudo" | "doas") {
+            return Err(ToolFailure::new(
+                "SANDBOX_DENIED",
+                format!("sandbox tier {} blocks privilege escalation ({base})", self.sandbox_tier.as_str()),
+            ));
+        }
+        let root = &self.root;
+        for arg in args {
+            let candidate = arg.split_once('=').map(|(_, value)| value).unwrap_or(arg.as_str());
+            if !(candidate.starts_with('/') || candidate.starts_with("~/")) {
+                continue;
+            }
+            let expanded = if let Some(rest) = candidate.strip_prefix("~/") {
+                std::env::var("HOME")
+                    .map(|home| Path::new(&home).join(rest).to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| candidate.to_string())
+            } else {
+                candidate.to_string()
+            };
+            let path = PathBuf::from(&expanded);
+            let allowed = expanded == "/dev/null"
+                || expanded == "/tmp"
+                || expanded.starts_with("/tmp/")
+                || expanded.starts_with("/private/tmp/")
+                || path == *root
+                || path.starts_with(root);
+            if !allowed {
+                return Err(ToolFailure::new(
+                    "SANDBOX_DENIED",
+                    format!(
+                        "sandbox tier {} blocks path outside workspace: {candidate}",
+                        self.sandbox_tier.as_str()
+                    ),
+                ));
+            }
+        }
+        if self.sandbox_tier == SandboxTier::Strict {
+            const NETWORK_PROGRAMS: &[&str] = &["curl", "wget", "ssh", "scp", "sftp", "nc", "ncat", "netcat", "telnet", "ftp"];
+            if NETWORK_PROGRAMS.contains(&base.as_str()) {
+                return Err(ToolFailure::new(
+                    "SANDBOX_DENIED",
+                    format!("sandbox tier strict blocks network program: {base}"),
+                ));
+            }
+            let loaded = if self.config.commands.is_empty() {
+                forge_environment::load_config(&self.root).ok()
+            } else {
+                None
+            };
+            let config = loaded.as_ref().unwrap_or(&self.config);
+            let configured = config.commands.iter().any(|cmd| {
+                forge_environment::config::program_matches(&cmd.program, program, &base) && {
+                    let cfg_args: Vec<&str> = cmd.args.iter().map(String::as_str).collect();
+                    let actual: Vec<&str> = args.iter().map(String::as_str).collect();
+                    cfg_args.len() <= actual.len() && cfg_args.iter().zip(&actual).all(|(a, b)| a == b)
+                }
+            });
+            if !configured {
+                return Err(ToolFailure::new(
+                    "SANDBOX_DENIED",
+                    format!(
+                        "sandbox tier strict only allows commands configured in .agent/project.toml: {base} {}",
+                        args.join(" ")
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Shared checked-command pipeline: validation, probe guard, optional approval,
     /// resource lease, supervised execution and timeout/spawn error mapping.
     #[allow(clippy::too_many_arguments)]
@@ -35,6 +110,7 @@ impl ToolGateway {
                 format!("refusing command that mutates shared toolchain caches: {reason}"),
             ));
         }
+        self.check_sandbox(&program, &args)?;
         if self.write_scope.is_some() {
             if let Some(reason) = shell_edit_reason(&program, &args) {
                 return Err(ToolFailure::new(
@@ -50,7 +126,11 @@ impl ToolGateway {
             }
         }
         if approval {
-            self.approve_write(tool, approval_path, approval_summary).await?;
+            let remembered = matches!(&self.policy, WritePolicy::Ask(_))
+                && self.command_allowlisted(&program, &args);
+            if !remembered {
+                self.approve_write(tool, approval_path, approval_summary).await?;
+            }
         }
         let lease = if let Some(coordinator) = &self.resources {
             let keys = coordinator.classify(&program, &args, &cwd);

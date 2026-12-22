@@ -3,6 +3,13 @@ use crate::helpers::*;
 
 impl ToolGateway {
     pub(crate) async fn approve_write(&self, tool: &str, path: &str, summary: &str) -> Result<(), ToolFailure> {
+        if matches!(&self.policy, WritePolicy::Ask(_))
+            && tool != "run_command"
+            && !path.is_empty()
+            && self.action_allowlisted(tool, path)
+        {
+            return Ok(());
+        }
         match &self.policy {
             WritePolicy::Allow => Ok(()),
             WritePolicy::Deny => Err(ToolFailure::new(

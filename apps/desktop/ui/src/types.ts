@@ -65,6 +65,7 @@ export type UiSettings = {
   contextMode: boolean;
   showShortcutHints: boolean;
   thinkingLevel: string;
+  sandboxTier: string;
 };
 
 export type AttachmentKind = "image" | "file";
@@ -803,4 +804,9 @@ export type ObservabilityResponse = {
   runs: ObservabilityRun[];
   selectedRunId: string | null;
   requests: ObservabilityRequest[];
+};
+
+export type ApprovalRules = {
+  commandPrefixes: string[];
+  actions: string[];
 };

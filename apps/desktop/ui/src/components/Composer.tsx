@@ -270,6 +270,7 @@ export function Composer(props: {
                 disabled={selectorsDisabled()}
               />
               <ApprovalPolicyPopover
+                state={s}
                 value={props.policy()}
                 onChange={props.onPolicyChange}
                 open={policyOpen}

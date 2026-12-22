@@ -8,6 +8,7 @@ export type SettingsDraft = {
   provider: Signal<string>;
   defaultModel: Signal<string>;
   thinkingLevel: Signal<string>;
+  sandboxTier: Signal<string>;
   contextMode: Signal<boolean>;
   shortcutHints: Signal<boolean>;
   theme: Signal<string>;
@@ -23,6 +24,7 @@ export function createSettingsDraft(): SettingsDraft {
     provider: signal(""),
     defaultModel: signal("auto"),
     thinkingLevel: signal("medium"),
+    sandboxTier: signal("workspace"),
     contextMode: signal(false),
     shortcutHints: signal(false),
     theme: signal("light"),

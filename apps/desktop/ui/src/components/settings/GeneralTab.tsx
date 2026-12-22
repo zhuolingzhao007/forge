@@ -68,6 +68,24 @@ export function GeneralTab(props: { s: AppState; draft: SettingsDraft }) {
             testID="settings-shortcut-hints"
           />
         </Field>
+        <Field label="命令沙箱层级">
+          <FormSelect
+            value={d.sandboxTier()}
+            items={[
+              { value: "workspace", title: "工作区（默认）：阻止提权和访问工作区外路径" },
+              { value: "strict", title: "严格：只允许 .agent/project.toml 配置的命令" },
+              { value: "off", title: "关闭：不额外限制命令" },
+            ]}
+            onChange={(v) => d.sandboxTier.set(v)}
+            accessibilityLabel="命令沙箱层级"
+            testID="settings-sandbox-tier"
+          />
+        </Field>
+        <InfoBox>
+          <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
+            沙箱层级作用于 run_command：工作区层级拒绝 sudo/doas 以及指向工作区外的绝对路径；严格层级还禁止网络工具并要求命令在 .agent/project.toml 的 [[commands]] 白名单内。
+          </Text>
+        </InfoBox>
         <InfoBox>
           <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
             审批策略不再是全局设置：它属于每一次对话，可在对话框底部直接点击切换，历史对话会记住自己的策略。

@@ -70,11 +70,19 @@ pub(crate) async fn retry_tool_with_forge(
         _ => WritePolicy::Allow,
     };
     let context_mode = call.name.starts_with("ctx_") || settings.context_mode.unwrap_or(false);
+    let remembered = approvals::load(data_dir, &thread_id);
+    let sandbox_tier = settings
+        .sandbox_tier
+        .clone()
+        .unwrap_or_else(|| "workspace".into());
     let gateway = ToolGateway::new(&root, policy)
         .map_err(|e| e.to_string())?
         .with_storage(forge.storage.clone(), None)
         .with_context_mode(context_mode)
-        .with_mcp_dir(data_dir.to_path_buf());
+        .with_mcp_dir(data_dir.to_path_buf())
+        .with_command_allowlist(remembered.command_prefixes.clone())
+        .with_action_allowlist(remembered.actions.clone())
+        .with_sandbox_tier(forge_tools::SandboxTier::parse(&sandbox_tier));
     let started = Instant::now();
     let result = gateway
         .execute_direct(&call.name, args, &format!("retry-{}", call.id))

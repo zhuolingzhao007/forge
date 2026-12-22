@@ -1,9 +1,10 @@
 import { effect, Text, View } from "nsh";
 import { Popover } from "nsh/base";
 import { Icon } from "ui-native";
+import type { AppState } from "../store";
 import { APPROVAL_POLICY_OPTIONS } from "../lib/options";
 import { approvalPolicyLabel } from "../ui/format";
-import { Btn } from "../ui/primitives";
+import { Btn, Chip } from "../ui/primitives";
 
 function policyTone(policy: string): string {
   if (policy === "ask") return "text-warning";
@@ -19,6 +20,7 @@ function policyShort(policy: string): string {
 
 /** Clickable, conversation-scoped approval policy chip used in the composer and team setup. */
 export function ApprovalPolicyPopover(props: {
+  state?: AppState;
   value: string;
   onChange: (value: string) => void;
   open: () => boolean;
@@ -26,6 +28,8 @@ export function ApprovalPolicyPopover(props: {
   disabled?: boolean;
   testID?: string;
 }) {
+  const rules = () => (props.state ? props.state.approvalRules() : { commandPrefixes: [], actions: [] });
+  const ruleCount = () => rules().commandPrefixes.length + rules().actions.length;
   const pick = (value: string) => {
     if (props.disabled) return;
     props.setOpen(false);
@@ -33,6 +37,9 @@ export function ApprovalPolicyPopover(props: {
   };
   effect(() => {
     if (props.disabled && props.open()) props.setOpen(false);
+  });
+  effect(() => {
+    if (props.open() && props.state) void props.state.loadApprovalRules();
   });
   return (
     <Popover
@@ -97,6 +104,35 @@ export function ApprovalPolicyPopover(props: {
         <Text class="text-[10.5px] text-faint px-2 pt-1 pb-0.5" style={{ lineHeight: 15 }}>
           仅保存在当前对话，不影响其他对话或新任务。
         </Text>
+        <If when={!!props.state}>
+          <View class="flex-col gap-1 border-t border-border mt-1 pt-1.5 px-2 pb-1">
+            <View class="flex-row items-center gap-2">
+              <Text class="text-[10.5px] text-faint flex-1">本对话已记住的审批</Text>
+              <If when={ruleCount() > 0}>
+                <Btn
+                  variant="pill"
+                  onPress={() => props.state && void props.state.clearApprovalRules()}
+                  testID="approval-rules-clear"
+                >
+                  <Text class="text-[11px] text-danger" style={{ fontWeight: 550 }}>清除记忆</Text>
+                </Btn>
+              </If>
+            </View>
+            <If when={ruleCount() === 0}>
+              <Text class="text-[10.5px] text-faint" style={{ lineHeight: 15 }}>
+                在审批卡片点「总是允许」可记住命令前缀或写入动作，本次对话后续同类操作自动通过。
+              </Text>
+            </If>
+            <View class="flex-row flex-wrap gap-1">
+              <Each of={rules().commandPrefixes} key={(r) => "cmd:" + r}>
+                {(rule) => <Chip label={"命令 " + rule()} tone="accent" />}
+              </Each>
+              <Each of={rules().actions} key={(r) => "act:" + r}>
+                {(rule) => <Chip label={rule()} />}
+              </Each>
+            </View>
+          </View>
+        </If>
       </View>
     </Popover>
   );

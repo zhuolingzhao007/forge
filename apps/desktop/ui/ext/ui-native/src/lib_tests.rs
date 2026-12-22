@@ -74,6 +74,7 @@
             context_mode: Some(true),
             show_shortcut_hints: Some(true),
             thinking_level: Some("high".into()),
+            sandbox_tier: Some("strict".into()),
         };
         save_ui_settings(&dir, &settings).unwrap();
         let loaded = load_ui_settings(&dir);
@@ -85,6 +86,7 @@
         assert_eq!(loaded.context_mode, Some(true));
         assert_eq!(loaded.show_shortcut_hints, Some(true));
         assert_eq!(loaded.thinking_level.as_deref(), Some("high"));
+        assert_eq!(loaded.sandbox_tier.as_deref(), Some("strict"));
         let json = settings_json(&loaded);
         assert_eq!(json["model"], "magpie::anyrouter/claude-opus-5-5[1M]");
         assert_eq!(json["teamMaxAgents"], 4);
@@ -196,7 +198,7 @@
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async {
             let run_id = format!("approval-test-{}", now_ms());
-            let gate = UiApprovalGate { run_id: run_id.clone(), task_id: None };
+            let gate = UiApprovalGate { run_id: run_id.clone(), task_id: None, data_dir: None, thread_id: None };
             let req = ApprovalRequest {
                 tool: "write_file".into(),
                 path: Some("src/main.rs".into()),
@@ -216,7 +218,7 @@
             }
             let id = id.expect("pending approval registered");
             let entry = pending_approvals().lock().unwrap().remove(&id).unwrap();
-            entry.sender.send(true).unwrap();
+            entry.sender.send(ApprovalDecision { allow: true, remember: false }).unwrap();
             assert!(handle.await.unwrap());
         });
     }

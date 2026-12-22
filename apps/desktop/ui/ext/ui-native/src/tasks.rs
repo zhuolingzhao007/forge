@@ -122,6 +122,7 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
     let attachments_dir = data_dir.join("attachments");
     let policies_dir = data_dir.join("policies");
     let checkpoints_dir = data_dir.join("checkpoints");
+    let approvals_dir = data_dir.join("approvals");
     for id in std::iter::once(task_id.to_string())
         .chain(ids.iter().cloned())
         .chain(thread_ids.iter().cloned())
@@ -130,6 +131,7 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
         remove_data_entry(&attachments_dir, &id);
         remove_data_entry(&policies_dir, &format!("{id}.json"));
         remove_data_entry(&checkpoints_dir, &id);
+        remove_data_entry(&approvals_dir, &format!("{id}.json"));
     }
     Ok(json!({"ok": true, "deleted": deleted, "taskId": task_id}).to_string())
 }

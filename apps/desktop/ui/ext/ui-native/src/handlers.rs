@@ -272,9 +272,19 @@ pub(crate) async fn run_agent_background(
         let recovery = forge.recovery();
         let policy = match approval_policy.as_str() {
             "readonly" => WritePolicy::Deny,
-            "ask" => WritePolicy::Ask(Arc::new(UiApprovalGate { run_id: run_id.clone(), task_id: None })),
+            "ask" => WritePolicy::Ask(Arc::new(UiApprovalGate {
+                run_id: run_id.clone(),
+                task_id: None,
+                data_dir: Some(data_dir.clone()),
+                thread_id: Some(thread_id.clone()),
+            })),
             _ => WritePolicy::Allow,
         };
+        let remembered = approvals::load(&data_dir, &thread_id);
+        let sandbox_tier = load_ui_settings(&data_dir)
+            .sandbox_tier
+            .clone()
+            .unwrap_or_else(|| "workspace".into());
         let gateway = Arc::new(
             ToolGateway::new(&workspace, policy)
                 .map_err(|e| e.to_string())?
@@ -282,6 +292,9 @@ pub(crate) async fn run_agent_background(
                 .with_context_mode(context_mode)
                 .with_checkpoint_dir(data_dir.join("checkpoints"))
                 .with_mcp_dir(data_dir.clone())
+                .with_command_allowlist(remembered.command_prefixes.clone())
+                .with_action_allowlist(remembered.actions.clone())
+                .with_sandbox_tier(forge_tools::SandboxTier::parse(&sandbox_tier))
                 .with_question_gate(Arc::new(UiQuestionGate { run_id: run_id.clone() }))
                 .with_plan_gate(Arc::new(UiPlanGate { run_id: run_id.clone() })),
         );

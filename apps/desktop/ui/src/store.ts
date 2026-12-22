@@ -1,5 +1,6 @@
 import { api } from "./api";
 import { createAgents } from "./state/agents";
+import { createApprovals } from "./state/approvals";
 import { createAttachments } from "./state/attachments";
 import { createChat } from "./state/chat";
 import { createCore, type NavPage } from "./state/core";
@@ -24,6 +25,7 @@ export type { NavPage };
 export function createAppState() {
   const core = createCore();
   const agents = createAgents(core);
+  const approvals = createApprovals(core);
   const attachments = createAttachments(core, core.attachments, core.busy);
   const teamBundle = createAttachments(core, core.teamAttachments, () => core.teamRunning() || core.teamPlanning());
   const clearTeamAttachments = teamBundle.clearAttachments;
@@ -110,9 +112,10 @@ export function createAppState() {
     }
   }
 
-  const approve = async (id: string, allow: boolean) => {
+  const approve = async (id: string, allow: boolean, remember = false) => {
     try {
-      await api("/approve", { id, allow });
+      await api("/approve", { id, allow, remember });
+      if (allow && remember) core.setNotice("已批准并记住，本次对话后续同类操作将自动允许");
       core.live.update((lv) => (lv && lv.pendingApproval && lv.pendingApproval.id === id ? { ...lv, pendingApproval: null } : lv));
       core.teamRun.update((tr) => {
         if (!tr) return tr;
@@ -273,6 +276,8 @@ export function createAppState() {
     projects: core.projects, runs: core.runs, models: core.models, providers: core.providers,
     settings: core.settings, project: core.project, model: core.model, thinkingLevel: core.thinkingLevel, agent: core.agent, approvalPolicy: core.approvalPolicy, draft: core.draft, busy: core.busy,
     agents: agents.agents, agentsLoaded: agents.agentsLoaded, loadAgents: agents.loadAgents, setAgent,
+    approvalRules: approvals.approvalRules, approvalRulesBusy: approvals.approvalRulesBusy,
+    loadApprovalRules: approvals.loadApprovalRules, clearApprovalRules: approvals.clearApprovalRules,
     currentRun: core.currentRun, selectedRun: core.selectedRun, threadId: core.threadId,
     currentPrompt: core.currentPrompt, turns: core.turns, followUps: core.followUps, live: core.live, activeRuns: core.activeRuns, liveRuns: core.liveRuns, events: core.events, toolCalls: core.toolCalls,
     files: core.files, report: core.report, verification: core.verification, plan: core.plan,

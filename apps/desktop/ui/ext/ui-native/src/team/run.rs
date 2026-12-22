@@ -401,6 +401,8 @@ pub(crate) async fn execute_team_task(
         "ask" => WritePolicy::Ask(Arc::new(UiApprovalGate {
             run_id: run_id.clone(),
             task_id: Some(task_id.clone()),
+            data_dir: Some(data_dir.clone()),
+            thread_id: Some(run_id.clone()),
         })),
         _ => WritePolicy::Allow,
     };
@@ -433,6 +435,11 @@ pub(crate) async fn execute_team_task(
         None
     };
     let task_root = worktree.clone().unwrap_or_else(|| root.clone());
+    let remembered = approvals::load(&data_dir, &run_id);
+    let sandbox_tier = load_ui_settings(&data_dir)
+        .sandbox_tier
+        .clone()
+        .unwrap_or_else(|| "workspace".into());
     let gateway = match ToolGateway::new(&task_root, policy)
         .map(|g| {
             g.with_storage(forge.storage.clone(), Some(RunId::from(run_id.as_str())))
@@ -440,6 +447,9 @@ pub(crate) async fn execute_team_task(
                 .with_context_mode(context_mode)
                 .with_context_scope(root.to_string_lossy().into_owned())
                 .with_mcp_dir(data_dir.clone())
+                .with_command_allowlist(remembered.command_prefixes.clone())
+                .with_action_allowlist(remembered.actions.clone())
+                .with_sandbox_tier(forge_tools::SandboxTier::parse(&sandbox_tier))
         })
     {
         Ok(g) => Arc::new(g),

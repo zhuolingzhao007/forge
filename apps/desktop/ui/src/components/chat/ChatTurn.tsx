@@ -21,7 +21,7 @@ import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
 import { TurnBlockView } from "./TurnBlock";
 
-function ApprovalCard(props: { pending: () => PendingApproval; onDecide: (id: string, allow: boolean) => void }) {
+function ApprovalCard(props: { pending: () => PendingApproval; onDecide: (id: string, allow: boolean, remember?: boolean) => void }) {
   return (
     <View class="flex-col my-2.5 rounded-[10px] border border-border bg-surface overflow-hidden">
       <View class="flex-row items-center gap-2 border-b border-border px-3 py-[9px]">
@@ -39,6 +39,9 @@ function ApprovalCard(props: { pending: () => PendingApproval; onDecide: (id: st
         <View class="flex-row items-center gap-2 pt-1">
           <Btn variant="primary" onPress={() => props.onDecide(props.pending().id, true)} testID="approve-allow">
             <Text class="text-[12.5px] text-primary-foreground" style={{ fontWeight: 550 }}>批准并运行</Text>
+          </Btn>
+          <Btn variant="pill" onPress={() => props.onDecide(props.pending().id, true, true)} testID="approve-remember">
+            <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>总是允许</Text>
           </Btn>
           <Btn onPress={() => props.onDecide(props.pending().id, false)} testID="approve-deny">
             <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>拒绝</Text>
@@ -204,7 +207,7 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
           <If when={pending() !== null}>
             <ApprovalCard
               pending={() => pending() as PendingApproval}
-              onDecide={(id, allow) => void s.approve(id, allow)}
+              onDecide={(id, allow, remember) => void s.approve(id, allow, remember)}
             />
           </If>
 

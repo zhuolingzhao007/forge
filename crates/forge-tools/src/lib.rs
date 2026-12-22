@@ -204,6 +204,32 @@ pub enum WritePolicy {
     Ask(Arc<dyn ApprovalGate>),
 }
 
+/// Command execution sandbox tiers layered on top of approval policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SandboxTier {
+    Off,
+    Workspace,
+    Strict,
+}
+
+impl SandboxTier {
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim() {
+            "off" => Self::Off,
+            "strict" => Self::Strict,
+            _ => Self::Workspace,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Workspace => "workspace",
+            Self::Strict => "strict",
+        }
+    }
+}
+
 /// Structured clarification request from the model to the interactive user.
 pub struct UserQuestionRequest {
     pub question: String,
@@ -252,6 +278,11 @@ pub struct ToolGateway {
     /// Optional Forge data dir; `<dir>/mcp.json` supplies global MCP servers.
     mcp_dir: Option<PathBuf>,
     mcp: Mutex<mcp::McpRuntime>,
+    /// Remembered command prefixes auto-approved under the Ask policy.
+    command_allowlist: Vec<String>,
+    /// Remembered `tool:path` actions auto-approved under the Ask policy.
+    action_allowlist: Vec<String>,
+    sandbox_tier: SandboxTier,
     plan_gate: Option<Arc<dyn PlanApprovalGate>>,
 }
 
@@ -449,6 +480,9 @@ impl ToolGateway {
             checkpoint_history_lock: Mutex::new(()),
             mcp_dir: None,
             mcp: Mutex::new(mcp::McpRuntime::default()),
+            command_allowlist: Vec::new(),
+            action_allowlist: Vec::new(),
+            sandbox_tier: SandboxTier::Off,
             plan_gate: None,
         })
     }
@@ -475,6 +509,41 @@ impl ToolGateway {
     pub fn with_mcp_dir(mut self, dir: PathBuf) -> Self {
         self.mcp_dir = Some(dir);
         self
+    }
+
+    /// Command prefixes auto-approved under the Ask policy (e.g. "cargo test").
+    pub fn with_command_allowlist(mut self, prefixes: Vec<String>) -> Self {
+        self.command_allowlist = prefixes;
+        self
+    }
+
+    /// Remembered `tool:path` actions auto-approved under the Ask policy.
+    pub fn with_action_allowlist(mut self, actions: Vec<String>) -> Self {
+        self.action_allowlist = actions;
+        self
+    }
+
+    /// Select the command sandbox tier (off / workspace / strict).
+    pub fn with_sandbox_tier(mut self, tier: SandboxTier) -> Self {
+        self.sandbox_tier = tier;
+        self
+    }
+
+    pub(crate) fn action_allowlisted(&self, tool: &str, path: &str) -> bool {
+        let key = format!("{tool}:{path}");
+        self.action_allowlist.iter().any(|rule| rule == &key)
+    }
+
+    pub(crate) fn command_allowlisted(&self, program: &str, args: &[String]) -> bool {
+        let head = program.rsplit('/').next().unwrap_or(program);
+        let mut tokens: Vec<&str> = vec![head];
+        tokens.extend(args.iter().map(String::as_str));
+        self.command_allowlist.iter().any(|prefix| {
+            let wanted: Vec<&str> = prefix.split_whitespace().collect();
+            !wanted.is_empty()
+                && wanted.len() <= tokens.len()
+                && wanted.iter().zip(&tokens).all(|(a, b)| a == b)
+        })
     }
 
     /// Asks the user a structured question; without a gate (CLI/team workers)
@@ -736,3 +805,7 @@ mod semantic_edit_tool_tests;
 #[cfg(test)]
 #[path = "context_tool_tests.rs"]
 mod context_tool_tests;
+
+#[cfg(test)]
+#[path = "sandbox_tests.rs"]
+mod sandbox_tests;

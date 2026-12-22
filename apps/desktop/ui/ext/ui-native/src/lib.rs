@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod agents;
+mod approvals;
 mod attachments;
 mod compact;
 mod engineering;
@@ -501,6 +502,11 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                     settings.thinking_level = Some(v.to_string());
                 }
             }
+            if let Some(v) = params.get("sandboxTier").and_then(|x| x.as_str()) {
+                if valid_sandbox_tier(v) {
+                    settings.sandbox_tier = Some(v.to_string());
+                }
+            }
             save_ui_settings(&data_dir, &settings)?;
             let (models, providers) = load_models(&data_dir);
             Ok(json!({
@@ -595,6 +601,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         "/skills/delete" => skills::delete_route(&data_dir, &params),
         "/agents" => agents::list_route(&data_dir),
         "/observability" => observability::route(&data_dir, &params),
+        "/thread/approvals" => approvals::route(&data_dir, &params),
         "/thread/compact" => {
             let data_dir = data_dir.clone();
             let (tx, rx) = std::sync::mpsc::channel();
@@ -644,15 +651,9 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         "/approve" => {
             let id = params.get("id").and_then(|v| v.as_str()).ok_or("missing id")?;
             let allow = params.get("allow").and_then(|v| v.as_bool()).unwrap_or(false);
-            let entry = pending_approvals().lock().map_err(|e| e.to_string())?.remove(id);
-            let ok = match entry {
-                Some(entry) => {
-                    let _ = entry.sender.send(allow);
-                    true
-                }
-                None => false,
-            };
-            Ok(json!({"ok": ok}).to_string())
+            let remember = params.get("remember").and_then(|v| v.as_bool()).unwrap_or(false);
+            let ok = decide_pending_approval(id, allow, remember);
+            Ok(json!({"ok": ok, "allow": allow, "remember": remember}).to_string())
         }
         "/events" => {
             let run_id = params.get("run_id").and_then(|v| v.as_str()).ok_or("missing run_id")?;

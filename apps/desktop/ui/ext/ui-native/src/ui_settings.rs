@@ -14,6 +14,7 @@ pub(crate) struct UiSettings {
     pub(crate) context_mode: Option<bool>,
     pub(crate) show_shortcut_hints: Option<bool>,
     pub(crate) thinking_level: Option<String>,
+    pub(crate) sandbox_tier: Option<String>,
 }
 
 pub(crate) fn settings_path(data_dir: &Path) -> PathBuf {
@@ -38,6 +39,10 @@ pub(crate) fn valid_thinking_level(v: &str) -> bool {
     matches!(v, "off" | "minimal" | "low" | "medium" | "high" | "xhigh")
 }
 
+pub(crate) fn valid_sandbox_tier(v: &str) -> bool {
+    matches!(v, "off" | "workspace" | "strict")
+}
+
 pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
     let Ok(text) = std::fs::read_to_string(settings_path(data_dir)) else {
         return UiSettings::default();
@@ -55,6 +60,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
     let context_mode = v.get("contextMode").and_then(|x| x.as_bool());
     let show_shortcut_hints = v.get("showShortcutHints").and_then(|x| x.as_bool());
     let thinking_level = s("thinkingLevel").filter(|v| valid_thinking_level(v));
+    let sandbox_tier = s("sandboxTier").filter(|v| valid_sandbox_tier(v));
     UiSettings {
         model: s("model"),
         project_id: s("projectId"),
@@ -64,6 +70,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
         context_mode,
         show_shortcut_hints,
         thinking_level,
+        sandbox_tier,
     }
 }
 
@@ -94,6 +101,9 @@ pub(crate) fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result
     if let Some(level) = &settings.thinking_level {
         obj.insert("thinkingLevel".into(), Value::String(level.clone()));
     }
+    if let Some(tier) = &settings.sandbox_tier {
+        obj.insert("sandboxTier".into(), Value::String(tier.clone()));
+    }
     let path = settings_path(data_dir);
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, Value::Object(obj).to_string()).map_err(|e| e.to_string())?;
@@ -110,6 +120,7 @@ pub(crate) fn settings_json(settings: &UiSettings) -> Value {
         "contextMode": settings.context_mode.unwrap_or(false),
         "showShortcutHints": settings.show_shortcut_hints.unwrap_or(false),
         "thinkingLevel": settings.thinking_level.clone().filter(|v| valid_thinking_level(v)).unwrap_or_else(|| "medium".into()),
+        "sandboxTier": settings.sandbox_tier.clone().filter(|v| valid_sandbox_tier(v)).unwrap_or_else(|| "workspace".into()),
     })
 }
 

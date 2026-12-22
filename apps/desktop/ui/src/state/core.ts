@@ -39,6 +39,7 @@ export const DEFAULT_SETTINGS: UiSettings = {
   contextMode: false,
   showShortcutHints: false,
   thinkingLevel: "medium",
+  sandboxTier: "workspace",
 };
 
 /** Shared reactive state and derived selectors used by every store slice. */
