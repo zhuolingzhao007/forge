@@ -1,0 +1,30 @@
+import { signal } from "nsh";
+import { api } from "../api";
+import type { ObservabilityResponse } from "../types";
+import type { StoreCore } from "./core";
+
+/** Cost/observability panel state: aggregate runs, waste metrics and per-request spans. */
+export function createObservability(core: StoreCore) {
+  const observability = signal<ObservabilityResponse | null>(null);
+  const observabilityBusy = signal(false);
+  let seq = 0;
+
+  const loadObservability = async (runId?: string): Promise<void> => {
+    const my = ++seq;
+    observabilityBusy.set(true);
+    try {
+      const res = (await api("/observability", runId ? { run_id: runId } : {})) as ObservabilityResponse;
+      if (my !== seq) return;
+      observability.set(res);
+    } catch (err) {
+      if (my !== seq) return;
+      core.setNotice("读取成本与可观测数据失败: " + String(err));
+    } finally {
+      if (my === seq) observabilityBusy.set(false);
+    }
+  };
+
+  return { observability, observabilityBusy, loadObservability };
+}
+
+export type ObservabilityState = ReturnType<typeof createObservability>;

@@ -672,6 +672,7 @@ pub(crate) async fn execute_team_task(
                 });
             }
             "agent.usage" => {
+                record_usage_span(&forge.storage, &run_id, Some(&task_id), params);
                 update_team_task(&run_id, &task_id, |live| accumulate_usage(&mut live.usage, params));
             }
             "agent.completed" => break,

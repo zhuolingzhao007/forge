@@ -262,7 +262,10 @@ async fn plan_team_worker(
                             l.status = "正在整理团队计划…".into();
                         });
                     }
-                    "agent.usage" => update_live(run_id, |l| accumulate_usage(&mut l.usage, params)),
+                    "agent.usage" => {
+                        record_usage_span(&forge.storage, run_id, None, params);
+                        update_live(run_id, |l| accumulate_usage(&mut l.usage, params));
+                    }
                     "agent.completed" => break,
                     "agent.aborted" => {
                         last_error = Some("计划生成已取消".into());

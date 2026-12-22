@@ -553,6 +553,7 @@ pub(crate) async fn run_agent_background(
                             l.context_usage = Some(cu.clone());
                         }
                     });
+                    record_usage_span(&forge.storage, &run_id, None, params);
                 }
                 "agent.completed" => {
                     if let Err(err) = recovery.checkpoint(

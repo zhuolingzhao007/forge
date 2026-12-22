@@ -30,6 +30,7 @@ mod files;
 mod git;
 mod history;
 mod mentions;
+mod observability;
 mod review;
 mod skills;
 mod tasks;
@@ -53,6 +54,19 @@ pub(crate) fn now_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// Persists one `model_inference` span from an `agent.usage` event's timing payload.
+pub(crate) fn record_usage_span(storage: &forge_store::Storage, run_id: &str, task_id: Option<&str>, params: &Value) {
+    let Some(timing) = params.get("timing").filter(|v| v.is_object()) else {
+        return;
+    };
+    let started = timing
+        .get("startedAt")
+        .and_then(|v| v.as_u64())
+        .unwrap_or_else(|| now_ms().max(0) as u64);
+    let duration = timing.get("totalMs").and_then(|v| v.as_u64()).unwrap_or(0);
+    forge_observability::record_model_span(storage, run_id, task_id, started, duration, timing.clone());
 }
 
 // ---------------------------------------------------------------------------
@@ -580,6 +594,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         "/skills/save" => skills::save_route(&data_dir, &params),
         "/skills/delete" => skills::delete_route(&data_dir, &params),
         "/agents" => agents::list_route(&data_dir),
+        "/observability" => observability::route(&data_dir, &params),
         "/thread/compact" => {
             let data_dir = data_dir.clone();
             let (tx, rx) = std::sync::mpsc::channel();

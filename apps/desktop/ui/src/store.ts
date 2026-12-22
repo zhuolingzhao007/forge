@@ -7,6 +7,7 @@ import { createEngineering } from "./state/engineering";
 import { createFiles } from "./state/files";
 import { createGit } from "./state/git";
 import { createMentions } from "./state/mentions";
+import { createObservability } from "./state/observability";
 import { createReview } from "./state/review";
 import { createSettings } from "./state/settings";
 import { createSkills } from "./state/skills";
@@ -36,6 +37,7 @@ export function createAppState() {
   const review = createReview(core);
   const skills = createSkills(core);
   const mentions = createMentions();
+  const observability = createObservability(core);
   let stashQueue: () => void = () => {};
   /** Switching projects invalidates the cached file tree, graph state and any file review. */
   const selectProject = (p: Project) => {
@@ -213,6 +215,7 @@ export function createAppState() {
     if (id === "fabric") void engineering.loadFabric();
     if (id === "git") void git.loadGitStatus();
     if (id === "skills") void skills.loadSkills();
+    if (id === "cost") void observability.loadObservability();
     if (id === "evolution") void engineering.loadEvolution();
     if (id === "lab") void engineering.loadLab();
   };
@@ -348,6 +351,8 @@ export function createAppState() {
     saveSkill: skills.saveSkill, deleteSkill: skills.deleteSkill,
     mentionResults: mentions.mentionResults, searchMentions: mentions.searchMentions,
     clearMentions: mentions.clearMentions,
+    observability: observability.observability, observabilityBusy: observability.observabilityBusy,
+    loadObservability: observability.loadObservability,
     loadGraphSymbols: engineering.loadGraphSymbols, searchGraphSymbols: engineering.searchGraphSymbols,
     setGraphQuery: engineering.setGraphQuery, selectGraphSymbol: engineering.selectGraphSymbol,
     runGraphImpact: engineering.runGraphImpact, setGraphTab: engineering.setGraphTab,
