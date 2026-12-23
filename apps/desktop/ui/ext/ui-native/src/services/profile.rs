@@ -35,3 +35,123 @@ pub(crate) fn resolve_thinking(policy: Option<&Value>, default: &str) -> String 
         .unwrap_or(default)
         .to_string()
 }
+
+
+/// Fully resolved execution profile for one agent session (chat, planner or worker).
+#[derive(Debug, Clone)]
+pub(crate) struct ExecutionProfile {
+    pub model: Option<ModelRef>,
+    pub thinking_level: String,
+    pub approval_policy: String,
+    pub sandbox_tier: String,
+}
+
+fn resolve_model_with_settings(settings: &crate::ui_settings::UiSettings, policy: Option<&Value>) -> Option<ModelRef> {
+    if let Some(raw) = policy.and_then(|p| p.get("model")).and_then(|v| v.as_str()) {
+        if let Some(model) = parse_model_ref(raw) {
+            return Some(model);
+        }
+    }
+    settings.model.as_deref().and_then(parse_model_ref)
+}
+
+/// Resolves the thinking level from an explicit override, mission policy, or UI settings.
+pub(crate) fn resolve_thinking_with(
+    settings: &crate::ui_settings::UiSettings,
+    policy: Option<&Value>,
+    explicit: Option<&str>,
+) -> String {
+    let candidate = explicit
+        .filter(|v| crate::ui_settings::valid_thinking_level(v))
+        .map(str::to_string)
+        .or_else(|| {
+            policy
+                .and_then(|p| p.get("thinkingLevel"))
+                .and_then(|v| v.as_str())
+                .filter(|v| crate::ui_settings::valid_thinking_level(v))
+                .map(str::to_string)
+        })
+        .or_else(|| {
+            settings
+                .thinking_level
+                .clone()
+                .filter(|v| crate::ui_settings::valid_thinking_level(v))
+        });
+    candidate.unwrap_or_else(|| "medium".to_string())
+}
+
+/// Resolves the sandbox tier from UI settings (validated, default workspace).
+pub(crate) fn resolve_sandbox_tier(settings: &crate::ui_settings::UiSettings) -> String {
+    settings
+        .sandbox_tier
+        .clone()
+        .filter(|v| crate::ui_settings::valid_sandbox_tier(v))
+        .unwrap_or_else(|| "workspace".into())
+}
+
+/// Resolves approval policy: mission policy / explicit override first, default allow.
+pub(crate) fn resolve_approval_policy(policy: Option<&Value>, explicit: Option<&str>) -> String {
+    let candidate = explicit
+        .filter(|v| crate::ui_settings::valid_approval_policy(v))
+        .map(str::to_string)
+        .or_else(|| {
+            policy
+                .and_then(|p| p.get("approvalPolicy"))
+                .and_then(|v| v.as_str())
+                .filter(|v| crate::ui_settings::valid_approval_policy(v))
+                .map(str::to_string)
+        });
+    candidate.unwrap_or_else(|| "allow".to_string())
+}
+
+/// Resolves the complete execution profile (model/thinking/approval/sandbox).
+pub(crate) fn resolve_execution(
+    settings: &crate::ui_settings::UiSettings,
+    policy: Option<&Value>,
+    explicit_thinking: Option<&str>,
+    explicit_approval: Option<&str>,
+) -> ExecutionProfile {
+    ExecutionProfile {
+        model: resolve_model_with_settings(settings, policy),
+        thinking_level: resolve_thinking_with(settings, policy, explicit_thinking),
+        approval_policy: resolve_approval_policy(policy, explicit_approval),
+        sandbox_tier: resolve_sandbox_tier(settings),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui_settings::UiSettings;
+
+    #[test]
+    fn resolves_policy_over_settings_and_validates_overrides() {
+        let settings = UiSettings {
+            model: Some("default-provider::default-model".into()),
+            thinking_level: Some("low".into()),
+            sandbox_tier: Some("strict".into()),
+            ..UiSettings::default()
+        };
+        let policy = serde_json::json!({
+            "model": "policy-provider::policy-model",
+            "thinkingLevel": "high",
+            "approvalPolicy": "ask"
+        });
+        let p = resolve_execution(&settings, Some(&policy), Some("xhigh"), None);
+        assert_eq!(p.model.as_ref().unwrap().provider, "policy-provider");
+        assert_eq!(p.model.as_ref().unwrap().id, "policy-model");
+        assert_eq!(p.thinking_level, "xhigh");
+        assert_eq!(p.approval_policy, "ask");
+        assert_eq!(p.sandbox_tier, "strict");
+
+        // Invalid explicit overrides fall back to policy/settings.
+        let fallback = resolve_execution(&settings, Some(&policy), Some("bogus"), Some("bogus"));
+        assert_eq!(fallback.thinking_level, "high");
+        assert_eq!(fallback.approval_policy, "ask");
+
+        let no_policy = resolve_execution(&settings, None, None, None);
+        assert_eq!(no_policy.model.as_ref().unwrap().provider, "default-provider");
+        assert_eq!(no_policy.thinking_level, "low");
+        assert_eq!(no_policy.approval_policy, "allow");
+    }
+}

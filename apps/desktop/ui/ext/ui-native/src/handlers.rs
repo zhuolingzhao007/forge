@@ -657,17 +657,16 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         .map(str::to_string);
     let settings = load_ui_settings(data_dir);
     let context_mode = settings.context_mode.unwrap_or(false);
-    let default_thinking = settings
-        .thinking_level
-        .clone()
-        .filter(|v| valid_thinking_level(v))
-        .unwrap_or_else(|| "medium".into());
-    let thinking_level = params
-        .get("thinkingLevel")
-        .and_then(|v| v.as_str())
-        .map(|v| if valid_thinking_level(v) { Ok(v.to_string()) } else { Err(format!("无效的思考程度: {v}")) })
-        .transpose()?
-        .unwrap_or(default_thinking);
+    if let Some(raw) = params.get("thinkingLevel").and_then(|v| v.as_str()) {
+        if !valid_thinking_level(raw) {
+            return Err(format!("无效的思考程度: {raw}"));
+        }
+    }
+    let thinking_level = crate::services::profile::resolve_thinking_with(
+        &settings,
+        None,
+        params.get("thinkingLevel").and_then(|v| v.as_str()),
+    );
     let requested_policy = params
         .get("approvalPolicy")
         .and_then(|v| v.as_str())
@@ -884,10 +883,7 @@ pub(crate) async fn run_agent_background(
             _ => WritePolicy::Allow,
         };
         let remembered = approvals::load(&data_dir, &thread_id);
-        let sandbox_tier = load_ui_settings(&data_dir)
-            .sandbox_tier
-            .clone()
-            .unwrap_or_else(|| "workspace".into());
+        let sandbox_tier = crate::services::profile::resolve_sandbox_tier(&load_ui_settings(&data_dir));
         let gateway = Arc::new(
             ToolGateway::new(&workspace, policy)
                 .map_err(|e| e.to_string())?

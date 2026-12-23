@@ -96,3 +96,10 @@ Mission 内核（`mission/*.rs` 约 5k 行，其中 tests 1.8k）完全放在 NS
 - **compact**：会话创建改用共享 `SessionSpec::into_params()`（`session.compact` 专用调用保留）。
 - **验证**：`cargo test ui-native` 92 passed（2 ignored），`nsh check`，`nsh test` 214 passed / 2 skipped。
 - **剩余**：`ExecutionProfile` 全链路、统一 `Interaction`（Mission Inbox 复用聊天卡片/统一 dock）、`TaskDetailShell`、统一轮询；P2 内核迁 `crates/forge-mission` 与巨型文件拆分。
+
+## 8. 第四批实施进展（P1 续）
+
+- **ExecutionProfile**：`services/profile.rs` 新增 `ExecutionProfile` + `resolve_execution(settings, policy, explicit_thinking, explicit_approval)`，统一模型/思考/审批/沙箱的解析与校验；Mission worker/planner 使用 `resolve_execution`；Chat start_run 改用 `resolve_thinking_with`（含非法值报错）与 `resolve_sandbox_tier`；新增单元测试覆盖 policy > settings、显式覆盖与非法回退。
+- **统一 Interaction**：`ApprovalCard` 支持可选标题/按钮文案/自定义 testID/隐藏「总是允许」；Mission Inbox 的可操作项（gateId / proposalId）直接复用 `ApprovalCard`（通过=pass、拒绝=fail），非操作项（triage/env/replan）保留信息行；消息摘要渲染 gate 中文名/计划变更原因。
+- **统一轮询**：新增 `state/polling.ts::startTaskPolling`，store 用单一循环驱动 `/live`（260ms）与运行中 Mission 刷新（每 8 tick ≈ 2s），替代两个独立 setInterval。
+- **验证**：`cargo test ui-native` 93 passed / 2 ignored；`nsh check`；`nsh test` 217 tests（215 passed, 2 skipped）。

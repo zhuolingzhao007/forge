@@ -15,6 +15,7 @@ import { createReview } from "./state/review";
 import { createSettings } from "./state/settings";
 import { createSkills } from "./state/skills";
 import { createMission } from "./state/mission";
+import { startTaskPolling } from "./state/polling";
 import type { ContextManifest, LiveRun, MemoryInstruction, MemoryPlaybook, Project, VerificationItem } from "./types";
 
 export type { NavPage };
@@ -375,12 +376,14 @@ export function createAppState() {
   void mission.refreshMissions();
   void agents.loadAgents();
   void skills.loadSkills();
-  setInterval(() => {
-    void pollLive();
-  }, 260);
-  setInterval(() => {
-    if (core.missionDetail()?.status === "running") void mission.refreshActiveMission();
-  }, 2000);
+  startTaskPolling({
+    tickMs: 260,
+    pollRuns: pollLive,
+    missionEveryTicks: 8,
+    pollMission: () => {
+      if (core.missionDetail()?.status === "running") return mission.refreshActiveMission();
+    },
+  });
 
   return {
     // signals

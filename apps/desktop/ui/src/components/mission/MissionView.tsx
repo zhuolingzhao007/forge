@@ -8,9 +8,20 @@ import { gateNameLabel, inboxKindLabel, pipelineLabel, relativeTime, stageKindLa
 import { NoticeBar, PageHeader, PageScroll, PageView } from "../../ui/page";
 import { Btn, Chip } from "../../ui/primitives";
 import { Composer } from "../Composer";
+import { ApprovalCard } from "../chat/ApprovalCard";
 import { TraceList } from "../task/TraceList";
 
 const PIPELINES = ["quick", "standard", "full", "bugfix", "refactor"];
+
+function inboxSummary(item: MissionInboxItem): string {
+  const payload = (item.payload || {}) as Record<string, unknown>;
+  const proposal = payload.proposal as Record<string, unknown> | undefined;
+  const reason = (typeof payload.reason === "string" && payload.reason) || (proposal && typeof proposal.reason === "string" ? proposal.reason : "");
+  const rawName = typeof payload.name === "string" ? payload.name : "";
+  const gateName = rawName ? gateNameLabel(rawName) : (typeof payload.gateId === "string" ? payload.gateId : "");
+  const detail = reason || gateName;
+  return detail ? `${inboxKindLabel(item.kind)}：${detail}` : inboxKindLabel(item.kind);
+}
 
 function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
   const s = props.s;
@@ -244,28 +255,33 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
             <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>待处理</Text>
             <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
               <Each of={m().inbox} key={(i) => i.id}>
-                {(i) => (
-                  <View class="flex-row items-center gap-2 px-3 py-2.5 border-b border-border">
-                    <Text class="text-[12.5px] text-foreground flex-1">{inboxKindLabel(i().kind)}</Text>
-                    <Chip label={i().status === "open" ? "待处理" : "已处理"} tone={i().status === "open" ? "warning" : undefined} />
-                    <If
-                      when={
-                        i().status === "open" &&
-                        !!(
-                          (i().payload as Record<string, unknown> | null)?.gateId ||
-                          (i().payload as Record<string, unknown> | null)?.proposalId
-                        )
-                      }
-                    >
-                      <Btn variant="pill" onPress={() => void s.answerInbox(i().id, "pass")} testID={"inbox-pass-" + i().id}>
-                        <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>通过</Text>
-                      </Btn>
-                      <Btn variant="pill" onPress={() => void s.answerInbox(i().id, "fail")} testID={"inbox-fail-" + i().id}>
-                        <Text class="text-[11.5px] text-muted-foreground">拒绝</Text>
-                      </Btn>
-                    </If>
-                  </View>
-                )}
+                {(i) => {
+                  const p = () => (i().payload || {}) as Record<string, unknown>;
+                  const actionable = () => i().status === "open" && !!(p().gateId || p().proposalId);
+                  return (
+                    <View class="flex-col">
+                      <If when={actionable()}>
+                        <ApprovalCard
+                          pending={() => ({ id: i().id, tool: i().kind, summary: inboxSummary(i()), path: "" })}
+                          heading="需要你确认"
+                          chipLabel="待处理"
+                          allowLabel="通过"
+                          denyLabel="拒绝"
+                          hideRemember={true}
+                          allowTestID={"inbox-pass-" + i().id}
+                          denyTestID={"inbox-fail-" + i().id}
+                          onDecide={(id, allow) => void s.answerInbox(id, allow ? "pass" : "fail")}
+                        />
+                      </If>
+                      <If when={!actionable()}>
+                        <View class="flex-row items-center gap-2 px-3 py-2.5 border-b border-border">
+                          <Text class="text-[12.5px] text-foreground flex-1">{inboxSummary(i())}</Text>
+                          <Chip label={i().status === "open" ? "待处理" : "已处理"} tone={i().status === "open" ? "warning" : undefined} />
+                        </View>
+                      </If>
+                    </View>
+                  );
+                }}
               </Each>
             </View>
           </View>

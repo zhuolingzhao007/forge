@@ -13,7 +13,7 @@ use super::service::MissionService;
 use super::state::MissionState;
 use crate::services::agent_session::{run_prompt_session, LoopControl, SessionSpec};
 use crate::services::context::rendered_workspace_context;
-use crate::services::profile::{resolve_model, resolve_thinking};
+use crate::services::profile::resolve_execution;
 use crate::{event_field, tokio_rt, tool_router};
 
 static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
@@ -184,13 +184,15 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
             "Execute task {}: {}\nWrite scope: {}.",
             task.id, task.card.objective, scope
         );
+        let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
+        let profile = resolve_execution(&settings, Some(&state.policy), None, None);
         let spec = SessionSpec {
             session_id: session_id.clone(),
             workspace_id: "workspace-local".into(),
             cwd: workspace.to_string_lossy().into_owned(),
             system_prompt,
-            model: resolve_model(&forge, Some(&state.policy)),
-            thinking_level: Some(resolve_thinking(Some(&state.policy), "medium")),
+            model: profile.model,
+            thinking_level: Some(profile.thinking_level),
             skills: vec![],
             tools: forge_tools::session_tool_names(false),
             persistence: None,
@@ -378,13 +380,15 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
             .into_iter()
             .filter(|n| !matches!(n.as_str(), "write_file" | "edit_file" | "replace_symbol_body" | "run_command" | "screenshot" | "web_search" | "mcp_call"))
             .collect();
+        let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
+        let profile = resolve_execution(&settings, Some(&state.policy), None, None);
         let spec = SessionSpec {
             session_id: session_id.clone(),
             workspace_id: "workspace-local".into(),
             cwd: workspace.to_string_lossy().into_owned(),
             system_prompt,
-            model: resolve_model(&forge, Some(&state.policy)),
-            thinking_level: Some(resolve_thinking(Some(&state.policy), "medium")),
+            model: profile.model,
+            thinking_level: Some(profile.thinking_level),
             skills: vec![],
             tools,
             persistence: None,
