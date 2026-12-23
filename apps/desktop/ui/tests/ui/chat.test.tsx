@@ -51,58 +51,78 @@ const RUN_DETAIL = {
   skills: [],
 };
 
+async function openPendingQuestion(question: Record<string, unknown>) {
+  let pendingQuestion: Record<string, unknown> | null = question;
+  const mock = createForgeMock({
+    bootstrap: { projects: [PROJECT], runs: [RUN_ROW], settings: { projectId: "proj-1" } },
+    routes: {
+      "/events": RUN_DETAIL,
+      "/project/tree": { files: [], truncated: false },
+      "/live": () => ({
+        runs: {
+          "run-1": {
+            running: true,
+            status: "正在调用模型",
+            text: "",
+            segments: [],
+            tools: [],
+            error: null,
+            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, costUsd: 0 },
+            model: "magpie / flash",
+            sessionId: "session-1",
+            threadId: "thread-1",
+            startedAt: 1,
+            finishedAt: null,
+            elapsedMs: 1,
+            pendingApproval: null,
+            pendingQuestion,
+            pendingPlan: null,
+          },
+        },
+        teams: {},
+      }),
+      "/answer": () => {
+        pendingQuestion = null;
+        return { ok: true };
+      },
+    },
+  });
+  const app = await openForge(mock);
+  await waitText(app, "请问我一个问题");
+  await app.press("id:task-open-thread-1");
+  await waitText(app, "你喜欢哪种方案？");
+  return { app, mock };
+}
+
 describe("Chat composer interaction dock", () => {
   test("shows a pending ask_user question overlaid on the composer and posts the answer", async () => {
-    let pendingQuestion: Record<string, unknown> | null = {
+    const { app, mock } = await openPendingQuestion({
       id: "uq-1",
       question: "你喜欢哪种方案？",
       options: ["A", "B"],
       allowFreeText: true,
-    };
-    const mock = createForgeMock({
-      bootstrap: { projects: [PROJECT], runs: [RUN_ROW], settings: { projectId: "proj-1" } },
-      routes: {
-        "/events": RUN_DETAIL,
-        "/project/tree": { files: [], truncated: false },
-        "/live": () => ({
-          runs: {
-            "run-1": {
-              running: true,
-              status: "正在调用模型",
-              text: "",
-              segments: [],
-              tools: [],
-              error: null,
-              usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, costUsd: 0 },
-              model: "magpie / flash",
-              sessionId: "session-1",
-              threadId: "thread-1",
-              startedAt: 1,
-              finishedAt: null,
-              elapsedMs: 1,
-              pendingApproval: null,
-              pendingQuestion,
-              pendingPlan: null,
-            },
-          },
-          teams: {},
-        }),
-        "/answer": () => {
-          pendingQuestion = null;
-          return { ok: true };
-        },
-      },
     });
-    const app = await openForge(mock);
-    await waitText(app, "请问我一个问题");
-    await app.press("id:task-open-thread-1");
-    await waitText(app, "你喜欢哪种方案？");
     expect(textIncludes(app, "AI 在等你回答")).toBe(true);
     expect(app.shows("id:question-option-A")).toBe(true);
     expect(app.shows("id:question-input")).toBe(true);
     await app.press("id:question-option-A");
     await app.waitUntil(() => mock.count("/answer") >= 1);
     expect(mock.last("/answer")!.body).toEqual({ id: "uq-1", answer: "A" });
+    await app.waitUntil(() => !textIncludes(app, "你喜欢哪种方案？"));
+  });
+
+  test("still accepts a custom typed answer when allowFreeText is false", async () => {
+    const { app, mock } = await openPendingQuestion({
+      id: "uq-2",
+      question: "你喜欢哪种方案？",
+      options: ["A", "B"],
+      allowFreeText: false,
+    });
+    expect(app.shows("id:question-input")).toBe(true);
+    await app.type("id:question-input", "我自己输入的方案");
+    await app.press("id:question-answer");
+    await app.waitUntil(() => mock.count("/answer") >= 1);
+    expect(mock.last("/answer")!.body).toEqual({ id: "uq-2", answer: "我自己输入的方案" });
     await app.waitUntil(() => !textIncludes(app, "你喜欢哪种方案？"));
   });
 });
