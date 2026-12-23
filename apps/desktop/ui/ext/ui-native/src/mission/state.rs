@@ -142,6 +142,57 @@ pub struct MissionState {
     pub event_count: i64,
     #[serde(default)]
     pub budget_ledger: BudgetLedger,
+    #[serde(default)]
+    pub blackboard: Vec<BlackboardEntry>,
+    #[serde(default)]
+    pub plan_version: i64,
+    #[serde(default)]
+    pub plan_proposals: Vec<PlanProposalState>,
+    #[serde(default)]
+    pub triage: Vec<TriageRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BlackboardEntry {
+    pub id: String,
+    pub kind: String,
+    pub key: String,
+    pub version: i64,
+    pub status: String,
+    pub value: Value,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub evidence: Vec<String>,
+    pub ts: i64,
+    #[serde(default)]
+    pub superseded_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanProposalState {
+    pub id: String,
+    pub proposal: crate::mission::events::PlanProposal,
+    pub status: String,
+    pub created_at: i64,
+    #[serde(default)]
+    pub feedback: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TriageRecord {
+    pub id: String,
+    pub task_id: Option<String>,
+    pub attempt_id: Option<String>,
+    pub category: String,
+    pub confidence: f64,
+    pub action: String,
+    pub signature: String,
+    pub repro: Option<String>,
+    pub created_at: i64,
 }
 
 impl MissionState {
@@ -154,6 +205,10 @@ impl MissionState {
 
     pub fn active_stage(&self) -> Option<&StageState> {
         self.stages.iter().find(|s| s.status == "running" || s.status == "gating")
+    }
+
+    pub fn active_blackboard(&self, key: &str) -> Option<&BlackboardEntry> {
+        self.blackboard.iter().find(|e| e.key == key && e.status == "active")
     }
 }
 
@@ -427,6 +482,16 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 task.status = "failed".to_string();
             }
         }
+        MissionEvent::TaskStaled { task_id, .. } => {
+            if let Some(task) = state.tasks.iter_mut().find(|t| &t.id == task_id) {
+                task.status = "stale".to_string();
+            }
+        }
+        MissionEvent::TaskSuperseded { task_id, .. } => {
+            if let Some(task) = state.tasks.iter_mut().find(|t| &t.id == task_id) {
+                task.status = "superseded".to_string();
+            }
+        }
         MissionEvent::AttemptQueued { attempt } => {
             if let Some(task) = state.tasks.iter_mut().find(|t| t.id == attempt.task_id) {
                 task.attempts += 1;
@@ -517,6 +582,74 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 attempt.reserved_tokens = (attempt.reserved_tokens - tokens).max(0);
                 attempt.reserved_cost_usd = (attempt.reserved_cost_usd - cost_usd).max(0.0);
             }
+        }
+        MissionEvent::BbPosted { entry } => {
+            state.blackboard.push(BlackboardEntry {
+                id: entry.id.clone(),
+                kind: entry.kind.clone(),
+                key: entry.key.clone(),
+                version: entry.version,
+                status: "active".to_string(),
+                value: entry.value.clone(),
+                author: entry.author.clone(),
+                evidence: entry.evidence.clone(),
+                ts,
+                superseded_by: None,
+            });
+        }
+        MissionEvent::BbSuperseded { entry_id, superseded_by } => {
+            if let Some(entry) = state.blackboard.iter_mut().find(|e| &e.id == entry_id) {
+                entry.status = "superseded".to_string();
+                entry.superseded_by = Some(superseded_by.clone());
+            }
+        }
+        MissionEvent::PlanVersioned { version } => {
+            state.plan_version = (*version).max(state.plan_version);
+        }
+        MissionEvent::PlanChangeProposed { proposal_id, proposal } => {
+            if !state.plan_proposals.iter().any(|p| &p.id == proposal_id) {
+                state.plan_proposals.push(PlanProposalState {
+                    id: proposal_id.clone(),
+                    proposal: proposal.clone(),
+                    status: "pending".to_string(),
+                    created_at: ts,
+                    feedback: None,
+                });
+            }
+        }
+        MissionEvent::PlanChangeApplied { proposal_id, version } => {
+            if let Some(p) = state.plan_proposals.iter_mut().find(|p| &p.id == proposal_id) {
+                p.status = "applied".to_string();
+            }
+            state.plan_version = (*version).max(state.plan_version);
+        }
+        MissionEvent::PlanChangeRejected { proposal_id, feedback } => {
+            if let Some(p) = state.plan_proposals.iter_mut().find(|p| &p.id == proposal_id) {
+                p.status = "rejected".to_string();
+                p.feedback = feedback.clone();
+            }
+        }
+        MissionEvent::TriageRecorded {
+            task_id,
+            attempt_id,
+            category,
+            confidence,
+            action,
+            signature,
+            repro,
+        } => {
+            let id = format!("triage-{}", state.triage.len() + 1);
+            state.triage.push(TriageRecord {
+                id,
+                task_id: task_id.clone(),
+                attempt_id: attempt_id.clone(),
+                category: category.clone(),
+                confidence: *confidence,
+                action: action.clone(),
+                signature: signature.clone(),
+                repro: repro.clone(),
+                created_at: ts,
+            });
         }
     }
 }

@@ -388,6 +388,47 @@ export type MissionBudgetLedger = {
   maxCostUsd?: number | null;
 };
 
+export type MissionBlackboardEntry = {
+  id: string;
+  kind: string;
+  key: string;
+  version: number;
+  status: string;
+  value: unknown;
+  author: string;
+  evidence: string[];
+  ts: number;
+  supersededBy?: string | null;
+};
+
+export type MissionPlanProposalState = {
+  id: string;
+  proposal: {
+    kind: string;
+    target?: string | null;
+    reason: string;
+    tasks: MissionTaskCard[];
+    supersede: string[];
+    scope?: string[] | null;
+    dependsOn?: string[] | null;
+  };
+  status: string;
+  createdAt: number;
+  feedback?: string | null;
+};
+
+export type MissionTriageRecord = {
+  id: string;
+  taskId?: string | null;
+  attemptId?: string | null;
+  category: string;
+  confidence: number;
+  action: string;
+  signature: string;
+  repro?: string | null;
+  createdAt: number;
+};
+
 export type MissionDetail = {
   id: string;
   projectId: string;
@@ -417,6 +458,10 @@ export type MissionDetail = {
   blockingInbox?: number;
   activeStageId?: string | null;
   budgetLedger?: MissionBudgetLedger;
+  planVersion?: number;
+  blackboard?: MissionBlackboardEntry[];
+  planProposals?: MissionPlanProposalState[];
+  triage?: MissionTriageRecord[];
 };
 
 export type RunDetail = {

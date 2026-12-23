@@ -324,6 +324,67 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
             </View>
           </View>
         </If>
+
+        <If when={(m().blackboard || []).length > 0}>
+          <View class="flex-col gap-1.5">
+            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>黑板</Text>
+            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
+              <Each of={m().blackboard || []} key={(b) => b.id}>
+                {(b) => (
+                  <View class="flex-col gap-1 px-3 py-2.5 border-b border-border">
+                    <View class="flex-row items-center gap-2">
+                      <Chip label={b().kind} />
+                      <Text class="font-mono text-[12px] text-foreground flex-1">{b().key}</Text>
+                      <Text class="text-[11px] text-muted-foreground">v{b().version}</Text>
+                      <Chip label={b().status === "active" ? "生效" : "已失效"} tone={b().status === "active" ? "success" : undefined} />
+                    </View>
+                    <Text class="text-[10.5px] text-muted-foreground" style={{ lineHeight: 16 }}>{JSON.stringify(b().value).slice(0, 180)}</Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </View>
+        </If>
+
+        <If when={(m().planProposals || []).length > 0}>
+          <View class="flex-col gap-1.5">
+            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>计划变更</Text>
+            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
+              <Each of={m().planProposals || []} key={(p) => p.id}>
+                {(p) => (
+                  <View class="flex-row items-center gap-2 px-3 py-2.5 border-b border-border">
+                    <Text class="font-mono text-[11px] text-muted-foreground">{p().id}</Text>
+                    <Text class="text-[12px] text-foreground flex-1">{p().proposal.kind} · {p().proposal.reason}</Text>
+                    <Chip label={statusLabel(p().status)} tone={statusTone(p().status)} />
+                  </View>
+                )}
+              </Each>
+            </View>
+          </View>
+        </If>
+
+        <If when={(m().triage || []).length > 0}>
+          <View class="flex-col gap-1.5">
+            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>失败分诊</Text>
+            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
+              <Each of={m().triage || []} key={(t) => t.id}>
+                {(t) => (
+                  <View class="flex-col gap-0.5 px-3 py-2.5 border-b border-border">
+                    <View class="flex-row items-center gap-2">
+                      <Text class="font-mono text-[11px] text-muted-foreground">{t().taskId || "-"}</Text>
+                      <Chip label={t().category} />
+                      <Text class="text-[11.5px] text-foreground flex-1">{t().action}</Text>
+                      <Text class="text-[10.5px] text-faint">{Math.round(t().confidence * 100)}%</Text>
+                    </View>
+                    <If when={!!t().repro}>
+                      <Text class="text-[10.5px] text-muted-foreground" style={{ lineHeight: 16 }}>{t().repro}</Text>
+                    </If>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </View>
+        </If>
       </If>
 
       <If when={tab() === "graph"}>
@@ -391,7 +452,7 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
         </View>
       </If>
 
-      <Text class="text-[11px] text-faint">任务 ID：{m().id} · 事件 {m().eventCount} 条 · 更新于 {relativeTime(m().updatedAt)}</Text>
+      <Text class="text-[11px] text-faint">任务 ID：{m().id} · 计划 v{m().planVersion || 0} · 事件 {m().eventCount} 条 · 更新于 {relativeTime(m().updatedAt)}</Text>
     </PageScroll>
   );
 }

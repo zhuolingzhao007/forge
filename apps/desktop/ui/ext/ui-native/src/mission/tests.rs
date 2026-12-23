@@ -985,3 +985,286 @@ fn w4_api_steer_takeover_handback_and_rollback() {
     assert_eq!(rolled["mission"]["stages"][0]["status"], "gating");
     assert_eq!(rolled["mission"]["attempts"][0]["status"], "aborted");
 }
+
+fn start_with_tasks(svc: &MissionService, policy: serde_json::Value, tasks: Vec<super::events::TaskCard>) -> String {
+    let state = svc
+        .create(
+            "proj-1".into(),
+            "".into(),
+            "退款对账".into(),
+            Some("standard".into()),
+            Some(1),
+            policy,
+            json!({"maxTokens": 1_000_000, "maxCostUsd": 10.0}),
+            "user",
+            None,
+        )
+        .unwrap();
+    let id = state.id;
+    svc.execute(&id, Command::AddTasks { plan_version: 0, tasks }, "planner", None).unwrap();
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    pass_gate(svc, &id, "plan_approval");
+    id
+}
+
+#[test]
+fn w5_blackboard_version_conflict_and_contract_propagation() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let state = svc
+        .create("proj-1".into(), "".into(), "契约传播".into(), Some("standard".into()), Some(1), json!({}), json!({}), "user", None)
+        .unwrap();
+    let id = state.id;
+    let mut a = task_card("A", &[], &["src/a/**"], est(1000, 0.1));
+    a.contracts = json!({"provides": ["RefundService.create"], "consumes": []});
+    let mut b = task_card("B", &["A"], &["src/b/**"], est(1000, 0.1));
+    b.contracts = json!({"provides": [], "consumes": ["RefundService.create"]});
+    let mut c = task_card("C", &[], &["src/c/**"], est(1000, 0.1));
+    c.contracts = json!({"provides": [], "consumes": ["RefundService.create"]});
+    svc.execute(&id, Command::AddTasks { plan_version: 0, tasks: vec![a.clone(), b.clone(), c.clone()] }, "planner", None).unwrap();
+
+    let v1 = json!({"params": [{"name": "orderId", "type": "string"}], "returns": {"type": "Refund"}, "errors": ["ORDER_NOT_PAID"]});
+    let s1 = svc
+        .execute(
+            &id,
+            Command::PostBlackboard { kind: "contract".into(), key: "RefundService.create".into(), value: v1, author: "arch".into(), evidence: vec![], expected_version: None },
+            "arch",
+            None,
+        )
+        .unwrap();
+    assert_eq!(s1.blackboard.len(), 1);
+    assert_eq!(s1.blackboard[0].version, 1);
+    assert_eq!(s1.tasks[2].status, "ready");
+
+    let v2 = json!({"params": [{"name": "orderId", "type": "string"}, {"name": "reason", "type": "string", "required": false}], "returns": {"type": "Refund"}, "errors": ["ORDER_NOT_PAID", "AMOUNT_EXCEEDS"]});
+    let s2 = svc
+        .execute(
+            &id,
+            Command::PostBlackboard { kind: "contract".into(), key: "RefundService.create".into(), value: v2, author: "arch".into(), evidence: vec![], expected_version: Some(1) },
+            "arch",
+            None,
+        )
+        .unwrap();
+    assert_eq!(s2.blackboard.len(), 2);
+    assert_eq!(s2.active_blackboard("RefundService.create").unwrap().version, 2);
+    assert_eq!(s2.blackboard[0].status, "superseded");
+    let events2 = svc.events(&id, 0).unwrap();
+    assert!(!events2.iter().any(|e| e.event_type == "task.staled"), "additive change must not stale tasks");
+
+    let conflict = svc.execute(
+        &id,
+        Command::PostBlackboard { kind: "contract".into(), key: "RefundService.create".into(), value: json!({"returns": {"type": "Refund"}}), author: "arch".into(), evidence: vec![], expected_version: Some(1) },
+        "arch",
+        None,
+    );
+    assert!(conflict.unwrap_err().contains("version conflict"));
+
+    let v3 = json!({"params": [{"name": "orderId", "type": "string"}], "returns": {"type": "RefundResult"}, "errors": ["ORDER_NOT_PAID"]});
+    let s3 = svc
+        .execute(
+            &id,
+            Command::PostBlackboard { kind: "contract".into(), key: "RefundService.create".into(), value: v3, author: "arch".into(), evidence: vec![], expected_version: Some(2) },
+            "arch",
+            None,
+        )
+        .unwrap();
+    assert_eq!(s3.active_blackboard("RefundService.create").unwrap().version, 3);
+    assert_eq!(s3.tasks.iter().find(|t| t.id == "B").unwrap().status, "stale");
+    assert_eq!(s3.tasks.iter().find(|t| t.id == "C").unwrap().status, "stale");
+    let events3 = svc.events(&id, 0).unwrap();
+    assert!(events3.iter().any(|e| e.event_type == "bb.superseded"));
+    assert!(events3.iter().any(|e| e.event_type == "task.staled"));
+}
+
+#[test]
+fn w5_contract_breaking_steers_running_and_follows_up_merged_consumer() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let mut p = task_card("P", &[], &["src/p/**"], est(1000, 0.1));
+    p.contracts = json!({"provides": ["RefundService.create"], "consumes": []});
+    let mut c = task_card("C", &[], &["src/c/**"], est(1000, 0.1));
+    c.contracts = json!({"provides": [], "consumes": ["RefundService.create"]});
+    let id = start_with_tasks(&svc, json!({"maxAgents": 2}), vec![p, c]);
+    let state = svc.state(&id).unwrap();
+    assert_eq!(state.attempts.len(), 2);
+    assert!(state.tasks.iter().all(|t| t.status == "running"));
+
+    let v1 = json!({"returns": {"type": "Refund"}, "errors": ["A"]});
+    svc.execute(
+        &id,
+        Command::PostBlackboard { kind: "contract".into(), key: "RefundService.create".into(), value: v1, author: "arch".into(), evidence: vec![], expected_version: None },
+        "arch",
+        None,
+    )
+    .unwrap();
+    let v2 = json!({"returns": {"type": "RefundV2"}, "errors": ["A"]});
+    let s2 = svc
+        .execute(
+            &id,
+            Command::PostBlackboard { kind: "contract".into(), key: "RefundService.create".into(), value: v2, author: "arch".into(), evidence: vec![], expected_version: Some(1) },
+            "arch",
+            None,
+        )
+        .unwrap();
+    let c_attempt = s2.attempts.iter().find(|a| a.task_id.as_deref() == Some("C")).unwrap();
+    assert_eq!(c_attempt.id, "C-a1");
+    assert!(c_attempt.steered.iter().any(|m| m.contains("breaking")));
+    let p_attempt = s2.attempts.iter().find(|a| a.task_id.as_deref() == Some("P")).unwrap();
+    assert!(p_attempt.steered.is_empty());
+
+    // Settle C so it becomes merged, then a breaking change creates a follow-up task.
+    settle_attempt(&svc, &id, "C-a1", &["src/c/x.rs"]);
+    let v3 = json!({"returns": {"type": "RefundV3"}, "errors": ["A"]});
+    let s3 = svc
+        .execute(
+            &id,
+            Command::PostBlackboard { kind: "contract".into(), key: "RefundService.create".into(), value: v3, author: "arch".into(), evidence: vec![], expected_version: Some(2) },
+            "arch",
+            None,
+        )
+        .unwrap();
+    assert_eq!(s3.tasks.iter().find(|t| t.id == "C").unwrap().status, "merged");
+    let follow = s3.tasks.iter().find(|t| t.id == "C-contract-3").expect("follow-up task created");
+    assert!(follow.card.objective.contains("RefundService.create"));
+    assert_eq!(follow.card.contracts["consumes"], json!(["RefundService.create"]));
+    let events = svc.events(&id, 0).unwrap();
+    assert!(events.iter().any(|e| e.event_type == "human.steer"));
+    assert!(events.iter().any(|e| e.event_type == "task.added" && e.payload.to_string().contains("C-contract-3")));
+}
+
+#[test]
+fn w5_living_plan_auto_approve_and_inbox_approval() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let state = svc
+        .create(
+            "proj-1".into(),
+            "".into(),
+            "活计划".into(),
+            Some("standard".into()),
+            Some(2),
+            json!({"allowedWriteScopes": ["src/**"]}),
+            json!({"maxCostUsd": 10.0}),
+            "user",
+            None,
+        )
+        .unwrap();
+    let id = state.id;
+    let t1 = task_card("T1", &[], &["src/a/**"], est(1000, 0.1));
+    let t2 = task_card("T2", &["T1"], &["src/b/**"], est(1000, 0.1));
+    svc.execute(&id, Command::AddTasks { plan_version: 0, tasks: vec![t1, t2] }, "planner", None).unwrap();
+    let proposal = super::events::PlanProposal {
+        kind: "change_scope".into(),
+        target: Some("T1".into()),
+        reason: "缩小写入范围".into(),
+        tasks: vec![],
+        supersede: vec![],
+        scope: Some(vec!["src/c/**".into()]),
+        depends_on: None,
+    };
+    let s = svc.execute(&id, Command::ProposePlanChange { proposal }, "replanner", None).unwrap();
+    assert_eq!(s.plan_version, 1);
+    assert_eq!(s.plan_proposals.len(), 1);
+    assert_eq!(s.plan_proposals[0].status, "applied");
+    assert_eq!(s.tasks.iter().find(|t| t.id == "T1").unwrap().card.write_scope, vec!["src/c/**".to_string()]);
+    assert!(s.inbox.is_empty());
+
+    // autonomy L1 requires approval via Inbox
+    let low = create(&svc, 1, None);
+    let t1 = task_card("T1", &[], &["src/a/**"], est(1000, 0.1));
+    svc.execute(&low, Command::AddTasks { plan_version: 0, tasks: vec![t1] }, "planner", None).unwrap();
+    let proposal = super::events::PlanProposal {
+        kind: "change_scope".into(),
+        target: Some("T1".into()),
+        reason: "需要审批".into(),
+        tasks: vec![],
+        supersede: vec![],
+        scope: Some(vec!["src/z/**".into()]),
+        depends_on: None,
+    };
+    let pending = svc.execute(&low, Command::ProposePlanChange { proposal }, "replanner", None).unwrap();
+    assert_eq!(pending.plan_version, 0);
+    assert_eq!(pending.plan_proposals[0].status, "pending");
+    let inbox_id = pending.inbox[0].id.clone();
+    assert_eq!(pending.inbox[0].kind, "plan_change");
+    assert_eq!(pending.inbox[0].payload["proposalId"], "pc-1");
+    let answered = api::dispatch(&forge, "/mission/inbox/answer", &json!({"id": low, "inboxId": inbox_id, "decision": "pass"})).unwrap();
+    assert_eq!(answered["mission"]["planVersion"], 1);
+    assert_eq!(answered["mission"]["planProposals"][0]["status"], "applied");
+    assert_eq!(answered["mission"]["inbox"][0]["status"], "answered");
+    assert_eq!(answered["mission"]["tasks"][0]["card"]["writeScope"], json!(["src/z/**"]));
+
+    // AC mapping changes are never auto-approved
+    let ac_state = svc
+        .create("proj-1".into(), "".into(), "AC".into(), Some("standard".into()), Some(2), json!({"allowedWriteScopes": ["src/**"]}), json!({}), "user", None)
+        .unwrap();
+    let mut ac_task = task_card("T1", &[], &["src/a/**"], est(1000, 0.1));
+    ac_task.ac_ids = vec!["AC-1".into()];
+    svc.execute(&ac_state.id, Command::AddTasks { plan_version: 0, tasks: vec![ac_task] }, "planner", None).unwrap();
+    let proposal = super::events::PlanProposal {
+        kind: "change_scope".into(),
+        target: Some("T1".into()),
+        reason: "AC".into(),
+        tasks: vec![],
+        supersede: vec![],
+        scope: Some(vec!["src/d/**".into()]),
+        depends_on: None,
+    };
+    let ac_result = svc.execute(&ac_state.id, Command::ProposePlanChange { proposal }, "replanner", None).unwrap();
+    assert_eq!(ac_result.plan_proposals[0].status, "pending");
+}
+
+#[test]
+fn w5_triage_env_retry_inbox_and_circuit_breaker() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = start_with_tasks(&svc, json!({"maxAgents": 1}), vec![task_card("T1", &[], &["src/a/**"], est(1000, 0.1))]);
+    svc.execute(&id, Command::StartAttempt { attempt_id: "T1-a1".into(), run_id: None, snap_start: None }, "worker", None).unwrap();
+    let first = svc.execute(&id, Command::FailAttempt { attempt_id: "T1-a1".into(), reason: "ETIMEDOUT: tests timed out".into() }, "kernel", None).unwrap();
+    assert_eq!(first.triage.len(), 1);
+    assert_eq!(first.triage[0].category, "env");
+    assert!(first.triage[0].action.starts_with("env_retry:"));
+    assert_eq!(first.attempts.len(), 2);
+    assert_eq!(first.attempts[1].id, "T1-a2");
+    assert_eq!(first.attempts[1].status, "queued");
+    assert!(first.tasks.iter().find(|t| t.id == "T1").unwrap().status == "running");
+    svc.execute(&id, Command::StartAttempt { attempt_id: "T1-a2".into(), run_id: None, snap_start: None }, "worker", None).unwrap();
+    let second = svc.execute(&id, Command::FailAttempt { attempt_id: "T1-a2".into(), reason: "ETIMEDOUT: tests timed out".into() }, "kernel", None).unwrap();
+    assert_eq!(second.triage.len(), 2);
+    assert_eq!(second.triage[1].action, "inbox");
+    assert!(second.inbox.iter().any(|i| i.kind == "env" && i.status == "open"));
+    assert_eq!(second.attempts.len(), 2, "env auto-fix must retry at most once");
+    assert_eq!(second.tasks.iter().find(|t| t.id == "T1").unwrap().status, "failed");
+
+    // circuit breaker after 3 identical impl_bug failures
+    let id2 = start_with_tasks(&svc, json!({"maxAgents": 1}), vec![task_card("T1", &[], &["src/a/**"], est(1000, 0.1))]);
+    for expected in 1..=3 {
+        let attempt = format!("T1-a{expected}");
+        svc.execute(&id2, Command::StartAttempt { attempt_id: attempt.clone(), run_id: None, snap_start: None }, "worker", None).unwrap();
+        let s = svc
+            .execute(&id2, Command::FailAttempt { attempt_id: attempt, reason: "assertion failed: expected 1 got 2".into() }, "kernel", None)
+            .unwrap();
+        if expected < 3 {
+            assert_eq!(s.triage.len(), expected);
+            assert_eq!(s.triage[expected - 1].category, "impl_bug");
+            assert_eq!(s.triage[expected - 1].action, "retry_worker");
+        } else {
+            assert_eq!(s.triage.len(), 3);
+            assert_eq!(s.triage[2].action, "inbox");
+            assert!(s.inbox.iter().any(|i| i.kind == "replan" && i.payload["count"] == 3));
+            assert_eq!(s.attempts.len(), 3);
+        }
+    }
+
+    // spec ambiguity goes straight to human triage, no auto retry
+    let id3 = start_with_tasks(&svc, json!({"maxAgents": 1}), vec![task_card("T1", &[], &["src/a/**"], est(1000, 0.1))]);
+    svc.execute(&id3, Command::StartAttempt { attempt_id: "T1-a1".into(), run_id: None, snap_start: None }, "worker", None).unwrap();
+    let s3 = svc
+        .execute(&id3, Command::FailAttempt { attempt_id: "T1-a1".into(), reason: "ambiguous requirement: unclear target format".into() }, "kernel", None)
+        .unwrap();
+    assert_eq!(s3.triage.len(), 1);
+    assert_eq!(s3.triage[0].category, "spec_ambiguity");
+    assert_eq!(s3.triage[0].action, "inbox");
+    assert!(s3.inbox.iter().any(|i| i.kind == "triage" && i.payload["category"] == "spec_ambiguity"));
+    assert_eq!(s3.attempts.len(), 1, "spec ambiguity must not auto retry");
+}

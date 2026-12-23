@@ -115,6 +115,43 @@ function detail(status = "draft", overrides: Record<string, unknown> = {}) {
     lastSeq: 1,
     eventCount: 1,
     blockingInbox: 0,
+    planVersion: 1,
+    blackboard: [
+      {
+        id: "bb-1",
+        kind: "contract",
+        key: "RefundService.create",
+        version: 1,
+        status: "active",
+        value: { returns: { type: "Refund" } },
+        author: "arch",
+        evidence: [],
+        ts: 1_700_000_000_000,
+        supersededBy: null,
+      },
+    ],
+    planProposals: [
+      {
+        id: "pc-1",
+        proposal: { kind: "change_scope", target: "T1", reason: "缩小范围", tasks: [], supersede: [], scope: ["src/refund/**"], dependsOn: null },
+        status: "applied",
+        createdAt: 1_700_000_000_000,
+        feedback: null,
+      },
+    ],
+    triage: [
+      {
+        id: "triage-1",
+        taskId: "T1",
+        attemptId: "T1-a1",
+        category: "policy",
+        confidence: 0.9,
+        action: "reject",
+        signature: "out of write scope",
+        repro: null,
+        createdAt: 1_700_000_000_000,
+      },
+    ],
     activeStageId: null,
     ...overrides,
   };
@@ -150,6 +187,9 @@ describe("Mission Control", () => {
     expect(app.shows("id:mission-pause")).toBe(true);
     expect(app.shows("id:mission-start")).toBe(false);
     expect(textIncludes(app, "T1-a1")).toBe(true);
+    expect(textIncludes(app, "RefundService.create")).toBe(true);
+    expect(textIncludes(app, "pc-1")).toBe(true);
+    expect(textIncludes(app, "policy")).toBe(true);
   });
 
   test("creates a mission from the empty team page and posts the objective", async () => {

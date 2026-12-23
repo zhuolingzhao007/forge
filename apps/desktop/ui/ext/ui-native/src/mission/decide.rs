@@ -1,11 +1,14 @@
 use serde_json::{json, Value};
 
-use super::events::{GateSeed, InboxSeed, MissionEvent, TaskCard};
+use super::blackboard;
+use super::events::{GateSeed, InboxSeed, MissionEvent, PlanProposal, TaskCard};
 use super::guard;
 use super::judge::{self, ReviewInput, Verdict};
+use super::plan;
 use super::pipeline;
 use super::scheduler;
 use super::state::{is_terminal, MissionState, STATUS_DRAFT, STATUS_PAUSED, STATUS_RUNNING};
+use super::triage;
 
 #[derive(Debug, Clone)]
 pub enum Command {
@@ -37,6 +40,16 @@ pub enum Command {
     TakeoverStart { attempt_id: String },
     TakeoverEnd { attempt_id: String, summary: Option<String> },
     Rollback { target_stage_id: String, reason: Option<String> },
+    PostBlackboard {
+        kind: String,
+        key: String,
+        value: Value,
+        author: String,
+        evidence: Vec<String>,
+        expected_version: Option<i64>,
+    },
+    ProposePlanChange { proposal: PlanProposal },
+    DecidePlanChange { proposal_id: String, approved: bool, feedback: Option<String> },
 }
 
 fn non_null(v: Value) -> Value {
@@ -274,11 +287,15 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                     },
                     release,
                 ]),
-                Err(reason) => Ok(vec![
-                    MissionEvent::AttemptRejected { attempt_id: attempt_id.clone(), reason: reason.clone() },
-                    MissionEvent::TaskFailed { task_id, reason },
-                    release,
-                ]),
+                Err(reason) => {
+                    let mut events = vec![
+                        MissionEvent::AttemptRejected { attempt_id: attempt_id.clone(), reason: reason.clone() },
+                        MissionEvent::TaskFailed { task_id: task_id.clone(), reason: reason.clone() },
+                        release,
+                    ];
+                    events.extend(triage::triage_events(s, Some(&task_id), Some(attempt_id), &reason));
+                    Ok(events)
+                }
             }
         }
         Command::AcceptAttempt { attempt_id } => {
@@ -304,10 +321,12 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                 return Err(format!("attempt {attempt_id} is {}, expected submitted", attempt.status));
             }
             let task_id = attempt.task_id.clone().ok_or_else(|| "attempt has no task".to_string())?;
-            Ok(vec![
+            let mut events = vec![
                 MissionEvent::AttemptRejected { attempt_id: attempt_id.clone(), reason: reason.clone() },
-                MissionEvent::TaskFailed { task_id, reason: reason.clone() },
-            ])
+                MissionEvent::TaskFailed { task_id: task_id.clone(), reason: reason.clone() },
+            ];
+            events.extend(triage::triage_events(s, Some(&task_id), Some(attempt_id), reason));
+            Ok(events)
         }
         Command::FailAttempt { attempt_id, reason } => {
             let s = state.ok_or_else(|| "mission not found".to_string())?;
@@ -316,15 +335,17 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                 return Err(format!("attempt {attempt_id} is {}, cannot fail", attempt.status));
             }
             let task_id = attempt.task_id.clone().ok_or_else(|| "attempt has no task".to_string())?;
-            Ok(vec![
+            let mut events = vec![
                 MissionEvent::AttemptAborted { attempt_id: attempt_id.clone(), reason: reason.clone() },
-                MissionEvent::TaskFailed { task_id, reason: reason.clone() },
+                MissionEvent::TaskFailed { task_id: task_id.clone(), reason: reason.clone() },
                 MissionEvent::BudgetReleased {
                     attempt_id: attempt_id.clone(),
                     tokens: attempt.reserved_tokens,
                     cost_usd: attempt.reserved_cost_usd,
                 },
-            ])
+            ];
+            events.extend(triage::triage_events(s, Some(&task_id), Some(attempt_id), reason));
+            Ok(events)
         }
         Command::SteerAttempt { attempt_id, message } => {
             let s = state.ok_or_else(|| "mission not found".to_string())?;
@@ -383,6 +404,96 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                 target_stage_id: target_stage_id.clone(),
                 reason: reason.clone(),
             });
+            Ok(events)
+        }
+        Command::PostBlackboard { kind, key, value, author, evidence, expected_version } => {
+            let s = state.ok_or_else(|| "mission not found".to_string())?;
+            blackboard::post_events(
+                s,
+                kind,
+                key,
+                value.clone(),
+                author.clone(),
+                evidence.clone(),
+                *expected_version,
+            )
+        }
+        Command::ProposePlanChange { proposal } => {
+            let s = state.ok_or_else(|| "mission not found".to_string())?;
+            if is_terminal(&s.status) {
+                return Err(format!("mission already {}", s.status));
+            }
+            let edit = plan::evaluate_plan_proposal(s, proposal)?;
+            let proposal_id = format!("pc-{}", s.plan_proposals.len() + 1);
+            if plan::auto_approve(s, &edit) {
+                let version = s.plan_version + 1;
+                let mut events = vec![
+                    MissionEvent::PlanChangeProposed {
+                        proposal_id: proposal_id.clone(),
+                        proposal: proposal.clone(),
+                    },
+                    MissionEvent::PlanVersioned { version },
+                    MissionEvent::PlanChangeApplied { proposal_id, version },
+                ];
+                events.extend(plan::apply_events(&edit, version, &proposal.reason));
+                Ok(events)
+            } else {
+                Ok(vec![
+                    MissionEvent::PlanChangeProposed {
+                        proposal_id: proposal_id.clone(),
+                        proposal: proposal.clone(),
+                    },
+                    MissionEvent::InboxOpened {
+                        item: InboxSeed {
+                            id: format!("inbox-plan-{proposal_id}"),
+                            kind: "plan_change".to_string(),
+                            blocking: true,
+                            payload: json!({
+                                "proposalId": proposal_id,
+                                "proposal": proposal,
+                                "reason": proposal.reason,
+                            }),
+                        },
+                    },
+                ])
+            }
+        }
+        Command::DecidePlanChange { proposal_id, approved, feedback } => {
+            let s = state.ok_or_else(|| "mission not found".to_string())?;
+            let pending = s
+                .plan_proposals
+                .iter()
+                .find(|p| &p.id == proposal_id)
+                .ok_or_else(|| format!("plan proposal not found: {proposal_id}"))?;
+            if pending.status != "pending" {
+                return Err(format!("plan proposal {proposal_id} is already {}", pending.status));
+            }
+            let inbox_ids: Vec<String> = s
+                .inbox
+                .iter()
+                .filter(|i| {
+                    i.status == "open"
+                        && i.payload.get("proposalId").and_then(|v| v.as_str()) == Some(proposal_id.as_str())
+                })
+                .map(|i| i.id.clone())
+                .collect();
+            let answer = json!({"decision": if *approved { "approve" } else { "reject" }, "feedback": feedback});
+            let mut events = Vec::new();
+            if *approved {
+                let edit = plan::evaluate_plan_proposal(s, &pending.proposal)?;
+                let version = s.plan_version + 1;
+                events.push(MissionEvent::PlanVersioned { version });
+                events.push(MissionEvent::PlanChangeApplied { proposal_id: proposal_id.clone(), version });
+                events.extend(plan::apply_events(&edit, version, &pending.proposal.reason));
+            } else {
+                events.push(MissionEvent::PlanChangeRejected {
+                    proposal_id: proposal_id.clone(),
+                    feedback: feedback.clone(),
+                });
+            }
+            for id in inbox_ids {
+                events.push(MissionEvent::InboxAnswered { item_id: id, answer: answer.clone() });
+            }
             Ok(events)
         }
     }

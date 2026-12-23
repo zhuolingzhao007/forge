@@ -179,6 +179,26 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             let reason = p.get("reason").and_then(|v| v.as_str()).map(str::to_string);
             run_command(&svc, p, Command::Rollback { target_stage_id, reason })
         }
+        "/mission/blackboard/post" => {
+            let kind = str_field(p, "kind")?;
+            let key = str_field(p, "key")?;
+            let value = p.get("value").cloned().unwrap_or(Value::Null);
+            let author = p.get("author").and_then(|v| v.as_str()).unwrap_or("user").to_string();
+            let evidence = p
+                .get("evidence")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            let expected_version = p.get("expectedVersion").and_then(|v| v.as_i64());
+            run_command(&svc, p, Command::PostBlackboard { kind, key, value, author, evidence, expected_version })
+        }
+        "/mission/plan/change" => {
+            let proposal = serde_json::from_value::<super::events::PlanProposal>(
+                p.get("proposal").cloned().unwrap_or_else(|| json!({})),
+            )
+            .map_err(|e| format!("invalid plan proposal: {e}"))?;
+            run_command(&svc, p, Command::ProposePlanChange { proposal })
+        }
         "/mission/gate" => {
             let gate_id = str_field(p, "gateId")?;
             let decision = p.get("decision").and_then(|v| v.as_str()).unwrap_or("pass").to_string();
@@ -204,14 +224,25 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
                 .and_then(|a| a.iter().find(|i| i["id"].as_str() == Some(inbox_id.as_str())))
                 .cloned()
                 .ok_or_else(|| format!("inbox item not found: {inbox_id}"))?;
-            let gate_id = item["payload"]
-                .get("gateId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| "inbox item is not bound to a gate".to_string())?
-                .to_string();
             let decision = p.get("decision").and_then(|v| v.as_str()).unwrap_or("pass").to_string();
-            let decided_by = p.get("decidedBy").and_then(|v| v.as_str()).unwrap_or("user").to_string();
-            run_command(&svc, p, Command::DecideGate { gate_id, decision, result: None, decided_by })
+            if let Some(gate_id) = item["payload"].get("gateId").and_then(|v| v.as_str()) {
+                let decided_by = p.get("decidedBy").and_then(|v| v.as_str()).unwrap_or("user").to_string();
+                return run_command(
+                    &svc,
+                    p,
+                    Command::DecideGate { gate_id: gate_id.to_string(), decision, result: None, decided_by },
+                );
+            }
+            if let Some(proposal_id) = item["payload"].get("proposalId").and_then(|v| v.as_str()) {
+                let approved = matches!(decision.as_str(), "pass" | "passed" | "approve" | "approved");
+                let feedback = p.get("feedback").and_then(|v| v.as_str()).map(str::to_string);
+                return run_command(
+                    &svc,
+                    p,
+                    Command::DecidePlanChange { proposal_id: proposal_id.to_string(), approved, feedback },
+                );
+            }
+            Err(format!("unsupported inbox item kind: {}", item["kind"]))
         }
         _ => Err(format!("unknown mission route: {route}")),
     }

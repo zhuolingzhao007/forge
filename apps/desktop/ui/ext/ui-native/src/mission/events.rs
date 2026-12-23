@@ -79,6 +79,43 @@ pub struct AttemptSeed {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BlackboardSeed {
+    pub id: String,
+    pub kind: String,
+    pub key: String,
+    pub version: i64,
+    pub value: Value,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub evidence: Vec<String>,
+}
+
+fn default_proposal_kind() -> String {
+    "add_task".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanProposal {
+    #[serde(default = "default_proposal_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub tasks: Vec<TaskCard>,
+    #[serde(default)]
+    pub supersede: Vec<String>,
+    #[serde(default)]
+    pub scope: Option<Vec<String>>,
+    #[serde(default)]
+    pub depends_on: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MissionEvent {
     MissionCreated {
@@ -155,6 +192,14 @@ pub enum MissionEvent {
         task_id: String,
         reason: String,
     },
+    TaskStaled {
+        task_id: String,
+        reason: String,
+    },
+    TaskSuperseded {
+        task_id: String,
+        reason: String,
+    },
     AttemptQueued {
         attempt: AttemptSeed,
     },
@@ -209,6 +254,37 @@ pub enum MissionEvent {
         target_stage_id: String,
         reason: Option<String>,
     },
+    BbPosted {
+        entry: BlackboardSeed,
+    },
+    BbSuperseded {
+        entry_id: String,
+        superseded_by: String,
+    },
+    PlanVersioned {
+        version: i64,
+    },
+    PlanChangeProposed {
+        proposal_id: String,
+        proposal: PlanProposal,
+    },
+    PlanChangeApplied {
+        proposal_id: String,
+        version: i64,
+    },
+    PlanChangeRejected {
+        proposal_id: String,
+        feedback: Option<String>,
+    },
+    TriageRecorded {
+        task_id: Option<String>,
+        attempt_id: Option<String>,
+        category: String,
+        confidence: f64,
+        action: String,
+        signature: String,
+        repro: Option<String>,
+    },
 }
 
 impl MissionEvent {
@@ -241,6 +317,8 @@ impl MissionEvent {
             MissionEvent::TaskStarted { .. } => "task.started",
             MissionEvent::TaskMerged { .. } => "task.merged",
             MissionEvent::TaskFailed { .. } => "task.failed",
+            MissionEvent::TaskStaled { .. } => "task.staled",
+            MissionEvent::TaskSuperseded { .. } => "task.superseded",
             MissionEvent::AttemptQueued { .. } => "attempt.queued",
             MissionEvent::AttemptStarted { .. } => "attempt.started",
             MissionEvent::AttemptSubmitted { .. } => "attempt.submitted",
@@ -250,6 +328,13 @@ impl MissionEvent {
             MissionEvent::BudgetReserved { .. } => "budget.reserved",
             MissionEvent::BudgetSpent { .. } => "budget.spent",
             MissionEvent::BudgetReleased { .. } => "budget.released",
+            MissionEvent::BbPosted { .. } => "bb.posted",
+            MissionEvent::BbSuperseded { .. } => "bb.superseded",
+            MissionEvent::PlanVersioned { .. } => "plan.versioned",
+            MissionEvent::PlanChangeProposed { .. } => "plan.change_proposed",
+            MissionEvent::PlanChangeApplied { .. } => "plan.change_applied",
+            MissionEvent::PlanChangeRejected { .. } => "plan.change_rejected",
+            MissionEvent::TriageRecorded { .. } => "triage.recorded",
         }
     }
 }
