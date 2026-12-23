@@ -243,7 +243,14 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         if let Some(err) = failure {
             return Err(err);
         }
-        if changed.is_empty() {
+        let objective = task.card.objective.as_str();
+        let verification_only = matches!(task.card.kind.as_str(), "verify" | "test" | "audit" | "review")
+            || objective.contains("不修改")
+            || objective.contains("不要修改")
+            || objective.contains("只读")
+            || objective.contains("核验")
+            || objective.contains("校验");
+        if changed.is_empty() && !verification_only {
             return Err("worker produced no file changes".into());
         }
         let summary: String = assistant_text.trim().chars().take(400).collect();

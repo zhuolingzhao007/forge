@@ -318,7 +318,15 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
                   <View class="flex-row items-center gap-2 px-3 py-2.5 border-b border-border">
                     <Text class="text-[12.5px] text-foreground flex-1">{i().kind}</Text>
                     <Chip label={i().status === "open" ? "待处理" : "已处理"} tone={i().status === "open" ? "warning" : undefined} />
-                    <If when={i().status === "open"}>
+                    <If
+                      when={
+                        i().status === "open" &&
+                        !!(
+                          (i().payload as Record<string, unknown> | null)?.gateId ||
+                          (i().payload as Record<string, unknown> | null)?.proposalId
+                        )
+                      }
+                    >
                       <Btn variant="pill" onPress={() => void s.answerInbox(i().id, "pass")} testID={"inbox-pass-" + i().id}>
                         <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>通过</Text>
                       </Btn>
