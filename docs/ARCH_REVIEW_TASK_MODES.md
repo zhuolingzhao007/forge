@@ -119,3 +119,10 @@ Mission 内核（`mission/*.rs` 约 5k 行，其中 tests 1.8k）完全放在 NS
   - `MissionDetailView.tsx`：任务详情（摘要条、tabs 概览/实时输出/任务图/时间线/成本、阶段/任务/尝试/门禁/Inbox/黑板/计划/分诊/发现项）+ 底部对话 Composer（继续对话/补充要求）。
   - `MissionHome.tsx`：任务列表 + 新建团队任务（模板/自治度选择 + 共享 Composer 创建）。
 - 行为与 testID 保持不变；`nsh test tests/ui/mission.test.tsx` 6 passed，`nsh check` 通过。
+
+## 11. 第七批实施进展（P2：拆分 handlers.rs）
+
+- `handlers.rs`（1000 行）拆出两个领域模块：
+  - `instructions.rs`（~580 行）：根/子目录 AGENTS.md/CLAUDE.md 发现、相关性选择、预算/压缩、nested 索引、memory index、`smart_compress_rules` 等；handlers 仅 `pub(crate) use` 重导出以保持既有路径与测试。
+  - `chat_run.rs`（~500 行）：`run_agent_background` 会话执行、LiveRun 事件映射、工具调用/审批/上下文装配/记忆注入；handlers 保留 start_run/events/verify 等路由入口。
+- `handlers.rs` 降至约 500 行；`cargo test ui-native` 54 passed / 2 ignored，`nsh check` 通过。

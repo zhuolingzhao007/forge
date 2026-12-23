@@ -182,6 +182,8 @@ pub(crate) fn tokio_rt() -> &'static tokio::runtime::Runtime {
 
 
 mod handlers;
+mod chat_run;
+mod instructions;
 mod ui_live;
 mod ui_settings;
 
