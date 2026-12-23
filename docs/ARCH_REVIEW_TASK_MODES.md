@@ -126,3 +126,8 @@ Mission 内核（`mission/*.rs` 约 5k 行，其中 tests 1.8k）完全放在 NS
   - `instructions.rs`（~580 行）：根/子目录 AGENTS.md/CLAUDE.md 发现、相关性选择、预算/压缩、nested 索引、memory index、`smart_compress_rules` 等；handlers 仅 `pub(crate) use` 重导出以保持既有路径与测试。
   - `chat_run.rs`（~500 行）：`run_agent_background` 会话执行、LiveRun 事件映射、工具调用/审批/上下文装配/记忆注入；handlers 保留 start_run/events/verify 等路由入口。
 - `handlers.rs` 降至约 500 行；`cargo test ui-native` 54 passed / 2 ignored，`nsh check` 通过。
+
+## 12. 第八批实施进展（P2：拆分 store.ts）
+
+- `store.ts`（509 → 366 行）：Memory Center 相关状态与动作抽为 `state/knowledge.ts::createKnowledge(core)`（`knowledgeInstructions/knowledgeManifest/memoryPlaybook` + load/add/update/delete/toggle/experienceStatus/curate/fromExperience）；store 只做组装与导出。
+- 验证：`nsh check` 通过；`nsh test` 176 passed / 2 skipped。
