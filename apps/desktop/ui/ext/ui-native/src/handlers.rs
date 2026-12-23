@@ -902,7 +902,6 @@ pub(crate) async fn run_agent_background(
                 .with_plan_gate(Arc::new(UiPlanGate { run_id: run_id.clone() })),
         );
         tool_router().register(&session_id, gateway);
-        let runtime = shared_runtime(&data_dir).await?;
         let invocation_id = format!("invocation-{run_id}");
         let registry = skills::load_registry(&data_dir).unwrap_or_default();
         const BASE_INSTRUCTIONS: &str = "You are Forge's coding agent. Read files before editing; read_file returns a `[metadata]` JSON line whose `sha256` field (BLAKE3, whole file) must be passed verbatim as expected_hash to edit_file/write_file. Never compute hashes externally. Never modify source files through run_command (no python/sed heredocs, redirection or tee): always use edit_file/write_file so write scope, conflict checks and the edit journal apply. Stay inside the workspace. Be efficient: search first and read only relevant line ranges with read_file offset/limit; implement the change and run tests instead of reading unrelated files. For multi-step tasks or changes touching multiple files, call submit_plan first with a concise plan; the user approves or rejects it before you edit, so wait for the result and revise on rejection. Whenever you need to ask the user anything (a clarification, a choice, or confirmation), you MUST call the ask_user tool with a concise question and 2-6 short options — never ask the user in plain text and end your turn; ask_user blocks until the user answers. Do not stop until the requested task is complete. If external tools or resources are needed, discover configured MCP servers with mcp_list_tools / mcp_list_resources, then use mcp_call / mcp_read_resource. Keep answers concise.";
@@ -1002,7 +1001,7 @@ pub(crate) async fn run_agent_background(
             workspace_id: "workspace-local".into(),
             cwd: workspace.to_string_lossy().into_owned(),
             system_prompt,
-            model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
+            model: model.as_ref().map(|(provider, id)| forge_protocol::runtime::ModelRef { provider: provider.clone(), id: id.clone() }),
             thinking_level: Some(thinking_level.clone()),
             skills: vec![],
             tools,
@@ -1012,11 +1011,7 @@ pub(crate) async fn run_agent_background(
                 restore,
             }),
         };
-        let created = runtime
-            .create_session(spec.into_params())
-            .await
-            .map_err(|e| e.to_string())?;
-        let model_label = created.model.as_ref().map(|m| format!("{}/{}", m.provider, m.id)).unwrap_or_default();
+        let model_label = model.as_ref().map(|(provider, id)| format!("{provider}/{id}")).unwrap_or_default();
         update_live(&run_id, |l| {
             l.model = model_label.clone();
             l.status = if model_label.is_empty() { "正在调用模型".into() } else { format!("正在调用模型 {model_label}") };
@@ -1033,203 +1028,214 @@ pub(crate) async fn run_agent_background(
             eprintln!("[forge] checkpoint failed: {err}");
         }
 
-        let mut rx = runtime.subscribe();
-        let accepted = runtime
-            .prompt_with_images(&session_id, &invocation_id, &model_prompt, images)
-            .await
-            .map_err(|e| e.to_string())?;
-        if !accepted.accepted {
-            return Err("runtime rejected prompt".into());
-        }
-        let mut outcome = RunStatus::Completed;
-        let mut error_msg: Option<String> = None;
-        let mut last_heartbeat = std::time::Instant::now();
-        loop {
-            if is_cancelled(&run_id) {
-                let _ = runtime.abort(&session_id).await;
+        let loop_state: std::sync::Mutex<(RunStatus, Option<String>)> =
+            std::sync::Mutex::new((RunStatus::Completed, None));
+        let last_heartbeat = std::sync::Mutex::new(std::time::Instant::now());
+        let run_result = crate::services::agent_session::run_prompt_session(
+            &data_dir,
+            spec,
+            &invocation_id,
+            &model_prompt,
+            images,
+            Duration::from_secs(24 * 3600),
+            |method, params, _state| {
+                use crate::services::agent_session::LoopControl;
+                match method {
+                    "agent.textDelta" => {
+                        let text = event_field(params, "text").to_string();
+                        update_live(&run_id, |l| l.push_text(&text));
+                    }
+                    "agent.thinkingDelta" => {
+                        let text = event_field(params, "text").to_string();
+                        update_live(&run_id, |l| l.push_thinking(&text));
+                    }
+                    "agent.toolStarted" => {
+                        let id = event_field(params, "toolCallId").to_string();
+                        let name = event_field(params, "name").to_string();
+                        let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+                        let arg = summarize_args(&name, &args);
+                        update_live(&run_id, |l| {
+                            l.push_tool(LiveTool {
+                                id: id.clone(),
+                                name: name.clone(),
+                                arg,
+                                state: "running".into(),
+                                duration_ms: 0,
+                                started_at_ms: now_ms(),
+                            });
+                            l.status = format!("正在执行工具 {name}");
+                        });
+                        if let Err(err) = recovery.checkpoint(
+                            &run_id,
+                            Some(generation),
+                            "tool_started",
+                            None,
+                            Some(&session_id),
+                            None,
+                            &json!({"tool": name, "tool_call_id": id}),
+                        ) {
+                            eprintln!("[forge] checkpoint failed: {err}");
+                        }
+                    }
+                    "agent.toolFinished" => {
+                        let id = event_field(params, "toolCallId").to_string();
+                        let name = event_field(params, "name").to_string();
+                        let ok = !params.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let now = now_ms();
+                        update_live(&run_id, |l| {
+                            let idx = l
+                                .tools
+                                .iter()
+                                .rposition(|t| t.state == "running" && (t.id == id || t.name == name))
+                                .or_else(|| l.tools.iter().rposition(|t| t.state == "running"));
+                            if let Some(idx) = idx {
+                                let started = l.tools[idx].started_at_ms;
+                                l.tools[idx].state = if ok { "done" } else { "failed" }.into();
+                                l.tools[idx].duration_ms = (now - started).max(0) as u64;
+                            }
+                            l.status = "模型正在处理…".into();
+                        });
+                        if let Err(err) = recovery.checkpoint(
+                            &run_id,
+                            Some(generation),
+                            "tool_finished",
+                            None,
+                            Some(&session_id),
+                            None,
+                            &json!({"tool": name, "tool_call_id": id, "is_error": !ok}),
+                        ) {
+                            eprintln!("[forge] checkpoint failed: {err}");
+                        }
+                    }
+                    "agent.retryStart" => {
+                        let attempt = read_u64(params, "attempt");
+                        let max_attempts = read_u64(params, "maxAttempts").max(attempt);
+                        let delay_ms = read_u64(params, "delayMs");
+                        update_live(&run_id, |l| {
+                            l.status = format!(
+                                "模型请求失败，{:.1}s 后重试（{attempt}/{max_attempts}）…",
+                                delay_ms as f64 / 1000.0
+                            );
+                        });
+                    }
+                    "agent.retryEnd" => {
+                        let ok = params.get("success").and_then(|v| v.as_bool()).unwrap_or(false);
+                        update_live(&run_id, |l| {
+                            if ok {
+                                l.status = "模型重试成功，继续处理…".into();
+                            }
+                        });
+                    }
+                    "agent.compactionStart" => {
+                        let reason = event_field(params, "reason").to_string();
+                        update_live(&run_id, |l| {
+                            l.status = "正在压缩上下文…".into();
+                            l.push_compaction(LiveCompaction {
+                                reason,
+                                tokens_before: 0,
+                                summary: String::new(),
+                                aborted: false,
+                                error_message: None,
+                                done: false,
+                            });
+                        });
+                    }
+                    "agent.compactionEnd" => {
+                        let reason = event_field(params, "reason").to_string();
+                        let aborted = params.get("aborted").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let error = params
+                            .get("errorMessage")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string);
+                        let result = params.get("result").filter(|v| v.is_object());
+                        let tokens_before = result.and_then(|r| r.get("tokensBefore")).and_then(|v| v.as_u64()).unwrap_or(0);
+                        let summary = result
+                            .and_then(|r| r.get("summary"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let context_usage = params.get("contextUsage").filter(|v| v.is_object()).cloned();
+                        update_live(&run_id, |l| {
+                            if let Some(cu) = context_usage {
+                                l.context_usage = Some(cu);
+                            }
+                            l.finish_compaction(&reason, tokens_before, summary, aborted, error);
+                            l.status = "上下文已压缩".into();
+                        });
+                    }
+                    "agent.usage" => {
+                        update_live(&run_id, |l| {
+                            accumulate_usage(&mut l.usage, params);
+                            if let Some(cu) = params.get("contextUsage").filter(|v| v.is_object()) {
+                                l.context_usage = Some(cu.clone());
+                            }
+                        });
+                        record_usage_span(&forge.storage, &run_id, None, params);
+                    }
+                    "agent.completed" => {
+                        if let Err(err) = recovery.checkpoint(
+                            &run_id,
+                            Some(generation),
+                            "agent_completed",
+                            None,
+                            Some(&session_id),
+                            None,
+                            &json!({"source": "desktop"}),
+                        ) {
+                            eprintln!("[forge] checkpoint failed: {err}");
+                        }
+                        return LoopControl::Break;
+                    }
+                    "agent.aborted" => {
+                        if let Ok(mut state) = loop_state.lock() {
+                            state.0 = RunStatus::Cancelled;
+                        }
+                        return LoopControl::Break;
+                    }
+                    "agent.failed" => {
+                        if let Ok(mut state) = loop_state.lock() {
+                            state.0 = RunStatus::Failed;
+                            state.1 = Some(event_field(params, "error").to_string());
+                        }
+                        return LoopControl::Break;
+                    }
+                    _ => {}
+                }
+                LoopControl::Continue
+            },
+            |_state| {
+                use crate::services::agent_session::LoopControl;
+                if is_cancelled(&run_id) {
+                    if let Ok(mut state) = loop_state.lock() {
+                        state.0 = RunStatus::Cancelled;
+                    }
+                    return Some(LoopControl::Fail("__cancelled__".into()));
+                }
+                let mut hb = last_heartbeat.lock().unwrap();
+                if hb.elapsed() >= Duration::from_secs(5) {
+                    if let Err(err) = recovery.renew_lease(&run_id, &owner, generation, 30_000) {
+                        eprintln!("[forge] lease renewal failed for run {run_id}: {err}");
+                    }
+                    *hb = std::time::Instant::now();
+                }
+                None
+            },
+        )
+        .await;
+        let (mut outcome, mut error_msg) = loop_state
+            .into_inner()
+            .unwrap_or((RunStatus::Failed, Some("loop state poisoned".into())));
+        match run_result {
+            Ok(_) => {}
+            Err(err) if err == "__cancelled__" => {
                 outcome = RunStatus::Cancelled;
-                break;
             }
-            if last_heartbeat.elapsed() >= Duration::from_secs(5) {
-                if let Err(err) = recovery.renew_lease(&run_id, &owner, generation, 30_000) {
-                    eprintln!("[forge] lease renewal failed for run {run_id}: {err}");
-                }
-                last_heartbeat = std::time::Instant::now();
-            }
-            let event = match tokio::time::timeout(Duration::from_millis(200), rx.recv()).await {
-                Err(_) => continue,
-                Ok(Ok(e)) => e,
-                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
-                Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
-                    error_msg = Some("runtime event stream closed".into());
-                    outcome = RunStatus::Failed;
-                    break;
-                }
-            };
-            let params = &event.params;
-            if event_field(params, "sessionId") != session_id || event_field(params, "invocationId") != invocation_id {
-                continue;
-            }
-            match event.method.as_str() {
-                "agent.textDelta" => {
-                    let text = event_field(params, "text").to_string();
-                    update_live(&run_id, |l| l.push_text(&text));
-                }
-                "agent.thinkingDelta" => {
-                    let text = event_field(params, "text").to_string();
-                    update_live(&run_id, |l| l.push_thinking(&text));
-                }
-                "agent.toolStarted" => {
-                    let id = event_field(params, "toolCallId").to_string();
-                    let name = event_field(params, "name").to_string();
-                    let args = params.get("arguments").cloned().unwrap_or(Value::Null);
-                    let arg = summarize_args(&name, &args);
-                    update_live(&run_id, |l| {
-                        l.push_tool(LiveTool {
-                            id: id.clone(),
-                            name: name.clone(),
-                            arg,
-                            state: "running".into(),
-                            duration_ms: 0,
-                            started_at_ms: now_ms(),
-                        });
-                        l.status = format!("正在执行工具 {name}");
-                    });
-                    if let Err(err) = recovery.checkpoint(
-                        &run_id,
-                        Some(generation),
-                        "tool_started",
-                        None,
-                        Some(&session_id),
-                        None,
-                        &json!({"tool": name, "tool_call_id": id}),
-                    ) {
-                        eprintln!("[forge] checkpoint failed: {err}");
-                    }
-                }
-                "agent.toolFinished" => {
-                    let id = event_field(params, "toolCallId").to_string();
-                    let name = event_field(params, "name").to_string();
-                    let ok = !params.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
-                    let now = now_ms();
-                    update_live(&run_id, |l| {
-                        let idx = l
-                            .tools
-                            .iter()
-                            .rposition(|t| t.state == "running" && (t.id == id || t.name == name))
-                            .or_else(|| l.tools.iter().rposition(|t| t.state == "running"));
-                        if let Some(idx) = idx {
-                            let started = l.tools[idx].started_at_ms;
-                            l.tools[idx].state = if ok { "done" } else { "failed" }.into();
-                            l.tools[idx].duration_ms = (now - started).max(0) as u64;
-                        }
-                        l.status = "模型正在处理…".into();
-                    });
-                    if let Err(err) = recovery.checkpoint(
-                        &run_id,
-                        Some(generation),
-                        "tool_finished",
-                        None,
-                        Some(&session_id),
-                        None,
-                        &json!({"tool": name, "tool_call_id": id, "is_error": !ok}),
-                    ) {
-                        eprintln!("[forge] checkpoint failed: {err}");
-                    }
-                }
-                "agent.retryStart" => {
-                    let attempt = read_u64(params, "attempt");
-                    let max_attempts = read_u64(params, "maxAttempts").max(attempt);
-                    let delay_ms = read_u64(params, "delayMs");
-                    update_live(&run_id, |l| {
-                        l.status = format!(
-                            "模型请求失败，{:.1}s 后重试（{attempt}/{max_attempts}）…",
-                            delay_ms as f64 / 1000.0
-                        );
-                    });
-                }
-                "agent.retryEnd" => {
-                    let ok = params.get("success").and_then(|v| v.as_bool()).unwrap_or(false);
-                    update_live(&run_id, |l| {
-                        if ok {
-                            l.status = "模型重试成功，继续处理…".into();
-                        }
-                    });
-                }
-                "agent.compactionStart" => {
-                    let reason = event_field(params, "reason").to_string();
-                    update_live(&run_id, |l| {
-                        l.status = "正在压缩上下文…".into();
-                        l.push_compaction(LiveCompaction {
-                            reason,
-                            tokens_before: 0,
-                            summary: String::new(),
-                            aborted: false,
-                            error_message: None,
-                            done: false,
-                        });
-                    });
-                }
-                "agent.compactionEnd" => {
-                    let reason = event_field(params, "reason").to_string();
-                    let aborted = params.get("aborted").and_then(|v| v.as_bool()).unwrap_or(false);
-                    let error = params
-                        .get("errorMessage")
-                        .and_then(|v| v.as_str())
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string);
-                    let result = params.get("result").filter(|v| v.is_object());
-                    let tokens_before = result.and_then(|r| r.get("tokensBefore")).and_then(|v| v.as_u64()).unwrap_or(0);
-                    let summary = result
-                        .and_then(|r| r.get("summary"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let context_usage = params.get("contextUsage").filter(|v| v.is_object()).cloned();
-                    update_live(&run_id, |l| {
-                        if let Some(cu) = context_usage {
-                            l.context_usage = Some(cu);
-                        }
-                        l.finish_compaction(&reason, tokens_before, summary, aborted, error);
-                        l.status = "上下文已压缩".into();
-                    });
-                }
-                "agent.usage" => {
-                    update_live(&run_id, |l| {
-                        accumulate_usage(&mut l.usage, params);
-                        if let Some(cu) = params.get("contextUsage").filter(|v| v.is_object()) {
-                            l.context_usage = Some(cu.clone());
-                        }
-                    });
-                    record_usage_span(&forge.storage, &run_id, None, params);
-                }
-                "agent.completed" => {
-                    if let Err(err) = recovery.checkpoint(
-                        &run_id,
-                        Some(generation),
-                        "agent_completed",
-                        None,
-                        Some(&session_id),
-                        None,
-                        &json!({"source": "desktop"}),
-                    ) {
-                        eprintln!("[forge] checkpoint failed: {err}");
-                    }
-                    break;
-                }
-                "agent.aborted" => {
-                    outcome = RunStatus::Cancelled;
-                    break;
-                }
-                "agent.failed" => {
-                    error_msg = Some(event_field(params, "error").to_string());
-                    outcome = RunStatus::Failed;
-                    break;
-                }
-                _ => {}
+            Err(err) => {
+                error_msg = Some(err);
+                outcome = RunStatus::Failed;
             }
         }
-        let _ = runtime.close_session(&session_id).await;
         if let Some(err) = &error_msg {
             update_live(&run_id, |l| l.error = Some(err.clone()));
         }

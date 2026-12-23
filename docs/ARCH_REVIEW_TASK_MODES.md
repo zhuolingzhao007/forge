@@ -89,3 +89,10 @@ Mission 内核（`mission/*.rs` 约 5k 行，其中 tests 1.8k）完全放在 NS
   - 后端新增 `/tasks/list`：`tasks::unified_tasks_json` 把聊天线程（按 threadId 分组）与团队 Mission 投影为统一 TaskView（`id/kind/title/status/projectId/updatedAt/...`），按更新时间排序。
   - 前端 `mergeUnifiedTasks` + `core.unifiedTasks`；Sidebar「最近任务」合并展示两类任务（团队任务带「团队」chip，点击分别走 `openMission` / `loadRun`，保留原有搜索与删除入口）；新增 `tests/unit/tasks.test.ts` 用例。
 - **验证**：`cargo test ui-native` 92 passed（2 ignored 真实 Pi smoke 串行通过），`nsh check` 通过，`nsh test` 214 passed / 2 skipped。
+
+## 7. 第三批实施进展
+
+- **Chat 事件循环迁移**：`run_agent_background` 移除自建 `rx`/事件循环/`close_session`，改为调用 `services::agent_session::run_prompt_session`；LiveRun 文本/思考/工具/重试/压缩/usage、checkpoint、lease 续约、取消检测都通过 `on_event` / `on_tick` 闭包注入，`__cancelled__` 映射回 Cancelled。
+- **compact**：会话创建改用共享 `SessionSpec::into_params()`（`session.compact` 专用调用保留）。
+- **验证**：`cargo test ui-native` 92 passed（2 ignored），`nsh check`，`nsh test` 214 passed / 2 skipped。
+- **剩余**：`ExecutionProfile` 全链路、统一 `Interaction`（Mission Inbox 复用聊天卡片/统一 dock）、`TaskDetailShell`、统一轮询；P2 内核迁 `crates/forge-mission` 与巨型文件拆分。

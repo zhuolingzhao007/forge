@@ -73,22 +73,23 @@ pub(crate) async fn compact_thread_route(data_dir: &Path, params: &Value) -> Res
         .unwrap_or_else(|| "medium".into());
     let model = latest_model_ref(&forge, &run_ids);
     let runtime = shared_runtime(data_dir).await?;
+    let spec = crate::services::agent_session::SessionSpec {
+        session_id: session_id.clone(),
+        workspace_id: "workspace-local".into(),
+        cwd: project.root.clone(),
+        system_prompt: "You compact an existing conversation history into a concise summary.".into(),
+        model,
+        thinking_level: Some(thinking_level),
+        skills: vec![],
+        tools: vec![],
+        persistence: Some(SessionPersistence {
+            mode: "persistent".into(),
+            directory: Some(session_dir.to_string_lossy().into_owned()),
+            restore: true,
+        }),
+    };
     runtime
-        .create_session(SessionCreateParams {
-            session_id: session_id.clone(),
-            workspace_id: "workspace-local".into(),
-            cwd: project.root.clone(),
-            system_prompt: "You compact an existing conversation history into a concise summary.".into(),
-            model,
-            thinking_level: Some(thinking_level),
-            skills: vec![],
-            tools: vec![],
-            persistence: Some(SessionPersistence {
-                mode: "persistent".into(),
-                directory: Some(session_dir.to_string_lossy().into_owned()),
-                restore: true,
-            }),
-        })
+        .create_session(spec.into_params())
         .await
         .map_err(|e| e.to_string())?;
     let compacted = runtime.compact_session(&session_id, instructions.as_deref()).await;
