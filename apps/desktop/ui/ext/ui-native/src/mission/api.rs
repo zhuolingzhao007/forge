@@ -33,6 +33,16 @@ pub fn list_json(forge: &Arc<Forge>, project_id: Option<&str>, limit: usize) -> 
 pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, String> {
     let svc = MissionService::new(forge);
     match route {
+        "/mission/trace" => {
+            let id = str_field(p, "id")?;
+            let since = p.get("since").and_then(|v| v.as_i64()).unwrap_or(0);
+            let limit = p.get("limit").and_then(|v| v.as_u64()).unwrap_or(300).min(1000) as usize;
+            let trace = forge
+                .storage
+                .mission_trace_list(&id, since, limit)
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "trace": trace }))
+        }
         "/mission/advise" => {
             let objective = p.get("objective").and_then(|v| v.as_str()).unwrap_or("");
             Ok(json!({ "advice": pipeline::advise(objective) }))
@@ -265,6 +275,13 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             let parent_id = str_field(p, "parentId")?;
             let child_id = str_field(p, "childId")?;
             Ok(svc.compare(&parent_id, &child_id)?)
+        }
+        "/mission/message" => {
+            let text = str_field(p, "text")?;
+            let model = p.get("model").and_then(|v| v.as_str()).map(str::to_string);
+            let thinking_level = p.get("thinkingLevel").and_then(|v| v.as_str()).map(str::to_string);
+            let approval_policy = p.get("approvalPolicy").and_then(|v| v.as_str()).map(str::to_string);
+            run_command(&svc, p, Command::SendMessage { text, model, thinking_level, approval_policy })
         }
         "/mission/rollback" => {
             let target_stage_id = p

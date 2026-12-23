@@ -158,6 +158,14 @@ pub struct RegressionTestState {
     pub created_at: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageState {
+    pub role: String,
+    pub text: String,
+    pub ts: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MissionState {
@@ -197,6 +205,8 @@ pub struct MissionState {
     pub plan_proposals: Vec<PlanProposalState>,
     #[serde(default)]
     pub triage: Vec<TriageRecord>,
+    #[serde(default)]
+    pub messages: Vec<MessageState>,
     #[serde(default)]
     pub tournaments: Vec<TournamentState>,
     #[serde(default)]
@@ -326,6 +336,34 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
         MissionEvent::MissionResumed => {
             state.status = STATUS_RUNNING.to_string();
             state.pause_reason = None;
+            state.finished_at = None;
+            for stage in &mut state.stages {
+                if stage.status == "cancelled" {
+                    stage.status = "pending".to_string();
+                }
+            }
+        }
+        MissionEvent::MissionMessage { text, model, thinking_level, approval_policy } => {
+            state.messages.push(MessageState { role: "user".to_string(), text: text.clone(), ts });
+            if let Some(policy) = state.policy.as_object_mut() {
+                if let Some(m) = model { policy.insert("model".into(), serde_json::json!(m)); }
+                if let Some(t) = thinking_level { policy.insert("thinkingLevel".into(), serde_json::json!(t)); }
+                if let Some(a) = approval_policy { policy.insert("approvalPolicy".into(), serde_json::json!(a)); }
+            }
+        }
+        MissionEvent::MissionReopened { .. } => {
+            state.status = STATUS_RUNNING.to_string();
+            state.pause_reason = None;
+            state.finished_at = None;
+            for stage in &mut state.stages {
+                stage.status = "pending".to_string();
+                stage.iteration += 1;
+            }
+            for task in &mut state.tasks {
+                if !matches!(task.status.as_str(), "stale" | "superseded") {
+                    task.status = "stale".to_string();
+                }
+            }
         }
         MissionEvent::MissionCancelled { .. } => {
             state.status = STATUS_CANCELLED.to_string();
@@ -519,7 +557,7 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
         }
         MissionEvent::TaskReady { task_id } => {
             if let Some(task) = state.tasks.iter_mut().find(|t| &t.id == task_id) {
-                if task.status == "blocked" {
+                if !matches!(task.status.as_str(), "merged" | "stale" | "superseded") {
                     task.status = "ready".to_string();
                 }
             }

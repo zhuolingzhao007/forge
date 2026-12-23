@@ -175,7 +175,7 @@ describe("Mission Control", () => {
 
     await app.press("id:mission-open-m1");
     await waitText(app, "给退款服务加对账并补测试");
-    expect(textIncludes(app, "plan")).toBe(true);
+    expect(textIncludes(app, "计划")).toBe(true);
     expect(textIncludes(app, "补齐退款对账")).toBe(true);
     expect(textIncludes(app, "src/refund/**")).toBe(true);
     expect(app.shows("id:mission-start")).toBe(true);
@@ -208,9 +208,9 @@ describe("Mission Control", () => {
     await waitText(app, "还没有团队任务");
     await app.press("id:mission-new");
     await waitText(app, "新建团队任务");
-    await app.type("id:mission-objective", "给首页加个按钮");
+    await app.type("id:mission-composer-input", "给首页加个按钮");
     await app.press("id:mission-pipeline-quick");
-    await app.press("id:mission-create");
+    await app.press("id:mission-send-button");
     await app.waitUntil(() => mock.count("/mission/create") >= 1);
     const body = mock.last("/mission/create")!.body;
     expect(body.projectId).toBe("proj-1");
@@ -262,7 +262,7 @@ describe("Mission Control", () => {
     await app.press("id:nav-team");
     await waitText(app, "给退款服务加对账");
     await app.press("id:mission-open-m1");
-    await waitText(app, "plan_approval");
+    await waitText(app, "计划审批");
     expect(app.shows("id:inbox-pass-inbox-1")).toBe(true);
     await app.press("id:inbox-pass-inbox-1");
     await app.waitUntil(() => mock.count("/mission/inbox/answer") >= 1);
@@ -371,5 +371,32 @@ describe("Mission Control", () => {
     await app.press("id:mission-rollback-standard:implement");
     await app.waitUntil(() => mock.count("/mission/rollback") >= 1);
     expect(mock.last("/mission/rollback")!.body.targetStageId).toBe("standard:implement");
+  });
+
+  test("keeps a cancelled mission continuable with resume and follow-up message", async () => {
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], missions: [], settings: { projectId: "proj-1" } },
+      routes: {
+        "/mission/list": { missions: [summary({ status: "cancelled" })] },
+        "/mission/detail": () => ({ mission: detail("cancelled") }),
+        "/mission/resume": () => ({ mission: detail("running") }),
+        "/mission/message": () => ({ mission: detail("running", { messages: [{ role: "user", text: "继续并优先写最小实现", ts: 1 }] }) }),
+      },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:nav-team");
+    await waitText(app, "给退款服务加对账");
+    await app.press("id:mission-open-m1");
+    await waitText(app, "已取消");
+    expect(app.shows("id:mission-resume")).toBe(true);
+    await app.type("id:mission-msg-composer-input", "继续并优先写最小实现");
+    await app.press("id:mission-msg-send-button");
+    await app.waitUntil(() => mock.count("/mission/message") >= 1);
+    const body = mock.last("/mission/message")!.body;
+    expect(body.id).toBe("m1");
+    expect(body.text).toBe("继续并优先写最小实现");
+    expect(body.model).toBeTruthy();
+    expect(body.thinkingLevel).toBeTruthy();
   });
 });

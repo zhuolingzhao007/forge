@@ -94,7 +94,8 @@ fn invalid_transitions_are_rejected() {
     assert!(svc.execute(&id, Command::Start, "user", None).is_err());
     svc.execute(&id, Command::Cancel { reason: None }, "user", None).unwrap();
     assert!(svc.execute(&id, Command::Cancel { reason: None }, "user", None).is_err());
-    assert!(svc.execute(&id, Command::Resume, "user", None).is_err());
+    let resumed = svc.execute(&id, Command::Resume, "user", None).unwrap();
+    assert_eq!(resumed.status, STATUS_RUNNING);
 }
 
 #[test]
@@ -158,29 +159,35 @@ fn replay_from_events_matches_incremental_state() {
 }
 
 #[test]
-fn crash_recovery_pauses_l1_and_resumes_l2() {
+fn crash_recovery_only_requeues_inflight_attempts_and_keeps_idle_missions() {
     let forge = test_forge();
     let svc = MissionService::new(&forge);
-    let l1 = create(&svc, 1, None);
-    let l2 = create(&svc, 2, None);
-    svc.execute(&l1, Command::Start, "user", None).unwrap();
-    svc.execute(&l2, Command::Start, "user", None).unwrap();
+    let idle = create(&svc, 1, None);
+    svc.execute(&idle, Command::Start, "user", None).unwrap();
+    assert_eq!(MissionService::new(&forge).recover_running().unwrap(), 0);
+    assert_eq!(svc.load_state(&idle).unwrap().status, STATUS_RUNNING);
+
+    let active = create(&svc, 1, None);
+    let task = task_card("T1", &[], &["src/a/**"], est(1000, 0.1));
+    svc.execute(&active, Command::AddTasks { plan_version: 0, tasks: vec![task] }, "user", None).unwrap();
+    svc.execute(&active, Command::Start, "user", None).unwrap();
+    pass_gate(&svc, &active, "plan_approval");
+    let before = svc.load_state(&active).unwrap();
+    assert!(before.attempts.iter().any(|a| a.status == "queued"));
 
     let recovered = MissionService::new(&forge).recover_running().unwrap();
-    assert_eq!(recovered, 2);
-    let state_l1 = svc.load_state(&l1).unwrap();
-    assert_eq!(state_l1.status, STATUS_PAUSED);
-    assert_eq!(state_l1.pause_reason.as_deref(), Some("interrupted"));
-    let state_l2 = svc.load_state(&l2).unwrap();
-    assert_eq!(state_l2.status, STATUS_RUNNING);
-    let types: Vec<String> = svc
-        .events(&l2, 0)
-        .unwrap()
-        .into_iter()
-        .map(|e| e.event_type)
-        .collect();
-    assert!(types.ends_with(&["mission.paused".into(), "mission.resumed".into()]));
-    assert_eq!(state_l1.autonomy, 1);
+    assert_eq!(recovered, 1);
+    let after = svc.load_state(&active).unwrap();
+    assert_eq!(after.status, STATUS_RUNNING);
+    assert_eq!(after.attempts[0].status, "aborted");
+    assert_eq!(after.attempts.len(), 2);
+    assert_eq!(after.attempts[1].status, "queued");
+    assert_eq!(after.tasks[0].status, "running");
+    assert_eq!(after.budget_ledger.reserved_tokens, 1000);
+    let types: Vec<String> = svc.events(&active, 0).unwrap().into_iter().map(|e| e.event_type).collect();
+    assert!(types.contains(&"attempt.aborted".to_string()));
+    assert!(types.contains(&"mission.paused".to_string()));
+    assert!(types.contains(&"mission.resumed".to_string()));
 }
 
 #[test]
@@ -1775,4 +1782,36 @@ fn real_pi_mission_planner_smoke() {
     assert_eq!(st.status, "completed", "mission did not complete: {last}");
     assert!(content.contains("hello mission"), "unexpected content: {content}");
     let _ = std::fs::remove_dir_all(&base);
+}
+
+
+#[test]
+fn cancel_requeues_work_and_followup_message_resumes_mission() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = create(&svc, 1, Some("standard"));
+    let task = task_card("T1", &[], &["src/a/**"], est(1000, 0.1));
+    svc.execute(&id, Command::AddTasks { plan_version: 0, tasks: vec![task] }, "user", None).unwrap();
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    pass_gate(&svc, &id, "plan_approval");
+    assert!(svc.load_state(&id).unwrap().attempts.iter().any(|a| a.status == "queued"));
+
+    let cancelled = svc.execute(&id, Command::Cancel { reason: Some("user".into()) }, "user", None).unwrap();
+    assert_eq!(cancelled.status, "cancelled");
+    assert_eq!(cancelled.attempts[0].status, "aborted");
+    assert_eq!(cancelled.tasks[0].status, "ready");
+    assert_eq!(cancelled.budget_ledger.reserved_tokens, 0);
+    assert_eq!(cancelled.stages[1].status, "cancelled");
+
+    let resumed = svc
+        .execute(
+            &id,
+            Command::SendMessage { text: "继续，优先写最小实现".into(), model: None, thinking_level: None, approval_policy: None },
+            "user",
+            None,
+        )
+        .unwrap();
+    assert_eq!(resumed.status, STATUS_RUNNING);
+    assert_eq!(resumed.messages.last().unwrap().text, "继续，优先写最小实现");
+    assert!(resumed.attempts.iter().any(|a| a.status == "queued" && a.id == "T1-a2"));
 }

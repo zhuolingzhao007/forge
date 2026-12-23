@@ -337,6 +337,19 @@ pub enum MissionEvent {
         attempt_id: String,
         message: String,
     },
+    MissionMessage {
+        text: String,
+        #[serde(default)]
+        model: Option<String>,
+        #[serde(default)]
+        thinking_level: Option<String>,
+        #[serde(default)]
+        approval_policy: Option<String>,
+    },
+    MissionReopened {
+        #[serde(default)]
+        reason: Option<String>,
+    },
     AttemptTakeoverStarted {
         attempt_id: String,
     },
@@ -394,6 +407,8 @@ impl MissionEvent {
             MissionEvent::MissionFailed { .. } => "mission.failed",
             MissionEvent::MissionRolledBack { .. } => "mission.rolled_back",
             MissionEvent::AttemptSteered { .. } => "human.steer",
+            MissionEvent::MissionMessage { .. } => "mission.message",
+            MissionEvent::MissionReopened { .. } => "mission.reopened",
             MissionEvent::AttemptTakeoverStarted { .. } => "human.takeover_started",
             MissionEvent::AttemptTakeoverEnded { .. } => "human.takeover_ended",
             MissionEvent::StageStarted { .. } => "stage.started",

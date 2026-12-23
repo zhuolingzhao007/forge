@@ -58,6 +58,28 @@ export function statusLabel(status: string): string {
     case "recovering": return "恢复中";
     case "waiting_approval": return "待审批";
     case "created": return "等待";
+    case "draft": return "草稿";
+    case "pending": return "待开始";
+    case "gating": return "门禁检查中";
+    case "passed": return "已通过";
+    case "skipped": return "已跳过";
+    case "ready": return "就绪";
+    case "blocked": return "等待前置";
+    case "merged": return "已合并";
+    case "stale": return "已过期";
+    case "superseded": return "已替代";
+    case "queued": return "排队中";
+    case "submitted": return "已提交";
+    case "accepted": return "已接受";
+    case "rejected": return "已拒绝";
+    case "aborted": return "已中止";
+    case "takeover": return "接管中";
+    case "waiting_human": return "等待确认";
+    case "waiting_review": return "等待评审";
+    case "judged": return "已评判";
+    case "open": return "待处理";
+    case "answered": return "已处理";
+    case "planning": return "规划中";
     default: return status || "就绪";
   }
 }
@@ -66,7 +88,10 @@ export function statusTone(status: string): "success" | "danger" | "warning" | "
   if (status === "completed") return "success";
   if (status === "failed") return "danger";
   if (["executing", "running", "verifying", "exploring", "planning", "integrating", "reviewing"].includes(status)) return "accent";
-  if (["cancelled", "paused", "recovering", "waiting_approval", "created"].includes(status)) return "warning";
+  if (["cancelled", "paused", "recovering", "waiting_approval", "created", "draft", "pending", "blocked", "waiting_human", "waiting_review", "open", "queued", "stale"].includes(status)) return "warning";
+  if (["merged", "accepted", "passed", "answered"].includes(status)) return "success";
+  if (["rejected", "aborted", "superseded"].includes(status)) return "danger";
+  if (["gating", "ready", "submitted", "takeover", "judging", "planning"].includes(status)) return "accent";
   return "default";
 }
 
@@ -235,4 +260,63 @@ export function depTone(status: string | undefined): "success" | "danger" | "war
   if (status === "running" || status === "verifying") return "accent";
   if (status === "waiting_approval" || status === "waiting_question" || status === "blocked") return "warning";
   return "default";
+}
+
+
+export function stageKindLabel(kind: string): string {
+  switch (kind) {
+    case "spec": return "需求";
+    case "plan": return "计划";
+    case "implement": return "执行";
+    case "verify": return "验证";
+    case "deliver": return "交付";
+    case "retro": return "复盘";
+    case "repro": return "复现";
+    case "baseline": return "基线";
+    default: return kind;
+  }
+}
+
+export function gateNameLabel(name: string): string {
+  switch (name) {
+    case "plan_lint": return "计划检查";
+    case "architect_review": return "架构评审";
+    case "plan_approval": return "计划审批";
+    case "spec_approval": return "需求确认";
+    case "tasks_merged": return "任务完成校验";
+    case "redteam": return "红队测试";
+    case "acceptance": return "验收确认";
+    default: return name;
+  }
+}
+
+export function inboxKindLabel(kind: string): string {
+  switch (kind) {
+    case "approval": return "等待审批";
+    case "plan_change": return "计划变更审批";
+    case "triage": return "失败需要人工处理";
+    case "env": return "环境问题需要人工处理";
+    case "replan": return "重复失败，需要重新规划";
+    case "redteam": return "红队结果需要确认";
+    case "planner_error": return "规划失败";
+    default: return kind;
+  }
+}
+
+export function timeHM(ts: number): string {
+  const d = new Date(ts);
+  const pad = (n: number) => (n < 10 ? "0" + n : String(n));
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+
+export function pipelineLabel(pipeline: string): string {
+  switch (pipeline) {
+    case "quick": return "快速";
+    case "standard": return "标准";
+    case "full": return "完整";
+    case "bugfix": return "修复";
+    case "refactor": return "重构";
+    default: return pipeline;
+  }
 }

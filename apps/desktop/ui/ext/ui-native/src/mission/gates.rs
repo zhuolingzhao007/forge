@@ -16,8 +16,17 @@ fn any_medium_risk(state: &MissionState) -> bool {
     state.tasks.iter().any(|t| t.risk == "medium" || t.risk == "high")
 }
 
+fn live_tasks(state: &MissionState) -> Vec<&super::state::TaskState> {
+    state
+        .tasks
+        .iter()
+        .filter(|t| !matches!(t.status.as_str(), "stale" | "superseded"))
+        .collect()
+}
+
 fn all_tasks_merged(state: &MissionState) -> bool {
-    !state.tasks.is_empty() && state.tasks.iter().all(|t| t.status == "merged")
+    let tasks = live_tasks(state);
+    !tasks.is_empty() && tasks.iter().all(|t| t.status == "merged")
 }
 
 pub fn evaluate_spec(state: &MissionState, stage: &StageState, spec: &GateSpec, gate_id: &str) -> GateOutcome {
@@ -52,10 +61,11 @@ pub fn evaluate_spec(state: &MissionState, stage: &StageState, spec: &GateSpec, 
                 }
             }
             "tasks_merged" | "acceptance_matrix" => {
-                if state.tasks.is_empty() {
+                let tasks = live_tasks(state);
+                if tasks.is_empty() {
                     GateOutcome::Pending
                 } else if all_tasks_merged(state) {
-                    GateOutcome::Pass(json!({"tasks": state.tasks.len()}))
+                    GateOutcome::Pass(json!({"tasks": tasks.len()}))
                 } else {
                     GateOutcome::Pending
                 }

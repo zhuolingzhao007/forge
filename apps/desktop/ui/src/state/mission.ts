@@ -1,5 +1,5 @@
 import { api } from "../api";
-import type { MissionDetail, MissionEventItem, MissionSummary } from "../types";
+import type { MissionDetail, MissionEventItem, MissionSummary, MissionTraceItem } from "../types";
 import type { StoreCore } from "./core";
 
 function summaryOf(m: MissionDetail): MissionSummary {
@@ -22,7 +22,21 @@ function summaryOf(m: MissionDetail): MissionSummary {
 
 /** Mission Control 2.0 state: list, detail, and lifecycle commands. */
 export function createMission(core: StoreCore) {
-  const { missions, missionDetail, missionEvents, selectedMissionId, project, nav, setNotice } = core;
+  const {
+    missions,
+    missionDetail,
+    missionEvents,
+    missionTrace,
+    selectedMissionId,
+    project,
+    nav,
+    setNotice,
+    model,
+    thinkingLevel,
+    approvalPolicy,
+    agent,
+    attachments,
+  } = core;
 
   const loadEvents = async (id: string) => {
     try {
@@ -33,11 +47,30 @@ export function createMission(core: StoreCore) {
     }
   };
 
-  const remember = (m: MissionDetail) => {
+  const loadTrace = async (id: string, since = 0) => {
+    try {
+      const res = await api("/mission/trace", { id, since });
+      if (selectedMissionId() !== id) return;
+      const items = (res.trace || []) as MissionTraceItem[];
+      if (items.length === 0) return;
+      if (since === 0) missionTrace.set(items);
+      else missionTrace.update((list) => [...list, ...items].slice(-500));
+    } catch {
+      // trace is best-effort
+    }
+  };
+
+  const applyDetail = (m: MissionDetail) => {
     missionDetail.set(m);
     selectedMissionId.set(m.id);
     missions.update((list) => [summaryOf(m), ...list.filter((x) => x.id !== m.id)]);
+  };
+
+  const remember = (m: MissionDetail) => {
+    applyDetail(m);
+    missionTrace.set([]);
     void loadEvents(m.id);
+    void loadTrace(m.id, 0);
   };
 
   const refreshMissions = async () => {
@@ -60,12 +93,21 @@ export function createMission(core: StoreCore) {
       return;
     }
     try {
+      const policy = {
+        model: model(),
+        thinkingLevel: thinkingLevel(),
+        approvalPolicy: approvalPolicy(),
+        agent: agent(),
+        attachments: attachments().map((a) => ({ name: a.name, kind: a.kind, mimeType: a.mimeType, size: a.size, text: a.previewText || "" })),
+      };
       const res = await api("/mission/create", {
         projectId: p.id,
         objective: objective.trim(),
         pipeline: pipeline || undefined,
         autonomy: autonomy === undefined ? undefined : autonomy,
+        policy,
       });
+      if (attachments().length > 0) attachments.set([]);
       const m = res.mission as MissionDetail;
       remember(m);
       nav.set("team");
@@ -91,7 +133,11 @@ export function createMission(core: StoreCore) {
     if (!id) return;
     try {
       const res = await api("/mission/detail", { id });
-      if (selectedMissionId() === id) remember(res.mission as MissionDetail);
+      if (selectedMissionId() === id) {
+        applyDetail(res.mission as MissionDetail);
+        const last = missionTrace().length > 0 ? missionTrace()[missionTrace().length - 1].id : 0;
+        void loadTrace(id, last);
+      }
     } catch {
       // mission may have been archived or the host is restarting
     }
@@ -112,6 +158,24 @@ export function createMission(core: StoreCore) {
   const pauseMission = () => action("/mission/pause", { reason: "user" });
   const resumeMission = () => action("/mission/resume");
   const cancelMission = () => action("/mission/cancel", { reason: "user" });
+
+  const sendMessage = async (text: string) => {
+    const id = selectedMissionId();
+    const t = text.trim();
+    if (!id || !t) return;
+    try {
+      const res = await api("/mission/message", {
+        id,
+        text: t,
+        model: model(),
+        thinkingLevel: thinkingLevel(),
+        approvalPolicy: approvalPolicy(),
+      });
+      remember(res.mission as MissionDetail);
+    } catch (err) {
+      setNotice("发送指令失败: " + String(err));
+    }
+  };
 
   const answerInbox = (inboxId: string, decision: "pass" | "fail") =>
     action("/mission/inbox/answer", { inboxId, decision });
@@ -174,6 +238,7 @@ export function createMission(core: StoreCore) {
   };
 
   return {
+    missionTrace,
     refreshMissions,
     createMission,
     createMissionFromPlan,
@@ -183,6 +248,7 @@ export function createMission(core: StoreCore) {
     pauseMission,
     resumeMission,
     cancelMission,
+    sendMessage,
     answerInbox,
     steerAttempt,
     takeoverAttempt,

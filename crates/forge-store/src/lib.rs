@@ -64,6 +64,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0027_memory_layer", include_str!("../../../migrations/0027_memory_layer.sql")),
     ("0028_mission_kernel", include_str!("../../../migrations/0028_mission_kernel.sql")),
     ("0029_mission_learning", include_str!("../../../migrations/0029_mission_learning.sql")),
+    ("0030_mission_trace", include_str!("../../../migrations/0030_mission_trace.sql")),
 ];
 
 pub struct Storage {

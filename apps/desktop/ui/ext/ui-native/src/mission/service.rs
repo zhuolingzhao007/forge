@@ -15,7 +15,7 @@ use super::decide::{decide, Command};
 use super::events::MissionEvent;
 use super::gates;
 use super::scheduler;
-use super::state::{reduce, replay, MissionState, STATUS_RUNNING};
+use super::state::{reduce, replay, AttemptState, MissionState, STATUS_RUNNING};
 
 const SNAPSHOT_INTERVAL: i64 = 200;
 
@@ -228,11 +228,37 @@ impl MissionService {
             if state.status != STATUS_RUNNING {
                 continue;
             }
-            let ts = crate::now_ms();
-            let mut all_events = vec![MissionEvent::MissionPaused { reason: "interrupted".into() }];
-            if state.autonomy >= 2 {
-                all_events.push(MissionEvent::MissionResumed);
+            let lost: Vec<AttemptState> = state
+                .attempts
+                .iter()
+                .filter(|a| matches!(a.status.as_str(), "queued" | "running" | "takeover" | "submitted"))
+                .cloned()
+                .collect();
+            if lost.is_empty() {
+                continue;
             }
+            let ts = crate::now_ms();
+            let mut all_events = Vec::new();
+            for a in &lost {
+                all_events.push(MissionEvent::AttemptAborted {
+                    attempt_id: a.id.clone(),
+                    reason: "interrupted by host restart".into(),
+                });
+                if a.reserved_tokens != 0 || a.reserved_cost_usd != 0.0 {
+                    all_events.push(MissionEvent::BudgetReleased {
+                        attempt_id: a.id.clone(),
+                        tokens: a.reserved_tokens,
+                        cost_usd: a.reserved_cost_usd,
+                    });
+                }
+                if let Some(task) = state.tasks.iter().find(|t| Some(&t.id) == a.task_id.as_ref()) {
+                    if matches!(task.status.as_str(), "running" | "verifying") {
+                        all_events.push(MissionEvent::TaskReady { task_id: task.id.clone() });
+                    }
+                }
+            }
+            all_events.push(MissionEvent::MissionPaused { reason: "interrupted".into() });
+            all_events.push(MissionEvent::MissionResumed);
             let mut post = state.clone();
             let mut next_seq = state.last_seq + 1;
             for event in &all_events {
@@ -295,7 +321,15 @@ pub fn ensure_recovered(forge: &Arc<Forge>) -> Result<(), String> {
         seen.insert(key)
     };
     if first {
-        MissionService::new(forge).recover_running()?;
+        let svc = MissionService::new(forge);
+        svc.recover_running()?;
+        if let Ok(rows) = forge.storage.mission_list(None, 1000) {
+            for row in rows.into_iter().filter(|r| r.status == STATUS_RUNNING) {
+                if let Ok(state) = svc.state(&row.id) {
+                    super::runner::auto_schedule(forge, &state);
+                }
+            }
+        }
     }
     Ok(())
 }

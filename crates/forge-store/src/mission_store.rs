@@ -371,3 +371,52 @@ impl Storage {
         Ok(())
     }
 }
+
+impl Storage {
+    pub fn mission_trace_append(
+        &self,
+        mission_id: &str,
+        attempt_id: &str,
+        ts: i64,
+        kind: &str,
+        tool: Option<&str>,
+        text: &str,
+    ) -> Result<(), StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO mission_attempt_trace(mission_id, attempt_id, ts, kind, tool, text) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            params![mission_id, attempt_id, ts, kind, tool, text],
+        )?;
+        Ok(())
+    }
+
+    pub fn mission_trace_list(&self, mission_id: &str, since: i64, limit: usize) -> Result<Vec<serde_json::Value>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, attempt_id, ts, kind, tool, text FROM mission_attempt_trace WHERE mission_id = ?1 AND id > ?2 ORDER BY id ASC LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![mission_id, since, limit as i64], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            let (id, attempt_id, ts, kind, tool, text) = r?;
+            out.push(serde_json::json!({
+                "id": id,
+                "attemptId": attempt_id,
+                "ts": ts,
+                "kind": kind,
+                "tool": tool,
+                "text": text,
+            }));
+        }
+        Ok(out)
+    }
+}

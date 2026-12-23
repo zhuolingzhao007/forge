@@ -1,127 +1,15 @@
-import { Text, View, signal } from "nsh";
+import { Scroll, Text, View, signal } from "nsh";
+import type { InputRef } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
-import type { MissionAttempt, MissionDetail, MissionSummary, MissionTask } from "../../types";
-import { relativeTime, statusLabel, statusTone } from "../../ui/format";
+import type { MissionAttempt, MissionDetail, MissionInboxItem, MissionSummary, MissionTask } from "../../types";
+import { gateNameLabel, inboxKindLabel, pipelineLabel, relativeTime, stageKindLabel, statusLabel, statusTone, timeHM } from "../../ui/format";
 import { NoticeBar, PageHeader, PageScroll, PageView } from "../../ui/page";
 import { Btn, Chip } from "../../ui/primitives";
+import { Composer } from "../Composer";
 
 const PIPELINES = ["quick", "standard", "full", "bugfix", "refactor"];
-
-function MissionCreate(props: { s: AppState; onDone: () => void }) {
-  const s = props.s;
-  const objective = signal("");
-  const pipeline = signal("standard");
-  const autonomy = signal("1");
-  const submit = () => {
-    const text = objective().trim();
-    if (!text) {
-      s.setNotice("请描述团队任务的目标");
-      return;
-    }
-    props.onDone();
-    void s.createMission(text, pipeline(), Number(autonomy()) || 1);
-  };
-  return (
-    <View class="flex-col gap-2.5 rounded-[10px] border border-border bg-surface p-3.5">
-      <View class="flex-row items-center gap-2">
-        <View class="text-accent"><Icon name="git-branch" size={15} /></View>
-        <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>新建团队任务</Text>
-        <Text class="text-[11.5px] text-muted-foreground">目标 → 计划 → 并行执行 → 结果，都在同一个团队任务里</Text>
-      </View>
-      <Input
-        multiline
-        value={objective()}
-        onChange={(e) => objective.set(e.value)}
-        placeholder="描述要完成的目标，例如：给退款服务加对账并补上测试"
-        accessibilityLabel="团队任务目标"
-        testID="mission-objective"
-        class="rounded-[8px] border border-border-strong bg-background px-2.5 py-2 text-[13px] text-foreground placeholder:text-faint focus:border-primary"
-        style={{ height: 88 }}
-      />
-      <View class="flex-row flex-wrap items-center gap-1.5">
-        <Text class="text-[11.5px] text-muted-foreground pr-1">模板</Text>
-        <Each of={PIPELINES} key={(p) => p}>
-          {(p) => (
-            <Btn
-              variant="pill"
-              active={pipeline() === p()}
-              onPress={() => pipeline.set(p())}
-              testID={"mission-pipeline-" + p()}
-            >
-              <Text class="text-[12px] text-foreground">{p()}</Text>
-            </Btn>
-          )}
-        </Each>
-        <View class="flex-1" />
-        <Text class="text-[11.5px] text-muted-foreground pr-1">自治度</Text>
-        <Each of={["0", "1", "2", "3", "4"]} key={(a) => a}>
-          {(a) => (
-            <Btn variant="pill" active={autonomy() === a()} onPress={() => autonomy.set(a())} testID={"mission-autonomy-" + a()}>
-              <Text class="text-[11.5px] text-foreground">L{a()}</Text>
-            </Btn>
-          )}
-        </Each>
-        <Btn variant="primary" onPress={submit} testID="mission-create">
-          <Icon name="play" size={11} />
-          <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>创建团队任务</Text>
-        </Btn>
-      </View>
-    </View>
-  );
-}
-
-function MissionList(props: { s: AppState }) {
-  const s = props.s;
-  const creating = signal(false);
-  const list = () => s.missions();
-  return (
-    <PageScroll gap={10}>
-      <If
-        when={creating()}
-        else={
-          <View class="flex-row items-center gap-2">
-            <Btn variant="primary" onPress={() => creating.set(true)} testID="mission-new">
-              <Icon name="plus" size={12} />
-              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>新建团队任务</Text>
-            </Btn>
-            <Text class="text-[11.5px] text-muted-foreground">输入目标后由规划阶段拆分任务，确认后并行执行</Text>
-          </View>
-        }
-      >
-        <MissionCreate s={s} onDone={() => creating.set(false)} />
-      </If>
-
-      <If when={list().length === 0}>
-        <View class="flex-col items-center pt-12 gap-1.5">
-          <Text class="text-[15px] text-foreground" style={{ fontWeight: 600 }}>还没有团队任务</Text>
-          <Text class="text-[12.5px] text-muted-foreground">点击「新建团队任务」描述目标，计划与执行都会归在这个任务下。</Text>
-        </View>
-      </If>
-
-      <Each of={list()} key={(m) => m.id}>
-        {(m) => (
-          <View
-            class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3 transition duration-150 hover:border-border-strong hover:bg-surface-2 active:scale-[0.99]"
-            role="button"
-            accessibilityLabel={"打开团队任务 " + m().title}
-            testID={"mission-open-" + m().id}
-            onPress={() => void s.openMission(m().id)}
-          >
-            <View class="flex-col gap-1 flex-1" style={{ minWidth: 0 }}>
-              <Text class="text-[13px] text-foreground truncate" style={{ fontWeight: 550 }}>{m().title}</Text>
-              <Text class="text-[11.5px] text-muted-foreground truncate">{m().objective}</Text>
-            </View>
-            <Chip label={m().pipeline} tone="accent" />
-            <Chip label={statusLabel(m().status)} tone={statusTone(m().status)} />
-            <Text class="text-[11px] text-faint">L{m().autonomy} · {relativeTime(m().updatedAt)}</Text>
-          </View>
-        )}
-      </Each>
-    </PageScroll>
-  );
-}
 
 function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
   const s = props.s;
@@ -129,7 +17,27 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
   const status = () => m().status;
   const tab = signal("overview");
   const steerDraft = signal("");
-  const tabs: [string, string][] = [["overview", "概览"], ["graph", "任务图"], ["timeline", "时间线"], ["cost", "成本"]];
+  const tabs: [string, string][] = [["overview", "概览"], ["output", "实时输出"], ["graph", "任务图"], ["timeline", "时间线"], ["cost", "成本"]];
+  const summary = () => {
+    const x = m();
+    const done = x.tasks.filter((t) => t.status === "merged").length;
+    const active = x.stages.find((st) => st.status === "running" || st.status === "gating");
+    const stageName = active ? stageKindLabel(active.kind) : "";
+    const openInbox = x.inbox.filter((i) => i.status === "open");
+    if (x.status === "draft") return "草稿：点击「启动执行」，规划 Agent 会阅读项目并拆分任务";
+    if (x.status === "running") {
+      if (openInbox.length > 0) {
+        return `需要你处理 ${openInbox.length} 项：${openInbox.map((i) => inboxKindLabel(i.kind)).join("、")}`;
+      }
+      const tasksPart = x.tasks.length > 0 ? ` · 任务 ${done}/${x.tasks.length} 完成` : "";
+      return `执行中${stageName ? " · " + stageName + "阶段" : ""}${tasksPart}`;
+    }
+    if (x.status === "paused") return `已暂停${x.pauseReason ? "（" + x.pauseReason + "）" : ""}`;
+    if (x.status === "completed") return `已完成 · ${x.tasks.length} 个任务全部合并`;
+    if (x.status === "failed") return "执行失败，请查看下方失败分诊与时间线";
+    if (x.status === "cancelled") return "已取消";
+    return x.status;
+  };
   return (
     <PageScroll gap={12}>
       <View class="flex-row flex-wrap items-center gap-2">
@@ -145,7 +53,7 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
             <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>暂停</Text>
           </Btn>
         </If>
-        <If when={status() === "paused"}>
+        <If when={status() === "paused" || status() === "cancelled"}>
           <Btn variant="primary" onPress={() => void s.resumeMission()} testID="mission-resume">
             <Icon name="play" size={11} />
             <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>继续</Text>
@@ -175,6 +83,12 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
         </Btn>
       </View>
 
+      <View class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface-2 px-3 py-2.5">
+        <Chip label={statusLabel(status())} tone={statusTone(status())} />
+        <Text class="text-[12.5px] text-foreground flex-1" style={{ fontWeight: 550 }}>{summary()}</Text>
+        <Text class="text-[11px] text-faint">计划 v{m().planVersion || 0}</Text>
+      </View>
+
       <View class="flex-row items-center gap-1.5">
         <Each of={tabs} key={(t) => t[0]}>
           {(t) => (
@@ -186,22 +100,49 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
       </View>
 
       <If when={tab() === "overview"}>
+        <If when={s.missionTrace().length > 0}>
+          <View class="flex-col gap-1.5">
+            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>实时输出</Text>
+            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
+              <Scroll class="flex-col" style={{ maxHeight: 200 }}>
+                <Each of={s.missionTrace().slice(-30)} key={(t) => String(t.id)}>
+                  {(t) => (
+                    <View class="flex-row items-start gap-2 px-3 py-1.5 border-b border-border">
+                      <Text class="font-mono text-[10px] text-faint" style={{ width: 56 }}>{timeHM(t().ts)}</Text>
+                      <Text class="font-mono text-[10.5px] text-muted-foreground" style={{ width: 84 }}>{t().kind === "tool" ? (t().tool || "工具") : t().kind === "text" ? "输出" : "状态"}</Text>
+                      <Text class="text-[11px] text-foreground flex-1" style={{ lineHeight: 16 }}>{t().text}</Text>
+                    </View>
+                  )}
+                </Each>
+              </Scroll>
+            </View>
+          </View>
+        </If>
+
         <View class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface p-3">
           <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>目标</Text>
           <Text class="text-[13px] text-foreground" style={{ lineHeight: 21 }}>{m().objective}</Text>
           <If when={!!m().pauseReason}>
             <Text class="text-[11.5px] text-warning">暂停原因：{m().pauseReason || ""}</Text>
           </If>
+          <If when={(m().messages || []).length > 0}>
+            <View class="flex-col gap-1 pt-1">
+              <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>对话指令</Text>
+              <Each of={(m().messages || []).slice(-6)} key={(msg, index) => String(index)}>
+                {(msg) => <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>· {msg().text}</Text>}
+              </Each>
+            </View>
+          </If>
         </View>
 
         <View class="flex-col gap-1.5">
-          <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>阶段（{m().pipeline}）</Text>
+          <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>阶段（{pipelineLabel(m().pipeline)}）</Text>
           <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
             <Each of={m().stages} key={(st) => st.id}>
               {(st, index) => (
                 <View class="flex-row items-center gap-2 px-3 py-2.5 border-b border-border">
                   <Text class="text-[11px] text-faint" style={{ width: 18 }}>{String(index() + 1)}</Text>
-                  <Text class="text-[12.5px] text-foreground flex-1" style={{ fontWeight: 550 }}>{st().kind}</Text>
+                  <Text class="text-[12.5px] text-foreground flex-1" style={{ fontWeight: 550 }}>{stageKindLabel(st().kind)}</Text>
                   <Chip label={statusLabel(st().status)} tone={statusTone(st().status)} />
                   <If when={st().status === "passed"}>
                     <Btn variant="pill" onPress={() => void s.rollbackMission(st().id)} testID={"mission-rollback-" + st().id}>
@@ -299,7 +240,7 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
               <Each of={m().gates} key={(g) => g.id}>
                 {(g) => (
                   <View class="flex-row items-center gap-2 px-3 py-2.5 border-b border-border">
-                    <Text class="text-[12.5px] text-foreground flex-1">{g().name}</Text>
+                    <Text class="text-[12.5px] text-foreground flex-1">{gateNameLabel(g().name)}</Text>
                     <Chip label={g().kind} />
                     <Chip label={statusLabel(g().status)} tone={statusTone(g().status)} />
                   </View>
@@ -316,7 +257,7 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
               <Each of={m().inbox} key={(i) => i.id}>
                 {(i) => (
                   <View class="flex-row items-center gap-2 px-3 py-2.5 border-b border-border">
-                    <Text class="text-[12.5px] text-foreground flex-1">{i().kind}</Text>
+                    <Text class="text-[12.5px] text-foreground flex-1">{inboxKindLabel(i().kind)}</Text>
                     <Chip label={i().status === "open" ? "待处理" : "已处理"} tone={i().status === "open" ? "warning" : undefined} />
                     <If
                       when={
@@ -460,6 +401,24 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
         </If>
       </If>
 
+      <If when={tab() === "output"}>
+        <If when={s.missionTrace().length === 0}>
+          <Text class="text-[12px] text-muted-foreground">暂无输出；规划或执行开始后这里会实时显示工具调用与模型输出。</Text>
+        </If>
+        <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
+          <Each of={s.missionTrace().slice(-300)} key={(t) => String(t.id)}>
+            {(t) => (
+              <View class="flex-row items-start gap-2 px-3 py-1.5 border-b border-border">
+                <Text class="font-mono text-[10px] text-faint" style={{ width: 56 }}>{timeHM(t().ts)}</Text>
+                <Text class="font-mono text-[10.5px] text-muted-foreground" style={{ width: 84 }}>{t().attemptId}</Text>
+                <Text class="font-mono text-[10.5px] text-muted-foreground" style={{ width: 80 }}>{t().kind === "tool" ? (t().tool || "工具") : t().kind === "text" ? "输出" : "状态"}</Text>
+                <Text class="text-[11px] text-foreground flex-1" style={{ lineHeight: 16 }}>{t().text}</Text>
+              </View>
+            )}
+          </Each>
+        </View>
+      </If>
+
       <If when={tab() === "graph"}>
         <If when={m().tasks.length === 0}>
           <Text class="text-[12px] text-muted-foreground">暂无任务；计划阶段提交任务后会显示依赖关系。</Text>
@@ -533,6 +492,30 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
 export function MissionView(props: { state: AppState }) {
   const s = props.state;
   const detail = () => s.missionDetail();
+  const creating = signal(false);
+  const draft = signal("");
+  const inputRef = signal<InputRef | undefined>(undefined);
+  const pipeline = signal("standard");
+  const autonomy = signal("1");
+  const messageDraft = signal("");
+  const messageInputRef = signal<InputRef | undefined>(undefined);
+  const list = () => s.missions();
+  const sendMessage = () => {
+    const text = messageDraft().trim();
+    if (!text) return;
+    messageDraft.set("");
+    void s.sendMissionMessage(text);
+  };
+  const submit = () => {
+    const text = draft().trim();
+    if (!text) {
+      s.setNotice("请描述团队任务的目标");
+      return;
+    }
+    draft.set("");
+    creating.set(false);
+    void s.createMission(text, pipeline(), Number(autonomy()) || 1);
+  };
   return (
     <PageView>
       <PageHeader>
@@ -546,20 +529,147 @@ export function MissionView(props: { state: AppState }) {
         </Text>
         <If when={detail() !== null}>
           <Chip label={statusLabel((detail() as MissionDetail).status)} tone={statusTone((detail() as MissionDetail).status)} />
-          <Chip label={(detail() as MissionDetail).pipeline} tone="accent" />
+          <Chip label={pipelineLabel((detail() as MissionDetail).pipeline)} tone="accent" />
           <Chip label={`L${(detail() as MissionDetail).autonomy}`} />
         </If>
         <View class="flex-1" />
         <If when={detail() === null}>
-          <Chip label={`${s.missions().length} 个任务`} />
+          <Chip label={`${list().length} 个任务`} />
         </If>
       </PageHeader>
       <NoticeBar message={() => s.notice()} />
       <If when={detail() !== null}>
-        <MissionDetailView s={s} mission={detail() as MissionDetail} />
+        <View class="flex-col flex-1" style={{ minHeight: 0 }}>
+          <MissionDetailView s={s} mission={detail() as MissionDetail} />
+          <Composer
+            s={s}
+            draft={messageDraft}
+            inputRef={messageInputRef}
+            placeholder="继续对话 / 补充要求… 取消或完成后可发送消息自动继续；输入 @ 引用文件或符号"
+            submitLabel="发送指令"
+            submitIcon="send"
+            busy={() => false}
+            onSend={sendMessage}
+            model={s.model}
+            onModelChange={s.setModel}
+            agent={s.agent}
+            onAgentChange={s.setAgent}
+            thinking={s.thinkingLevel}
+            onThinkingChange={s.setThinkingLevel}
+            policy={s.approvalPolicy}
+            onPolicyChange={(v) => void s.setApprovalPolicy(v)}
+            locked={() => false}
+            attachments={{
+              list: s.attachments,
+              remove: s.removeAttachment,
+              pickFiles: s.pickFiles,
+              pickImages: s.pickImages,
+              pasteClipboard: s.pasteClipboard,
+              handlePaste: s.handlePaste,
+            }}
+            idPrefix="mission-msg-"
+          />
+        </View>
       </If>
       <If when={detail() === null}>
-        <MissionList s={s} />
+        <View class="flex-col flex-1" style={{ minHeight: 0 }}>
+          <PageScroll gap={10}>
+            <If
+              when={creating()}
+              else={
+                <View class="flex-row items-center gap-2">
+                  <Btn variant="primary" onPress={() => creating.set(true)} testID="mission-new">
+                    <Icon name="plus" size={12} />
+                    <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>新建团队任务</Text>
+                  </Btn>
+                  <Text class="text-[11.5px] text-muted-foreground">目标 → 计划 → 并行执行 → 结果，都在同一个团队任务里</Text>
+                </View>
+              }
+            >
+              <View class="flex-col gap-2 rounded-[10px] border border-border bg-surface p-3.5">
+                <View class="flex-row items-center gap-2">
+                  <View class="text-accent"><Icon name="git-branch" size={15} /></View>
+                  <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>新建团队任务</Text>
+                  <Text class="text-[11.5px] text-muted-foreground">在下方输入目标；支持 @ 引用文件、/ 调用技能，底部可选择项目、模型、思考程度与审批策略</Text>
+                </View>
+                <View class="flex-row flex-wrap items-center gap-1.5">
+                  <Text class="text-[11.5px] text-muted-foreground pr-1">模板</Text>
+                  <Each of={PIPELINES} key={(p) => p}>
+                    {(p) => (
+                      <Btn variant="pill" active={pipeline() === p()} onPress={() => pipeline.set(p())} testID={"mission-pipeline-" + p()}>
+                        <Text class="text-[12px] text-foreground">{pipelineLabel(p())}</Text>
+                      </Btn>
+                    )}
+                  </Each>
+                  <View class="flex-1" />
+                  <Text class="text-[11.5px] text-muted-foreground pr-1">自治度</Text>
+                  <Each of={["0", "1", "2", "3", "4"]} key={(a) => a}>
+                    {(a) => (
+                      <Btn variant="pill" active={autonomy() === a()} onPress={() => autonomy.set(a())} testID={"mission-autonomy-" + a()}>
+                        <Text class="text-[11.5px] text-foreground">L{a()}</Text>
+                      </Btn>
+                    )}
+                  </Each>
+                </View>
+              </View>
+            </If>
+            <If when={list().length === 0}>
+              <View class="flex-col items-center pt-12 gap-1.5">
+                <Text class="text-[15px] text-foreground" style={{ fontWeight: 600 }}>还没有团队任务</Text>
+                <Text class="text-[12.5px] text-muted-foreground">点击「新建团队任务」描述目标，计划与执行都会归在这个任务下。</Text>
+              </View>
+            </If>
+            <Each of={list()} key={(m) => m.id}>
+              {(m) => (
+                <View
+                  class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3 transition duration-150 hover:border-border-strong hover:bg-surface-2 active:scale-[0.99]"
+                  role="button"
+                  accessibilityLabel={"打开团队任务 " + m().title}
+                  testID={"mission-open-" + m().id}
+                  onPress={() => void s.openMission(m().id)}
+                >
+                  <View class="flex-col gap-1 flex-1" style={{ minWidth: 0 }}>
+                    <Text class="text-[13px] text-foreground truncate" style={{ fontWeight: 550 }}>{m().title}</Text>
+                    <Text class="text-[11.5px] text-muted-foreground truncate">{m().objective}</Text>
+                  </View>
+                  <Chip label={pipelineLabel(m().pipeline)} tone="accent" />
+                  <Chip label={statusLabel(m().status)} tone={statusTone(m().status)} />
+                  <Text class="text-[11px] text-faint">L{m().autonomy} · {relativeTime(m().updatedAt)}</Text>
+                </View>
+              )}
+            </Each>
+          </PageScroll>
+          <If when={creating()}>
+            <Composer
+              s={s}
+              draft={draft}
+              inputRef={inputRef}
+              placeholder="描述团队任务目标… 输入 @ 引用文件或符号，/ 调用技能"
+              submitLabel="创建团队任务"
+              submitIcon="play"
+              busy={() => false}
+              onSend={submit}
+              model={s.model}
+              onModelChange={s.setModel}
+              agent={s.agent}
+              onAgentChange={s.setAgent}
+              thinking={s.thinkingLevel}
+              onThinkingChange={s.setThinkingLevel}
+              policy={s.approvalPolicy}
+              onPolicyChange={(v) => void s.setApprovalPolicy(v)}
+              locked={() => false}
+              attachments={{
+                list: s.attachments,
+                remove: s.removeAttachment,
+                pickFiles: s.pickFiles,
+                pickImages: s.pickImages,
+                pasteClipboard: s.pasteClipboard,
+                handlePaste: s.handlePaste,
+              }}
+              idPrefix="mission-"
+            />
+          </If>
+        </View>
       </If>
     </PageView>
   );

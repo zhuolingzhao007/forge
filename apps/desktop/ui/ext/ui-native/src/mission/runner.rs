@@ -85,6 +85,60 @@ fn model_from_settings(forge: &Forge) -> Option<ModelRef> {
     Some(ModelRef { provider: provider.to_string(), id: id.to_string() })
 }
 
+fn trace(forge: &Forge, mission_id: &str, attempt_id: &str, kind: &str, tool: Option<&str>, text: &str) {
+    let text: String = text.chars().take(2000).collect();
+    let _ = forge
+        .storage
+        .mission_trace_append(mission_id, attempt_id, crate::now_ms(), kind, tool, &text);
+}
+
+fn recent_messages(state: &MissionState) -> String {
+    let list: Vec<&super::state::MessageState> = state.messages.iter().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect();
+    list.iter().map(|m| format!("- {}", m.text)).collect::<Vec<_>>().join("\n")
+}
+
+fn model_for(state: &MissionState, forge: &Forge) -> Option<ModelRef> {
+    if let Some(raw) = state.policy.get("model").and_then(|v| v.as_str()) {
+        if let Some((provider, id)) = raw.split_once("::") {
+            return Some(ModelRef { provider: provider.to_string(), id: id.to_string() });
+        }
+    }
+    model_from_settings(forge)
+}
+
+fn project_context(workspace: &std::path::Path, state: &MissionState) -> String {
+    let mut ctx = String::new();
+    let rules = crate::handlers::workspace_instructions(workspace);
+    if !rules.is_empty() {
+        ctx.push_str("\n\n[Project rules]\n");
+        for (name, content) in rules {
+            ctx.push_str(&format!("--- {name} ---\n{}\n", content.chars().take(2500).collect::<String>()));
+            if ctx.chars().count() > 6000 {
+                break;
+            }
+        }
+    }
+    if let Some(map) = crate::mentions::repo_map_item(workspace, 80) {
+        ctx.push_str("\n\n[Repository map]\n");
+        ctx.push_str(&map.content);
+    }
+    if let Some(atts) = state.policy.get("attachments").and_then(|v| v.as_array()) {
+        ctx.push_str("\n\n[User attachments]\n");
+        for a in atts {
+            if let Some(name) = a.get("name").and_then(|v| v.as_str()) {
+                ctx.push_str(&format!("- {name} ({})\n", a.get("mimeType").and_then(|v| v.as_str()).unwrap_or("")));
+                if let Some(t) = a.get("text").and_then(|v| v.as_str()) {
+                    if !t.is_empty() {
+                        ctx.push_str(t);
+                        ctx.push('\n');
+                    }
+                }
+            }
+        }
+    }
+    ctx.chars().take(9000).collect()
+}
+
 async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) -> Result<(), String> {
     let svc = MissionService::new(&forge);
     let state = svc.state(&mission_id)?;
@@ -125,6 +179,7 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         return Err(format!("workspace not found: {}", workspace.display()));
     }
 
+    trace(&forge, &mission_id, &attempt_id, "status", None, &format!("开始执行任务：{}", task.card.objective));
     let session_id = format!("mission-{}-{}", mission_id, attempt_id);
     let gateway = Arc::new(
         ToolGateway::new(&workspace, WritePolicy::Allow)
@@ -138,9 +193,12 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         let runtime = shared_runtime(&forge.data_dir).await?;
         let card_json = serde_json::to_string(&task.card).unwrap_or_default();
         let scope = task.card.write_scope.join(", ");
+        let context = project_context(&workspace, &state);
+        let convo = recent_messages(&state);
+        let convo_block = if convo.is_empty() { String::new() } else { format!("\n\n[User conversation / follow-up instructions]\n{convo}") };
         let system_prompt = format!(
-            "You are a Forge Mission worker executing task {}.\nObjective: {}\nTask card: {}\nRules:\n- Only modify files matching the write scope: {}.\n- Read files before editing; use write_file/edit_file to make changes.\n- When finished, reply with a concise summary of the changes. Do not ask questions.",
-            task.id, task.card.objective, card_json, scope
+            "You are a Forge Mission worker executing task {}.\nObjective: {}\nTask card: {}\nRules:\n- Only modify files matching the write scope: {}.\n- Read files before editing; use write_file/edit_file to make changes.\n- When finished, reply with a concise summary of the changes. Do not ask questions.{}{}\n",
+            task.id, task.card.objective, card_json, scope, context, convo_block
         );
         let user_prompt = format!(
             "Execute task {}: {}\nWrite scope: {}.",
@@ -153,8 +211,8 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
                 workspace_id: "workspace-local".into(),
                 cwd: workspace.to_string_lossy().into_owned(),
                 system_prompt,
-                model: model_from_settings(&forge),
-                thinking_level: Some("medium".into()),
+                model: model_for(&state, &forge),
+                thinking_level: state.policy.get("thinkingLevel").and_then(|v| v.as_str()).map(str::to_string).or_else(|| Some("medium".into())),
                 skills: vec![],
                 tools,
                 persistence: None,
@@ -177,6 +235,8 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         let mut usage = TokenUsage::default();
         let mut failure: Option<String> = None;
         let mut last_status_check = Instant::now();
+        let mut text_buf = String::new();
+        let mut last_text_flush = Instant::now();
         loop {
             if started.elapsed() > Duration::from_secs(300) {
                 let _ = runtime.abort(&session_id).await;
@@ -209,9 +269,25 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
                 continue;
             }
             match event.method.as_str() {
-                "agent.textDelta" => assistant_text.push_str(event_field(params, "text")),
+                "agent.textDelta" => {
+                    let delta = event_field(params, "text");
+                    assistant_text.push_str(delta);
+                    text_buf.push_str(delta);
+                    if last_text_flush.elapsed() >= Duration::from_millis(700) || text_buf.chars().count() > 320 {
+                        trace(&forge, &mission_id, &attempt_id, "text", None, text_buf.trim());
+                        text_buf.clear();
+                        last_text_flush = Instant::now();
+                    }
+                }
                 "agent.toolStarted" => {
                     let name = event_field(params, "name");
+                    let args = params.get("arguments");
+                    let detail = args
+                        .and_then(|a| a.get("path").or_else(|| a.get("command")).or_else(|| a.get("pattern")))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| args.map(|a| a.to_string()).unwrap_or_default());
+                    trace(&forge, &mission_id, &attempt_id, "tool", Some(name), &detail.chars().take(180).collect::<String>());
                     if matches!(name, "write_file" | "edit_file" | "replace_symbol_body") {
                         if let Some(path) = params
                             .get("arguments")
@@ -239,10 +315,15 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
                 _ => {}
             }
         }
+        if !text_buf.trim().is_empty() {
+            trace(&forge, &mission_id, &attempt_id, "text", None, text_buf.trim());
+        }
         let _ = runtime.close_session(&session_id).await;
         if let Some(err) = failure {
+            trace(&forge, &mission_id, &attempt_id, "status", None, &format!("执行失败：{err}"));
             return Err(err);
         }
+        trace(&forge, &mission_id, &attempt_id, "status", None, "Agent 已完成，正在提交结果");
         let objective = task.card.objective.as_str();
         let verification_only = matches!(task.card.kind.as_str(), "verify" | "test" | "audit" | "review")
             || objective.contains("不修改")
@@ -267,7 +348,9 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
             None,
         )?;
         // W2 scope verification is enforced at submit; accept and merge immediately.
-        svc.execute(&mission_id, Command::AcceptAttempt { attempt_id: attempt_id.clone() }, "runner", None)?;
+        let accepted_state = svc.execute(&mission_id, Command::AcceptAttempt { attempt_id: attempt_id.clone() }, "runner", None)?;
+        let merged = accepted_state.tasks.iter().find(|t| t.id == task.id).map(|t| t.status.clone()).unwrap_or_default();
+        trace(&forge, &mission_id, &attempt_id, "status", None, &format!("任务 {} 已提交并合并（状态：{merged}）", task.id));
         Ok(())
     }
     .await;
@@ -335,6 +418,8 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
     if !workspace.is_dir() {
         return Err(format!("workspace not found: {}", workspace.display()));
     }
+    let trace_id = format!("planner:{}", stage_id);
+    trace(&forge, &mission_id, &trace_id, "status", None, "规划 Agent 开始阅读项目并拆分任务");
     let session_id = format!("mission-plan-{}-{}", mission_id, stage_id);
     let gateway = Arc::new(
         ToolGateway::new(&workspace, WritePolicy::Deny)
@@ -344,10 +429,17 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
     tool_router().register(&session_id, gateway);
     let result: Result<(), String> = async {
         let runtime = shared_runtime(&forge.data_dir).await?;
-        let system_prompt = "You are the Forge Mission planner. Analyze the goal and the workspace (read-only tools only) and produce a task DAG. Reply with ONLY a JSON object, no prose, no markdown fences:\n{\"tasks\":[{\"id\":\"T1\",\"objective\":\"...\",\"dependsOn\":[],\"writeScope\":[\"src/**\"],\"risk\":\"low\",\"verifyLevel\":2}]}\nRules: 1-5 tasks; unique ids T1..; dependsOn references only earlier ids; writeScope are concrete repo-relative globs (never '**' or .git/.agent); risk is low|medium|high (high requires verifyLevel>=3); verifyLevel 1-5.";
+        let context = project_context(&workspace, &state);
+        let system_prompt = format!(
+            "You are the Forge Mission planner. Analyze the goal and the workspace (read-only tools only) and produce a task DAG. Reply with ONLY a JSON object, no prose, no markdown fences:\n{{\"tasks\":[{{\"id\":\"T1\",\"objective\":\"...\",\"dependsOn\":[],\"writeScope\":[\"src/**\"],\"risk\":\"low\",\"verifyLevel\":2}}]}}\nRules: 1-5 tasks; unique ids T1..; dependsOn references only earlier ids; writeScope are concrete repo-relative globs (never '**' or .git/.agent); risk is low|medium|high (high requires verifyLevel>=3); verifyLevel 1-5. Verification-only tasks must say 不修改文件 in the objective. Use project rules and repository map below as context.{}",
+            context
+        );
+        let convo = recent_messages(&state);
+        let convo_block = if convo.is_empty() { String::new() } else { format!("\nUser follow-up instructions:\n{convo}\n") };
         let user_prompt = format!(
-            "Goal: {}\nProject root: {}\nProduce the JSON task plan now.",
+            "Goal: {}\n{}\nProject root: {}\nProduce the JSON task plan now.",
             state.objective,
+            convo_block,
             workspace.display()
         );
         let tools: Vec<String> = forge_tools::session_tool_names(false)
@@ -359,9 +451,9 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
                 session_id: session_id.clone(),
                 workspace_id: "workspace-local".into(),
                 cwd: workspace.to_string_lossy().into_owned(),
-                system_prompt: system_prompt.into(),
-                model: model_from_settings(&forge),
-                thinking_level: Some("medium".into()),
+                system_prompt,
+                model: model_for(&state, &forge),
+                thinking_level: state.policy.get("thinkingLevel").and_then(|v| v.as_str()).map(str::to_string).or_else(|| Some("medium".into())),
                 skills: vec![],
                 tools,
                 persistence: None,
@@ -380,6 +472,8 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
         let started = Instant::now();
         let mut text = String::new();
         let mut failure: Option<String> = None;
+        let mut buf = String::new();
+        let mut last_flush = Instant::now();
         loop {
             if started.elapsed() > Duration::from_secs(180) {
                 let _ = runtime.abort(&session_id).await;
@@ -402,7 +496,26 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
                 continue;
             }
             match event.method.as_str() {
-                "agent.textDelta" => text.push_str(event_field(params, "text")),
+                "agent.textDelta" => {
+                    let delta = event_field(params, "text");
+                    text.push_str(delta);
+                    buf.push_str(delta);
+                    if last_flush.elapsed() >= Duration::from_millis(700) || buf.chars().count() > 320 {
+                        trace(&forge, &mission_id, &trace_id, "text", None, buf.trim());
+                        buf.clear();
+                        last_flush = Instant::now();
+                    }
+                }
+                "agent.toolStarted" => {
+                    let name = event_field(params, "name");
+                    let args = params.get("arguments");
+                    let detail = args
+                        .and_then(|a| a.get("path").or_else(|| a.get("pattern")).or_else(|| a.get("file")))
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| args.map(|a| a.to_string()).unwrap_or_default());
+                    trace(&forge, &mission_id, &trace_id, "tool", Some(name), &detail.chars().take(180).collect::<String>());
+                }
                 "agent.completed" => break,
                 "agent.aborted" => {
                     failure = Some("planner aborted".into());
@@ -415,8 +528,12 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
                 _ => {}
             }
         }
+        if !buf.trim().is_empty() {
+            trace(&forge, &mission_id, &trace_id, "text", None, buf.trim());
+        }
         let _ = runtime.close_session(&session_id).await;
         if let Some(err) = failure {
+            trace(&forge, &mission_id, &trace_id, "status", None, &format!("规划失败：{err}"));
             return Err(err);
         }
         let start = text.find('{').ok_or_else(|| format!("planner returned no JSON: {}", text.chars().take(120).collect::<String>()))?;
@@ -433,6 +550,8 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
         if tasks.is_empty() {
             return Err("planner returned no tasks".into());
         }
+        let count = tasks.len();
+        let ids: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
         svc.execute(
             &mission_id,
             Command::AddTasks {
@@ -442,6 +561,7 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
             "planner",
             None,
         )?;
+        trace(&forge, &mission_id, &trace_id, "status", None, &format!("已生成 {count} 个任务：{}", ids.join(", ")));
         Ok(())
     }
     .await;

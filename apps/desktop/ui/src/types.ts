@@ -417,6 +417,17 @@ export type MissionPlanProposalState = {
   feedback?: string | null;
 };
 
+export type MissionMessageItem = { role: string; text: string; ts: number };
+
+export type MissionTraceItem = {
+  id: number;
+  attemptId: string;
+  ts: number;
+  kind: string;
+  tool?: string | null;
+  text: string;
+};
+
 export type MissionTriageRecord = {
   id: string;
   taskId?: string | null;

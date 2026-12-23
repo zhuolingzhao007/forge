@@ -9,7 +9,7 @@ use super::judge::{self, ReviewInput, Verdict};
 use super::plan;
 use super::pipeline;
 use super::scheduler;
-use super::state::{is_terminal, MissionState, STATUS_DRAFT, STATUS_PAUSED, STATUS_RUNNING};
+use super::state::{is_terminal, MissionState, STATUS_CANCELLED, STATUS_COMPLETED, STATUS_DRAFT, STATUS_FAILED, STATUS_PAUSED, STATUS_RUNNING};
 use super::triage;
 
 #[derive(Debug, Clone)]
@@ -42,6 +42,12 @@ pub enum Command {
     TakeoverStart { attempt_id: String },
     TakeoverEnd { attempt_id: String, summary: Option<String> },
     Rollback { target_stage_id: String, reason: Option<String> },
+    SendMessage {
+        text: String,
+        model: Option<String>,
+        thinking_level: Option<String>,
+        approval_policy: Option<String>,
+    },
     PostBlackboard {
         kind: String,
         key: String,
@@ -115,17 +121,57 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
         }
         Command::Resume => {
             let s = state.ok_or_else(|| "mission not found".to_string())?;
-            if s.status != STATUS_PAUSED {
+            if s.status != STATUS_PAUSED && s.status != STATUS_CANCELLED {
                 return Err(format!("cannot resume mission in status {}", s.status));
             }
             Ok(vec![MissionEvent::MissionResumed])
         }
         Command::Cancel { reason } => {
             let s = state.ok_or_else(|| "mission not found".to_string())?;
-            if is_terminal(&s.status) {
+            if s.status == STATUS_COMPLETED || s.status == STATUS_FAILED || s.status == STATUS_CANCELLED {
                 return Err(format!("mission already {}", s.status));
             }
-            Ok(vec![MissionEvent::MissionCancelled { reason: reason.clone() }])
+            let mut events = Vec::new();
+            let cancel_reason = reason.clone().unwrap_or_else(|| "cancelled".into());
+            for a in s.attempts.iter().filter(|a| matches!(a.status.as_str(), "queued" | "running" | "takeover" | "submitted")) {
+                events.push(MissionEvent::AttemptAborted { attempt_id: a.id.clone(), reason: cancel_reason.clone() });
+                if a.reserved_tokens != 0 || a.reserved_cost_usd != 0.0 {
+                    events.push(MissionEvent::BudgetReleased { attempt_id: a.id.clone(), tokens: a.reserved_tokens, cost_usd: a.reserved_cost_usd });
+                }
+                if let Some(task) = s.tasks.iter().find(|t| Some(&t.id) == a.task_id.as_ref()) {
+                    if matches!(task.status.as_str(), "running" | "verifying") {
+                        events.push(MissionEvent::TaskReady { task_id: task.id.clone() });
+                    }
+                }
+            }
+            events.push(MissionEvent::MissionCancelled { reason: reason.clone() });
+            Ok(events)
+        }
+        Command::SendMessage { text, model, thinking_level, approval_policy } => {
+            let s = state.ok_or_else(|| "mission not found".to_string())?;
+            let text = text.trim();
+            if text.is_empty() {
+                return Err("message text is required".into());
+            }
+            let mut events = vec![MissionEvent::MissionMessage {
+                text: text.to_string(),
+                model: model.clone(),
+                thinking_level: thinking_level.clone(),
+                approval_policy: approval_policy.clone(),
+            }];
+            match s.status.as_str() {
+                "draft" => {
+                    events.push(MissionEvent::MissionStarted);
+                    if let Some(stage) = s.stages.iter().find(|st| st.status == "pending") {
+                        events.push(MissionEvent::StageStarted { stage_id: stage.id.clone() });
+                    }
+                }
+                "paused" | "cancelled" => events.push(MissionEvent::MissionResumed),
+                "completed" | "failed" => events.push(MissionEvent::MissionReopened { reason: Some("user follow-up".into()) }),
+                "running" => {}
+                other => return Err(format!("cannot send message in status {other}")),
+            }
+            Ok(events)
         }
         Command::OpenGate { stage_id, kind, name } => {
             let s = state.ok_or_else(|| "mission not found".to_string())?;
