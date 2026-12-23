@@ -70,3 +70,11 @@ Mission 内核（`mission/*.rs` 约 5k 行，其中 tests 1.8k）完全放在 NS
 9. 评估是否将 Chat Run 迁到同一任务事件模型（先完成 P0/P1 再决定；避免一次性双写风险）。
 
 **验收原则**：每步保持现有 API/行为兼容，新增抽象只替换实现；每步跑 `cargo test`、`nsh check`、`nsh test` 与两条真实 Pi smoke（`real_pi_mission_smoke`、`real_pi_mission_planner_smoke`）。
+
+## 5. 实施进展（P0 第一批，已完成）
+
+- **`services/agent_session.rs`**：统一 Pi 会话生命周期（create_session → prompt → 事件流 → usage → timeout/取消 → close），Mission worker/planner 与 `model_once` 已接入。聊天 `run_agent_background` 与 `compact` 的循环仍保留自定义实现（含 LiveRun 工具事件/审批等），列为本批下一切换点。
+- **`services/profile.rs`**：`parse_model_ref / resolve_model / resolve_thinking` 统一 `provider::id` 解析及 settings→policy 覆盖顺序；Mission runner 已使用。
+- **`services/context.rs`**：`base_context_items`（指令+mentions+repo map）供聊天使用；`rendered_workspace_context` 供 Mission planner/worker 使用（nested AGENTS.md、索引、repo map、附件）。
+- **前端**：抽出 `components/task/TraceList.tsx`，Mission 概览与实时输出复用；清理旧 team 配置字段（`UiSettings.team*`、`format.teamTaskLabel/teamTaskTone`）及测试。
+- **验证**：`cargo test ui-native` 92 passed（2 ignored 真实 Pi smoke 串行 `--test-threads=1` 通过），`nsh check` / `nsh test`（213 passed, 2 skipped）。

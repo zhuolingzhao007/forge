@@ -5,16 +5,16 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use forge_application::Forge;
-use forge_protocol::runtime::{ModelRef, SessionCreateParams};
 use forge_tools::{ToolGateway, WritePolicy};
 use serde_json::{json, Value};
-
 
 use super::decide::Command;
 use super::service::MissionService;
 use super::state::MissionState;
-use crate::ui_live::TokenUsage;
-use crate::{accumulate_usage, event_field, shared_runtime, tokio_rt, tool_router};
+use crate::services::agent_session::{run_prompt_session, LoopControl, SessionSpec};
+use crate::services::context::rendered_workspace_context;
+use crate::services::profile::{resolve_model, resolve_thinking};
+use crate::{event_field, tokio_rt, tool_router};
 
 static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 static PLANNERS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
@@ -78,13 +78,6 @@ pub fn schedule(forge: &Arc<Forge>, state: &MissionState) {
     }
 }
 
-fn model_from_settings(forge: &Forge) -> Option<ModelRef> {
-    let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
-    let raw = settings.model?;
-    let (provider, id) = raw.split_once("::")?;
-    Some(ModelRef { provider: provider.to_string(), id: id.to_string() })
-}
-
 fn trace(forge: &Forge, mission_id: &str, attempt_id: &str, kind: &str, tool: Option<&str>, text: &str) {
     let text: String = text.chars().take(2000).collect();
     let _ = forge
@@ -97,59 +90,35 @@ fn recent_messages(state: &MissionState) -> String {
     list.iter().map(|m| format!("- {}", m.text)).collect::<Vec<_>>().join("\n")
 }
 
-fn model_for(state: &MissionState, forge: &Forge) -> Option<ModelRef> {
-    if let Some(raw) = state.policy.get("model").and_then(|v| v.as_str()) {
-        if let Some((provider, id)) = raw.split_once("::") {
-            return Some(ModelRef { provider: provider.to_string(), id: id.to_string() });
-        }
-    }
-    model_from_settings(forge)
+fn tool_detail(params: &Value) -> String {
+    let args = params.get("arguments");
+    args.and_then(|a| a.get("path").or_else(|| a.get("command")).or_else(|| a.get("pattern")))
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .unwrap_or_else(|| args.map(|a| a.to_string()).unwrap_or_default())
+        .chars()
+        .take(180)
+        .collect()
 }
 
-fn project_context(workspace: &std::path::Path, state: &MissionState) -> String {
-    let mut ctx = String::new();
+fn context_for(workspace: &std::path::Path, state: &MissionState) -> String {
     let mut relevant: Vec<String> = Vec::new();
     for t in state.tasks.iter().filter(|t| !matches!(t.status.as_str(), "stale" | "superseded")) {
         relevant.extend(t.card.write_scope.iter().cloned());
         relevant.extend(t.card.read_scope.iter().cloned());
     }
-    relevant.extend(crate::handlers::extract_relevant_paths(&state.objective));
+    let mut prompt_text = state.objective.clone();
     for m in &state.messages {
-        relevant.extend(crate::handlers::extract_relevant_paths(&m.text));
+        prompt_text.push('\n');
+        prompt_text.push_str(&m.text);
     }
-    let rules = crate::handlers::workspace_instruction_files_for(workspace, &relevant);
-    if !rules.is_empty() {
-        ctx.push_str("\n\n[Project rules]\n");
-        for file in rules {
-            ctx.push_str(&format!("--- {} ---\n{}\n", file.name, file.content));
-            if ctx.chars().count() > 8000 {
-                break;
-            }
-        }
-    }
-    if let Some(index) = crate::handlers::nested_instruction_index(workspace) {
-        ctx.push_str("\n\n[Nested instruction files index]\n");
-        ctx.push_str(&index);
-    }
-    if let Some(map) = crate::mentions::repo_map_item(workspace, 80) {
-        ctx.push_str("\n\n[Repository map]\n");
-        ctx.push_str(&map.content);
-    }
-    if let Some(atts) = state.policy.get("attachments").and_then(|v| v.as_array()) {
-        ctx.push_str("\n\n[User attachments]\n");
-        for a in atts {
-            if let Some(name) = a.get("name").and_then(|v| v.as_str()) {
-                ctx.push_str(&format!("- {name} ({})\n", a.get("mimeType").and_then(|v| v.as_str()).unwrap_or("")));
-                if let Some(t) = a.get("text").and_then(|v| v.as_str()) {
-                    if !t.is_empty() {
-                        ctx.push_str(t);
-                        ctx.push('\n');
-                    }
-                }
-            }
-        }
-    }
-    ctx.chars().take(9000).collect()
+    let attachments: Vec<Value> = state
+        .policy
+        .get("attachments")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    rendered_workspace_context(workspace, &prompt_text, &relevant, &attachments, 8000)
 }
 
 async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) -> Result<(), String> {
@@ -170,7 +139,6 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         .find(|t| Some(&t.id) == attempt.task_id.as_ref())
         .ok_or_else(|| format!("task not found for attempt {attempt_id}"))?
         .clone();
-    // Mark the attempt running before spawning the session.
     svc.execute(
         &mission_id,
         Command::StartAttempt {
@@ -203,10 +171,9 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
     tool_router().register(&session_id, gateway);
 
     let result: Result<(), String> = async {
-        let runtime = shared_runtime(&forge.data_dir).await?;
         let card_json = serde_json::to_string(&task.card).unwrap_or_default();
         let scope = task.card.write_scope.join(", ");
-        let context = project_context(&workspace, &state);
+        let context = context_for(&workspace, &state);
         let convo = recent_messages(&state);
         let convo_block = if convo.is_empty() { String::new() } else { format!("\n\n[User conversation / follow-up instructions]\n{convo}") };
         let system_prompt = format!(
@@ -217,125 +184,79 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
             "Execute task {}: {}\nWrite scope: {}.",
             task.id, task.card.objective, scope
         );
-        let tools = forge_tools::session_tool_names(false);
-        let created = runtime
-            .create_session(SessionCreateParams {
-                session_id: session_id.clone(),
-                workspace_id: "workspace-local".into(),
-                cwd: workspace.to_string_lossy().into_owned(),
-                system_prompt,
-                model: model_for(&state, &forge),
-                thinking_level: state.policy.get("thinkingLevel").and_then(|v| v.as_str()).map(str::to_string).or_else(|| Some("medium".into())),
-                skills: vec![],
-                tools,
-                persistence: None,
-            })
-            .await
-            .map_err(|e| e.to_string())?;
-        let _ = created;
+        let spec = SessionSpec {
+            session_id: session_id.clone(),
+            workspace_id: "workspace-local".into(),
+            cwd: workspace.to_string_lossy().into_owned(),
+            system_prompt,
+            model: resolve_model(&forge, Some(&state.policy)),
+            thinking_level: Some(resolve_thinking(Some(&state.policy), "medium")),
+            skills: vec![],
+            tools: forge_tools::session_tool_names(false),
+            persistence: None,
+        };
         let invocation_id = format!("mission-{}-{}", mission_id, attempt_id);
-        let mut rx = runtime.subscribe();
-        let accepted = runtime
-            .prompt_with_images(&session_id, &invocation_id, &user_prompt, vec![])
-            .await
-            .map_err(|e| e.to_string())?;
-        if !accepted.accepted {
-            return Err("runtime rejected mission prompt".into());
-        }
-        let started = Instant::now();
         let mut changed: Vec<String> = Vec::new();
-        let mut assistant_text = String::new();
-        let mut usage = TokenUsage::default();
-        let mut failure: Option<String> = None;
-        let mut last_status_check = Instant::now();
         let mut text_buf = String::new();
         let mut last_text_flush = Instant::now();
-        loop {
-            if started.elapsed() > Duration::from_secs(300) {
-                let _ = runtime.abort(&session_id).await;
-                failure = Some("attempt timed out after 300s".into());
-                break;
-            }
-            if last_status_check.elapsed() >= Duration::from_secs(2) {
-                last_status_check = Instant::now();
-                if let Ok(st) = svc.state(&mission_id) {
-                    if st.status == "cancelled" {
-                        let _ = runtime.abort(&session_id).await;
-                        failure = Some("mission cancelled".into());
-                        break;
+        let run = run_prompt_session(
+            &forge.data_dir,
+            spec,
+            &invocation_id,
+            &user_prompt,
+            Vec::new(),
+            Duration::from_secs(300),
+            |method, params, _state| {
+                match method {
+                    "agent.textDelta" => {
+                        let delta = event_field(params, "text");
+                        text_buf.push_str(delta);
+                        if last_text_flush.elapsed() >= Duration::from_millis(700) || text_buf.chars().count() > 320 {
+                            trace(&forge, &mission_id, &attempt_id, "text", None, text_buf.trim());
+                            text_buf.clear();
+                            last_text_flush = Instant::now();
+                        }
                     }
-                }
-            }
-            let event = match tokio::time::timeout(Duration::from_millis(250), rx.recv()).await {
-                Err(_) => continue,
-                Ok(Ok(e)) => e,
-                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
-                Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
-                    failure = Some("runtime event stream closed".into());
-                    break;
-                }
-            };
-            let params = &event.params;
-            if event_field(params, "sessionId") != session_id
-                || event_field(params, "invocationId") != invocation_id
-            {
-                continue;
-            }
-            match event.method.as_str() {
-                "agent.textDelta" => {
-                    let delta = event_field(params, "text");
-                    assistant_text.push_str(delta);
-                    text_buf.push_str(delta);
-                    if last_text_flush.elapsed() >= Duration::from_millis(700) || text_buf.chars().count() > 320 {
-                        trace(&forge, &mission_id, &attempt_id, "text", None, text_buf.trim());
-                        text_buf.clear();
-                        last_text_flush = Instant::now();
-                    }
-                }
-                "agent.toolStarted" => {
-                    let name = event_field(params, "name");
-                    let args = params.get("arguments");
-                    let detail = args
-                        .and_then(|a| a.get("path").or_else(|| a.get("command")).or_else(|| a.get("pattern")))
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string)
-                        .unwrap_or_else(|| args.map(|a| a.to_string()).unwrap_or_default());
-                    trace(&forge, &mission_id, &attempt_id, "tool", Some(name), &detail.chars().take(180).collect::<String>());
-                    if matches!(name, "write_file" | "edit_file" | "replace_symbol_body") {
-                        if let Some(path) = params
-                            .get("arguments")
-                            .and_then(|a| a.get("path"))
-                            .and_then(|v| v.as_str())
-                        {
-                            let p = path.trim_start_matches("./").to_string();
-                            if !changed.contains(&p) {
-                                changed.push(p);
+                    "agent.toolStarted" => {
+                        let name = event_field(params, "name");
+                        trace(&forge, &mission_id, &attempt_id, "tool", Some(name), &tool_detail(params));
+                        if matches!(name, "write_file" | "edit_file" | "replace_symbol_body") {
+                            if let Some(path) = params
+                                .get("arguments")
+                                .and_then(|a| a.get("path"))
+                                .and_then(|v| v.as_str())
+                            {
+                                let p = path.trim_start_matches("./").to_string();
+                                if !changed.contains(&p) {
+                                    changed.push(p);
+                                }
                             }
                         }
                     }
+                    _ => {}
                 }
-                "agent.usage" => accumulate_usage(&mut usage, params),
-                "agent.completed" => break,
-                "agent.aborted" => {
-                    failure = Some("agent aborted".into());
-                    break;
+                LoopControl::Continue
+            },
+            |_| {
+                if let Ok(st) = svc.state(&mission_id) {
+                    if st.status == "cancelled" {
+                        return Some(LoopControl::Fail("mission cancelled".into()));
+                    }
                 }
-                "agent.failed" => {
-                    let err = event_field(params, "error");
-                    failure = Some(if err.is_empty() { "agent failed".into() } else { err.to_string() });
-                    break;
-                }
-                _ => {}
-            }
-        }
+                None
+            },
+        )
+        .await;
         if !text_buf.trim().is_empty() {
             trace(&forge, &mission_id, &attempt_id, "text", None, text_buf.trim());
         }
-        let _ = runtime.close_session(&session_id).await;
-        if let Some(err) = failure {
-            trace(&forge, &mission_id, &attempt_id, "status", None, &format!("执行失败：{err}"));
-            return Err(err);
-        }
+        let run = match run {
+            Ok(r) => r,
+            Err(err) => {
+                trace(&forge, &mission_id, &attempt_id, "status", None, &format!("执行失败：{err}"));
+                return Err(err);
+            }
+        };
         trace(&forge, &mission_id, &attempt_id, "status", None, "Agent 已完成，正在提交结果");
         let objective = task.card.objective.as_str();
         let verification_only = matches!(task.card.kind.as_str(), "verify" | "test" | "audit" | "review")
@@ -347,20 +268,19 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         if changed.is_empty() && !verification_only {
             return Err("worker produced no file changes".into());
         }
-        let summary: String = assistant_text.trim().chars().take(400).collect();
+        let summary: String = run.text.trim().chars().take(400).collect();
         svc.execute(
             &mission_id,
             Command::SubmitAttempt {
                 attempt_id: attempt_id.clone(),
                 changed_files: changed,
                 summary,
-                tokens: usage.total as i64,
-                cost_usd: usage.cost_usd,
+                tokens: run.usage.total as i64,
+                cost_usd: run.usage.cost_usd,
             },
             "runner",
             None,
         )?;
-        // W2 scope verification is enforced at submit; accept and merge immediately.
         let accepted_state = svc.execute(&mission_id, Command::AcceptAttempt { attempt_id: attempt_id.clone() }, "runner", None)?;
         let merged = accepted_state.tasks.iter().find(|t| t.id == task.id).map(|t| t.status.clone()).unwrap_or_default();
         trace(&forge, &mission_id, &attempt_id, "status", None, &format!("任务 {} 已提交并合并（状态：{merged}）", task.id));
@@ -371,12 +291,11 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
     result
 }
 
-
 fn maybe_plan(forge: &Arc<Forge>, state: &MissionState) {
     if state.status != super::state::STATUS_RUNNING {
         return;
     }
-    let Some(stage) = state.active_stage() else { return; };
+    let Some(stage) = state.active_stage() else { return };
     if stage.kind != "plan" {
         return;
     }
@@ -441,8 +360,7 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
     );
     tool_router().register(&session_id, gateway);
     let result: Result<(), String> = async {
-        let runtime = shared_runtime(&forge.data_dir).await?;
-        let context = project_context(&workspace, &state);
+        let context = context_for(&workspace, &state);
         let system_prompt = format!(
             "You are the Forge Mission planner. Analyze the goal and the workspace (read-only tools only) and produce a task DAG. Reply with ONLY a JSON object, no prose, no markdown fences:\n{{\"tasks\":[{{\"id\":\"T1\",\"objective\":\"...\",\"dependsOn\":[],\"writeScope\":[\"src/**\"],\"risk\":\"low\",\"verifyLevel\":2}}]}}\nRules: 1-5 tasks; unique ids T1..; dependsOn references only earlier ids; writeScope are concrete repo-relative globs (never '**' or .git/.agent); risk is low|medium|high (high requires verifyLevel>=3); verifyLevel 1-5. Verification-only tasks must say 不修改文件 in the objective. Use project rules and repository map below as context.{}",
             context
@@ -459,96 +377,59 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
             .into_iter()
             .filter(|n| !matches!(n.as_str(), "write_file" | "edit_file" | "replace_symbol_body" | "run_command" | "screenshot" | "web_search" | "mcp_call"))
             .collect();
-        runtime
-            .create_session(SessionCreateParams {
-                session_id: session_id.clone(),
-                workspace_id: "workspace-local".into(),
-                cwd: workspace.to_string_lossy().into_owned(),
-                system_prompt,
-                model: model_for(&state, &forge),
-                thinking_level: state.policy.get("thinkingLevel").and_then(|v| v.as_str()).map(str::to_string).or_else(|| Some("medium".into())),
-                skills: vec![],
-                tools,
-                persistence: None,
-            })
-            .await
-            .map_err(|e| e.to_string())?;
+        let spec = SessionSpec {
+            session_id: session_id.clone(),
+            workspace_id: "workspace-local".into(),
+            cwd: workspace.to_string_lossy().into_owned(),
+            system_prompt,
+            model: resolve_model(&forge, Some(&state.policy)),
+            thinking_level: Some(resolve_thinking(Some(&state.policy), "medium")),
+            skills: vec![],
+            tools,
+            persistence: None,
+        };
         let invocation_id = format!("mission-plan-{}-{}", mission_id, stage_id);
-        let mut rx = runtime.subscribe();
-        let accepted = runtime
-            .prompt_with_images(&session_id, &invocation_id, &user_prompt, vec![])
-            .await
-            .map_err(|e| e.to_string())?;
-        if !accepted.accepted {
-            return Err("runtime rejected planner prompt".into());
-        }
-        let started = Instant::now();
-        let mut text = String::new();
-        let mut failure: Option<String> = None;
         let mut buf = String::new();
         let mut last_flush = Instant::now();
-        loop {
-            if started.elapsed() > Duration::from_secs(180) {
-                let _ = runtime.abort(&session_id).await;
-                failure = Some("planner timed out".into());
-                break;
-            }
-            let event = match tokio::time::timeout(Duration::from_millis(250), rx.recv()).await {
-                Err(_) => continue,
-                Ok(Ok(e)) => e,
-                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
-                Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
-                    failure = Some("runtime event stream closed".into());
-                    break;
-                }
-            };
-            let params = &event.params;
-            if event_field(params, "sessionId") != session_id
-                || event_field(params, "invocationId") != invocation_id
-            {
-                continue;
-            }
-            match event.method.as_str() {
-                "agent.textDelta" => {
-                    let delta = event_field(params, "text");
-                    text.push_str(delta);
-                    buf.push_str(delta);
-                    if last_flush.elapsed() >= Duration::from_millis(700) || buf.chars().count() > 320 {
-                        trace(&forge, &mission_id, &trace_id, "text", None, buf.trim());
-                        buf.clear();
-                        last_flush = Instant::now();
+        let run = run_prompt_session(
+            &forge.data_dir,
+            spec,
+            &invocation_id,
+            &user_prompt,
+            Vec::new(),
+            Duration::from_secs(180),
+            |method, params, _state| {
+                match method {
+                    "agent.textDelta" => {
+                        buf.push_str(event_field(params, "text"));
+                        if last_flush.elapsed() >= Duration::from_millis(700) || buf.chars().count() > 320 {
+                            trace(&forge, &mission_id, &trace_id, "text", None, buf.trim());
+                            buf.clear();
+                            last_flush = Instant::now();
+                        }
                     }
+                    "agent.toolStarted" => {
+                        let name = event_field(params, "name");
+                        trace(&forge, &mission_id, &trace_id, "tool", Some(name), &tool_detail(params));
+                    }
+                    _ => {}
                 }
-                "agent.toolStarted" => {
-                    let name = event_field(params, "name");
-                    let args = params.get("arguments");
-                    let detail = args
-                        .and_then(|a| a.get("path").or_else(|| a.get("pattern")).or_else(|| a.get("file")))
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string)
-                        .unwrap_or_else(|| args.map(|a| a.to_string()).unwrap_or_default());
-                    trace(&forge, &mission_id, &trace_id, "tool", Some(name), &detail.chars().take(180).collect::<String>());
-                }
-                "agent.completed" => break,
-                "agent.aborted" => {
-                    failure = Some("planner aborted".into());
-                    break;
-                }
-                "agent.failed" => {
-                    failure = Some(event_field(params, "error").to_string());
-                    break;
-                }
-                _ => {}
-            }
-        }
+                LoopControl::Continue
+            },
+            |_| None,
+        )
+        .await;
         if !buf.trim().is_empty() {
             trace(&forge, &mission_id, &trace_id, "text", None, buf.trim());
         }
-        let _ = runtime.close_session(&session_id).await;
-        if let Some(err) = failure {
-            trace(&forge, &mission_id, &trace_id, "status", None, &format!("规划失败：{err}"));
-            return Err(err);
-        }
+        let run = match run {
+            Ok(r) => r,
+            Err(err) => {
+                trace(&forge, &mission_id, &trace_id, "status", None, &format!("规划失败：{err}"));
+                return Err(err);
+            }
+        };
+        let text = run.text;
         let start = text.find('{').ok_or_else(|| format!("planner returned no JSON: {}", text.chars().take(120).collect::<String>()))?;
         let end = text.rfind('}').ok_or_else(|| "planner JSON incomplete".to_string())?;
         let parsed: Value = serde_json::from_str(&text[start..=end]).map_err(|e| format!("planner JSON invalid: {e}"))?;

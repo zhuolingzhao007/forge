@@ -227,31 +227,6 @@ export function isActiveStatus(status: string): boolean {
   return ["executing", "running", "verifying", "exploring", "planning", "integrating", "reviewing"].includes(status);
 }
 
-export function teamTaskLabel(status: string): string {
-  switch (status) {
-    case "pending":
-    case "ready":
-    case "waiting_resources": return "等待中";
-    case "waiting_approval": return "待审批";
-    case "waiting_question": return "待回答";
-    case "running": return "执行中";
-    case "verifying": return "验证中";
-    case "succeeded": return "已完成";
-    case "failed": return "失败";
-    case "cancelled": return "已取消";
-    case "blocked": return "已阻塞";
-    case "skipped": return "已跳过";
-    default: return status || "等待中";
-  }
-}
-
-export function teamTaskTone(status: string): "success" | "danger" | "warning" | "accent" | "default" {
-  if (status === "succeeded") return "success";
-  if (status === "failed") return "danger";
-  if (status === "running" || status === "verifying") return "accent";
-  if (status === "waiting_approval" || status === "waiting_question" || status === "blocked" || status === "cancelled") return "warning";
-  return "default";
-}
 
 export function depTone(status: string | undefined): "success" | "danger" | "warning" | "accent" | "default" {
   if (!status) return "default";

@@ -60,9 +60,6 @@ export type UiSettings = {
   model: string;
   projectId: string | null;
   theme: string | null;
-  teamMaxAgents: number;
-  teamVerifyLevel: string;
-  teamVerifyNodes: string;
   contextMode: boolean;
   showShortcutHints: boolean;
   thinkingLevel: string;

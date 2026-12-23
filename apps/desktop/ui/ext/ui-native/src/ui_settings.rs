@@ -9,9 +9,6 @@ pub(crate) struct UiSettings {
     pub(crate) model: Option<String>,
     pub(crate) project_id: Option<String>,
     pub(crate) theme: Option<String>,
-    pub(crate) team_max_agents: Option<u8>,
-    pub(crate) team_verify_level: Option<String>,
-    pub(crate) team_verify_nodes: Option<String>,
     pub(crate) context_mode: Option<bool>,
     pub(crate) show_shortcut_hints: Option<bool>,
     pub(crate) thinking_level: Option<String>,
@@ -27,10 +24,6 @@ pub(crate) fn settings_path(data_dir: &Path) -> PathBuf {
 pub(crate) fn ui_settings_guard() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner())
-}
-
-pub(crate) fn valid_verify_level(v: &str) -> bool {
-    matches!(v, "none" | "L1" | "L2" | "L3" | "L4" | "L5")
 }
 
 pub(crate) fn valid_approval_policy(v: &str) -> bool {
@@ -53,13 +46,6 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
         return UiSettings::default();
     };
     let s = |key: &str| v.get(key).and_then(|x| x.as_str()).filter(|x| !x.is_empty()).map(str::to_string);
-    let team_max_agents = v
-        .get("teamMaxAgents")
-        .and_then(|x| x.as_u64())
-        .filter(|n| (1..=8).contains(n))
-        .map(|n| n as u8);
-    let team_verify_level = s("teamVerifyLevel").filter(|v| valid_verify_level(v));
-    let team_verify_nodes = s("teamVerifyNodes").filter(|v| valid_verify_level(v));
     let context_mode = v.get("contextMode").and_then(|x| x.as_bool());
     let show_shortcut_hints = v.get("showShortcutHints").and_then(|x| x.as_bool());
     let thinking_level = s("thinkingLevel").filter(|v| valid_thinking_level(v));
@@ -69,9 +55,6 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
         model: s("model"),
         project_id: s("projectId"),
         theme: s("theme"),
-        team_max_agents,
-        team_verify_level,
-        team_verify_nodes,
         context_mode,
         show_shortcut_hints,
         thinking_level,
@@ -91,15 +74,6 @@ pub(crate) fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result
     }
     if let Some(theme) = &settings.theme {
         obj.insert("theme".into(), Value::String(theme.clone()));
-    }
-    if let Some(agents) = settings.team_max_agents {
-        obj.insert("teamMaxAgents".into(), json!(agents));
-    }
-    if let Some(level) = &settings.team_verify_level {
-        obj.insert("teamVerifyLevel".into(), Value::String(level.clone()));
-    }
-    if let Some(level) = &settings.team_verify_nodes {
-        obj.insert("teamVerifyNodes".into(), Value::String(level.clone()));
     }
     if let Some(context_mode) = settings.context_mode {
         obj.insert("contextMode".into(), json!(context_mode));
@@ -127,9 +101,6 @@ pub(crate) fn settings_json(settings: &UiSettings) -> Value {
         "model": settings.model.clone().unwrap_or_else(|| "auto".into()),
         "projectId": settings.project_id,
         "theme": settings.theme,
-        "teamMaxAgents": settings.team_max_agents.unwrap_or(2),
-        "teamVerifyLevel": settings.team_verify_level.clone().filter(|v| valid_verify_level(v)).unwrap_or_else(|| "none".into()),
-        "teamVerifyNodes": settings.team_verify_nodes.clone().filter(|v| valid_verify_level(v)).unwrap_or_else(|| "none".into()),
         "contextMode": settings.context_mode.unwrap_or(false),
         "showShortcutHints": settings.show_shortcut_hints.unwrap_or(false),
         "thinkingLevel": settings.thinking_level.clone().filter(|v| valid_thinking_level(v)).unwrap_or_else(|| "medium".into()),

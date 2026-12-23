@@ -920,13 +920,7 @@ pub(crate) async fn run_agent_background(
             ContextItem::new("base-instructions", "instruction", base_instructions, 100, 1.0, true),
             ContextItem::new("objective", "objective", prompt.clone(), 90, 1.0, true),
         ];
-        items.extend(project_instruction_items_for(&workspace, &prompt, 85));
-        if let Some(item) = mentions::mention_items(&workspace, &prompt, 88) {
-            items.push(item);
-        }
-        if let Some(item) = mentions::repo_map_item(&workspace, 80) {
-            items.push(item);
-        }
+        items.extend(crate::services::context::base_context_items(&workspace, &prompt, 85));
         let agent_skill_ids = agent.as_ref().map(|r| r.skills.all()).unwrap_or_default();
         let mut skill_ids: Vec<String> = if !selected_skills.is_empty() {
             selected_skills.iter().take(8).cloned().collect()

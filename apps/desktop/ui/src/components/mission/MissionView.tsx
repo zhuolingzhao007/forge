@@ -1,13 +1,14 @@
-import { Scroll, Text, View, signal } from "nsh";
+import { Text, View, signal } from "nsh";
 import type { InputRef } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import type { MissionAttempt, MissionDetail, MissionInboxItem, MissionSummary, MissionTask } from "../../types";
-import { gateNameLabel, inboxKindLabel, pipelineLabel, relativeTime, stageKindLabel, statusLabel, statusTone, timeHM } from "../../ui/format";
+import { gateNameLabel, inboxKindLabel, pipelineLabel, relativeTime, stageKindLabel, statusLabel, statusTone } from "../../ui/format";
 import { NoticeBar, PageHeader, PageScroll, PageView } from "../../ui/page";
 import { Btn, Chip } from "../../ui/primitives";
 import { Composer } from "../Composer";
+import { TraceList } from "../task/TraceList";
 
 const PIPELINES = ["quick", "standard", "full", "bugfix", "refactor"];
 
@@ -103,19 +104,7 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
         <If when={s.missionTrace().length > 0}>
           <View class="flex-col gap-1.5">
             <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>实时输出</Text>
-            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
-              <Scroll class="flex-col" style={{ maxHeight: 200 }}>
-                <Each of={s.missionTrace().slice(-30)} key={(t) => String(t.id)}>
-                  {(t) => (
-                    <View class="flex-row items-start gap-2 px-3 py-1.5 border-b border-border">
-                      <Text class="font-mono text-[10px] text-faint" style={{ width: 56 }}>{timeHM(t().ts)}</Text>
-                      <Text class="font-mono text-[10.5px] text-muted-foreground" style={{ width: 84 }}>{t().kind === "tool" ? (t().tool || "工具") : t().kind === "text" ? "输出" : "状态"}</Text>
-                      <Text class="text-[11px] text-foreground flex-1" style={{ lineHeight: 16 }}>{t().text}</Text>
-                    </View>
-                  )}
-                </Each>
-              </Scroll>
-            </View>
+            <TraceList items={() => s.missionTrace()} limit={30} maxHeight={200} showAttempt={false} />
           </View>
         </If>
 
@@ -405,18 +394,7 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
         <If when={s.missionTrace().length === 0}>
           <Text class="text-[12px] text-muted-foreground">暂无输出；规划或执行开始后这里会实时显示工具调用与模型输出。</Text>
         </If>
-        <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
-          <Each of={s.missionTrace().slice(-300)} key={(t) => String(t.id)}>
-            {(t) => (
-              <View class="flex-row items-start gap-2 px-3 py-1.5 border-b border-border">
-                <Text class="font-mono text-[10px] text-faint" style={{ width: 56 }}>{timeHM(t().ts)}</Text>
-                <Text class="font-mono text-[10.5px] text-muted-foreground" style={{ width: 84 }}>{t().attemptId}</Text>
-                <Text class="font-mono text-[10.5px] text-muted-foreground" style={{ width: 80 }}>{t().kind === "tool" ? (t().tool || "工具") : t().kind === "text" ? "输出" : "状态"}</Text>
-                <Text class="text-[11px] text-foreground flex-1" style={{ lineHeight: 16 }}>{t().text}</Text>
-              </View>
-            )}
-          </Each>
-        </View>
+        <TraceList items={() => s.missionTrace()} limit={300} maxHeight={520} />
       </If>
 
       <If when={tab() === "graph"}>

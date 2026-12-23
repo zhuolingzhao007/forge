@@ -36,6 +36,7 @@ mod mentions;
 mod memory;
 mod memory_curator;
 mod mission;
+mod services;
 mod model_once;
 mod observability;
 mod review;
@@ -498,22 +499,6 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             if let Some(v) = params.get("theme").and_then(|x| x.as_str()) {
                 if matches!(v, "light" | "dark") {
                     settings.theme = Some(v.to_string());
-                }
-            }
-            if let Some(v) = params.get("teamMaxAgents") {
-                let n = v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()));
-                if let Some(n) = n.filter(|n| (1..=8).contains(n)) {
-                    settings.team_max_agents = Some(n as u8);
-                }
-            }
-            if let Some(v) = params.get("teamVerifyLevel").and_then(|x| x.as_str()) {
-                if valid_verify_level(v) {
-                    settings.team_verify_level = Some(v.to_string());
-                }
-            }
-            if let Some(v) = params.get("teamVerifyNodes").and_then(|x| x.as_str()) {
-                if valid_verify_level(v) {
-                    settings.team_verify_nodes = Some(v.to_string());
                 }
             }
             if let Some(v) = params.get("contextMode").and_then(|x| x.as_bool()) {

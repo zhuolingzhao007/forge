@@ -15,8 +15,6 @@ import {
   statusLabel,
   statusTone,
   strategyLabel,
-  teamTaskLabel,
-  teamTaskTone,
   thinkingLevelLabel,
   toolIcon,
   toolLabel,
@@ -129,19 +127,7 @@ describe("format helpers", () => {
     expect(thinkingLevelLabel(undefined)).toBe("中");
   });
 
-  test("team task labels and tones", () => {
-    expect(teamTaskLabel("pending")).toBe("等待中");
-    expect(teamTaskLabel("waiting_resources")).toBe("等待中");
-    expect(teamTaskLabel("running")).toBe("执行中");
-    expect(teamTaskLabel("succeeded")).toBe("已完成");
-    expect(teamTaskLabel("blocked")).toBe("已阻塞");
-    expect(teamTaskLabel("")).toBe("等待中");
-    expect(teamTaskLabel("other")).toBe("other");
-    expect(teamTaskTone("succeeded")).toBe("success");
-    expect(teamTaskTone("failed")).toBe("danger");
-    expect(teamTaskTone("verifying")).toBe("accent");
-    expect(teamTaskTone("waiting_approval")).toBe("warning");
-    expect(teamTaskTone("pending")).toBe("default");
+  test("dependency tones", () => {
     expect(depTone(undefined)).toBe("default");
     expect(depTone("succeeded")).toBe("success");
     expect(depTone("failed")).toBe("danger");
