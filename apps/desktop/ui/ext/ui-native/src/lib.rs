@@ -454,6 +454,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                 .collect();
             let runs = list_runs_json(&forge)?;
             let _ = mission::service::ensure_recovered(&forge);
+            mission::runner::enable();
             let missions = mission::api::list_json(&forge, None, 100)?;
             let (models, providers) = load_models(&data_dir);
             let settings = {

@@ -378,6 +378,9 @@ export function createAppState() {
   setInterval(() => {
     void pollLive();
   }, 260);
+  setInterval(() => {
+    if (core.missionDetail()?.status === "running") void mission.refreshActiveMission();
+  }, 2000);
 
   return {
     // signals

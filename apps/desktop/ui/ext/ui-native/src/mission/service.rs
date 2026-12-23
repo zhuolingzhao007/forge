@@ -44,6 +44,10 @@ impl MissionService {
         Self { forge: forge.clone() }
     }
 
+    pub(crate) fn forge(&self) -> &Arc<Forge> {
+        &self.forge
+    }
+
     pub(crate) fn storage(&self) -> &Storage {
         self.forge.storage.as_ref()
     }
