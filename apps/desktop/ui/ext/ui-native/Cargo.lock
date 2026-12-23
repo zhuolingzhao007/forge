@@ -554,6 +554,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-mission"
+version = "0.1.0"
+dependencies = [
+ "forge-application",
+ "forge-domain",
+ "forge-store",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "forge-observability"
 version = "0.1.0"
 dependencies = [
@@ -1702,6 +1713,7 @@ dependencies = [
  "forge-execution",
  "forge-intelligence",
  "forge-knowledge",
+ "forge-mission",
  "forge-observability",
  "forge-protocol",
  "forge-runtime",
