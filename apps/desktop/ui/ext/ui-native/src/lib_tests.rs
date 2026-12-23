@@ -356,6 +356,70 @@
     }
 
     #[test]
+    fn nested_instruction_files_are_relevant_selected_compressed_and_indexed() {
+        let dir = std::env::temp_dir().join(format!("forge-nested-rules-{}", now_ms()));
+        std::fs::create_dir_all(dir.join("packages/foo/src")).unwrap();
+        std::fs::create_dir_all(dir.join("packages/bar")).unwrap();
+        std::fs::create_dir_all(dir.join("node_modules/x")).unwrap();
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::write(dir.join("AGENTS.md"), "Root rule: use pnpm.\n").unwrap();
+        let mut foo = String::from("# Foo package\nUse React.\n");
+        for i in 0..200 {
+            foo.push_str(&format!("example line {i}: some verbose description.\n"));
+        }
+        foo.push_str("禁止直接修改 dist 目录。\n");
+        std::fs::write(dir.join("packages/foo/AGENTS.md"), &foo).unwrap();
+        std::fs::write(dir.join("packages/bar/CLAUDE.md"), "# Bar\n必须写测试。\n").unwrap();
+        std::fs::write(dir.join("node_modules/x/AGENTS.md"), "should be ignored\n").unwrap();
+        std::fs::write(dir.join(".git/AGENTS.md"), "should be ignored\n").unwrap();
+
+        let all: Vec<String> = handlers::workspace_instruction_files(&dir).into_iter().map(|f| f.name).collect();
+        assert!(all.contains(&"AGENTS.md".to_string()));
+        assert!(all.contains(&"packages/foo/AGENTS.md".to_string()));
+        assert!(all.contains(&"packages/bar/CLAUDE.md".to_string()));
+        assert!(!all.iter().any(|n| n.contains("node_modules") || n.starts_with(".git")));
+
+        let foo_only = handlers::workspace_instruction_files_for(&dir, &["packages/foo/src/a.ts".to_string()]);
+        let names: Vec<String> = foo_only.iter().map(|f| f.name.clone()).collect();
+        assert!(names.contains(&"packages/foo/AGENTS.md".to_string()));
+        assert!(!names.contains(&"packages/bar/CLAUDE.md".to_string()));
+        let foo_file = foo_only.iter().find(|f| f.name == "packages/foo/AGENTS.md").unwrap();
+        assert!(foo_file.truncated);
+        assert!(foo_file.injected_chars <= handlers::MAX_NESTED_FILE_CHARS);
+        assert!(foo_file.content.contains("禁止直接修改 dist 目录"), "compressed rules keep normative lines: {}", foo_file.content);
+        assert!(foo_file.content.contains("# Foo package"));
+        assert!(!foo_file.content.contains("example line 100"), "verbose examples should be dropped");
+
+        let glob = handlers::workspace_instruction_files_for(&dir, &["packages/foo/**".to_string()]);
+        assert!(glob.iter().any(|f| f.name == "packages/foo/AGENTS.md"));
+
+        let index = handlers::nested_instruction_index(&dir).expect("nested index");
+        assert!(index.contains("packages/foo/AGENTS.md"));
+        assert!(index.contains("packages/bar/CLAUDE.md"));
+        assert!(!index.contains("node_modules"));
+
+        let prompt = "请修改 packages/foo/src/a.ts 里的组件";
+        let items = handlers::project_instruction_items_for(&dir, prompt, 85);
+        assert!(items.iter().any(|i| i.id == "project-instructions:packages/foo/AGENTS.md"));
+        assert!(items.iter().any(|i| i.id == "project-instructions-index"));
+        assert!(!items.iter().any(|i| i.id == "project-instructions:packages/bar/CLAUDE.md"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn smart_compress_rules_falls_back_when_normative_lines_do_not_fit() {
+        let text = "x".repeat(2000);
+        let (content, truncated, mode) = handlers::smart_compress_rules(&text, 200);
+        assert!(truncated);
+        assert_eq!(mode, "head_tail");
+        assert_leq_chars(&content, 200);
+    }
+
+    fn assert_leq_chars(s: &str, max: usize) {
+        assert!(s.chars().count() <= max, "len={} max={max}", s.chars().count());
+    }
+
+    #[test]
     fn compact_route_validates_thread_and_session() {
         let base = std::env::temp_dir().join(format!("forge-compact-route-{}", now_ms()));
         let root = base.join("project");

@@ -473,6 +473,7 @@ export type MissionDetail = {
   attempts: MissionAttempt[];
   gates: MissionGate[];
   inbox: MissionInboxItem[];
+  messages?: MissionMessageItem[];
   createdAt: number;
   updatedAt: number;
   finishedAt: number | null;

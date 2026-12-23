@@ -108,15 +108,28 @@ fn model_for(state: &MissionState, forge: &Forge) -> Option<ModelRef> {
 
 fn project_context(workspace: &std::path::Path, state: &MissionState) -> String {
     let mut ctx = String::new();
-    let rules = crate::handlers::workspace_instructions(workspace);
+    let mut relevant: Vec<String> = Vec::new();
+    for t in state.tasks.iter().filter(|t| !matches!(t.status.as_str(), "stale" | "superseded")) {
+        relevant.extend(t.card.write_scope.iter().cloned());
+        relevant.extend(t.card.read_scope.iter().cloned());
+    }
+    relevant.extend(crate::handlers::extract_relevant_paths(&state.objective));
+    for m in &state.messages {
+        relevant.extend(crate::handlers::extract_relevant_paths(&m.text));
+    }
+    let rules = crate::handlers::workspace_instruction_files_for(workspace, &relevant);
     if !rules.is_empty() {
         ctx.push_str("\n\n[Project rules]\n");
-        for (name, content) in rules {
-            ctx.push_str(&format!("--- {name} ---\n{}\n", content.chars().take(2500).collect::<String>()));
-            if ctx.chars().count() > 6000 {
+        for file in rules {
+            ctx.push_str(&format!("--- {} ---\n{}\n", file.name, file.content));
+            if ctx.chars().count() > 8000 {
                 break;
             }
         }
+    }
+    if let Some(index) = crate::handlers::nested_instruction_index(workspace) {
+        ctx.push_str("\n\n[Nested instruction files index]\n");
+        ctx.push_str(&index);
     }
     if let Some(map) = crate::mentions::repo_map_item(workspace, 80) {
         ctx.push_str("\n\n[Repository map]\n");

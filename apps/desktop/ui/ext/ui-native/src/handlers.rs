@@ -4,26 +4,32 @@ use forge_knowledge::MemoryBriefOptions;
 pub(crate) const INSTRUCTION_FILES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", ".agent/memory.md"];
 pub(crate) const MAX_INSTRUCTION_FILE_CHARS: usize = 8000;
 pub(crate) const MAX_INSTRUCTION_TOTAL_CHARS: usize = 16000;
+const NESTED_INSTRUCTION_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
+const SKIP_INSTRUCTION_DIRS: [&str; 12] = [
+    ".git", ".agent", ".claude", "node_modules", "target", "dist", "build", "vendor", "out", ".next", ".nsh", ".codegraph",
+];
+const MAX_NESTED_INSTRUCTION_FILES: usize = 60;
+const MAX_NESTED_DEPTH: usize = 6;
+pub(crate) const MAX_NESTED_FILE_CHARS: usize = 3000;
+pub(crate) const MAX_NESTED_TOTAL_CHARS: usize = 6000;
+const MAX_NESTED_INDEX_CHARS: usize = 1200;
+const MAX_RELEVANT_PATHS: usize = 30;
 
 /// One project rule file as loaded into prompt context (what was kept and
 /// how it was shortened).
 #[derive(Debug, Clone)]
 pub(crate) struct InstructionFileStatus {
-    pub name: &'static str,
+    pub name: String,
     pub total_chars: usize,
     pub injected_chars: usize,
     pub truncated: bool,
-    /// "full" | "head_tail" | "index_recent"
     pub mode: &'static str,
-    /// For "index_recent": entries listed in the index and inlined in full.
     pub indexed_entries: usize,
     pub recent_entries: usize,
     pub content: String,
 }
 
-/// Shorten `text` to `max_chars` keeping the beginning and the newest end
-/// (`.agent/memory.md` is append-only, so the tail holds the latest lessons).
-pub(crate) fn truncate_keep_ends(text: &str, max_chars: usize) -> (String, bool) {
+fn truncate_keep_ends(text: &str, max_chars: usize) -> (String, bool) {
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= max_chars {
         return (text.to_string(), false);
@@ -189,13 +195,229 @@ fn memory_index_injection(text: &str, max_chars: usize) -> Option<(String, usize
     Some((content, count, recent_count))
 }
 
-/// Project rule files with their sizes and truncation state. Oversized
-/// `.agent/memory.md` is injected as an index + the newest entries in full;
-/// other oversized rule files keep their head and newest tail.
+
+/// Removes HTML comments, trailing whitespace, repeated lines and excess blank lines.
+fn strip_instruction_noise(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("<!--") {
+        out.push_str(&rest[..start]);
+        if let Some(end) = rest[start + 4..].find("-->") {
+            rest = &rest[start + 4 + end + 3..];
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    let mut lines: Vec<String> = Vec::new();
+    let mut blank = 0usize;
+    for line in out.replace("\r\n", "\n").split('\n') {
+        let l = line.trim_end();
+        if l.trim().is_empty() {
+            blank += 1;
+            if blank <= 2 {
+                lines.push(String::new());
+            }
+            continue;
+        }
+        blank = 0;
+        if lines.last().map(|prev| prev == l).unwrap_or(false) {
+            continue;
+        }
+        lines.push(l.to_string());
+    }
+    while lines.last().map(|l| l.is_empty()).unwrap_or(false) {
+        lines.pop();
+    }
+    lines.join("\n")
+}
+
+fn is_normative_line(line: &str) -> bool {
+    let l = line.trim_start();
+    if l.starts_with('#') {
+        return true;
+    }
+    let low = l.to_lowercase();
+    [
+        "must", "should", "never", "do not", "don't", "always", "required", "禁止", "必须", "不要", "不能", "务必",
+        "注意", "一律", "严禁", "约定", "不得",
+    ]
+    .iter()
+    .any(|k| low.contains(k))
+}
+
+/// Fits a rule file into `limit` chars: normalized text when it fits, otherwise
+/// headings + normative lines (MUST/should/禁止/必须…) with omission markers, and
+/// finally head/tail truncation as a fallback.
+pub(crate) fn smart_compress_rules(text: &str, limit: usize) -> (String, bool, &'static str) {
+    let cleaned = strip_instruction_noise(text);
+    let trimmed = cleaned.trim();
+    if trimmed.chars().count() <= limit {
+        return (trimmed.to_string(), false, "full");
+    }
+    let lines: Vec<&str> = trimmed.split('\n').collect();
+    let mut picked: Vec<(usize, &str)> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if i == 0 || is_normative_line(line) {
+            picked.push((i, line));
+        }
+    }
+    let mut built = String::new();
+    let mut last_idx: Option<usize> = None;
+    let mut omitted = 0usize;
+    for (i, line) in &picked {
+        if let Some(prev) = last_idx {
+            if *i > prev + 1 {
+                omitted += *i - prev - 1;
+            }
+        }
+        let sep = if omitted > 0 {
+            format!("\n…（省略 {omitted} 行）…\n")
+        } else if !built.is_empty() {
+            "\n".to_string()
+        } else {
+            String::new()
+        };
+        let candidate = built.chars().count() + sep.chars().count() + line.chars().count();
+        if candidate > limit {
+            break;
+        }
+        built.push_str(&sep);
+        built.push_str(line);
+        omitted = 0;
+        last_idx = Some(*i);
+    }
+    if last_idx.is_some() && built.chars().count() > limit / 3 {
+        return (built, true, "compressed");
+    }
+    let (content, _) = truncate_keep_ends(trimmed, limit);
+    (content, true, "head_tail")
+}
+
+fn discover_nested_instruction_files(root: &Path) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
+        if out.len() >= MAX_NESTED_INSTRUCTION_FILES {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut items: Vec<_> = entries.flatten().collect();
+        items.sort_by_key(|e| e.file_name());
+        for entry in items {
+            if out.len() >= MAX_NESTED_INSTRUCTION_FILES {
+                break;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let path = entry.path();
+            let Ok(ft) = entry.file_type() else { continue };
+            if ft.is_dir() {
+                if depth >= MAX_NESTED_DEPTH {
+                    continue;
+                }
+                if name.starts_with('.') || SKIP_INSTRUCTION_DIRS.contains(&name.as_str()) {
+                    continue;
+                }
+                walk(root, &path, depth + 1, out);
+            } else if ft.is_file() && depth > 0 && NESTED_INSTRUCTION_FILES.contains(&name.as_str()) {
+                if let Ok(rel) = path.strip_prefix(root) {
+                    let rel = rel.to_string_lossy().replace('\\', "/");
+                    if !out.contains(&rel) {
+                        out.push(rel);
+                    }
+                }
+            }
+        }
+    }
+    walk(root, root, 0, &mut out);
+    out.sort_by(|a, b| a.matches('/').count().cmp(&b.matches('/').count()).then(a.cmp(b)));
+    out
+}
+
+/// Converts a scope/glob or file path into the most specific directory prefix
+/// used to match nested instruction files.
+pub(crate) fn normalize_relevant_path(raw: &str) -> String {
+    let mut base = raw
+        .trim()
+        .trim_start_matches('@')
+        .trim_start_matches("./")
+        .replace('\\', "/");
+    let had_glob = base.contains('*') || base.contains('?') || base.contains('{');
+    if let Some(i) = base.find(['*', '?', '{']) {
+        base = base[..i].to_string();
+    }
+    let base = base.trim_end_matches('/');
+    if base.is_empty() {
+        return String::new();
+    }
+    let last = base.rsplit('/').next().unwrap_or(base);
+    if !had_glob && (last.contains('.') || last.ends_with(".md")) {
+        return match base.rfind('/') {
+            Some(i) => base[..i].to_string(),
+            None => String::new(),
+        };
+    }
+    base.to_string()
+}
+
+fn nested_matches(nested_rel: &str, relevant: &[String]) -> bool {
+    let Some(i) = nested_rel.rfind('/') else { return false };
+    let dir = &nested_rel[..i];
+    if dir.is_empty() {
+        return false;
+    }
+    relevant.iter().any(|rel| {
+        let r = rel.trim().trim_start_matches("./").trim_end_matches('/');
+        r == dir || r.starts_with(&format!("{dir}/"))
+    })
+}
+
+/// Extracts file/directory-like tokens (including `@path`) from free text.
+pub(crate) fn extract_relevant_paths(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in text.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                ',' | ';' | '，' | '。' | '；' | '（' | '）' | '(' | ')' | '"' | '\'' | '`' | '[' | ']' | '<' | '>' | '：' | ':'
+            )
+    }) {
+        let tok = raw.trim_matches(|c: char| matches!(c, '.' | '!' | '?'));
+        if tok.is_empty() || tok.len() > 200 {
+            continue;
+        }
+        let t = tok.strip_prefix('@').unwrap_or(tok);
+        let looks_path = t.contains('/')
+            || t.ends_with(".md")
+            || t.ends_with(".ts")
+            || t.ends_with(".tsx")
+            || t.ends_with(".rs")
+            || t.ends_with(".py")
+            || t.ends_with(".json")
+            || t.ends_with(".swift");
+        if looks_path && !out.iter().any(|x| x == t) {
+            out.push(t.to_string());
+            if out.len() >= MAX_RELEVANT_PATHS {
+                break;
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn workspace_instruction_files(root: &Path) -> Vec<InstructionFileStatus> {
+    workspace_instruction_files_for(root, &[])
+}
+
+/// Loads root rule files plus nested AGENTS.md/CLAUDE.md selected by relevance.
+/// Root files are loaded first; nested files are limited to relevant directory
+/// ancestors (or the shallowest few when no paths are known), each compressed
+/// into at most MAX_NESTED_FILE_CHARS and MAX_NESTED_TOTAL_CHARS total.
+pub(crate) fn workspace_instruction_files_for(root: &Path, relevant_paths: &[String]) -> Vec<InstructionFileStatus> {
     let mut out: Vec<InstructionFileStatus> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     let mut total = 0usize;
+
     for rel in INSTRUCTION_FILES {
         let Ok(text) = std::fs::read_to_string(root.join(rel)) else { continue };
         let trimmed = text.trim();
@@ -209,34 +431,117 @@ pub(crate) fn workspace_instruction_files(root: &Path) -> Vec<InstructionFileSta
         }
         let limit = MAX_INSTRUCTION_FILE_CHARS.min(remaining);
         let total_chars = trimmed.chars().count();
-        let (content, mode, indexed_entries, recent_entries) = if total_chars <= limit {
-            (trimmed.to_string(), "full", 0usize, 0usize)
-        } else if rel == ".agent/memory.md" {
-            match memory_index_injection(trimmed, limit) {
-                Some((content, indexed, recent)) => (content, "index_recent", indexed, recent),
-                None => {
-                    let (content, _) = truncate_keep_ends(trimmed, limit);
-                    (content, "head_tail", 0, 0)
-                }
+        let (content, injected_chars, truncated, mode, indexed_entries, recent_entries) = if rel == ".agent/memory.md" {
+            if total_chars <= limit {
+                (trimmed.to_string(), total_chars, false, "full", 0usize, 0usize)
+            } else if let Some((content, indexed, recent)) = memory_index_injection(trimmed, limit) {
+                let n = content.chars().count();
+                (content, n, true, "index_recent", indexed, recent)
+            } else {
+                let (content, _) = truncate_keep_ends(trimmed, limit);
+                let n = content.chars().count();
+                (content, n, true, "head_tail", 0usize, 0usize)
             }
         } else {
-            let (content, _) = truncate_keep_ends(trimmed, limit);
-            (content, "head_tail", 0, 0)
+            let (content, truncated, mode) = smart_compress_rules(trimmed, limit);
+            let n = content.chars().count();
+            (content, n, truncated, mode, 0usize, 0usize)
         };
-        let injected_chars = content.chars().count();
         total += injected_chars;
         out.push(InstructionFileStatus {
-            name: rel,
+            name: rel.to_string(),
             total_chars,
             injected_chars,
-            truncated: injected_chars < total_chars,
+            truncated,
             mode,
             indexed_entries,
             recent_entries,
             content,
         });
     }
+
+    let nested = discover_nested_instruction_files(root);
+    if nested.is_empty() {
+        return out;
+    }
+    let relevant: Vec<String> = relevant_paths
+        .iter()
+        .map(|p| normalize_relevant_path(p))
+        .filter(|p| !p.is_empty())
+        .collect();
+    let selected: Vec<String> = if relevant.is_empty() {
+        nested.iter().take(3).cloned().collect()
+    } else {
+        nested.iter().filter(|n| nested_matches(n, &relevant)).cloned().collect()
+    };
+    let mut nested_total = 0usize;
+    for rel in selected {
+        if total >= MAX_INSTRUCTION_TOTAL_CHARS || nested_total >= MAX_NESTED_TOTAL_CHARS {
+            break;
+        }
+        let Ok(text) = std::fs::read_to_string(root.join(&rel)) else { continue };
+        let trimmed = strip_instruction_noise(&text);
+        let trimmed = trimmed.trim();
+        if trimmed.is_empty() || seen.iter().any(|existing| existing == trimmed) {
+            continue;
+        }
+        seen.push(trimmed.to_string());
+        let remaining = MAX_INSTRUCTION_TOTAL_CHARS
+            .saturating_sub(total)
+            .min(MAX_NESTED_TOTAL_CHARS.saturating_sub(nested_total));
+        let limit = MAX_NESTED_FILE_CHARS.min(remaining);
+        if limit == 0 {
+            break;
+        }
+        let total_chars = text.trim().chars().count();
+        let (content, truncated, mode) = smart_compress_rules(trimmed, limit);
+        let injected_chars = content.chars().count();
+        total += injected_chars;
+        nested_total += injected_chars;
+        out.push(InstructionFileStatus {
+            name: rel,
+            total_chars,
+            injected_chars,
+            truncated,
+            mode,
+            indexed_entries: 0,
+            recent_entries: 0,
+            content,
+        });
+    }
     out
+}
+
+/// Compact index of nested instruction files so agents can read the full file
+/// on demand instead of loading every directory's rules upfront.
+pub(crate) fn nested_instruction_index(root: &Path) -> Option<String> {
+    let nested = discover_nested_instruction_files(root);
+    if nested.is_empty() {
+        return None;
+    }
+    let mut text = String::from("Other nested AGENTS.md / CLAUDE.md files (use read_file when working in those directories):\n");
+    let mut count = 0usize;
+    for rel in nested {
+        let title = std::fs::read_to_string(root.join(&rel))
+            .ok()
+            .and_then(|t| t.lines().find(|l| !l.trim().is_empty()).map(|l| l.trim().chars().take(70).collect::<String>()))
+            .unwrap_or_default();
+        let line = if title.is_empty() {
+            format!("- {rel}\n")
+        } else {
+            format!("- {rel} — {title}\n")
+        };
+        if text.chars().count() + line.chars().count() > MAX_NESTED_INDEX_CHARS {
+            break;
+        }
+        text.push_str(&line);
+        count += 1;
+    }
+    if count == 0 {
+        None
+    } else {
+        Some(text)
+    }
 }
 
 /// Project rule files injected into agent system prompts so workspace conventions
@@ -244,7 +549,7 @@ pub(crate) fn workspace_instruction_files(root: &Path) -> Vec<InstructionFileSta
 pub(crate) fn workspace_instructions(root: &Path) -> Vec<(String, String)> {
     workspace_instruction_files(root)
         .into_iter()
-        .map(|file| (file.name.to_string(), file.content))
+        .map(|file| (file.name, file.content))
         .collect()
 }
 
@@ -262,6 +567,36 @@ pub(crate) fn project_instruction_items(root: &Path, priority: u32) -> Vec<Conte
             )
         })
         .collect()
+}
+
+/// Prompt-aware variant: selects nested instruction files in directories related
+/// to paths mentioned by the user, and adds an on-demand index of the rest.
+pub(crate) fn project_instruction_items_for(root: &Path, prompt: &str, priority: u32) -> Vec<ContextItem> {
+    let relevant = extract_relevant_paths(prompt);
+    let mut items: Vec<ContextItem> = workspace_instruction_files_for(root, &relevant)
+        .into_iter()
+        .map(|file| {
+            ContextItem::new(
+                &format!("project-instructions:{}", file.name),
+                "instruction",
+                format!("Project instructions from {} (follow them unless the user overrides):\n{}", file.name, file.content),
+                priority,
+                1.0,
+                true,
+            )
+        })
+        .collect();
+    if let Some(index) = nested_instruction_index(root) {
+        items.push(ContextItem::new(
+            "project-instructions-index",
+            "reference",
+            index,
+            priority.saturating_sub(5),
+            0.85,
+            false,
+        ));
+    }
+    items
 }
 
 pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, String> {
@@ -585,7 +920,7 @@ pub(crate) async fn run_agent_background(
             ContextItem::new("base-instructions", "instruction", base_instructions, 100, 1.0, true),
             ContextItem::new("objective", "objective", prompt.clone(), 90, 1.0, true),
         ];
-        items.extend(project_instruction_items(&workspace, 85));
+        items.extend(project_instruction_items_for(&workspace, &prompt, 85));
         if let Some(item) = mentions::mention_items(&workspace, &prompt, 88) {
             items.push(item);
         }
