@@ -17,9 +17,11 @@ mod knowledge_store;
 mod lab;
 mod layers;
 mod execution_store;
+mod mission_store;
 mod resume;
 mod runs_store;
 mod teams;
+pub use mission_store::*;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -58,6 +60,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0025_evolution_evidence", include_str!("../../../migrations/0025_evolution_evidence.sql")),
     ("0026_knowledge_memory", include_str!("../../../migrations/0026_knowledge_memory.sql")),
     ("0027_memory_layer", include_str!("../../../migrations/0027_memory_layer.sql")),
+    ("0028_mission_kernel", include_str!("../../../migrations/0028_mission_kernel.sql")),
 ];
 
 pub struct Storage {

@@ -242,7 +242,7 @@ impl Storage {
                 "DELETE FROM run_leases WHERE run_id=?1",
                 "DELETE FROM edit_journal WHERE run_id=?1",
                 "DELETE FROM execution_spans WHERE run_id=?1",
-                "DELETE FROM mission_handoffs WHERE run_id=?1",
+                "DELETE FROM legacy_mission_handoffs WHERE run_id=?1",
                 "DELETE FROM execution_manifests WHERE run_id=?1",
                 "DELETE FROM opportunity_observations WHERE observation_id IN (SELECT id FROM observations WHERE run_id=?1)",
                 "DELETE FROM observations WHERE run_id=?1",

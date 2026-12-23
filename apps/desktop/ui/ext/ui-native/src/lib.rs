@@ -35,6 +35,7 @@ mod history;
 mod mentions;
 mod memory;
 mod memory_curator;
+mod mission;
 mod model_once;
 mod observability;
 mod review;
@@ -443,6 +444,8 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                 .map(|p| json!({"id": p.id, "name": p.name, "root": p.root, "updatedAt": p.updated_at}))
                 .collect();
             let runs = list_runs_json(&forge)?;
+            let _ = mission::service::ensure_recovered(&forge);
+            let missions = mission::api::list_json(&forge, None, 100)?;
             let (models, providers) = load_models(&data_dir);
             let settings = {
                 let _guard = ui_settings_guard();
@@ -456,6 +459,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                 "dataDir": data_dir,
                 "projects": projects,
                 "runs": runs,
+                "missions": missions,
                 "models": models_json(&models),
                 "providers": providers_json(&providers),
                 "settings": settings_json(&settings),
@@ -685,6 +689,10 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         "/knowledge/from_experience" => memory::knowledge_from_experience(&data_dir, &params),
         "/experience_policy" => memory::experience_policy(&data_dir, &params),
         "/memory/curate" => memory::curate(&data_dir, &params),
+        route if route.starts_with("/mission/") => {
+            let forge = forge_for(&data_dir)?;
+            Ok(mission::api::dispatch(&forge, route, &params)?.to_string())
+        }
         other if other.starts_with("/fabric/") || other.starts_with("/graph/") || other.starts_with("/evolution/") || other.starts_with("/lab/") => {
             engineering::handle(other, &params, &data_dir)
         }

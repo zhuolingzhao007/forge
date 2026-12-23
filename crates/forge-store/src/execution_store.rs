@@ -215,7 +215,7 @@ impl Storage {
     pub fn upsert_mission(&self, m: &MissionRecord) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO missions(id, project_id, objective, status, milestones_json, decisions_json, unresolved_json, remaining_budget_json, created_at, updated_at)\n             VALUES (?1,?2,?3,?4,?5,?6,?7,'{}',?8,?9)\n             ON CONFLICT(id) DO UPDATE SET objective=excluded.objective, status=excluded.status, milestones_json=excluded.milestones_json, decisions_json=excluded.decisions_json, unresolved_json=excluded.unresolved_json, updated_at=excluded.updated_at",
+            "INSERT INTO legacy_missions(id, project_id, objective, status, milestones_json, decisions_json, unresolved_json, remaining_budget_json, created_at, updated_at)\n             VALUES (?1,?2,?3,?4,?5,?6,?7,'{}',?8,?9)\n             ON CONFLICT(id) DO UPDATE SET objective=excluded.objective, status=excluded.status, milestones_json=excluded.milestones_json, decisions_json=excluded.decisions_json, unresolved_json=excluded.unresolved_json, updated_at=excluded.updated_at",
             params![m.id, m.project_id, m.objective, m.status, m.milestones_json, m.decisions_json, m.unresolved_json, m.created_at, m.updated_at],
         )?;
         Ok(())
@@ -224,7 +224,7 @@ impl Storage {
     pub fn get_mission(&self, id: &str) -> Result<Option<MissionRecord>, StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, project_id, objective, status, milestones_json, decisions_json, unresolved_json, created_at, updated_at FROM missions WHERE id=?1",
+            "SELECT id, project_id, objective, status, milestones_json, decisions_json, unresolved_json, created_at, updated_at FROM legacy_missions WHERE id=?1",
             params![id],
             |row| Ok(MissionRecord {
                 id: row.get(0)?, project_id: row.get(1)?, objective: row.get(2)?, status: row.get(3)?,
@@ -238,11 +238,11 @@ impl Storage {
         let conn = self.conn.lock().unwrap();
         let mut out = Vec::new();
         if let Some(pid) = project_id {
-            let mut stmt = conn.prepare("SELECT id, project_id, objective, status, milestones_json, decisions_json, unresolved_json, created_at, updated_at FROM missions WHERE project_id=?1 ORDER BY updated_at DESC LIMIT ?2")?;
+            let mut stmt = conn.prepare("SELECT id, project_id, objective, status, milestones_json, decisions_json, unresolved_json, created_at, updated_at FROM legacy_missions WHERE project_id=?1 ORDER BY updated_at DESC LIMIT ?2")?;
             let mapped = stmt.query_map(params![pid, limit as i64], map_mission)?;
             for r in mapped { out.push(r?); }
         } else {
-            let mut stmt = conn.prepare("SELECT id, project_id, objective, status, milestones_json, decisions_json, unresolved_json, created_at, updated_at FROM missions ORDER BY updated_at DESC LIMIT ?1")?;
+            let mut stmt = conn.prepare("SELECT id, project_id, objective, status, milestones_json, decisions_json, unresolved_json, created_at, updated_at FROM legacy_missions ORDER BY updated_at DESC LIMIT ?1")?;
             let mapped = stmt.query_map(params![limit as i64], map_mission)?;
             for r in mapped { out.push(r?); }
         }
@@ -252,7 +252,7 @@ impl Storage {
     pub fn insert_handoff(&self, h: &HandoffRecord) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO mission_handoffs(id, mission_id, run_id, completed_json, remaining_json, decisions_json, contracts_json, evidence_json, workspace_revision, created_at)\n             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            "INSERT INTO legacy_mission_handoffs(id, mission_id, run_id, completed_json, remaining_json, decisions_json, contracts_json, evidence_json, workspace_revision, created_at)\n             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
             params![h.id, h.mission_id, h.run_id, h.completed_json, h.remaining_json, h.decisions_json, h.contracts_json, h.evidence_json, h.workspace_revision, h.created_at],
         )?;
         Ok(())
@@ -261,7 +261,7 @@ impl Storage {
     pub fn latest_handoff(&self, mission_id: &str) -> Result<Option<HandoffRecord>, StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, mission_id, run_id, completed_json, remaining_json, decisions_json, contracts_json, evidence_json, workspace_revision, created_at\n             FROM mission_handoffs WHERE mission_id=?1 ORDER BY created_at DESC LIMIT 1",
+            "SELECT id, mission_id, run_id, completed_json, remaining_json, decisions_json, contracts_json, evidence_json, workspace_revision, created_at\n             FROM legacy_mission_handoffs WHERE mission_id=?1 ORDER BY created_at DESC LIMIT 1",
             params![mission_id],
             |row| Ok(HandoffRecord {
                 id: row.get(0)?, mission_id: row.get(1)?, run_id: row.get(2)?, completed_json: row.get(3)?,
