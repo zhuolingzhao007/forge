@@ -37,7 +37,13 @@ export function Btn(props: {
       case "primary":
         return base + " rounded-[8px] border border-transparent bg-primary px-3 py-[7px] text-primary-foreground hover:opacity-90";
       case "pill":
-        return base + " h-[30px] rounded-[8px] border border-border bg-surface px-2.5 text-foreground hover:border-border-strong hover:bg-surface-2";
+        return (
+          base +
+          " h-[30px] rounded-[8px] border px-2.5 " +
+          (props.active
+            ? "border-primary bg-accent-weak text-accent"
+            : "border-border bg-surface text-foreground hover:border-border-strong hover:bg-surface-2")
+        );
       case "icon":
         return base + " h-[30px] w-[30px] rounded-[8px] text-muted-foreground hover:bg-surface-2 hover:text-foreground";
       case "icon-sm":
