@@ -4,7 +4,7 @@ import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import type { MissionAttempt, MissionDetail, MissionSummary, MissionTask } from "../../types";
 import { relativeTime, statusLabel, statusTone } from "../../ui/format";
-import { NoticeBar, PageContent, PageHeader, PageScroll, PageView } from "../../ui/page";
+import { NoticeBar, PageHeader, PageScroll, PageView } from "../../ui/page";
 import { Btn, Chip } from "../../ui/primitives";
 
 const PIPELINES = ["quick", "standard", "full", "bugfix", "refactor"];
@@ -547,11 +547,12 @@ export function MissionView(props: { state: AppState }) {
         </If>
       </PageHeader>
       <NoticeBar message={() => s.notice()} />
-      <PageContent>
-        <If when={detail() !== null} else={<MissionList s={s} />}>
-          <MissionDetailView s={s} mission={detail() as MissionDetail} />
-        </If>
-      </PageContent>
+      <If when={detail() !== null}>
+        <MissionDetailView s={s} mission={detail() as MissionDetail} />
+      </If>
+      <If when={detail() === null}>
+        <MissionList s={s} />
+      </If>
     </PageView>
   );
 }
