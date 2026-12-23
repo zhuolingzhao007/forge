@@ -451,7 +451,7 @@
         rt.block_on(async {
             let run_id = format!("question-test-{}", now_ms());
             insert_live_run(&run_id, "session-q".into(), run_id.clone(), "executing");
-            let gate = UiQuestionGate { run_id: run_id.clone() };
+            let gate = UiQuestionGate { run_id: run_id.clone(), task_id: None };
             let req = UserQuestionRequest {
                 question: "Which option?".into(),
                 options: vec!["A".into(), "B".into()],
@@ -504,6 +504,86 @@
             assert!(decision.approved);
             assert!(live_map().lock().unwrap().get(&run_id).unwrap().pending_plan.is_none());
             live_map().lock().unwrap().remove(&run_id);
+        });
+    }
+
+    #[test]
+    fn team_worker_question_gate_publishes_on_task_and_clears_after_answer() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let run_id = format!("team-question-test-{}", now_ms());
+            let task_id = format!("team-{run_id}-T1");
+            let task = team::TeamLiveTask {
+                task_id: task_id.clone(),
+                local_id: "T1".into(),
+                objective: "Clarify".into(),
+                kind: "implement".into(),
+                depends_on: Vec::new(),
+                write_scope: Vec::new(),
+                resources: Vec::new(),
+                acceptance_ids: Vec::new(),
+                agent: None,
+                changed_files: Vec::new(),
+                contracts: Vec::new(),
+                status: "running".into(),
+                text: String::new(),
+                summary: String::new(),
+                error: None,
+                started_at: None,
+                finished_at: None,
+                duration_ms: 0,
+                usage: TokenUsage::default(),
+                tools: Vec::new(),
+                pending_approvals: Vec::new(),
+                pending_question: None,
+            };
+            let team = team::TeamLive {
+                run_id: run_id.clone(),
+                running: true,
+                status: "executing".into(),
+                objective: "Goal".into(),
+                plan: json!({}),
+                max_agents: 1,
+                verify_level: None,
+                model: String::new(),
+                started_at: now_ms(),
+                finished_at: None,
+                duration_ms: 0,
+                tasks: vec![task],
+                verification: None,
+                failures: Vec::new(),
+                error: None,
+                change_set: None,
+                dirty_at_start: Vec::new(),
+            };
+            team::team_map().lock().unwrap().insert(run_id.clone(), team);
+            let gate = UiQuestionGate { run_id: run_id.clone(), task_id: Some(task_id.clone()) };
+            let req = UserQuestionRequest {
+                question: "Which option?".into(),
+                options: vec!["A".into(), "B".into()],
+                allow_free_text: true,
+                run_id: Some(run_id.clone()),
+            };
+            let handle = tokio::spawn(async move { gate.ask(&req).await });
+            let mut id = None;
+            for _ in 0..100 {
+                if let Ok(map) = pending_questions().lock() {
+                    if let Some((key, _)) = map.iter().find(|(_, entry)| entry.run_id == run_id) {
+                        id = Some(key.clone());
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let id = id.expect("pending question registered");
+            let task_live = team::team_map().lock().unwrap().get(&run_id).unwrap().tasks[0].clone();
+            assert_eq!(task_live.pending_question.as_ref().unwrap().question, "Which option?");
+            assert!(answer_pending_question(&id, "B".into()));
+            assert_eq!(handle.await.unwrap(), "B");
+            let task_live = team::team_map().lock().unwrap().get(&run_id).unwrap().tasks[0].clone();
+            assert!(task_live.pending_question.is_none());
+            assert!(team::teams_json()[&run_id]["tasks"][0]["pendingQuestion"].is_null());
+            team::team_map().lock().unwrap().remove(&run_id);
         });
     }
 

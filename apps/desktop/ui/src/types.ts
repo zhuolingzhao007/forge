@@ -324,6 +324,7 @@ export type TeamTaskState = {
   usage: Usage;
   tools: LiveTool[];
   pendingApprovals: PendingApproval[];
+  pendingQuestion?: PendingQuestion | null;
 };
 
 export type TeamFailure = {

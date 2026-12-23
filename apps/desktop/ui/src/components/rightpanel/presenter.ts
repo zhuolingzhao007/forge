@@ -166,6 +166,15 @@ function deriveAttention(input: InspectorInput, files: FileRow[], status: string
   if (live?.pendingPlan) {
     out.push({ kind: "plan", label: "计划等待批准", detail: live.pendingPlan.plan.objective || undefined });
   }
+  for (const task of input.teamRun?.tasks || []) {
+    if (task.pendingQuestion) {
+      out.push({
+        kind: "question",
+        label: `等待你的回答（${task.localId}）`,
+        detail: task.pendingQuestion.question || undefined,
+      });
+    }
+  }
   const interrupted =
     !input.busy &&
     !input.teamRun &&
@@ -214,7 +223,17 @@ function deriveCriteria(input: InspectorInput): AcceptanceItem[] {
       if (tasks.length > 0) {
         if (tasks.some((t) => t.status === "failed" || t.status === "blocked" || t.status === "cancelled")) state = "fail";
         else if (tasks.every((t) => t.status === "succeeded")) state = "done";
-        else if (tasks.some((t) => t.status === "running" || t.status === "verifying" || t.status === "waiting_approval")) state = "active";
+        else if (
+          tasks.some(
+            (t) =>
+              t.status === "running" ||
+              t.status === "verifying" ||
+              t.status === "waiting_approval" ||
+              t.status === "waiting_question" ||
+              !!t.pendingQuestion,
+          )
+        )
+          state = "active";
       }
       return { id: c.id, description: c.description, state };
     });

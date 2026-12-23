@@ -27,6 +27,7 @@ pub(crate) struct TeamLiveTask {
     pub(crate) usage: TokenUsage,
     pub(crate) tools: Vec<LiveTool>,
     pub(crate) pending_approvals: Vec<PendingApproval>,
+    pub(crate) pending_question: Option<PendingQuestion>,
 }
 
 impl TeamLiveTask {
@@ -60,6 +61,7 @@ impl TeamLiveTask {
             "usage": self.usage.json(),
             "tools": self.tools.iter().map(|t| t.json()).collect::<Vec<_>>(),
             "pendingApprovals": self.pending_approvals.iter().map(|p| p.json()).collect::<Vec<_>>(),
+            "pendingQuestion": self.pending_question.as_ref().map(|q| q.json()),
         })
     }
 }
@@ -179,6 +181,24 @@ pub(crate) fn task_clear_pending_approval(run_id: &str, task_id: &str, approval_
             task.pending_approvals.retain(|p| p.id != approval_id);
             if task.pending_approvals.is_empty() && task.status == "waiting_approval" {
                 task.status = "running".into();
+            }
+        }
+    });
+}
+
+pub(crate) fn task_add_pending_question(run_id: &str, task_id: &str, pending: PendingQuestion) {
+    update_team(run_id, |team| {
+        if let Some(task) = team.tasks.iter_mut().find(|t| t.task_id == task_id || t.local_id == task_id) {
+            task.pending_question = Some(pending);
+        }
+    });
+}
+
+pub(crate) fn task_clear_pending_question(run_id: &str, task_id: &str, question_id: &str) {
+    update_team(run_id, |team| {
+        if let Some(task) = team.tasks.iter_mut().find(|t| t.task_id == task_id || t.local_id == task_id) {
+            if task.pending_question.as_ref().map(|q| q.id == question_id).unwrap_or(false) {
+                task.pending_question = None;
             }
         }
     });

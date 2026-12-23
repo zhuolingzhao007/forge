@@ -8,6 +8,7 @@ import { Btn, Chip, IconBtn } from "../../ui/primitives";
 import { Composer } from "../Composer";
 import { TeamRunView } from "../team/TeamRunView";
 import { ChatTurn } from "./ChatTurn";
+import { PendingInteractionDock } from "./PendingInteractionDock";
 import { QueuedFollowUp } from "./QueuedFollowUp";
 
 const SUGGESTIONS = [
@@ -277,36 +278,39 @@ export function ChatPanel(props: { state: AppState }) {
         </PageContent>
       </Scroll>
 
-      <Composer
-        s={s}
-        draft={s.draft}
-        inputRef={inputRef}
-        placeholder={s.busy()
-          ? "输入追问，Enter 排队，当前回复结束后自动发送…（输入 @ 引用文件或符号）"
-          : "描述你要完成的任务… 输入 @ 引用文件或符号，例如：修复登录后状态丢失的问题"}
-        busy={s.busy}
-        canStop={true}
-        onSend={() => doSend()}
-        onQueue={() => queueDraft()}
-        onStop={() => void s.cancel()}
-        model={s.model}
-        onModelChange={s.setModel}
-        agent={s.agent}
-        onAgentChange={s.setAgent}
-        thinking={s.thinkingLevel}
-        onThinkingChange={s.setThinkingLevel}
-        policy={s.approvalPolicy}
-        onPolicyChange={(v) => void s.setApprovalPolicy(v)}
-        locked={() => false}
-        attachments={{
-          list: s.attachments,
-          remove: s.removeAttachment,
-          pickFiles: s.pickFiles,
-          pickImages: s.pickImages,
-          pasteClipboard: s.pasteClipboard,
-          handlePaste: s.handlePaste,
-        }}
-      />
+      <View class="relative" style={{ flexShrink: 0, overflow: "visible" }}>
+        <PendingInteractionDock s={s} />
+        <Composer
+          s={s}
+          draft={s.draft}
+          inputRef={inputRef}
+          placeholder={s.busy()
+            ? "输入追问，Enter 排队，当前回复结束后自动发送…（输入 @ 引用文件或符号）"
+            : "描述你要完成的任务… 输入 @ 引用文件或符号，例如：修复登录后状态丢失的问题"}
+          busy={s.busy}
+          canStop={true}
+          onSend={() => doSend()}
+          onQueue={() => queueDraft()}
+          onStop={() => void s.cancel()}
+          model={s.model}
+          onModelChange={s.setModel}
+          agent={s.agent}
+          onAgentChange={s.setAgent}
+          thinking={s.thinkingLevel}
+          onThinkingChange={s.setThinkingLevel}
+          policy={s.approvalPolicy}
+          onPolicyChange={(v) => void s.setApprovalPolicy(v)}
+          locked={() => false}
+          attachments={{
+            list: s.attachments,
+            remove: s.removeAttachment,
+            pickFiles: s.pickFiles,
+            pickImages: s.pickImages,
+            pasteClipboard: s.pasteClipboard,
+            handlePaste: s.handlePaste,
+          }}
+        />
+      </View>
     </PageView>
   );
 }

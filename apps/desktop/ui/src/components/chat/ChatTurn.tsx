@@ -6,9 +6,6 @@ import type { AppState } from "../../store";
 import { liveBlocks } from "../../lib/turns";
 import type {
   ChatTurn as ChatTurnModel,
-  PendingApproval,
-  PendingPlan,
-  PendingQuestion,
   RunPlan,
   VerificationItem,
 } from "../../types";
@@ -17,41 +14,8 @@ import { ActivityDots } from "../../ui/activity";
 import { DiffCard, VerificationCard } from "../../ui/cards";
 import { CopyButton } from "../../ui/copy";
 import { Btn, Chip, inputClass } from "../../ui/primitives";
-import { PlanApprovalCard } from "./PlanApprovalCard";
 import { PlanCard } from "./PlanCard";
-import { QuestionCard } from "./QuestionCard";
 import { TurnBlockView } from "./TurnBlock";
-
-function ApprovalCard(props: { pending: () => PendingApproval; onDecide: (id: string, allow: boolean, remember?: boolean) => void }) {
-  return (
-    <View class="flex-col my-2.5 rounded-[10px] border border-border bg-surface overflow-hidden">
-      <View class="flex-row items-center gap-2 border-b border-border px-3 py-[9px]">
-        <View class="text-warning">
-          <Icon name="shield-check" size={14} />
-        </View>
-        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>需要审批</Text>
-        <Chip label="等待确认" tone="warning" />
-      </View>
-      <View class="flex-col gap-2 px-3 py-2.5">
-        <Text class="text-[12.5px] text-foreground">{props.pending().summary}</Text>
-        <If when={props.pending().path !== ""}>
-          <Text class="font-mono text-[11.5px] text-muted-foreground">{props.pending().path}</Text>
-        </If>
-        <View class="flex-row items-center gap-2 pt-1">
-          <Btn variant="primary" onPress={() => props.onDecide(props.pending().id, true)} testID="approve-allow">
-            <Text class="text-[12.5px] text-primary-foreground" style={{ fontWeight: 550 }}>批准并运行</Text>
-          </Btn>
-          <Btn variant="pill" onPress={() => props.onDecide(props.pending().id, true, true)} testID="approve-remember">
-            <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>总是允许</Text>
-          </Btn>
-          <Btn onPress={() => props.onDecide(props.pending().id, false)} testID="approve-deny">
-            <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>拒绝</Text>
-          </Btn>
-        </View>
-      </View>
-    </View>
-  );
-}
 
 /** One user/agent turn in the conversation thread. */
 export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
@@ -70,12 +34,11 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
     return false;
   };
   const error = () => (isLive() && s.live() ? s.live()!.error : t().error);
-  const pending = () => (isLive() && s.live() ? s.live()!.pendingApproval : t().pendingApproval);
-  const pendingQuestion = () => (isLive() && s.live() ? s.live()!.pendingQuestion ?? null : null);
-  const pendingPlan = () => (isLive() && s.live() ? s.live()!.pendingPlan ?? null : null);
   const statusText = () => {
-    if (pending() !== null || pendingQuestion() !== null || pendingPlan() !== null) return "等待你的确认";
     const live = s.live();
+    if (isLive() && live && (live.pendingApproval !== null || !!live.pendingQuestion || !!live.pendingPlan)) {
+      return "等待你的确认";
+    }
     const raw = (live && live.status) || "正在理解任务并检查项目";
     return raw.replace(/…+$/, "").replace(/\.\.\.$/, "").trim() || "正在处理";
   };
@@ -256,26 +219,6 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
             <VerificationCard item={() => t().verification as VerificationItem} />
           </If>
 
-          <If when={pending() !== null}>
-            <ApprovalCard
-              pending={() => pending() as PendingApproval}
-              onDecide={(id, allow, remember) => void s.approve(id, allow, remember)}
-            />
-          </If>
-
-          <If when={pendingQuestion() !== null}>
-            <QuestionCard
-              question={() => pendingQuestion() as PendingQuestion}
-              onAnswer={(answer) => void s.answerQuestion((pendingQuestion() as PendingQuestion).id, answer)}
-            />
-          </If>
-
-          <If when={pendingPlan() !== null}>
-            <PlanApprovalCard
-              pending={() => pendingPlan() as PendingPlan}
-              onDecide={(id, approved, feedback) => void s.decidePlan(id, approved, feedback)}
-            />
-          </If>
         </View>
       </View>
     </View>

@@ -208,6 +208,7 @@ export function teamTaskLabel(status: string): string {
     case "ready":
     case "waiting_resources": return "等待中";
     case "waiting_approval": return "待审批";
+    case "waiting_question": return "待回答";
     case "running": return "执行中";
     case "verifying": return "验证中";
     case "succeeded": return "已完成";
@@ -223,7 +224,7 @@ export function teamTaskTone(status: string): "success" | "danger" | "warning" |
   if (status === "succeeded") return "success";
   if (status === "failed") return "danger";
   if (status === "running" || status === "verifying") return "accent";
-  if (status === "waiting_approval" || status === "blocked" || status === "cancelled") return "warning";
+  if (status === "waiting_approval" || status === "waiting_question" || status === "blocked" || status === "cancelled") return "warning";
   return "default";
 }
 
@@ -232,6 +233,6 @@ export function depTone(status: string | undefined): "success" | "danger" | "war
   if (status === "succeeded") return "success";
   if (status === "failed") return "danger";
   if (status === "running" || status === "verifying") return "accent";
-  if (status === "waiting_approval" || status === "blocked") return "warning";
+  if (status === "waiting_approval" || status === "waiting_question" || status === "blocked") return "warning";
   return "default";
 }

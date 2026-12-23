@@ -290,6 +290,7 @@ pub(crate) async fn run_team_background(
                 }
             }
             live.pending_approvals.clear();
+            live.pending_question = None;
         });
         if task.status != TaskStatus::Succeeded {
             let local_id = final_internal_to_local
@@ -436,6 +437,7 @@ pub(crate) async fn run_team_background(
         }
     });
     release_approvals_for_run(&run_id);
+    release_questions_for_run(&run_id);
     if let Ok(mut set) = cancel_set().lock() {
         set.remove(&run_id);
     }
@@ -471,6 +473,7 @@ pub(crate) async fn finalize_team_failure(forge: &Arc<Forge>, run_id: &str, err:
                 }
             }
             t.pending_approvals.clear();
+            t.pending_question = None;
         });
     });
     if let Ok(Some(mut run)) = forge.storage.get_run(run_id) {
@@ -481,6 +484,7 @@ pub(crate) async fn finalize_team_failure(forge: &Arc<Forge>, run_id: &str, err:
         set.remove(run_id);
     }
     release_approvals_for_run(run_id);
+    release_questions_for_run(run_id);
 }
 
 async fn run_shift_left_verify(
@@ -693,6 +697,10 @@ pub(crate) async fn execute_team_task(
                 .with_command_allowlist(remembered.command_prefixes.clone())
                 .with_action_allowlist(remembered.actions.clone())
                 .with_sandbox_tier(forge_tools::SandboxTier::parse(&sandbox_tier))
+                .with_question_gate(Arc::new(UiQuestionGate {
+                    run_id: run_id.clone(),
+                    task_id: Some(task_id.clone()),
+                }))
                 .with_team_channel(format!("team:{run_id}"), local_id.clone())
         })
     {
@@ -765,7 +773,7 @@ pub(crate) async fn execute_team_task(
         "a multi-agent team sharing one workspace"
     };
     let mut base_instructions = format!(
-        "You are a Forge worker agent in {workspace_kind}. Read files before editing and pass the sha256 from read_file as expected_hash. Other agents may edit other files at the same time: only write files inside your write scope. You must actually modify files with write_file or edit_file when the task requires changes; finishing without any successful edit fails the task. Share findings or blockers with other tasks via team_publish and read teammates' notes with team_inbox. Never paste whole minified data files into context. Keep changes minimal and report a concise summary.{}",
+        "You are a Forge worker agent in {workspace_kind}. Read files before editing and pass the sha256 from read_file as expected_hash. Other agents may edit other files at the same time: only write files inside your write scope. You must actually modify files with write_file or edit_file when the task requires changes; finishing without any successful edit fails the task. Share findings or blockers with other tasks via team_publish and read teammates' notes with team_inbox. Whenever you need to ask the user anything, call the ask_user tool instead of asking in plain text; it blocks until the user answers. Never paste whole minified data files into context. Keep changes minimal and report a concise summary.{}",
         if context_mode {
             format!("\n\n{CONTEXT_MODE_INSTRUCTIONS}")
         } else {
@@ -1300,6 +1308,7 @@ pub(crate) fn finalize_team_task(
         live.changed_files = changed_files.clone();
         live.contracts = contracts.clone();
         live.pending_approvals.clear();
+        live.pending_question = None;
     });
     let mut final_task = task.clone();
     final_task.status = outcome;

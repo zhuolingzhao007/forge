@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { PendingPlan } from "../../types";
@@ -33,26 +33,30 @@ export function PlanApprovalCard(props: {
           <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 10.5, fontWeight: 650 }}>
             执行步骤（{tasks().length}）
           </Text>
-          <Each of={tasks()} key={(task, i) => (task.localId || "task") + ":" + i}>
-            {(task, index) => (
-              <View class="flex-col gap-[1px] rounded-[7px] border border-border bg-surface-2 px-2 py-[5px]">
-                <Text class="text-[12px] text-foreground">
-                  {index() + 1}. {task().objective || ""}
-                </Text>
-                <If when={(task().dependsOn || []).length > 0 || (task().writeScope || []).length > 0 || !!task().kind}>
-                  <Text class="font-mono text-[10.5px] text-faint truncate">
-                    {[
-                      task().kind || "",
-                      (task().dependsOn || []).length > 0 ? `depends on ${(task().dependsOn || []).join(", ")}` : "",
-                      (task().writeScope || []).length > 0 ? `scope ${(task().writeScope || []).join(", ")}` : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </Text>
-                </If>
-              </View>
-            )}
-          </Each>
+          <Scroll class="flex-col" style={{ maxHeight: 220 }}>
+            <View class="flex-col gap-1">
+              <Each of={tasks()} key={(task, i) => (task.localId || "task") + ":" + i}>
+                {(task, index) => (
+                  <View class="flex-col gap-[1px] rounded-[7px] border border-border bg-surface-2 px-2 py-[5px]">
+                    <Text class="text-[12px] text-foreground">
+                      {index() + 1}. {task().objective || ""}
+                    </Text>
+                    <If when={(task().dependsOn || []).length > 0 || (task().writeScope || []).length > 0 || !!task().kind}>
+                      <Text class="font-mono text-[10.5px] text-faint truncate">
+                        {[
+                          task().kind || "",
+                          (task().dependsOn || []).length > 0 ? `depends on ${(task().dependsOn || []).join(", ")}` : "",
+                          (task().writeScope || []).length > 0 ? `scope ${(task().writeScope || []).join(", ")}` : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </Text>
+                    </If>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </Scroll>
         </View>
         <If when={criteria().length > 0}>
           <View class="flex-col gap-[2px]">

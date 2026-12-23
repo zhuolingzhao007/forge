@@ -484,6 +484,8 @@ pub(crate) fn release_questions_for_run(run_id: &str) {
 
 pub(crate) struct UiQuestionGate {
     pub(crate) run_id: String,
+    /// Set for team workers: the question shows on that task instead of the single-run slot.
+    pub(crate) task_id: Option<String>,
 }
 
 #[async_trait]
@@ -501,7 +503,11 @@ impl UserQuestionGate for UiQuestionGate {
             options: request.options.clone(),
             allow_free_text: request.allow_free_text,
         };
-        update_live(&self.run_id, |l| l.pending_question = Some(pending));
+        if let Some(task_id) = &self.task_id {
+            team::task_add_pending_question(&self.run_id, task_id, pending);
+        } else {
+            update_live(&self.run_id, |l| l.pending_question = Some(pending));
+        }
         let answer = match tokio::time::timeout(Duration::from_secs(1800), rx).await {
             Ok(Ok(v)) if !v.trim().is_empty() => v.trim().to_string(),
             _ => "（用户未回答；请按最佳判断继续，并在回复中说明你的假设）".to_string(),
@@ -509,7 +515,11 @@ impl UserQuestionGate for UiQuestionGate {
         if let Ok(mut map) = pending_questions().lock() {
             map.remove(&id);
         }
-        update_live(&self.run_id, |l| l.pending_question = None);
+        if let Some(task_id) = &self.task_id {
+            team::task_clear_pending_question(&self.run_id, task_id, &id);
+        } else {
+            update_live(&self.run_id, |l| l.pending_question = None);
+        }
         answer
     }
 }

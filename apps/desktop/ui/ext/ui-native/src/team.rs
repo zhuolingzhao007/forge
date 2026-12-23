@@ -379,6 +379,7 @@ async fn plan_team_worker(
 
     tool_router().unregister(&session_id);
     release_approvals_for_run(run_id);
+    release_questions_for_run(run_id);
     if let Ok(mut set) = cancel_set().lock() {
         set.remove(run_id);
     }
@@ -778,6 +779,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             usage: TokenUsage::default(),
             tools: Vec::new(),
             pending_approvals: Vec::new(),
+            pending_question: None,
         })
         .collect();
     let reverse_local: HashMap<String, String> = local_to_internal
@@ -814,6 +816,7 @@ pub(crate) fn start_team_route(data_dir: &Path, params: &Value) -> Result<String
             usage: TokenUsage::default(),
             tools: Vec::new(),
             pending_approvals: Vec::new(),
+            pending_question: None,
         });
     }
     let team = TeamLive {
@@ -1058,6 +1061,7 @@ pub(crate) fn team_detail_json(
             usage,
             tools,
             pending_approvals: Vec::new(),
+            pending_question: None,
         });
     }
     let known_ids: HashSet<String> = live_tasks
@@ -1109,6 +1113,7 @@ pub(crate) fn team_detail_json(
             usage,
             tools: Vec::new(),
             pending_approvals: Vec::new(),
+            pending_question: None,
         });
     }
     let plan_json = json!({

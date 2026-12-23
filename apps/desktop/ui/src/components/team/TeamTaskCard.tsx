@@ -1,12 +1,13 @@
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
-import type { TeamTaskState } from "../../types";
+import type { PendingQuestion, TeamTaskState } from "../../types";
 import { depTone, formatDuration, formatTokens, teamTaskLabel, teamTaskTone, toolIcon } from "../../ui/format";
 import { ActivityDots } from "../../ui/activity";
 import { MarkdownText } from "../../ui/markdown";
 import { Chip } from "../../ui/primitives";
 import { TeamApprovalCard } from "./TeamApprovalCard";
+import { QuestionCard } from "../chat/QuestionCard";
 
 /** 单个团队任务卡片：状态、依赖、工具调用、审批与输出。 */
 export function TeamTaskCard(props: {
@@ -18,10 +19,15 @@ export function TeamTaskCard(props: {
 }) {
   const t = () => props.task();
   const pending = () => t().pendingApprovals || [];
-  const status = () => (pending().length > 0 && t().status !== "succeeded" && t().status !== "failed" ? "waiting_approval" : t().status);
+  const status = () => {
+    if (t().status === "succeeded" || t().status === "failed") return t().status;
+    if (t().pendingQuestion) return "waiting_question";
+    if (pending().length > 0) return "waiting_approval";
+    return t().status;
+  };
   const active = () => {
     const st = status();
-    return st === "running" || st === "verifying" || st === "waiting_approval";
+    return st === "running" || st === "verifying" || st === "waiting_approval" || st === "waiting_question";
   };
   const displayText = () => t().text || t().summary || "";
   const depStatus = (dep: string) => {
@@ -33,7 +39,7 @@ export function TeamTaskCard(props: {
     if (st === "succeeded") return "bg-success border border-success text-primary-foreground";
     if (st === "failed") return "bg-danger border border-danger text-primary-foreground";
     if (st === "running" || st === "verifying") return "bg-accent-weak border border-primary text-primary";
-    if (st === "waiting_approval" || st === "blocked") return "bg-warning-weak border border-warning text-warning";
+    if (st === "waiting_approval" || st === "waiting_question" || st === "blocked") return "bg-warning-weak border border-warning text-warning";
     if (st === "cancelled") return "bg-surface-2 border border-border-strong text-muted-foreground";
     return "border border-border-strong text-muted-foreground";
   };
@@ -59,6 +65,9 @@ export function TeamTaskCard(props: {
           </If>
           <If when={status() === "waiting_approval"}>
             <Icon name="shield-check" size={11} />
+          </If>
+          <If when={status() === "waiting_question"}>
+            <Icon name="message-square" size={11} />
           </If>
           <If when={status() === "blocked"}>
             <Icon name="circle-alert" size={11} />
@@ -115,6 +124,13 @@ export function TeamTaskCard(props: {
             {(approval) => <TeamApprovalCard s={props.s} approval={() => approval()} />}
           </Each>
 
+          <If when={!!t().pendingQuestion}>
+            <QuestionCard
+              question={() => t().pendingQuestion as PendingQuestion}
+              onAnswer={(answer) => void props.s.answerQuestion((t().pendingQuestion as PendingQuestion).id, answer)}
+            />
+          </If>
+
           <If when={(t().tools || []).length > 0}>
             <View class="flex-col gap-[3px]">
               <Each of={t().tools || []} key={(tool, i) => tool.id || tool.name + ":" + i}>
@@ -153,7 +169,7 @@ export function TeamTaskCard(props: {
             <If when={displayText() === ""}>
               <View class="flex-row items-center gap-1.5">
                 <Text class="text-[13px] text-muted-foreground" style={{ lineHeight: 21.5 }}>
-                  {status() === "waiting_approval" ? "等待你的确认" : "Agent 正在处理任务"}
+                  {status() === "waiting_approval" || status() === "waiting_question" ? "等待你的确认" : "Agent 正在处理任务"}
                 </Text>
                 <ActivityDots />
               </View>

@@ -112,7 +112,7 @@ export function createAppState() {
           const viewingTeam = core.teamRunId() === trid && core.teamRun() !== null;
           if (viewingTeam) core.teamRun.set(tv);
           if (tv.running) {
-            const waiting = tv.tasks.some((t) => (t.pendingApprovals || []).length > 0);
+            const waiting = tv.tasks.some((t) => (t.pendingApprovals || []).length > 0 || !!t.pendingQuestion);
             if (!viewingTeam && waiting) {
               core.taskAlerts.update((map) => ({ ...map, [trid]: "needs_input" }));
             }
@@ -193,6 +193,15 @@ export function createAppState() {
     try {
       await api("/answer", { id, answer });
       core.live.update((lv) => (lv && lv.pendingQuestion && lv.pendingQuestion.id === id ? { ...lv, pendingQuestion: null } : lv));
+      const clearTeamQuestion = (tr: TeamRunState | null) => {
+        if (!tr) return tr;
+        return {
+          ...tr,
+          tasks: tr.tasks.map((t) => (t.pendingQuestion && t.pendingQuestion.id === id ? { ...t, pendingQuestion: null } : t)),
+        };
+      };
+      core.teamRun.update(clearTeamQuestion);
+      core.activeTeamRun.update(clearTeamQuestion);
     } catch (err) {
       core.setNotice("回答失败: " + String(err));
     }
