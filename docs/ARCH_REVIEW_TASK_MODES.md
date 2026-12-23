@@ -131,3 +131,8 @@ Mission 内核（`mission/*.rs` 约 5k 行，其中 tests 1.8k）完全放在 NS
 
 - `store.ts`（509 → 366 行）：Memory Center 相关状态与动作抽为 `state/knowledge.ts::createKnowledge(core)`（`knowledgeInstructions/knowledgeManifest/memoryPlaybook` + load/add/update/delete/toggle/experienceStatus/curate/fromExperience）；store 只做组装与导出。
 - 验证：`nsh check` 通过；`nsh test` 176 passed / 2 skipped。
+
+## 13. 收尾说明
+
+- `TaskDetailShell` 以“共享组件组合”方式实现：Chat 与 Mission 已共用 `PageView/PageHeader/NoticeBar`、`Composer`（含项目/模型/思考/审批/附件/@/技能）、`ApprovalCard`、`TraceList`、`format` 状态/阶段/门禁标签、`startTaskPolling` 轮询；不再额外包一层 wrapper 组件。
+- 总结：P0/P1 完成；P2 完成 Mission 内核 crate 化、MissionView/handlers/store 拆分；剩余仅为持续演进（更多页面细节统一、CLI 直接复用 forge-mission）。
