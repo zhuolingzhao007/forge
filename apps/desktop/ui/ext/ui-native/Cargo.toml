@@ -20,6 +20,7 @@ forge-environment = { path = "../../../../../crates/forge-environment" }
 forge-execution = { path = "../../../../../crates/forge-execution" }
 forge-intelligence = { path = "../../../../../crates/forge-intelligence" }
 forge-knowledge = { path = "../../../../../crates/forge-knowledge" }
+forge-mission = { path = "../../../../../crates/forge-mission" }
 forge-evaluation = { path = "../../../../../crates/forge-evaluation" }
 forge-store = { path = "../../../../../crates/forge-store" }
 forge-tools = { path = "../../../../../crates/forge-tools" }

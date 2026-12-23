@@ -1,21 +1,8 @@
-pub mod api;
-pub mod blackboard;
-pub mod decide;
-pub mod events;
-pub mod gates;
-pub mod judge;
-pub mod plan_lint;
-pub mod guard;
-pub mod pipeline;
-pub mod plan;
-pub mod profiles;
-pub mod scheduler;
-pub mod service;
-pub mod state;
-pub mod triage;
-pub mod tournament;
-pub mod redteam;
-pub mod learning;
+//! Mission 2.0 adapter: kernel lives in `forge-mission`; this module keeps the
+//! Pi SDK runtime bridge (planner/worker runner) and re-exports kernel APIs.
+
+pub use forge_mission::*;
+
 pub mod runner;
 
 #[cfg(test)]

@@ -23,6 +23,16 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 /// Enable automatic Pi worker spawning (called once when the desktop app boots).
 pub fn enable() {
     ENABLED.store(true, Ordering::SeqCst);
+    forge_mission::set_schedule_hook(|forge, state| schedule(forge, state));
+}
+
+/// Runs kernel recovery once and re-schedules queued attempts of running missions.
+pub fn ensure_recovered(forge: &Arc<Forge>) -> Result<(), String> {
+    forge_mission::service::ensure_recovered(forge)?;
+    for state in forge_mission::service::running_states(forge)? {
+        auto_schedule(forge, &state);
+    }
+    Ok(())
 }
 
 /// Auto-schedule queued attempts only when the app has enabled the runner.
@@ -260,13 +270,7 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
             }
         };
         trace(&forge, &mission_id, &attempt_id, "status", None, "Agent 已完成，正在提交结果");
-        let objective = task.card.objective.as_str();
-        let verification_only = matches!(task.card.kind.as_str(), "verify" | "test" | "audit" | "review")
-            || objective.contains("不修改")
-            || objective.contains("不要修改")
-            || objective.contains("只读")
-            || objective.contains("核验")
-            || objective.contains("校验");
+        let verification_only = forge_mission::guard::is_verification_only(&task.card);
         if changed.is_empty() && !verification_only {
             return Err("worker produced no file changes".into());
         }

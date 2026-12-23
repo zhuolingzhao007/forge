@@ -263,7 +263,7 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             let variant = p.get("variant").and_then(|v| v.as_str()).unwrap_or("plan_override").to_string();
             let reason = p.get("reason").and_then(|v| v.as_str()).map(str::to_string);
             let child = svc.fork(&parent_id, at_stage_id, variant, reason)?;
-            super::runner::auto_schedule(svc.forge(), &child);
+            super::auto_schedule(svc.forge(), &child);
             Ok(json!({ "mission": child }))
         }
         "/mission/fork/adopt" => {
@@ -366,6 +366,6 @@ fn run_command(svc: &MissionService, p: &Value, command: Command) -> Result<Valu
     let id = id_field(p)?;
     let idem = p.get("idemKey").and_then(|v| v.as_str());
     let state = svc.execute(&id, command, "user", idem)?;
-    super::runner::auto_schedule(svc.forge(), &state);
+    super::auto_schedule(svc.forge(), &state);
     Ok(json!({ "mission": state }))
 }

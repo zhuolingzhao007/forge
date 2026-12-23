@@ -117,7 +117,7 @@ pub struct TournamentState {
     pub id: String,
     pub task_id: String,
     pub mode: String,
-    pub variants: Vec<crate::mission::events::TournamentVariant>,
+    pub variants: Vec<crate::events::TournamentVariant>,
     pub status: String,
     #[serde(default)]
     pub ranking: Vec<String>,
@@ -241,7 +241,7 @@ pub struct BlackboardEntry {
 #[serde(rename_all = "camelCase")]
 pub struct PlanProposalState {
     pub id: String,
-    pub proposal: crate::mission::events::PlanProposal,
+    pub proposal: crate::events::PlanProposal,
     pub status: String,
     pub created_at: i64,
     #[serde(default)]

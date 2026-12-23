@@ -23,6 +23,7 @@ members = [
     "crates/forge-codegraph",
     "crates/forge-observability",
     "crates/forge-host",
+    "crates/forge-mission",
     "crates/forge-nsh",
 ]
 

@@ -103,3 +103,11 @@ Mission 内核（`mission/*.rs` 约 5k 行，其中 tests 1.8k）完全放在 NS
 - **统一 Interaction**：`ApprovalCard` 支持可选标题/按钮文案/自定义 testID/隐藏「总是允许」；Mission Inbox 的可操作项（gateId / proposalId）直接复用 `ApprovalCard`（通过=pass、拒绝=fail），非操作项（triage/env/replan）保留信息行；消息摘要渲染 gate 中文名/计划变更原因。
 - **统一轮询**：新增 `state/polling.ts::startTaskPolling`，store 用单一循环驱动 `/live`（260ms）与运行中 Mission 刷新（每 8 tick ≈ 2s），替代两个独立 setInterval。
 - **验证**：`cargo test ui-native` 93 passed / 2 ignored；`nsh check`；`nsh test` 217 tests（215 passed, 2 skipped）。
+
+## 9. 第五批实施进展（P2 第一步：Mission 内核下沉为 workspace crate）
+
+- 新建 `crates/forge-mission`（workspace 成员）：`events/state/decide/pipeline/scheduler/guard/profiles/gates/judge/plan_lint/plan/blackboard/tournament/redteam/triage/service/learning/api` 全部迁入；测试随内核迁入（40 tests），ui-native 仅保留 Pi runner 桥接与 2 条真实 Pi smoke。
+- 内核独立：去掉 `crate::now_ms` 依赖（自带 `now_ms`），`state` 内引用改为 `crate::events` 等；`ensure_recovered` 不再直接调用 runner，新增 `running_states()`，由 `mission::runner::ensure_recovered` 恢复后重新调度。
+- 调度解耦：`forge-mission::set_schedule_hook/auto_schedule` 钩子由 ui-native `runner::enable()` 注册；内核/API 测试不触发真实 runner。
+- 修复：核验类任务（kind verify/test/audit/review 或目标含 不修改/不要修改/只读/核验/校验）允许空 change set，决定层与 runner 共用 `guard::is_verification_only`，新增内核测试。
+- 验证：`cargo test -p forge-mission` 40 passed；`cargo test ui-native` 54 passed / 2 ignored；两条真实 Pi smoke（`--test-threads=1`）通过；`nsh check` 通过。

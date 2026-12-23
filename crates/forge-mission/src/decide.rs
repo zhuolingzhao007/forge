@@ -325,7 +325,12 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                 tokens: attempt.reserved_tokens,
                 cost_usd: attempt.reserved_cost_usd,
             };
-            match guard::check_changes(&attempt.profile, &task.card.write_scope, changed_files, &locked) {
+            let check_result = if changed_files.is_empty() && guard::is_verification_only(&task.card) {
+                Ok(())
+            } else {
+                guard::check_changes(&attempt.profile, &task.card.write_scope, changed_files, &locked)
+            };
+            match check_result {
                 Ok(()) => {
                     let mut events = vec![
                         MissionEvent::AttemptSubmitted {

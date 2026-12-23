@@ -69,7 +69,7 @@ pub fn validate_report(report: &RedteamReport) -> Result<RedteamVerdict, String>
     })
 }
 
-pub fn needs_redteam(state: &crate::mission::state::MissionState) -> bool {
+pub fn needs_redteam(state: &crate::state::MissionState) -> bool {
     state.tasks.iter().any(|t| t.risk == "high")
         || state
             .policy

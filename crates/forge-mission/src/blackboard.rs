@@ -193,7 +193,7 @@ pub fn post_events(
         });
         if kind == "contract" {
             let diff = diff_contract(&old.value, &value);
-            let consumers: Vec<&crate::mission::state::TaskState> = state
+            let consumers: Vec<&crate::state::TaskState> = state
                 .tasks
                 .iter()
                 .filter(|t| {

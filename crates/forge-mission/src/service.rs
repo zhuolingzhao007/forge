@@ -321,17 +321,22 @@ pub fn ensure_recovered(forge: &Arc<Forge>) -> Result<(), String> {
         seen.insert(key)
     };
     if first {
-        let svc = MissionService::new(forge);
-        svc.recover_running()?;
-        if let Ok(rows) = forge.storage.mission_list(None, 1000) {
-            for row in rows.into_iter().filter(|r| r.status == STATUS_RUNNING) {
-                if let Ok(state) = svc.state(&row.id) {
-                    super::runner::auto_schedule(forge, &state);
-                }
-            }
-        }
+        MissionService::new(forge).recover_running()?;
     }
     Ok(())
+}
+
+/// Returns the current states of all running missions (used by runtimes to
+/// re-schedule queued attempts after recovery).
+pub fn running_states(forge: &Arc<Forge>) -> Result<Vec<MissionState>, String> {
+    let svc = MissionService::new(forge);
+    let mut out = Vec::new();
+    for row in forge.storage.mission_list(None, 1000).map_err(|e| e.to_string())?.into_iter().filter(|r| r.status == STATUS_RUNNING) {
+        if let Ok(state) = svc.state(&row.id) {
+            out.push(state);
+        }
+    }
+    Ok(out)
 }
 
 pub fn mission_summary(row: &MissionRow) -> Value {

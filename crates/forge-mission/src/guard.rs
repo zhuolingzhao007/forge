@@ -249,3 +249,11 @@ mod tests {
         assert!(scopes_overlap(&scope(&["**"]), &scope(&["src/a/**"])));
     }
 }
+
+
+/// Verification-only tasks (or tasks whose objective explicitly says not to edit
+/// files) may complete with an empty change set.
+pub fn is_verification_only(card: &super::events::TaskCard) -> bool {
+    matches!(card.kind.as_str(), "verify" | "test" | "audit" | "review")
+        || ["不修改", "不要修改", "只读", "核验", "校验"].iter().any(|k| card.objective.contains(k))
+}
