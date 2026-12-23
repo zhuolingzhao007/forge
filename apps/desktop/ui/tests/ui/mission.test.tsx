@@ -50,8 +50,63 @@ function detail(status = "draft", overrides: Record<string, unknown> = {}) {
       { id: "standard:verify", kind: "verify", seq: 2, status: "pending", iteration: 0, checkpoint: null },
       { id: "standard:deliver", kind: "deliver", seq: 3, status: "pending", iteration: 0, checkpoint: null },
     ],
-    tasks: [],
-    attempts: [],
+    tasks: [
+      {
+        id: "T1",
+        planVersion: 1,
+        status: status === "draft" ? "ready" : "running",
+        risk: "low",
+        verifyLevel: 2,
+        attempts: status === "draft" ? 0 : 1,
+        branch: null,
+        est: {},
+        card: {
+          id: "T1",
+          objective: "补齐退款对账",
+          kind: "feature",
+          acIds: [],
+          dependsOn: [],
+          readScope: [],
+          writeScope: ["src/refund/**"],
+          contracts: {},
+          risk: "low",
+          verifyLevel: 2,
+          profile: "worker",
+          est: {},
+        },
+      },
+    ],
+    attempts:
+      status === "draft"
+        ? []
+        : [
+            {
+              id: "T1-a1",
+              taskId: "T1",
+              stageId: "standard:plan",
+              role: "worker",
+              profile: "worker",
+              model: null,
+              variant: null,
+              status: "queued",
+              runId: null,
+              tokens: 0,
+              cost: 0,
+              reservedTokens: 1000,
+              reservedCostUsd: 0.1,
+              changedFiles: [],
+              summary: "",
+              reason: null,
+            },
+          ],
+    budgetLedger: {
+      reservedTokens: status === "draft" ? 0 : 1000,
+      spentTokens: 0,
+      reservedCostUsd: status === "draft" ? 0 : 0.1,
+      spentCostUsd: 0,
+      maxTokens: 100000,
+      maxCostUsd: null,
+    },
     gates: [],
     inbox: [],
     createdAt: 1_700_000_000_000,
@@ -84,6 +139,8 @@ describe("Mission Control", () => {
     await app.press("id:mission-open-m1");
     await waitText(app, "给退款服务加对账并补测试");
     expect(textIncludes(app, "plan")).toBe(true);
+    expect(textIncludes(app, "补齐退款对账")).toBe(true);
+    expect(textIncludes(app, "src/refund/**")).toBe(true);
     expect(app.shows("id:mission-start")).toBe(true);
 
     await app.press("id:mission-start");
@@ -92,6 +149,7 @@ describe("Mission Control", () => {
     await waitText(app, "执行中");
     expect(app.shows("id:mission-pause")).toBe(true);
     expect(app.shows("id:mission-start")).toBe(false);
+    expect(textIncludes(app, "T1-a1")).toBe(true);
   });
 
   test("creates a mission from the empty team page and posts the objective", async () => {

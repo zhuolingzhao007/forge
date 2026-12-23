@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::events::MissionEvent;
+use super::events::{MissionEvent, TaskCard};
 
 pub const STATUS_DRAFT: &str = "draft";
 pub const STATUS_RUNNING: &str = "running";
@@ -30,7 +30,7 @@ pub struct StageState {
 pub struct TaskState {
     pub id: String,
     pub plan_version: i64,
-    pub card: Value,
+    pub card: TaskCard,
     pub status: String,
     pub risk: String,
     pub verify_level: i64,
@@ -57,6 +57,27 @@ pub struct AttemptState {
     pub cost: f64,
     pub started_at: Option<i64>,
     pub ended_at: Option<i64>,
+    #[serde(default)]
+    pub reserved_tokens: i64,
+    #[serde(default)]
+    pub reserved_cost_usd: f64,
+    #[serde(default)]
+    pub changed_files: Vec<String>,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetLedger {
+    pub reserved_tokens: i64,
+    pub spent_tokens: i64,
+    pub reserved_cost_usd: f64,
+    pub spent_cost_usd: f64,
+    pub max_tokens: Option<i64>,
+    pub max_cost_usd: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -115,6 +136,8 @@ pub struct MissionState {
     pub last_seq: i64,
     #[serde(default)]
     pub event_count: i64,
+    #[serde(default)]
+    pub budget_ledger: BudgetLedger,
 }
 
 impl MissionState {
@@ -154,6 +177,15 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
             state.status = STATUS_DRAFT.to_string();
             state.policy = policy.clone();
             state.budget = budget.clone();
+            state.budget_ledger = BudgetLedger::default();
+            state.budget_ledger.max_tokens = budget
+                .get("maxTokens")
+                .or_else(|| budget.get("tokens"))
+                .and_then(|v| v.as_i64());
+            state.budget_ledger.max_cost_usd = budget
+                .get("maxCostUsd")
+                .or_else(|| budget.get("costUsd"))
+                .and_then(|v| v.as_f64());
             state.stages = stages
                 .iter()
                 .map(|s| StageState {
@@ -269,6 +301,131 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 item.status = "answered".to_string();
                 item.answer = Some(answer.clone());
                 item.answered_at = Some(ts);
+            }
+        }
+        MissionEvent::TaskAdded { plan_version, task } => {
+            let status = if task.depends_on.is_empty() { "ready" } else { "blocked" };
+            state.tasks.push(TaskState {
+                id: task.id.clone(),
+                plan_version: *plan_version,
+                card: task.clone(),
+                status: status.to_string(),
+                risk: task.risk.clone(),
+                verify_level: task.verify_level as i64,
+                attempts: 0,
+                branch: None,
+                est: task.est.clone(),
+            });
+        }
+        MissionEvent::TaskReady { task_id } => {
+            if let Some(task) = state.tasks.iter_mut().find(|t| &t.id == task_id) {
+                if task.status == "blocked" {
+                    task.status = "ready".to_string();
+                }
+            }
+        }
+        MissionEvent::TaskStarted { task_id } => {
+            if let Some(task) = state.tasks.iter_mut().find(|t| &t.id == task_id) {
+                task.status = "running".to_string();
+            }
+        }
+        MissionEvent::TaskMerged { task_id } => {
+            if let Some(task) = state.tasks.iter_mut().find(|t| &t.id == task_id) {
+                task.status = "merged".to_string();
+            }
+        }
+        MissionEvent::TaskFailed { task_id, .. } => {
+            if let Some(task) = state.tasks.iter_mut().find(|t| &t.id == task_id) {
+                task.status = "failed".to_string();
+            }
+        }
+        MissionEvent::AttemptQueued { attempt } => {
+            if let Some(task) = state.tasks.iter_mut().find(|t| t.id == attempt.task_id) {
+                task.attempts += 1;
+            }
+            state.attempts.push(AttemptState {
+                id: attempt.id.clone(),
+                task_id: Some(attempt.task_id.clone()),
+                stage_id: if attempt.stage_id.is_empty() { None } else { Some(attempt.stage_id.clone()) },
+                role: attempt.role.clone(),
+                profile: attempt.profile.clone(),
+                model: attempt.model.clone(),
+                variant: attempt.variant.clone(),
+                status: "queued".to_string(),
+                run_id: None,
+                snap_start: None,
+                snap_end: None,
+                tokens: 0,
+                cost: 0.0,
+                started_at: None,
+                ended_at: None,
+                reserved_tokens: 0,
+                reserved_cost_usd: 0.0,
+                changed_files: Vec::new(),
+                summary: String::new(),
+                reason: None,
+            });
+        }
+        MissionEvent::AttemptStarted { attempt_id, run_id, snap_start } => {
+            if let Some(attempt) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
+                attempt.status = "running".to_string();
+                attempt.run_id = run_id.clone();
+                attempt.snap_start = snap_start.clone();
+                attempt.started_at = Some(ts);
+            }
+        }
+        MissionEvent::AttemptSubmitted { attempt_id, changed_files, summary } => {
+            if let Some(attempt) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
+                attempt.status = "submitted".to_string();
+                attempt.changed_files = changed_files.clone();
+                attempt.summary = summary.clone();
+                attempt.ended_at = Some(ts);
+                if let Some(task_id) = attempt.task_id.clone() {
+                    if let Some(task) = state.tasks.iter_mut().find(|t| t.id == task_id) {
+                        task.status = "verifying".to_string();
+                    }
+                }
+            }
+        }
+        MissionEvent::AttemptAccepted { attempt_id } => {
+            if let Some(attempt) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
+                attempt.status = "accepted".to_string();
+            }
+        }
+        MissionEvent::AttemptRejected { attempt_id, reason } => {
+            if let Some(attempt) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
+                attempt.status = "rejected".to_string();
+                attempt.reason = Some(reason.clone());
+            }
+        }
+        MissionEvent::AttemptAborted { attempt_id, reason } => {
+            if let Some(attempt) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
+                attempt.status = "aborted".to_string();
+                attempt.reason = Some(reason.clone());
+            }
+        }
+        MissionEvent::BudgetReserved { attempt_id, tokens, cost_usd } => {
+            state.budget_ledger.reserved_tokens += tokens;
+            state.budget_ledger.reserved_cost_usd += cost_usd;
+            if let Some(attempt) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
+                attempt.reserved_tokens += tokens;
+                attempt.reserved_cost_usd += cost_usd;
+            }
+        }
+        MissionEvent::BudgetSpent { attempt_id, tokens, cost_usd } => {
+            state.budget_ledger.spent_tokens += tokens;
+            state.budget_ledger.spent_cost_usd += cost_usd;
+            if let Some(attempt) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
+                attempt.tokens += tokens;
+                attempt.cost += cost_usd;
+            }
+        }
+        MissionEvent::BudgetReleased { attempt_id, tokens, cost_usd } => {
+            state.budget_ledger.reserved_tokens = (state.budget_ledger.reserved_tokens - tokens).max(0);
+            state.budget_ledger.reserved_cost_usd = (state.budget_ledger.reserved_cost_usd - cost_usd).max(0.0);
+            if let Some(attempt) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
+                attempt.reserved_tokens = (attempt.reserved_tokens - tokens).max(0);
+                attempt.reserved_cost_usd = (attempt.reserved_cost_usd - cost_usd).max(0.0);
             }
         }
     }

@@ -4,6 +4,7 @@ use forge_application::Forge;
 use serde_json::{json, Value};
 
 use super::decide::Command;
+use super::events::TaskCard;
 use super::pipeline;
 use super::service::{event_json, mission_summary, MissionService};
 
@@ -90,6 +91,69 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
                 .to_string();
             let answer = p.get("answer").cloned().unwrap_or(Value::Null);
             run_command(&svc, p, Command::AnswerInbox { item_id, answer })
+        }
+        "/mission/tasks/add" => {
+            let plan_version = p.get("planVersion").and_then(|v| v.as_i64()).unwrap_or(1);
+            let tasks_value = p.get("tasks").cloned().unwrap_or(Value::Array(vec![]));
+            let tasks: Vec<TaskCard> =
+                serde_json::from_value(tasks_value).map_err(|e| format!("invalid tasks: {e}"))?;
+            run_command(&svc, p, Command::AddTasks { plan_version, tasks })
+        }
+        "/mission/attempt/start" => {
+            let attempt_id = p
+                .get("attemptId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "attemptId is required".to_string())?
+                .to_string();
+            let run_id = p.get("runId").and_then(|v| v.as_str()).map(str::to_string);
+            let snap_start = p.get("snapStart").and_then(|v| v.as_str()).map(str::to_string);
+            run_command(&svc, p, Command::StartAttempt { attempt_id, run_id, snap_start })
+        }
+        "/mission/attempt/submit" => {
+            let attempt_id = p
+                .get("attemptId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "attemptId is required".to_string())?
+                .to_string();
+            let changed_files: Vec<String> = p
+                .get("changedFiles")
+                .and_then(|v| v.as_array())
+                .map(|arr| arr.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            let summary = p.get("summary").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let tokens = p.get("tokens").and_then(|v| v.as_i64()).unwrap_or(0);
+            let cost_usd = p.get("costUsd").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            run_command(
+                &svc,
+                p,
+                Command::SubmitAttempt { attempt_id, changed_files, summary, tokens, cost_usd },
+            )
+        }
+        "/mission/attempt/accept" => {
+            let attempt_id = p
+                .get("attemptId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "attemptId is required".to_string())?
+                .to_string();
+            run_command(&svc, p, Command::AcceptAttempt { attempt_id })
+        }
+        "/mission/attempt/reject" => {
+            let attempt_id = p
+                .get("attemptId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "attemptId is required".to_string())?
+                .to_string();
+            let reason = p.get("reason").and_then(|v| v.as_str()).unwrap_or("rejected").to_string();
+            run_command(&svc, p, Command::RejectAttempt { attempt_id, reason })
+        }
+        "/mission/attempt/fail" => {
+            let attempt_id = p
+                .get("attemptId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "attemptId is required".to_string())?
+                .to_string();
+            let reason = p.get("reason").and_then(|v| v.as_str()).unwrap_or("failed").to_string();
+            run_command(&svc, p, Command::FailAttempt { attempt_id, reason })
         }
         "/mission/gate" => {
             let gate_id = p

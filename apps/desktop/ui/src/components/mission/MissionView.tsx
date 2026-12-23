@@ -2,7 +2,7 @@ import { Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
-import type { MissionDetail, MissionSummary } from "../../types";
+import type { MissionAttempt, MissionDetail, MissionSummary, MissionTask } from "../../types";
 import { relativeTime, statusLabel, statusTone } from "../../ui/format";
 import { NoticeBar, PageContent, PageHeader, PageScroll, PageView } from "../../ui/page";
 import { Btn, Chip } from "../../ui/primitives";
@@ -187,6 +187,61 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
         </View>
       </View>
 
+      <If when={m().tasks.length > 0}>
+        <View class="flex-col gap-1.5">
+          <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>任务（{m().tasks.length}）</Text>
+          <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
+            <Each of={m().tasks} key={(t) => t.id}>
+              {(t) => (
+                <View class="flex-col gap-1 px-3 py-2.5 border-b border-border">
+                  <View class="flex-row items-center gap-2">
+                    <Text class="font-mono text-[11px] text-muted-foreground">{t().id}</Text>
+                    <Text class="text-[12.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>{t().card.objective}</Text>
+                    <Chip label={statusLabel(t().status)} tone={statusTone(t().status)} />
+                  </View>
+                  <View class="flex-row flex-wrap items-center gap-1.5">
+                    <Text class="text-[11px] text-faint">{t().card.profile} · V{t().verifyLevel} · {t().attempts} 次尝试</Text>
+                    <If when={t().card.dependsOn.length > 0}>
+                      <Text class="text-[11px] text-muted-foreground">依赖 {t().card.dependsOn.join(", ")}</Text>
+                    </If>
+                    <Text class="font-mono text-[10.5px] text-muted-foreground">{t().card.writeScope.join(", ")}</Text>
+                  </View>
+                </View>
+              )}
+            </Each>
+          </View>
+        </View>
+      </If>
+
+      <If when={m().attempts.length > 0}>
+        <View class="flex-col gap-1.5">
+          <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>执行尝试（{m().attempts.length}）</Text>
+          <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
+            <Each of={m().attempts} key={(a) => a.id}>
+              {(a) => (
+                <View class="flex-row items-center gap-2 px-3 py-2 border-b border-border">
+                  <Text class="font-mono text-[11px] text-muted-foreground">{a().id}</Text>
+                  <Text class="text-[11.5px] text-muted-foreground flex-1">{a().profile} · {a().taskId || ""}</Text>
+                  <If when={a().tokens > 0}>
+                    <Text class="text-[11px] text-faint">{a().tokens} tokens</Text>
+                  </If>
+                  <Chip label={statusLabel(a().status)} tone={statusTone(a().status)} />
+                </View>
+              )}
+            </Each>
+          </View>
+        </View>
+      </If>
+
+      <If when={!!m().budgetLedger}>
+        <View class="flex-row flex-wrap items-center gap-2 rounded-[10px] border border-border bg-surface px-3 py-2">
+          <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>预算</Text>
+          <Text class="text-[11.5px] text-muted-foreground">
+            已用 {((m().budgetLedger as { spentCostUsd: number }).spentCostUsd).toFixed(2)} · 预留 {((m().budgetLedger as { reservedCostUsd: number }).reservedCostUsd).toFixed(2)} · {(m().budgetLedger as { spentTokens: number }).spentTokens} tokens
+          </Text>
+        </View>
+      </If>
+
       <If when={m().gates.length > 0}>
         <View class="flex-col gap-1.5">
           <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>门禁</Text>
@@ -259,4 +314,3 @@ export function MissionView(props: { state: AppState }) {
   );
 }
 
-export type { MissionSummary };

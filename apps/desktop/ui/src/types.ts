@@ -321,6 +321,61 @@ export type MissionInboxItem = {
   answeredAt: number | null;
 };
 
+export type MissionTaskCard = {
+  id: string;
+  objective: string;
+  kind: string;
+  acIds: string[];
+  dependsOn: string[];
+  readScope: string[];
+  writeScope: string[];
+  contracts: Record<string, unknown>;
+  risk: string;
+  verifyLevel: number;
+  profile: string;
+  est: Record<string, unknown>;
+};
+
+export type MissionTask = {
+  id: string;
+  planVersion: number;
+  card: MissionTaskCard;
+  status: string;
+  risk: string;
+  verifyLevel: number;
+  attempts: number;
+  branch: string | null;
+  est: Record<string, unknown>;
+};
+
+export type MissionAttempt = {
+  id: string;
+  taskId: string | null;
+  stageId: string | null;
+  role: string;
+  profile: string;
+  model: string | null;
+  variant: string | null;
+  status: string;
+  runId: string | null;
+  tokens: number;
+  cost: number;
+  reservedTokens?: number;
+  reservedCostUsd?: number;
+  changedFiles?: string[];
+  summary?: string;
+  reason?: string | null;
+};
+
+export type MissionBudgetLedger = {
+  reservedTokens: number;
+  spentTokens: number;
+  reservedCostUsd: number;
+  spentCostUsd: number;
+  maxTokens?: number | null;
+  maxCostUsd?: number | null;
+};
+
 export type MissionDetail = {
   id: string;
   projectId: string;
@@ -338,8 +393,8 @@ export type MissionDetail = {
   playbookId: string | null;
   triggerId: string | null;
   stages: MissionStage[];
-  tasks: Record<string, unknown>[];
-  attempts: Record<string, unknown>[];
+  tasks: MissionTask[];
+  attempts: MissionAttempt[];
   gates: MissionGate[];
   inbox: MissionInboxItem[];
   createdAt: number;
@@ -349,6 +404,7 @@ export type MissionDetail = {
   eventCount: number;
   blockingInbox?: number;
   activeStageId?: string | null;
+  budgetLedger?: MissionBudgetLedger;
 };
 
 export type RunDetail = {

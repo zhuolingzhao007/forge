@@ -25,6 +25,59 @@ pub struct InboxSeed {
     pub payload: Value,
 }
 
+
+fn default_kind() -> String {
+    "feature".to_string()
+}
+fn default_risk() -> String {
+    "low".to_string()
+}
+fn default_profile() -> String {
+    "worker".to_string()
+}
+fn default_verify() -> u8 {
+    2
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskCard {
+    pub id: String,
+    pub objective: String,
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub ac_ids: Vec<String>,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    #[serde(default)]
+    pub read_scope: Vec<String>,
+    #[serde(default)]
+    pub write_scope: Vec<String>,
+    #[serde(default)]
+    pub contracts: Value,
+    #[serde(default = "default_risk")]
+    pub risk: String,
+    #[serde(default = "default_verify")]
+    pub verify_level: u8,
+    #[serde(default = "default_profile")]
+    pub profile: String,
+    #[serde(default)]
+    pub est: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AttemptSeed {
+    pub id: String,
+    pub task_id: String,
+    pub stage_id: String,
+    pub role: String,
+    pub profile: String,
+    pub model: Option<String>,
+    pub variant: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MissionEvent {
@@ -79,6 +132,62 @@ pub enum MissionEvent {
         item_id: String,
         answer: Value,
     },
+    TaskAdded {
+        plan_version: i64,
+        task: TaskCard,
+    },
+    TaskReady {
+        task_id: String,
+    },
+    TaskStarted {
+        task_id: String,
+    },
+    TaskMerged {
+        task_id: String,
+    },
+    TaskFailed {
+        task_id: String,
+        reason: String,
+    },
+    AttemptQueued {
+        attempt: AttemptSeed,
+    },
+    AttemptStarted {
+        attempt_id: String,
+        run_id: Option<String>,
+        snap_start: Option<String>,
+    },
+    AttemptSubmitted {
+        attempt_id: String,
+        changed_files: Vec<String>,
+        summary: String,
+    },
+    AttemptAccepted {
+        attempt_id: String,
+    },
+    AttemptRejected {
+        attempt_id: String,
+        reason: String,
+    },
+    AttemptAborted {
+        attempt_id: String,
+        reason: String,
+    },
+    BudgetReserved {
+        attempt_id: String,
+        tokens: i64,
+        cost_usd: f64,
+    },
+    BudgetSpent {
+        attempt_id: String,
+        tokens: i64,
+        cost_usd: f64,
+    },
+    BudgetReleased {
+        attempt_id: String,
+        tokens: i64,
+        cost_usd: f64,
+    },
 }
 
 impl MissionEvent {
@@ -100,6 +209,20 @@ impl MissionEvent {
             MissionEvent::GateFinished { .. } => "gate.finished",
             MissionEvent::InboxOpened { .. } => "inbox.opened",
             MissionEvent::InboxAnswered { .. } => "inbox.answered",
+            MissionEvent::TaskAdded { .. } => "task.added",
+            MissionEvent::TaskReady { .. } => "task.ready",
+            MissionEvent::TaskStarted { .. } => "task.started",
+            MissionEvent::TaskMerged { .. } => "task.merged",
+            MissionEvent::TaskFailed { .. } => "task.failed",
+            MissionEvent::AttemptQueued { .. } => "attempt.queued",
+            MissionEvent::AttemptStarted { .. } => "attempt.started",
+            MissionEvent::AttemptSubmitted { .. } => "attempt.submitted",
+            MissionEvent::AttemptAccepted { .. } => "attempt.accepted",
+            MissionEvent::AttemptRejected { .. } => "attempt.rejected",
+            MissionEvent::AttemptAborted { .. } => "attempt.aborted",
+            MissionEvent::BudgetReserved { .. } => "budget.reserved",
+            MissionEvent::BudgetSpent { .. } => "budget.spent",
+            MissionEvent::BudgetReleased { .. } => "budget.released",
         }
     }
 }

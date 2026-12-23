@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use super::decide::{decide, Command};
 use super::events::MissionEvent;
+use super::scheduler;
 use super::state::{reduce, replay, MissionState, STATUS_RUNNING};
 
 const SNAPSHOT_INTERVAL: i64 = 200;
@@ -154,11 +155,25 @@ impl MissionService {
         let lock = lock_for(id);
         let _guard = lock.lock().unwrap();
         let state = self.load_state(id)?;
-        let events = decide(Some(&state), &command)?;
+        let mut events = decide(Some(&state), &command)?;
         let ts = crate::now_ms();
         let mut post = state.clone();
-        for (i, event) in events.iter().enumerate() {
-            reduce(&mut post, event, state.last_seq + i as i64 + 1, ts);
+        let mut next_seq = state.last_seq + 1;
+        for event in &events {
+            reduce(&mut post, event, next_seq, ts);
+            next_seq += 1;
+        }
+        // Reconcile: schedule ready tasks (and follow-ups unlocked by merges).
+        for _ in 0..16 {
+            let extra = scheduler::reconcile_events(&post);
+            if extra.is_empty() {
+                break;
+            }
+            for event in &extra {
+                reduce(&mut post, event, next_seq, ts);
+                next_seq += 1;
+            }
+            events.extend(extra);
         }
         let new_events: Vec<NewMissionEvent> = events
             .iter()
@@ -201,15 +216,28 @@ impl MissionService {
                 continue;
             }
             let ts = crate::now_ms();
-            let mut events = vec![MissionEvent::MissionPaused { reason: "interrupted".into() }];
+            let mut all_events = vec![MissionEvent::MissionPaused { reason: "interrupted".into() }];
             if state.autonomy >= 2 {
-                events.push(MissionEvent::MissionResumed);
+                all_events.push(MissionEvent::MissionResumed);
             }
             let mut post = state.clone();
-            for (i, event) in events.iter().enumerate() {
-                reduce(&mut post, event, state.last_seq + i as i64 + 1, ts);
+            let mut next_seq = state.last_seq + 1;
+            for event in &all_events {
+                reduce(&mut post, event, next_seq, ts);
+                next_seq += 1;
             }
-            let new_events: Vec<NewMissionEvent> = events
+            for _ in 0..16 {
+                let extra = scheduler::reconcile_events(&post);
+                if extra.is_empty() {
+                    break;
+                }
+                for event in &extra {
+                    reduce(&mut post, event, next_seq, ts);
+                    next_seq += 1;
+                }
+                all_events.extend(extra);
+            }
+            let new_events: Vec<NewMissionEvent> = all_events
                 .iter()
                 .map(|event| NewMissionEvent {
                     ts,
@@ -331,7 +359,7 @@ pub fn projections_from_state(state: &MissionState) -> MissionProjections {
                 id: t.id.clone(),
                 mission_id: mid.clone(),
                 plan_version: t.plan_version,
-                card: t.card.to_string(),
+                card: serde_json::to_string(&t.card).unwrap_or_default(),
                 status: t.status.clone(),
                 risk: t.risk.clone(),
                 verify_level: t.verify_level,

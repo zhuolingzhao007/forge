@@ -350,3 +350,310 @@ fn reducer_is_deterministic_on_repeated_replay() {
     direct.id = id;
     assert_eq!(a, direct);
 }
+
+fn task_card(id: &str, deps: &[&str], scope: &[&str], est: serde_json::Value) -> super::events::TaskCard {
+    serde_json::from_value(json!({
+        "id": id,
+        "objective": format!("task {id}"),
+        "dependsOn": deps,
+        "writeScope": scope,
+        "est": est,
+    }))
+    .unwrap()
+}
+
+fn est(tokens: i64, cost: f64) -> serde_json::Value {
+    json!({ "tokens": tokens, "costUsd": cost })
+}
+
+fn assert_bounds(state: &MissionState, max: usize) {
+    let active_tasks = state
+        .tasks
+        .iter()
+        .filter(|t| t.status == "running" || t.status == "verifying")
+        .count();
+    let active_attempts = state
+        .attempts
+        .iter()
+        .filter(|a| a.status == "queued" || a.status == "running")
+        .count();
+    assert!(active_tasks <= max, "active tasks {active_tasks} > max {max}");
+    assert!(active_attempts <= max, "active attempts {active_attempts} > max {max}");
+}
+
+fn settle_attempt(svc: &MissionService, id: &str, attempt_id: &str, files: &[&str]) -> MissionState {
+    let files: Vec<String> = files.iter().map(|s| s.to_string()).collect();
+    svc.execute(
+        id,
+        Command::StartAttempt { attempt_id: attempt_id.into(), run_id: Some("run-x".into()), snap_start: None },
+        "worker",
+        None,
+    )
+    .unwrap();
+    let state = svc
+        .execute(
+            id,
+            Command::SubmitAttempt {
+                attempt_id: attempt_id.into(),
+                changed_files: files,
+                summary: "done".into(),
+                tokens: 1000,
+                cost_usd: 0.1,
+            },
+            "worker",
+            None,
+        )
+        .unwrap();
+    svc.execute(id, Command::AcceptAttempt { attempt_id: attempt_id.into() }, "kernel", None)
+        .unwrap_or(state)
+}
+
+#[test]
+fn w2_scheduler_bounds_parallelism_and_unlocks_dependents() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let state = svc
+        .create(
+            "proj-1".into(),
+            "".into(),
+            "并行重构".into(),
+            Some("standard".into()),
+            Some(1),
+            json!({"maxAgents": 2}),
+            json!({"maxTokens": 100000}),
+            "user",
+            None,
+        )
+        .unwrap();
+    let id = state.id.clone();
+    let tasks = vec![
+        task_card("T1", &[], &["src/a/**"], est(1000, 0.1)),
+        task_card("T2", &[], &["src/b/**"], est(1000, 0.1)),
+        task_card("T3", &["T1"], &["src/c/**"], est(1000, 0.1)),
+        task_card("T4", &["T2"], &["src/d/**"], est(1000, 0.1)),
+        task_card("T5", &["T3", "T4"], &["src/e/**"], est(1000, 0.1)),
+    ];
+    let state = svc
+        .execute(&id, Command::AddTasks { plan_version: 1, tasks }, "kernel", None)
+        .unwrap();
+    assert_eq!(state.tasks.len(), 5);
+    assert_eq!(state.tasks[0].status, "ready");
+    assert_eq!(state.tasks[2].status, "blocked");
+    // Draft missions do not dispatch workers yet.
+    assert_eq!(state.attempts.len(), 0);
+
+    let state = svc.execute(&id, Command::Start, "user", None).unwrap();
+    assert_bounds(&state, 2);
+    let queued: Vec<&str> = state.attempts.iter().filter(|a| a.status == "queued").map(|a| a.id.as_str()).collect();
+    assert_eq!(queued.len(), 2, "queued: {queued:?}");
+    assert!(queued.contains(&"T1-a1") && queued.contains(&"T2-a1"));
+    assert_eq!(state.budget_ledger.reserved_tokens, 2000);
+    assert_eq!(state.budget_ledger.reserved_cost_usd.to_bits(), 0.2f64.to_bits());
+
+    // T1 submits in scope, then accepts; T3 unlocks while T2 is still running.
+    let after_t1 = settle_attempt(&svc, &id, "T1-a1", &["src/a/x.rs"]);
+    assert_eq!(after_t1.tasks[0].status, "merged");
+    assert_eq!(after_t1.budget_ledger.spent_tokens, 1000);
+    assert_eq!(after_t1.budget_ledger.reserved_tokens, 2000);
+    assert_eq!(after_t1.attempts.iter().filter(|a| a.status == "queued").count(), 2);
+    assert_bounds(&after_t1, 2);
+    let after_t1 = svc
+        .execute(
+            &id,
+            Command::SubmitAttempt {
+                attempt_id: "T1-a1".into(),
+                changed_files: vec!["src/a/x.rs".into()],
+                summary: "ok".into(),
+                tokens: 1000,
+                cost_usd: 0.1,
+            },
+            "worker",
+            None,
+        )
+        .unwrap_err();
+    assert!(after_t1.contains("submitted") || after_t1.contains("rejected") || after_t1.contains("expected"));
+
+    // T2 finishes; T4 unlocks. Then T3, T4 finish and T5 unlocks.
+    let after_t2 = settle_attempt(&svc, &id, "T2-a1", &["src/b/x.rs"]);
+    assert_eq!(after_t2.tasks[1].status, "merged");
+    assert!(after_t2.tasks[3].status == "running");
+    assert_bounds(&after_t2, 2);
+    let _ = settle_attempt(&svc, &id, "T3-a1", &["src/c/x.rs"]);
+    let after_t4 = settle_attempt(&svc, &id, "T4-a1", &["src/d/x.rs"]);
+    assert_eq!(after_t4.tasks[3].status, "merged");
+    assert!(after_t4.tasks[4].status == "running");
+    let final_state = settle_attempt(&svc, &id, "T5-a1", &["src/e/x.rs"]);
+    assert!(final_state.tasks.iter().all(|t| t.status == "merged"));
+    assert!(final_state.attempts.iter().all(|a| a.status == "accepted"));
+    assert_eq!(final_state.budget_ledger.reserved_tokens, 0);
+    assert_eq!(final_state.budget_ledger.spent_tokens, 5000);
+    let events = svc.events(&id, 0).unwrap();
+    let ready_count = events.iter().filter(|e| e.event_type == "task.ready").count();
+    assert_eq!(ready_count, 3);
+    let merged_count = events.iter().filter(|e| e.event_type == "task.merged").count();
+    assert_eq!(merged_count, 5);
+}
+
+#[test]
+fn w2_out_of_scope_and_locked_changes_fail_attempts_without_merge() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let state = svc
+        .create(
+            "proj-1".into(),
+            "".into(),
+            "越界校验".into(),
+            Some("standard".into()),
+            Some(1),
+            json!({"maxAgents": 1}),
+            json!({"maxTokens": 100000}),
+            "user",
+            None,
+        )
+        .unwrap();
+    let id = state.id.clone();
+    let tasks = vec![
+        task_card("T1", &[], &["src/a/**"], est(1000, 0.1)),
+        task_card("T2", &[], &["src/b/**"], est(1000, 0.1)),
+        task_card("T3", &["T1"], &["src/c/**"], est(1000, 0.1)),
+    ];
+    svc.execute(&id, Command::AddTasks { plan_version: 1, tasks }, "kernel", None).unwrap();
+    let state = svc.execute(&id, Command::Start, "user", None).unwrap();
+    assert_eq!(state.attempts.len(), 1);
+    assert_eq!(state.attempts[0].id, "T1-a1");
+
+    // T1 writes outside its scope: rejected, task fails, reservation released, T2 gets the slot.
+    svc.execute(
+        &id,
+        Command::StartAttempt { attempt_id: "T1-a1".into(), run_id: None, snap_start: None },
+        "worker",
+        None,
+    )
+    .unwrap();
+    let state = svc
+        .execute(
+            &id,
+            Command::SubmitAttempt {
+                attempt_id: "T1-a1".into(),
+                changed_files: vec!["src/evil/x.rs".into()],
+                summary: "oops".into(),
+                tokens: 1000,
+                cost_usd: 0.1,
+            },
+            "worker",
+            None,
+        )
+        .unwrap();
+    assert_eq!(state.attempts[0].status, "rejected");
+    assert!(state.attempts[0].reason.as_deref().unwrap_or("").contains("out of write scope"));
+    assert_eq!(state.tasks[0].status, "failed");
+    assert_eq!(state.tasks[2].status, "blocked");
+    assert_eq!(state.budget_ledger.reserved_tokens, 1000);
+    assert_eq!(state.budget_ledger.spent_tokens, 0);
+
+    // T2 was scheduled by reconcile; submitting a locked path fails the same way.
+    let t2 = state.attempts.iter().find(|a| a.task_id.as_deref() == Some("T2")).unwrap().id.clone();
+    svc.execute(&id, Command::StartAttempt { attempt_id: t2.clone(), run_id: None, snap_start: None }, "worker", None).unwrap();
+    let state = svc
+        .execute(
+            &id,
+            Command::SubmitAttempt {
+                attempt_id: t2,
+                changed_files: vec![".git/config".into()],
+                summary: "drop".into(),
+                tokens: 1000,
+                cost_usd: 0.1,
+            },
+            "worker",
+            None,
+        )
+        .unwrap();
+    assert_eq!(state.tasks[1].status, "failed");
+    assert!(state.attempts.iter().all(|a| a.status == "rejected"));
+    assert_eq!(state.budget_ledger.reserved_tokens, 0);
+    assert_eq!(state.tasks[2].status, "blocked");
+}
+
+#[test]
+fn w2_budget_limits_dispatch() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let state = svc
+        .create(
+            "proj-1".into(),
+            "".into(),
+            "预算限制".into(),
+            Some("standard".into()),
+            Some(1),
+            json!({"maxAgents": 3}),
+            json!({"maxCostUsd": 1.0}),
+            "user",
+            None,
+        )
+        .unwrap();
+    let id = state.id.clone();
+    let tasks = vec![
+        task_card("T1", &[], &["src/a/**"], est(1000, 0.8)),
+        task_card("T2", &[], &["src/b/**"], est(1000, 0.8)),
+    ];
+    svc.execute(&id, Command::AddTasks { plan_version: 1, tasks }, "kernel", None).unwrap();
+    let state = svc.execute(&id, Command::Start, "user", None).unwrap();
+    assert_eq!(state.attempts.len(), 1, "only one task fits the budget");
+    assert_eq!(state.tasks[0].status, "running");
+    assert_eq!(state.tasks[1].status, "ready");
+    // Failed attempt releases reservation; the other task still exceeds the remaining budget.
+    svc.execute(&id, Command::StartAttempt { attempt_id: "T1-a1".into(), run_id: None, snap_start: None }, "worker", None).unwrap();
+    let state = svc
+        .execute(&id, Command::FailAttempt { attempt_id: "T1-a1".into(), reason: "boom".into() }, "worker", None)
+        .unwrap();
+    assert_eq!(state.tasks[0].status, "failed");
+    // Releasing T1's reservation lets T2 (0.8 <= max 1.0) schedule.
+    assert_eq!(state.tasks[1].status, "running");
+    assert_eq!(state.attempts.len(), 2);
+    assert_eq!(state.budget_ledger.reserved_cost_usd, 0.8);
+}
+
+#[test]
+fn w2_api_add_tasks_and_attempt_flow() {
+    let forge = test_forge();
+    let project = forge_domain::Project {
+        id: forge_domain::ProjectId::from("proj-1"),
+        name: "demo".into(),
+        root: "/tmp/demo".into(),
+        created_at: 1,
+        updated_at: 1,
+    };
+    forge.storage.upsert_project(&project).unwrap();
+    let created = api::dispatch(
+        &forge,
+        "/mission/create",
+        &json!({
+            "projectId": "proj-1",
+            "objective": "任务流",
+            "policy": {"maxAgents": 1},
+            "budget": {"maxTokens": 100000}
+        }),
+    )
+    .unwrap();
+    let id = created["mission"]["id"].as_str().unwrap().to_string();
+    let task = json!({
+        "id": "T1", "objective": "do it", "writeScope": ["src/a/**"], "est": {"tokens": 1000, "costUsd": 0.1}
+    });
+    api::dispatch(&forge, "/mission/tasks/add", &json!({"id": id, "tasks": [task]})).unwrap();
+    api::dispatch(&forge, "/mission/start", &json!({"id": id})).unwrap();
+    let detail = api::dispatch(&forge, "/mission/detail", &json!({"id": id})).unwrap();
+    assert_eq!(detail["mission"]["tasks"][0]["status"], "running");
+    let attempt_id = detail["mission"]["attempts"][0]["id"].as_str().unwrap().to_string();
+    api::dispatch(&forge, "/mission/attempt/start", &json!({"id": id, "attemptId": attempt_id})).unwrap();
+    let submitted = api::dispatch(
+        &forge,
+        "/mission/attempt/submit",
+        &json!({"id": id, "attemptId": attempt_id, "changedFiles": ["src/a/x.rs"], "summary": "done", "tokens": 1000, "costUsd": 0.1}),
+    )
+    .unwrap();
+    assert_eq!(submitted["mission"]["tasks"][0]["status"], "verifying");
+    let accepted = api::dispatch(&forge, "/mission/attempt/accept", &json!({"id": id, "attemptId": attempt_id})).unwrap();
+    assert_eq!(accepted["mission"]["tasks"][0]["status"], "merged");
+    assert_eq!(accepted["mission"]["attempts"][0]["status"], "accepted");
+    assert_eq!(accepted["mission"]["budgetLedger"]["spentTokens"], 1000);
+}
