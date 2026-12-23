@@ -111,6 +111,53 @@ pub struct InboxState {
     pub answered_at: Option<i64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TournamentState {
+    pub id: String,
+    pub task_id: String,
+    pub mode: String,
+    pub variants: Vec<crate::mission::events::TournamentVariant>,
+    pub status: String,
+    #[serde(default)]
+    pub ranking: Vec<String>,
+    #[serde(default)]
+    pub winner_attempt_id: Option<String>,
+    #[serde(default)]
+    pub rationale: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FindingState {
+    pub id: String,
+    pub source: String,
+    pub category: String,
+    pub severity: String,
+    #[serde(default)]
+    pub target: Option<String>,
+    pub message: String,
+    #[serde(default)]
+    pub evidence: Option<String>,
+    pub status: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RegressionTestState {
+    pub id: String,
+    #[serde(default)]
+    pub attack_id: Option<String>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    pub kind: String,
+    #[serde(default)]
+    pub repro: Option<String>,
+    pub created_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MissionState {
@@ -150,6 +197,16 @@ pub struct MissionState {
     pub plan_proposals: Vec<PlanProposalState>,
     #[serde(default)]
     pub triage: Vec<TriageRecord>,
+    #[serde(default)]
+    pub tournaments: Vec<TournamentState>,
+    #[serde(default)]
+    pub findings: Vec<FindingState>,
+    #[serde(default)]
+    pub regression_tests: Vec<RegressionTestState>,
+    #[serde(default)]
+    pub fork_variant: Option<String>,
+    #[serde(default)]
+    pub fork_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -536,8 +593,13 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 attempt.summary = summary.clone();
                 attempt.ended_at = Some(ts);
                 if let Some(task_id) = attempt.task_id.clone() {
+                    let in_tournament = state.tournaments.iter().any(|t| {
+                        t.task_id == task_id && matches!(t.status.as_str(), "running" | "judging")
+                    });
                     if let Some(task) = state.tasks.iter_mut().find(|t| t.id == task_id) {
-                        task.status = "verifying".to_string();
+                        if !in_tournament {
+                            task.status = "verifying".to_string();
+                        }
                     }
                 }
             }
@@ -650,6 +712,128 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 repro: repro.clone(),
                 created_at: ts,
             });
+        }
+        MissionEvent::TournamentStarted {
+            tournament_id,
+            task_id,
+            mode,
+            variants,
+        } => {
+            state.tournaments.push(TournamentState {
+                id: tournament_id.clone(),
+                task_id: task_id.clone(),
+                mode: mode.clone(),
+                variants: variants.clone(),
+                status: "running".into(),
+                ranking: Vec::new(),
+                winner_attempt_id: None,
+                rationale: None,
+                created_at: ts,
+            });
+        }
+        MissionEvent::TournamentJudging { tournament_id } => {
+            if let Some(t) = state.tournaments.iter_mut().find(|t| &t.id == tournament_id) {
+                if t.status == "running" {
+                    t.status = "judging".into();
+                }
+            }
+        }
+        MissionEvent::TournamentJudged {
+            tournament_id,
+            ranking,
+            winner_attempt_id,
+            rationale,
+        } => {
+            if let Some(t) = state.tournaments.iter_mut().find(|t| &t.id == tournament_id) {
+                t.status = "judged".into();
+                t.ranking = ranking.clone();
+                t.winner_attempt_id = Some(winner_attempt_id.clone());
+                t.rationale = rationale.clone();
+            }
+        }
+        MissionEvent::AttemptSuperseded { attempt_id } => {
+            if let Some(a) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
+                a.status = "superseded".into();
+            }
+        }
+        MissionEvent::FindingOpened { finding } => {
+            state.findings.push(FindingState {
+                id: finding.id.clone(),
+                source: finding.source.clone(),
+                category: finding.category.clone(),
+                severity: finding.severity.clone(),
+                target: finding.target.clone(),
+                message: finding.message.clone(),
+                evidence: finding.evidence.clone(),
+                status: "open".into(),
+                created_at: ts,
+            });
+        }
+        MissionEvent::RegressionTestAdded { test } => {
+            state.regression_tests.push(RegressionTestState {
+                id: test.id.clone(),
+                attack_id: test.attack_id.clone(),
+                task_id: test.task_id.clone(),
+                kind: test.kind.clone(),
+                repro: test.repro.clone(),
+                created_at: ts,
+            });
+        }
+        MissionEvent::MissionForked {
+            parent_id,
+            fork_seq,
+            variant,
+            reason,
+            at_stage_id,
+            budget,
+        } => {
+            state.parent_id = Some(parent_id.clone());
+            state.fork_seq = Some(*fork_seq);
+            state.fork_variant = Some(variant.clone());
+            state.fork_reason = reason.clone();
+            state.budget = budget.clone();
+            if !state.policy.is_object() {
+                state.policy = serde_json::json!({});
+            }
+            state.policy["forkVariant"] = serde_json::json!(variant);
+            if let Some(at) = at_stage_id {
+                state.policy["forkAtStage"] = serde_json::json!(at);
+            }
+            let ledger = &mut state.budget_ledger;
+            ledger.max_tokens = budget.get("maxTokens").and_then(|v| v.as_i64()).or_else(|| budget.get("tokens").and_then(|v| v.as_i64()));
+            ledger.max_cost_usd = budget.get("maxCostUsd").and_then(|v| v.as_f64()).or_else(|| budget.get("costUsd").and_then(|v| v.as_f64()));
+            ledger.reserved_tokens = 0;
+            ledger.spent_tokens = 0;
+            ledger.reserved_cost_usd = 0.0;
+            ledger.spent_cost_usd = 0.0;
+            if matches!(state.status.as_str(), "completed" | "failed" | "cancelled") {
+                state.status = STATUS_PAUSED.into();
+                state.pause_reason = Some("forked".into());
+                state.finished_at = None;
+            }
+        }
+        MissionEvent::ForkAdopted { snapshot, .. } => {
+            if let Ok(child) = serde_json::from_value::<MissionState>(snapshot.clone()) {
+                state.stages = child.stages;
+                state.tasks = child.tasks;
+                state.attempts = child.attempts;
+                state.gates = child.gates;
+                state.inbox = child.inbox;
+                state.blackboard = child.blackboard;
+                state.plan_version = child.plan_version;
+                state.plan_proposals = child.plan_proposals;
+                state.triage = child.triage;
+                state.findings = child.findings;
+                state.regression_tests = child.regression_tests;
+                state.tournaments = child.tournaments;
+                state.budget = child.budget;
+                state.budget_ledger = child.budget_ledger;
+                state.policy = child.policy;
+                state.autonomy = child.autonomy;
+                state.status = child.status;
+                state.pause_reason = child.pause_reason;
+                state.finished_at = child.finished_at;
+            }
         }
     }
 }

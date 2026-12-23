@@ -1,7 +1,9 @@
 use serde_json::{json, Value};
 
 use super::blackboard;
-use super::events::{GateSeed, InboxSeed, MissionEvent, PlanProposal, TaskCard};
+use super::events::{FindingSeed, GateSeed, InboxSeed, MissionEvent, PlanProposal, RedteamReport, RegressionTestSeed, TaskCard, TournamentVariantInput};
+use super::redteam::{self, RedteamVerdict};
+use super::tournament;
 use super::guard;
 use super::judge::{self, ReviewInput, Verdict};
 use super::plan;
@@ -50,6 +52,10 @@ pub enum Command {
     },
     ProposePlanChange { proposal: PlanProposal },
     DecidePlanChange { proposal_id: String, approved: bool, feedback: Option<String> },
+    StartTournament { task_id: String, variants: Vec<TournamentVariantInput>, mode: Option<String> },
+    JudgeTournament { tournament_id: String, ranking: Vec<String>, rationale: Option<String> },
+    SubmitRedteamReport { gate_id: String, report: RedteamReport },
+    AdoptFork { child_id: String, snapshot: Value },
 }
 
 fn non_null(v: Value) -> Value {
@@ -274,20 +280,32 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                 cost_usd: attempt.reserved_cost_usd,
             };
             match guard::check_changes(&attempt.profile, &task.card.write_scope, changed_files, &locked) {
-                Ok(()) => Ok(vec![
-                    MissionEvent::AttemptSubmitted {
-                        attempt_id: attempt_id.clone(),
-                        changed_files: changed_files.clone(),
-                        summary: summary.clone(),
-                    },
-                    MissionEvent::BudgetSpent {
-                        attempt_id: attempt_id.clone(),
-                        tokens: *tokens,
-                        cost_usd: *cost_usd,
-                    },
-                    release,
-                ]),
+                Ok(()) => {
+                    let mut events = vec![
+                        MissionEvent::AttemptSubmitted {
+                            attempt_id: attempt_id.clone(),
+                            changed_files: changed_files.clone(),
+                            summary: summary.clone(),
+                        },
+                        MissionEvent::BudgetSpent {
+                            attempt_id: attempt_id.clone(),
+                            tokens: *tokens,
+                            cost_usd: *cost_usd,
+                        },
+                        release,
+                    ];
+                    events.extend(tournament_after_change(s, attempt_id, "submitted"));
+                    Ok(events)
+                }
                 Err(reason) => {
+                    if is_tournament_attempt(s, attempt_id) {
+                        let mut events = vec![
+                            MissionEvent::AttemptRejected { attempt_id: attempt_id.clone(), reason: reason.clone() },
+                            release,
+                        ];
+                        events.extend(tournament_after_change(s, attempt_id, "rejected"));
+                        return Ok(events);
+                    }
                     let mut events = vec![
                         MissionEvent::AttemptRejected { attempt_id: attempt_id.clone(), reason: reason.clone() },
                         MissionEvent::TaskFailed { task_id: task_id.clone(), reason: reason.clone() },
@@ -335,14 +353,23 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                 return Err(format!("attempt {attempt_id} is {}, cannot fail", attempt.status));
             }
             let task_id = attempt.task_id.clone().ok_or_else(|| "attempt has no task".to_string())?;
+            let release = MissionEvent::BudgetReleased {
+                attempt_id: attempt_id.clone(),
+                tokens: attempt.reserved_tokens,
+                cost_usd: attempt.reserved_cost_usd,
+            };
+            if is_tournament_attempt(s, attempt_id) {
+                let mut events = vec![
+                    MissionEvent::AttemptAborted { attempt_id: attempt_id.clone(), reason: reason.clone() },
+                    release,
+                ];
+                events.extend(tournament_after_change(s, attempt_id, "aborted"));
+                return Ok(events);
+            }
             let mut events = vec![
                 MissionEvent::AttemptAborted { attempt_id: attempt_id.clone(), reason: reason.clone() },
                 MissionEvent::TaskFailed { task_id: task_id.clone(), reason: reason.clone() },
-                MissionEvent::BudgetReleased {
-                    attempt_id: attempt_id.clone(),
-                    tokens: attempt.reserved_tokens,
-                    cost_usd: attempt.reserved_cost_usd,
-                },
+                release,
             ];
             events.extend(triage::triage_events(s, Some(&task_id), Some(attempt_id), reason));
             Ok(events)
@@ -496,6 +523,254 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
             }
             Ok(events)
         }
+        Command::StartTournament { task_id, variants, mode } => {
+            let s = state.ok_or_else(|| "mission not found".to_string())?;
+            if s.status != STATUS_RUNNING {
+                return Err(format!("mission is {}, expected running", s.status));
+            }
+            let task = s.tasks.iter().find(|t| &t.id == task_id).ok_or_else(|| format!("task not found: {task_id}"))?;
+            if !matches!(task.status.as_str(), "ready" | "blocked" | "planned") {
+                return Err(format!("task {task_id} is {}, cannot start tournament", task.status));
+            }
+            let deps_done = task.card.depends_on.iter().all(|d| s.tasks.iter().any(|t| &t.id == d && t.status == "merged"));
+            if !deps_done {
+                return Err(format!("task {task_id} dependencies are not merged"));
+            }
+            if s.tournaments.iter().any(|t| t.task_id == *task_id && matches!(t.status.as_str(), "running" | "judging")) {
+                return Err(format!("task {task_id} already has an active tournament"));
+            }
+            let resolved = tournament::resolve_variants(s, task_id, variants)?;
+            let (est_tokens, est_cost) = tournament::estimate(&task.card);
+            let total_tokens = est_tokens * resolved.len() as i64;
+            let total_cost = est_cost * resolved.len() as f64;
+            if !scheduler::budget_allows(s, total_tokens, total_cost) {
+                return Err("insufficient budget for tournament".into());
+            }
+            let tournament_id = format!("tour-{}", s.tournaments.len() + 1);
+            let stage_id = s.active_stage().map(|st| st.id.clone()).unwrap_or_default();
+            let profile = if task.card.profile.is_empty() { "worker".to_string() } else { task.card.profile.clone() };
+            let mut events = vec![MissionEvent::TournamentStarted {
+                tournament_id,
+                task_id: task_id.clone(),
+                mode: tournament::competition_mode(s, mode.as_deref()),
+                variants: resolved.clone(),
+            }];
+            events.push(MissionEvent::TaskStarted { task_id: task_id.clone() });
+            for v in &resolved {
+                events.push(MissionEvent::AttemptQueued {
+                    attempt: super::events::AttemptSeed {
+                        id: v.attempt_id.clone(),
+                        task_id: task_id.clone(),
+                        stage_id: stage_id.clone(),
+                        role: "worker".into(),
+                        profile: profile.clone(),
+                        model: v.model.clone(),
+                        variant: Some(v.label.clone()),
+                    },
+                });
+                events.push(MissionEvent::BudgetReserved {
+                    attempt_id: v.attempt_id.clone(),
+                    tokens: est_tokens,
+                    cost_usd: est_cost,
+                });
+            }
+            Ok(events)
+        }
+        Command::JudgeTournament { tournament_id, ranking, rationale } => {
+            let s = state.ok_or_else(|| "mission not found".to_string())?;
+            let tour = s.tournaments.iter().find(|t| &t.id == tournament_id).ok_or_else(|| format!("tournament not found: {tournament_id}"))?;
+            if !matches!(tour.status.as_str(), "running" | "judging") {
+                return Err(format!("tournament {tournament_id} is already {}", tour.status));
+            }
+            if ranking.is_empty() {
+                return Err("ranking must not be empty".into());
+            }
+            let submitted: Vec<&str> = tour.variants.iter().filter_map(|v| {
+                let att = s.attempts.iter().find(|a| a.id == v.attempt_id)?;
+                if att.status == "submitted" { Some(v.label.as_str()) } else { None }
+            }).collect();
+            if submitted.is_empty() {
+                return Err("no submitted variants to judge".into());
+            }
+            for label in ranking {
+                if !submitted.contains(&label.as_str()) {
+                    return Err(format!("variant {label} is not a submitted candidate"));
+                }
+            }
+            let winner_label = &ranking[0];
+            let winner = tour.variants.iter().find(|v| &v.label == winner_label).ok_or_else(|| format!("unknown variant label: {winner_label}"))?;
+            let task_id = tour.task_id.clone();
+            let mut events = vec![
+                MissionEvent::TournamentJudged {
+                    tournament_id: tournament_id.clone(),
+                    ranking: ranking.clone(),
+                    winner_attempt_id: winner.attempt_id.clone(),
+                    rationale: rationale.clone(),
+                },
+                MissionEvent::AttemptAccepted { attempt_id: winner.attempt_id.clone() },
+                MissionEvent::TaskMerged { task_id },
+            ];
+            for v in &tour.variants {
+                if v.attempt_id != winner.attempt_id {
+                    if let Some(att) = s.attempts.iter().find(|a| a.id == v.attempt_id) {
+                        if att.status == "submitted" {
+                            events.push(MissionEvent::AttemptSuperseded { attempt_id: v.attempt_id.clone() });
+                        }
+                    }
+                }
+            }
+            Ok(events)
+        }
+        Command::SubmitRedteamReport { gate_id, report } => {
+            let s = state.ok_or_else(|| "mission not found".to_string())?;
+            let gate = s.gates.iter().find(|g| &g.id == gate_id).ok_or_else(|| format!("gate not found: {gate_id}"))?;
+            if gate.name != "redteam" {
+                return Err(format!("gate {gate_id} is not a redteam gate"));
+            }
+            if gate.status != "waiting_review" {
+                return Err(format!("redteam gate is {}, expected waiting_review", gate.status));
+            }
+            match redteam::validate_report(report)? {
+                RedteamVerdict::Pass { total } => Ok(vec![MissionEvent::GateFinished {
+                    gate_id: gate_id.clone(),
+                    status: "passed".into(),
+                    result: Some(json!({"attacks": total, "breaches": 0})),
+                    decided_by: Some("redteam".into()),
+                }]),
+                RedteamVerdict::WaitingHuman(uncertain) => Ok(vec![
+                    MissionEvent::GateWaitingHuman { gate_id: gate_id.clone() },
+                    MissionEvent::InboxOpened {
+                        item: InboxSeed {
+                            id: format!("inbox-{gate_id}-rt"),
+                            kind: "redteam".into(),
+                            blocking: true,
+                            payload: json!({"gateId": gate_id, "uncertain": uncertain}),
+                        },
+                    },
+                ]),
+                RedteamVerdict::Breaches(breaches) => {
+                    let mut events = Vec::new();
+                    let mut staled: Vec<String> = Vec::new();
+                    let mut finding_ids: Vec<String> = Vec::new();
+                    for (idx, attack) in breaches.iter().enumerate() {
+                        let target_task = attack.target_ac.as_ref().and_then(|ac| {
+                            s.tasks.iter().find(|t| t.card.ac_ids.iter().any(|a| a == ac) && !matches!(t.status.as_str(), "stale" | "superseded")).map(|t| t.id.clone())
+                        });
+                        let finding_id = format!("finding-{}", s.findings.len() + idx + 1);
+                        finding_ids.push(finding_id.clone());
+                        events.push(MissionEvent::FindingOpened {
+                            finding: FindingSeed {
+                                id: finding_id,
+                                source: "redteam".into(),
+                                category: attack.kind.clone(),
+                                severity: "blocker".into(),
+                                target: attack.target_ac.clone(),
+                                message: attack.message.clone().unwrap_or_else(|| format!("redteam breach ({})", attack.kind)),
+                                evidence: attack.repro.clone(),
+                            },
+                        });
+                        events.push(MissionEvent::RegressionTestAdded {
+                            test: RegressionTestSeed {
+                                id: format!("reg-{}", s.regression_tests.len() + idx + 1),
+                                attack_id: Some(attack.id.clone()),
+                                task_id: target_task.clone(),
+                                kind: attack.kind.clone(),
+                                repro: attack.repro.clone(),
+                            },
+                        });
+                        if let Some(tid) = target_task {
+                            if !staled.contains(&tid) {
+                                staled.push(tid);
+                            }
+                        }
+                    }
+                    for tid in &staled {
+                        events.push(MissionEvent::TaskStaled {
+                            task_id: tid.clone(),
+                            reason: format!("redteam breach ({})", breaches.len()),
+                        });
+                    }
+                    events.push(MissionEvent::GateFinished {
+                        gate_id: gate_id.clone(),
+                        status: "failed".into(),
+                        result: Some(json!({
+                            "breaches": breaches.iter().map(|b| b.id.clone()).collect::<Vec<_>>(),
+                            "findings": finding_ids,
+                        })),
+                        decided_by: Some("redteam".into()),
+                    });
+                    Ok(events)
+                }
+            }
+        }
+        Command::AdoptFork { child_id, snapshot } => {
+            if child_id.trim().is_empty() {
+                return Err("childId is required".into());
+            }
+            if serde_json::from_value::<MissionState>(snapshot.clone()).is_err() {
+                return Err("invalid fork snapshot".into());
+            }
+            Ok(vec![MissionEvent::ForkAdopted {
+                child_id: child_id.clone(),
+                snapshot: snapshot.clone(),
+            }])
+        }
+    }
+}
+
+fn is_tournament_attempt(state: &MissionState, attempt_id: &str) -> bool {
+    state.tournaments.iter().any(|t| {
+        matches!(t.status.as_str(), "running" | "judging")
+            && t.variants.iter().any(|v| v.attempt_id == attempt_id)
+    })
+}
+
+fn tournament_after_change(state: &MissionState, attempt_id: &str, new_status: &str) -> Vec<MissionEvent> {
+    let Some(tour) = state
+        .tournaments
+        .iter()
+        .find(|t| t.variants.iter().any(|v| v.attempt_id == attempt_id))
+    else {
+        return vec![];
+    };
+    if !matches!(tour.status.as_str(), "running" | "judging") {
+        return vec![];
+    }
+    let terminal = ["submitted", "rejected", "aborted", "superseded", "lost"];
+    let mut any_submitted = false;
+    let mut all_terminal = true;
+    for v in &tour.variants {
+        let st = if v.attempt_id == attempt_id {
+            new_status
+        } else {
+            state
+                .attempts
+                .iter()
+                .find(|a| a.id == v.attempt_id)
+                .map(|a| a.status.as_str())
+                .unwrap_or("missing")
+        };
+        if st == "submitted" {
+            any_submitted = true;
+        }
+        if !terminal.contains(&st) {
+            all_terminal = false;
+        }
+    }
+    if !all_terminal {
+        return vec![];
+    }
+    if any_submitted {
+        if tour.status == "running" {
+            vec![MissionEvent::TournamentJudging { tournament_id: tour.id.clone() }]
+        } else {
+            vec![]
+        }
+    } else {
+        vec![MissionEvent::TaskFailed {
+            task_id: tour.task_id.clone(),
+            reason: "all tournament variants failed".into(),
+        }]
     }
 }
 

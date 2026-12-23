@@ -88,6 +88,7 @@ pub fn stage_gates(stage_kind: &str) -> Vec<GateSpec> {
         "implement" => vec![GateSpec { kind: "mechanical", name: "tasks_merged", when: None }],
         "verify" => vec![
             GateSpec { kind: "mechanical", name: "tasks_merged", when: None },
+            GateSpec { kind: "review", name: "redteam", when: Some("redteam") },
             GateSpec { kind: "human", name: "acceptance", when: None },
         ],
         "deliver" | "repro" | "baseline" | "retro" => vec![],

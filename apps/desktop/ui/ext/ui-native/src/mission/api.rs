@@ -4,7 +4,7 @@ use forge_application::Forge;
 use serde_json::{json, Value};
 
 use super::decide::Command;
-use super::events::TaskCard;
+use super::events::{RedteamReport, TaskCard, TournamentVariantInput};
 use super::pipeline;
 use super::service::{event_json, mission_summary, MissionService};
 
@@ -168,6 +168,56 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             let attempt_id = str_field(p, "attemptId")?;
             let summary = p.get("summary").and_then(|v| v.as_str()).map(str::to_string);
             run_command(&svc, p, Command::TakeoverEnd { attempt_id, summary })
+        }
+        "/mission/tournament/start" => {
+            let task_id = str_field(p, "taskId")?;
+            let variants: Vec<TournamentVariantInput> = p
+                .get("variants")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|e| format!("invalid variants: {e}"))?
+                .unwrap_or_default();
+            let mode = p.get("mode").and_then(|v| v.as_str()).map(str::to_string);
+            run_command(&svc, p, Command::StartTournament { task_id, variants, mode })
+        }
+        "/mission/tournament/judge" => {
+            let tournament_id = str_field(p, "tournamentId")?;
+            let ranking: Vec<String> = p
+                .get("ranking")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            let rationale = p.get("rationale").and_then(|v| v.as_str()).map(str::to_string);
+            run_command(&svc, p, Command::JudgeTournament { tournament_id, ranking, rationale })
+        }
+        "/mission/redteam/report" => {
+            let gate_id = str_field(p, "gateId")?;
+            let report: RedteamReport = if let Some(r) = p.get("report") {
+                serde_json::from_value(r.clone()).map_err(|e| format!("invalid report: {e}"))?
+            } else {
+                serde_json::from_value(json!({ "attacks": p.get("attacks").cloned().unwrap_or(json!([])) }))
+                    .map_err(|e| format!("invalid report: {e}"))?
+            };
+            run_command(&svc, p, Command::SubmitRedteamReport { gate_id, report })
+        }
+        "/mission/fork" => {
+            let parent_id = id_field(p)?;
+            let at_stage_id = p.get("atStageId").and_then(|v| v.as_str()).map(str::to_string);
+            let variant = p.get("variant").and_then(|v| v.as_str()).unwrap_or("plan_override").to_string();
+            let reason = p.get("reason").and_then(|v| v.as_str()).map(str::to_string);
+            let child = svc.fork(&parent_id, at_stage_id, variant, reason)?;
+            Ok(json!({ "mission": child }))
+        }
+        "/mission/fork/adopt" => {
+            let child_id = id_field(p)?;
+            let parent = svc.adopt_fork(&child_id)?;
+            Ok(json!({ "mission": parent }))
+        }
+        "/mission/compare" => {
+            let parent_id = str_field(p, "parentId")?;
+            let child_id = str_field(p, "childId")?;
+            Ok(svc.compare(&parent_id, &child_id)?)
         }
         "/mission/rollback" => {
             let target_stage_id = p

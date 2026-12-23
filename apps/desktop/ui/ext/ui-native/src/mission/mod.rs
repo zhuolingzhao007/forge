@@ -13,6 +13,8 @@ pub mod scheduler;
 pub mod service;
 pub mod state;
 pub mod triage;
+pub mod tournament;
+pub mod redteam;
 
 #[cfg(test)]
 mod tests;

@@ -116,6 +116,75 @@ pub struct PlanProposal {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TournamentVariantInput {
+    pub label: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub strategy: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TournamentVariant {
+    pub attempt_id: String,
+    pub label: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub strategy: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AttackReport {
+    pub id: String,
+    pub kind: String,
+    #[serde(default)]
+    pub target_ac: Option<String>,
+    pub outcome: String,
+    #[serde(default)]
+    pub message: Option<String>,
+    #[serde(default)]
+    pub repro: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RedteamReport {
+    #[serde(default)]
+    pub attacks: Vec<AttackReport>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FindingSeed {
+    pub id: String,
+    pub source: String,
+    pub category: String,
+    pub severity: String,
+    #[serde(default)]
+    pub target: Option<String>,
+    pub message: String,
+    #[serde(default)]
+    pub evidence: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RegressionTestSeed {
+    pub id: String,
+    #[serde(default)]
+    pub attack_id: Option<String>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    pub kind: String,
+    #[serde(default)]
+    pub repro: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MissionEvent {
     MissionCreated {
@@ -175,6 +244,31 @@ pub enum MissionEvent {
         item_id: String,
         answer: Value,
     },
+    TournamentStarted {
+        tournament_id: String,
+        task_id: String,
+        mode: String,
+        variants: Vec<TournamentVariant>,
+    },
+    TournamentJudging { tournament_id: String },
+    TournamentJudged {
+        tournament_id: String,
+        ranking: Vec<String>,
+        winner_attempt_id: String,
+        rationale: Option<String>,
+    },
+    AttemptSuperseded { attempt_id: String },
+    FindingOpened { finding: FindingSeed },
+    RegressionTestAdded { test: RegressionTestSeed },
+    MissionForked {
+        parent_id: String,
+        fork_seq: i64,
+        variant: String,
+        reason: Option<String>,
+        at_stage_id: Option<String>,
+        budget: Value,
+    },
+    ForkAdopted { child_id: String, snapshot: Value },
     TaskAdded {
         plan_version: i64,
         task: TaskCard,
@@ -312,6 +406,14 @@ impl MissionEvent {
             MissionEvent::GateWaitingReview { .. } => "gate.waiting_review",
             MissionEvent::InboxOpened { .. } => "inbox.opened",
             MissionEvent::InboxAnswered { .. } => "inbox.answered",
+            MissionEvent::TournamentStarted { .. } => "tournament.started",
+            MissionEvent::TournamentJudging { .. } => "tournament.judging",
+            MissionEvent::TournamentJudged { .. } => "tournament.judged",
+            MissionEvent::AttemptSuperseded { .. } => "attempt.superseded",
+            MissionEvent::FindingOpened { .. } => "finding.opened",
+            MissionEvent::RegressionTestAdded { .. } => "regression.added",
+            MissionEvent::MissionForked { .. } => "mission.forked",
+            MissionEvent::ForkAdopted { .. } => "mission.fork_adopted",
             MissionEvent::TaskAdded { .. } => "task.added",
             MissionEvent::TaskReady { .. } => "task.ready",
             MissionEvent::TaskStarted { .. } => "task.started",

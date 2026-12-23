@@ -429,6 +429,18 @@ export type MissionTriageRecord = {
   createdAt: number;
 };
 
+export type MissionTournamentVariant = { attemptId: string; label: string; model?: string | null; strategy?: string | null };
+export type MissionTournament = {
+  id: string; taskId: string; mode: string; variants: MissionTournamentVariant[]; status: string;
+  ranking?: string[]; winnerAttemptId?: string | null; rationale?: string | null; createdAt: number;
+};
+export type MissionFinding = {
+  id: string; source: string; category: string; severity: string; target?: string | null;
+  message: string; evidence?: string | null; status: string; createdAt: number;
+};
+export type MissionRegressionTest = {
+  id: string; attackId?: string | null; taskId?: string | null; kind: string; repro?: string | null; createdAt: number;
+};
 export type MissionDetail = {
   id: string;
   projectId: string;
@@ -460,6 +472,11 @@ export type MissionDetail = {
   budgetLedger?: MissionBudgetLedger;
   planVersion?: number;
   blackboard?: MissionBlackboardEntry[];
+  forkVariant?: string | null;
+  forkReason?: string | null;
+  tournaments?: MissionTournament[];
+  findings?: MissionFinding[];
+  regressionTests?: MissionRegressionTest[];
   planProposals?: MissionPlanProposalState[];
   triage?: MissionTriageRecord[];
 };

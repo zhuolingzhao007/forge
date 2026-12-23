@@ -412,7 +412,7 @@ export function createAppState() {
     pauseMission: mission.pauseMission, resumeMission: mission.resumeMission,
     cancelMission: mission.cancelMission, answerInbox: mission.answerInbox,
     steerAttempt: mission.steerAttempt, takeoverAttempt: mission.takeoverAttempt, handbackAttempt: mission.handbackAttempt, rollbackMission: mission.rollbackMission,
-    archiveMission: mission.archiveMission, newMission: mission.newMission,
+    archiveMission: mission.archiveMission, forkMission: mission.forkMission, adoptFork: mission.adoptFork, newMission: mission.newMission,
     // selectors
     anyBusy: core.anyBusy, filteredTasks: core.filteredTasks, modelSpec: core.modelSpec,
     // settings & projects

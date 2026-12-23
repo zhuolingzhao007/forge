@@ -269,6 +269,31 @@ describe("Mission Control", () => {
     expect(mock.last("/mission/inbox/answer")!.body).toEqual({ id: "m1", inboxId: "inbox-1", decision: "pass" });
   });
 
+
+  test("forks a mission and adopts the fork back into the parent", async () => {
+    const child = { ...detail("running"), id: "m1-fork", parentId: "m1", forkSeq: 1, forkVariant: "plan_override", title: "给退款服务加对账" };
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], missions: [summary({})], settings: { projectId: "proj-1" } },
+      routes: {
+        "/mission/list": { missions: [summary({})] },
+        "/mission/detail": { mission: detail("running") },
+        "/mission/fork": () => ({ mission: child }),
+        "/mission/fork/adopt": () => ({ mission: { ...detail("running"), planVersion: 1 } }),
+      },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:nav-team");
+    await waitText(app, "给退款服务加对账");
+    await app.press("id:mission-open-m1");
+    await waitText(app, "概览");
+    await app.press("id:mission-fork");
+    await waitText(app, "分叉变体：plan_override");
+    expect(app.shows("id:mission-adopt-fork")).toBe(true);
+    await app.press("id:mission-adopt-fork");
+    await app.waitUntil(() => mock.count("/mission/fork/adopt") >= 1);
+    expect(mock.last("/mission/fork/adopt")!.body).toEqual({ id: "m1-fork" });
+  });
   test("mission control tabs, steer/takeover/handback and rollback", async () => {
     let attemptStatus = "running";
     const fixture = () =>

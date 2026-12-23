@@ -206,6 +206,13 @@ pub fn reconcile_events(state: &MissionState) -> Vec<MissionEvent> {
         if task.status != "ready" && task.status != "blocked" {
             continue;
         }
+        if state
+            .tournaments
+            .iter()
+            .any(|t| t.task_id == task.id && matches!(t.status.as_str(), "running" | "judging"))
+        {
+            continue;
+        }
         let deps_done = task
             .card
             .depends_on

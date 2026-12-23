@@ -161,6 +161,14 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
             <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>归档</Text>
           </Btn>
         </If>
+        <Btn variant="pill" onPress={() => void s.forkMission()} testID="mission-fork">
+          <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>分叉</Text>
+        </Btn>
+        <If when={!!m().parentId}>
+          <Btn variant="pill" onPress={() => void s.adoptFork(m().id)} testID="mission-adopt-fork">
+            <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>采纳回父任务</Text>
+          </Btn>
+        </If>
         <Btn variant="pill" onPress={() => void s.refreshActiveMission()} testID="mission-refresh">
           <Icon name="refresh-cw" size={11} />
           <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>刷新</Text>
@@ -379,6 +387,63 @@ function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
                     <If when={!!t().repro}>
                       <Text class="text-[10.5px] text-muted-foreground" style={{ lineHeight: 16 }}>{t().repro}</Text>
                     </If>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </View>
+        </If>
+        <If when={!!m().forkVariant}>
+          <Text class="text-[11.5px] text-muted-foreground">分叉变体：{m().forkVariant}（父任务 {m().parentId}）</Text>
+        </If>
+        <If when={(m().findings || []).length > 0}>
+          <View class="flex-col gap-1.5">
+            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>发现项（{(m().findings || []).length}）</Text>
+            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
+              <Each of={m().findings || []} key={(f) => f.id}>
+                {(f) => (
+                  <View class="flex-col gap-1 px-3 py-2.5 border-b border-border">
+                    <View class="flex-row items-center gap-2">
+                      <Chip label={f().severity} tone={f().severity === "blocker" ? "danger" : "warning"} />
+                      <Text class="text-[12px] text-foreground flex-1">{f().message}</Text>
+                      <Text class="text-[10.5px] text-faint">{f().source} · {f().category}</Text>
+                    </View>
+                    <If when={!!f().evidence}>
+                      <Text class="font-mono text-[10.5px] text-muted-foreground" style={{ lineHeight: 16 }}>{f().evidence}</Text>
+                    </If>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </View>
+        </If>
+        <If when={(m().regressionTests || []).length > 0}>
+          <View class="flex-col gap-1.5">
+            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>红队回归（{(m().regressionTests || []).length}）</Text>
+            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
+              <Each of={m().regressionTests || []} key={(r) => r.id}>
+                {(r) => (
+                  <View class="flex-row items-center gap-2 px-3 py-2.5 border-b border-border">
+                    <Text class="font-mono text-[11px] text-muted-foreground">{r().id}</Text>
+                    <Text class="text-[12px] text-foreground flex-1">{r().kind} · {r().attackId || ""}</Text>
+                    <Text class="text-[10.5px] text-faint">{r().taskId || ""}</Text>
+                  </View>
+                )}
+              </Each>
+            </View>
+          </View>
+        </If>
+        <If when={(m().tournaments || []).length > 0}>
+          <View class="flex-col gap-1.5">
+            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>竞赛（{(m().tournaments || []).length}）</Text>
+            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
+              <Each of={m().tournaments || []} key={(tr) => tr.id}>
+                {(tr) => (
+                  <View class="flex-row items-center gap-2 px-3 py-2.5 border-b border-border">
+                    <Text class="font-mono text-[11px] text-muted-foreground">{tr().id}</Text>
+                    <Text class="text-[12px] text-foreground flex-1">{tr().taskId} · {tr().variants.map((v) => v.label).join(" / ")}</Text>
+                    <Text class="text-[10.5px] text-faint">{tr().winnerAttemptId ? "胜 " + tr().winnerAttemptId : ""}</Text>
+                    <Chip label={statusLabel(tr().status)} tone={statusTone(tr().status)} />
                   </View>
                 )}
               </Each>

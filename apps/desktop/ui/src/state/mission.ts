@@ -122,6 +122,30 @@ export function createMission(core: StoreCore) {
   const rollbackMission = (targetStageId: string) =>
     action("/mission/rollback", { targetStageId, reason: "rollback from mission control" });
 
+  const forkMission = async (variant = "plan_override") => {
+    const id = selectedMissionId();
+    if (!id) return;
+    try {
+      const res = await api("/mission/fork", { id, variant, reason: "what-if" });
+      remember(res.mission as MissionDetail);
+      setNotice("已创建分叉任务（what-if）");
+    } catch (err) {
+      setNotice("分叉失败: " + String(err));
+    }
+  };
+
+  const adoptFork = async (childId?: string) => {
+    const id = childId || selectedMissionId();
+    if (!id) return;
+    try {
+      const res = await api("/mission/fork/adopt", { id });
+      remember(res.mission as MissionDetail);
+      setNotice("已采纳分叉结果，原分叉已归档");
+    } catch (err) {
+      setNotice("采纳分叉失败: " + String(err));
+    }
+  };
+
   const archiveMission = async () => {
     const id = selectedMissionId();
     if (!id) return;
@@ -165,6 +189,8 @@ export function createMission(core: StoreCore) {
     handbackAttempt,
     rollbackMission,
     archiveMission,
+    forkMission,
+    adoptFork,
     newMission,
   };
 }

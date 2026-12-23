@@ -22,7 +22,12 @@ fn all_tasks_merged(state: &MissionState) -> bool {
 
 pub fn evaluate_spec(state: &MissionState, stage: &StageState, spec: &GateSpec, gate_id: &str) -> GateOutcome {
     if let Some(cond) = spec.when {
-        if cond == "risk>=medium" && !any_medium_risk(state) {
+        let applies = match cond {
+            "risk>=medium" => any_medium_risk(state),
+            "redteam" => super::redteam::needs_redteam(state),
+            _ => true,
+        };
+        if !applies {
             return GateOutcome::Skip;
         }
     }

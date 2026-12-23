@@ -1268,3 +1268,290 @@ fn w5_triage_env_retry_inbox_and_circuit_breaker() {
     assert!(s3.inbox.iter().any(|i| i.kind == "triage" && i.payload["category"] == "spec_ambiguity"));
     assert_eq!(s3.attempts.len(), 1, "spec ambiguity must not auto retry");
 }
+
+fn drive_to_verify(svc: &MissionService, id: &str, task_id: &str, files: &[&str]) -> MissionState {
+    let st = svc.state(id).unwrap();
+    if let Some(g) = st.gates.iter().find(|g| g.name == "architect_review" && g.status == "waiting_review") {
+        svc.execute(
+            id,
+            Command::SubmitReview {
+                gate_id: g.id.clone(),
+                review: super::judge::ReviewInput {
+                    checks_completed: vec!["cards".into(), "contracts".into(), "scope".into()],
+                    findings: vec![],
+                    escalations: vec![],
+                },
+                decided_by: "architect".into(),
+            },
+            "architect",
+            None,
+        )
+        .unwrap();
+    }
+    let st = svc.state(id).unwrap();
+    if let Some(g) = st.gates.iter().find(|g| g.name == "plan_approval" && g.status == "waiting_human") {
+        svc.execute(
+            id,
+            Command::DecideGate {
+                gate_id: g.id.clone(),
+                decision: "pass".into(),
+                result: None,
+                decided_by: "user".into(),
+            },
+            "user",
+            None,
+        )
+        .unwrap();
+    }
+    let st = svc.state(id).unwrap();
+    if let Some(att) = st
+        .attempts
+        .iter()
+        .find(|a| a.task_id.as_deref() == Some(task_id) && a.status == "queued")
+    {
+        settle_attempt(svc, id, &att.id, files);
+    }
+    svc.state(id).unwrap()
+}
+
+#[test]
+fn w6_tournament_start_submit_judge_merges_winner_and_marks_losers_superseded() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = svc
+        .create("proj-1".into(), "".into(), "竞赛任务".into(), Some("standard".into()), Some(1), json!({"maxAgents": 2}), json!({"maxTokens": 1_000_000}), "user", None)
+        .unwrap()
+        .id;
+    let mut t1 = task_card("T1", &[], &["src/a/**"], est(1000, 0.1));
+    let t2 = task_card("T2", &["T1"], &["src/b/**"], est(1000, 0.1));
+    svc.execute(&id, Command::AddTasks { plan_version: 0, tasks: vec![t1.clone(), t2] }, "kernel", None).unwrap();
+    let st = svc.state(&id).unwrap();
+    assert_eq!(super::tournament::trigger_score(&st, "T1"), 2, "dependent task is on critical path");
+    // single-variant tournament is rejected
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    let err = svc
+        .execute(&id, Command::StartTournament { task_id: "T1".into(), variants: vec![super::events::TournamentVariantInput { label: "A".into(), model: None, strategy: None }], mode: None }, "user", None)
+        .unwrap_err();
+    assert!(err.contains("2-3 variants"), "unexpected: {err}");
+    let started = svc
+        .execute(
+            &id,
+            Command::StartTournament {
+                task_id: "T1".into(),
+                variants: vec![
+                    super::events::TournamentVariantInput { label: "A".into(), model: Some("m-a".into()), strategy: None },
+                    super::events::TournamentVariantInput { label: "B".into(), model: Some("m-b".into()), strategy: None },
+                ],
+                mode: Some("full".into()),
+            },
+            "kernel",
+            None,
+        )
+        .unwrap();
+    assert_eq!(started.tournaments.len(), 1);
+    assert_eq!(started.tournaments[0].status, "running");
+    assert_eq!(started.attempts.len(), 2);
+    assert_eq!(started.tasks[0].status, "running");
+    let st = svc.execute(&id, Command::StartAttempt { attempt_id: "T1-v1".into(), run_id: None, snap_start: None }, "worker", None).unwrap();
+    assert_eq!(st.attempts[0].status, "running");
+    let st = svc
+        .execute(&id, Command::SubmitAttempt { attempt_id: "T1-v1".into(), changed_files: vec!["src/a/x.rs".into()], summary: "A".into(), tokens: 100, cost_usd: 0.01 }, "worker", None)
+        .unwrap();
+    assert_eq!(st.tasks[0].status, "running", "tournament task stays running until judged");
+    assert_eq!(st.tournaments[0].status, "running");
+    svc.execute(&id, Command::StartAttempt { attempt_id: "T1-v2".into(), run_id: None, snap_start: None }, "worker", None).unwrap();
+    let st = svc
+        .execute(&id, Command::SubmitAttempt { attempt_id: "T1-v2".into(), changed_files: vec!["src/a/y.rs".into()], summary: "B".into(), tokens: 120, cost_usd: 0.012 }, "worker", None)
+        .unwrap();
+    assert_eq!(st.tournaments[0].status, "judging");
+    let judged = svc
+        .execute(&id, Command::JudgeTournament { tournament_id: "tour-1".into(), ranking: vec!["B".into(), "A".into()], rationale: Some("B is smaller".into()) }, "judge", None)
+        .unwrap();
+    assert_eq!(judged.tournaments[0].status, "judged");
+    assert_eq!(judged.tournaments[0].winner_attempt_id.as_deref(), Some("T1-v2"));
+    assert_eq!(judged.tasks[0].status, "merged");
+    let v1 = judged.attempts.iter().find(|a| a.id == "T1-v1").unwrap();
+    let v2 = judged.attempts.iter().find(|a| a.id == "T1-v2").unwrap();
+    assert_eq!(v1.status, "superseded");
+    assert_eq!(v2.status, "accepted");
+    // invalid winner (rejected label) is refused
+    let err = svc
+        .execute(&id, Command::JudgeTournament { tournament_id: "tour-1".into(), ranking: vec!["A".into()], rationale: None }, "judge", None)
+        .unwrap_err();
+    assert!(err.contains("already judged"), "unexpected: {err}");
+    let _ = t1.risk;
+}
+
+#[test]
+fn w6_redteam_breach_records_findings_regression_and_uncertain_waits_for_human() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    // high-risk task triggers architect review + redteam gate
+    let id = svc
+        .create("proj-1".into(), "".into(), "高风险任务".into(), Some("standard".into()), Some(1), json!({"maxAgents": 1}), json!({"maxTokens": 1_000_000}), "user", None)
+        .unwrap()
+        .id;
+    let mut t = task_card("T1", &[], &["src/a/**"], est(1000, 0.1));
+    t.risk = "high".into();
+    t.verify_level = 3;
+    t.ac_ids = vec!["AC-1".into()];
+    svc.execute(&id, Command::AddTasks { plan_version: 0, tasks: vec![t] }, "kernel", None).unwrap();
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    let st = drive_to_verify(&svc, &id, "T1", &["src/a/x.rs"]);
+    let gate = st.gates.iter().find(|g| g.name == "redteam").expect("redteam gate");
+    assert_eq!(gate.status, "waiting_review");
+    let gate_id = gate.id.clone();
+    // invalid reports are rejected: empty and unknown kind
+    let err = svc
+        .execute(&id, Command::SubmitRedteamReport { gate_id: gate_id.clone(), report: super::events::RedteamReport { attacks: vec![] } }, "redteam", None)
+        .unwrap_err();
+    assert!(err.contains("incomplete"), "unexpected: {err}");
+    let err = svc
+        .execute(
+            &id,
+            Command::SubmitRedteamReport {
+                gate_id: gate_id.clone(),
+                report: super::events::RedteamReport {
+                    attacks: vec![super::events::AttackReport { id: "a0".into(), kind: "magic".into(), target_ac: None, outcome: "held".into(), message: None, repro: None }],
+                },
+            },
+            "redteam",
+            None,
+        )
+        .unwrap_err();
+    assert!(err.contains("unknown kind"), "unexpected: {err}");
+    let mut many = Vec::new();
+    for i in 0..(super::redteam::MAX_ATTACKS + 1) {
+        many.push(super::events::AttackReport { id: format!("x{i}"), kind: "property".into(), target_ac: None, outcome: "held".into(), message: None, repro: None });
+    }
+    assert!(super::redteam::validate_report(&super::events::RedteamReport { attacks: many }).is_err());
+    // breach flow
+    let st = svc
+        .execute(
+            &id,
+            Command::SubmitRedteamReport {
+                gate_id: gate_id.clone(),
+                report: super::events::RedteamReport {
+                    attacks: vec![
+                        super::events::AttackReport { id: "a1".into(), kind: "property".into(), target_ac: Some("AC-1".into()), outcome: "breached".into(), message: Some("invariant broken".into()), repro: Some("cargo test invariant".into()) },
+                        super::events::AttackReport { id: "a2".into(), kind: "boundary".into(), target_ac: None, outcome: "held".into(), message: None, repro: None },
+                    ],
+                },
+            },
+            "redteam",
+            None,
+        )
+        .unwrap();
+    let gate = st.gates.iter().find(|g| g.id == gate_id).unwrap();
+    assert_eq!(gate.status, "failed");
+    assert_eq!(st.findings.len(), 1);
+    assert_eq!(st.findings[0].severity, "blocker");
+    assert_eq!(st.findings[0].source, "redteam");
+    assert_eq!(st.findings[0].target.as_deref(), Some("AC-1"));
+    assert_eq!(st.regression_tests.len(), 1);
+    assert_eq!(st.regression_tests[0].attack_id.as_deref(), Some("a1"));
+    assert_eq!(st.regression_tests[0].task_id.as_deref(), Some("T1"));
+    assert_eq!(st.tasks[0].status, "stale");
+    assert_eq!(st.status, "running");
+
+    // uncertain flow (policy redteam on low-risk task): waits for human then passes
+    let id2 = svc
+        .create("proj-1".into(), "".into(), "红队策略任务".into(), Some("standard".into()), Some(1), json!({"maxAgents": 1, "redteam": true}), json!({"maxTokens": 1_000_000}), "user", None)
+        .unwrap()
+        .id;
+    let t2 = task_card("T1", &[], &["src/b/**"], est(1000, 0.1));
+    svc.execute(&id2, Command::AddTasks { plan_version: 0, tasks: vec![t2] }, "kernel", None).unwrap();
+    svc.execute(&id2, Command::Start, "user", None).unwrap();
+    let st2 = drive_to_verify(&svc, &id2, "T1", &["src/b/x.rs"]);
+    let g2 = st2.gates.iter().find(|g| g.name == "redteam").expect("redteam gate").id.clone();
+    let st2 = svc
+        .execute(
+            &id2,
+            Command::SubmitRedteamReport {
+                gate_id: g2.clone(),
+                report: super::events::RedteamReport {
+                    attacks: vec![super::events::AttackReport { id: "u1".into(), kind: "fuzz".into(), target_ac: None, outcome: "uncertain".into(), message: Some("needs human".into()), repro: None }],
+                },
+            },
+            "redteam",
+            None,
+        )
+        .unwrap();
+    assert_eq!(st2.gates.iter().find(|g| g.id == g2).unwrap().status, "waiting_human");
+    assert!(st2.inbox.iter().any(|i| i.kind == "redteam" && i.status == "open"));
+    let st2 = svc
+        .execute(&id2, Command::DecideGate { gate_id: g2.clone(), decision: "pass".into(), result: None, decided_by: "user".into() }, "user", None)
+        .unwrap();
+    assert_eq!(st2.gates.iter().find(|g| g.id == g2).unwrap().status, "passed");
+    assert!(st2.gates.iter().any(|g| g.name == "acceptance" && g.status == "waiting_human"));
+    // all-held report is a pass (direct judge)
+    let verdict = super::redteam::validate_report(&super::events::RedteamReport {
+        attacks: vec![super::events::AttackReport { id: "h1".into(), kind: "contract".into(), target_ac: None, outcome: "held".into(), message: None, repro: None }],
+    })
+    .unwrap();
+    assert!(matches!(verdict, super::redteam::RedteamVerdict::Pass { total: 1 }));
+}
+
+#[test]
+fn w6_fork_copies_plan_shares_budget_compares_and_adopts() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = svc
+        .create("proj-1".into(), "".into(), "分叉基线".into(), Some("standard".into()), Some(1), json!({"maxAgents": 1}), json!({"maxCostUsd": 10.0}), "user", None)
+        .unwrap()
+        .id;
+    svc.execute(&id, Command::AddTasks { plan_version: 0, tasks: vec![task_card("T1", &[], &["src/a/**"], est(1000, 0.1))] }, "kernel", None).unwrap();
+    // invalid variant
+    assert!(svc.fork(&id, None, "weird".into(), None).is_err());
+    let c1 = svc.fork(&id, None, "plan_override".into(), Some("try smaller scope".into())).unwrap();
+    assert_ne!(c1.id, id);
+    assert_eq!(c1.parent_id.as_deref(), Some(id.as_str()));
+    assert_eq!(c1.fork_seq, Some(1));
+    assert_eq!(c1.fork_variant.as_deref(), Some("plan_override"));
+    assert_eq!(c1.tasks.len(), 1);
+    assert_eq!(c1.budget_ledger.max_cost_usd, Some(2.5));
+    assert_eq!(c1.budget_ledger.spent_cost_usd, 0.0);
+    let c2 = svc.fork(&id, None, "model_override".into(), None).unwrap();
+    let c3 = svc.fork(&id, None, "constraint_change".into(), None).unwrap();
+    assert_eq!(c2.fork_seq, Some(2));
+    assert_eq!(c3.fork_seq, Some(3));
+    let err = svc.fork(&id, None, "plan_override".into(), None).unwrap_err();
+    assert!(err.contains("fork limit"), "unexpected: {err}");
+    // change child plan via inbox approval
+    let child_id = c1.id.clone();
+    svc.execute(
+        &child_id,
+        Command::ProposePlanChange {
+            proposal: super::events::PlanProposal {
+                kind: "change_scope".into(),
+                target: Some("T1".into()),
+                reason: "smaller scope".into(),
+                tasks: vec![],
+                supersede: vec![],
+                scope: Some(vec!["src/z/**".into()]),
+                depends_on: None,
+            },
+        },
+        "user",
+        None,
+    )
+    .unwrap();
+    let c = svc
+        .execute(&child_id, Command::DecidePlanChange { proposal_id: "pc-1".into(), approved: true, feedback: None }, "user", None)
+        .unwrap();
+    assert_eq!(c.plan_version, 1);
+    assert_eq!(c.tasks[0].card.write_scope, vec!["src/z/**".to_string()]);
+    let cmp = api::dispatch(&forge, "/mission/compare", &json!({"parentId": id, "childId": child_id})).unwrap();
+    assert_eq!(cmp["delta"]["planVersion"], 1);
+    assert_eq!(cmp["parent"]["id"], id);
+    assert_eq!(cmp["child"]["id"], child_id);
+    let adopted = api::dispatch(&forge, "/mission/fork/adopt", &json!({"id": child_id})).unwrap();
+    assert_eq!(adopted["mission"]["id"], id);
+    assert_eq!(adopted["mission"]["planVersion"], 1);
+    assert_eq!(adopted["mission"]["tasks"][0]["card"]["writeScope"][0], "src/z/**");
+    let rows = svc.list(None, 100).unwrap();
+    assert!(rows.iter().all(|r| r.id != child_id), "adopted child should be archived");
+    // after adopting, two active children remain, so one more fork is allowed
+    let c4 = svc.fork(&id, None, "plan_override".into(), None).unwrap();
+    assert_eq!(c4.fork_seq, Some(4));
+}
