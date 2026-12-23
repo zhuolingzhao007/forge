@@ -111,3 +111,11 @@ Mission 内核（`mission/*.rs` 约 5k 行，其中 tests 1.8k）完全放在 NS
 - 调度解耦：`forge-mission::set_schedule_hook/auto_schedule` 钩子由 ui-native `runner::enable()` 注册；内核/API 测试不触发真实 runner。
 - 修复：核验类任务（kind verify/test/audit/review 或目标含 不修改/不要修改/只读/核验/校验）允许空 change set，决定层与 runner 共用 `guard::is_verification_only`，新增内核测试。
 - 验证：`cargo test -p forge-mission` 40 passed；`cargo test ui-native` 54 passed / 2 ignored；两条真实 Pi smoke（`--test-threads=1`）通过；`nsh check` 通过。
+
+## 10. 第六批实施进展（P2：拆分 MissionView）
+
+- `MissionView.tsx` 拆为：
+  - `MissionView.tsx`：页面壳（Header 标题/状态/模板/自治度 + NoticeBar + 详情/首页切换）。
+  - `MissionDetailView.tsx`：任务详情（摘要条、tabs 概览/实时输出/任务图/时间线/成本、阶段/任务/尝试/门禁/Inbox/黑板/计划/分诊/发现项）+ 底部对话 Composer（继续对话/补充要求）。
+  - `MissionHome.tsx`：任务列表 + 新建团队任务（模板/自治度选择 + 共享 Composer 创建）。
+- 行为与 testID 保持不变；`nsh test tests/ui/mission.test.tsx` 6 passed，`nsh check` 通过。
