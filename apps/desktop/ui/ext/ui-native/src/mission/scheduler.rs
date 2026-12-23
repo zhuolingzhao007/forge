@@ -40,7 +40,7 @@ pub fn budget_allows(state: &MissionState, extra_tokens: i64, extra_cost: f64) -
     true
 }
 
-fn pattern_hits_locked(pattern: &str, extra_locked: &[String]) -> bool {
+pub fn pattern_hits_locked(pattern: &str, extra_locked: &[String]) -> bool {
     let defaults: Vec<String> = guard::DEFAULT_LOCKED.iter().map(|s| s.to_string()).collect();
     let mut locked = defaults;
     locked.extend(extra_locked.iter().cloned());
@@ -54,7 +54,7 @@ fn pattern_hits_locked(pattern: &str, extra_locked: &[String]) -> bool {
         || norm.starts_with(".agent/")
 }
 
-fn depends_on_transitively(task_id: &str, target: &str, cards: &HashMap<&str, &TaskCard>) -> bool {
+pub fn depends_on_transitively(task_id: &str, target: &str, cards: &HashMap<&str, &TaskCard>) -> bool {
     let mut stack: Vec<&str> = cards
         .get(task_id)
         .map(|c| c.depends_on.iter().map(|s| s.as_str()).collect())
@@ -173,6 +173,11 @@ pub fn validate_plan(
 pub fn reconcile_events(state: &MissionState) -> Vec<MissionEvent> {
     if state.status != STATUS_RUNNING {
         return Vec::new();
+    }
+    // Only the implement stage dispatches workers; plan/spec/verify are gated.
+    match state.active_stage() {
+        Some(stage) if stage.kind == "implement" => {}
+        _ => return Vec::new(),
     }
     let max = max_agents(state);
     let active_attempts = state

@@ -125,6 +125,12 @@ pub enum MissionEvent {
         result: Option<Value>,
         decided_by: Option<String>,
     },
+    GateWaitingHuman {
+        gate_id: String,
+    },
+    GateWaitingReview {
+        gate_id: String,
+    },
     InboxOpened {
         item: InboxSeed,
     },
@@ -207,6 +213,8 @@ impl MissionEvent {
             MissionEvent::StageFailed { .. } => "stage.failed",
             MissionEvent::GateOpened { .. } => "gate.opened",
             MissionEvent::GateFinished { .. } => "gate.finished",
+            MissionEvent::GateWaitingHuman { .. } => "gate.waiting_human",
+            MissionEvent::GateWaitingReview { .. } => "gate.waiting_review",
             MissionEvent::InboxOpened { .. } => "inbox.opened",
             MissionEvent::InboxAnswered { .. } => "inbox.answered",
             MissionEvent::TaskAdded { .. } => "task.added",

@@ -180,4 +180,52 @@ describe("Mission Control", () => {
     await waitText(app, "给首页加个按钮");
     expect(app.shows("id:mission-start")).toBe(true);
   });
+
+  test("answers an open inbox gate from the mission detail", async () => {
+    const pending = detail("running", {
+      gates: [
+        {
+          id: "standard:plan:g3",
+          stageId: "standard:plan",
+          seq: 3,
+          kind: "human",
+          name: "plan_approval",
+          status: "waiting_human",
+          attempt: 0,
+          result: null,
+          decidedBy: null,
+        },
+      ],
+      inbox: [
+        {
+          id: "inbox-1",
+          kind: "approval",
+          blocking: true,
+          payload: { gateId: "standard:plan:g3", name: "plan_approval" },
+          status: "open",
+          answer: null,
+          createdAt: 1_700_000_000_000,
+          answeredAt: null,
+        },
+      ],
+    });
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], missions: [summary({ status: "running" })], settings: { projectId: "proj-1" } },
+      routes: {
+        "/mission/list": { missions: [summary({ status: "running" })] },
+        "/mission/detail": () => ({ mission: pending }),
+        "/mission/inbox/answer": () => ({ mission: detail("running", { inbox: [] }) }),
+      },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:nav-team");
+    await waitText(app, "给退款服务加对账");
+    await app.press("id:mission-open-m1");
+    await waitText(app, "plan_approval");
+    expect(app.shows("id:inbox-pass-inbox-1")).toBe(true);
+    await app.press("id:inbox-pass-inbox-1");
+    await app.waitUntil(() => mock.count("/mission/inbox/answer") >= 1);
+    expect(mock.last("/mission/inbox/answer")!.body).toEqual({ id: "m1", inboxId: "inbox-1", decision: "pass" });
+  });
 });

@@ -2,6 +2,7 @@ use serde_json::{json, Value};
 
 use super::events::{GateSeed, InboxSeed, MissionEvent, TaskCard};
 use super::guard;
+use super::judge::{self, ReviewInput, Verdict};
 use super::pipeline;
 use super::scheduler;
 use super::state::{is_terminal, MissionState, STATUS_DRAFT, STATUS_PAUSED, STATUS_RUNNING};
@@ -23,6 +24,7 @@ pub enum Command {
     Cancel { reason: Option<String> },
     OpenGate { stage_id: String, kind: String, name: String },
     DecideGate { gate_id: String, decision: String, result: Option<Value>, decided_by: String },
+    SubmitReview { gate_id: String, review: ReviewInput, decided_by: String },
     OpenInbox { kind: String, blocking: bool, payload: Value },
     AnswerInbox { item_id: String, answer: Value },
     AddTasks { plan_version: i64, tasks: Vec<TaskCard> },
@@ -121,8 +123,8 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
         Command::DecideGate { gate_id, decision, result, decided_by } => {
             let s = state.ok_or_else(|| "mission not found".to_string())?;
             let gate = s.gates.iter().find(|g| &g.id == gate_id).ok_or_else(|| format!("gate not found: {gate_id}"))?;
-            if gate.status == "passed" || gate.status == "failed" {
-                return Err(format!("gate already {}", gate.status));
+            if gate.status != "waiting_human" {
+                return Err(format!("gate {} is not waiting for human decision (status={})", gate_id, gate.status));
             }
             let passed = matches!(decision.as_str(), "pass" | "passed" | "approve" | "approved");
             let mut events = vec![MissionEvent::GateFinished {
@@ -131,23 +133,66 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                 result: result.clone(),
                 decided_by: Some(decided_by.clone()),
             }];
-            if passed {
-                let all_passed = s.gates.iter().all(|g| {
-                    g.stage_id != gate.stage_id || g.id == *gate_id || g.status == "passed" || g.status == "skipped"
-                });
-                if all_passed {
-                    events.push(MissionEvent::StagePassed { stage_id: gate.stage_id.clone() });
-                    let next = s.stages.iter().filter(|st| st.seq > gate_seq(s, &gate.stage_id) && st.status == "pending").min_by_key(|st| st.seq);
-                    match next {
-                        Some(n) => events.push(MissionEvent::StageStarted { stage_id: n.id.clone() }),
-                        None => events.push(MissionEvent::MissionCompleted),
-                    }
+            // Answer any open inbox items bound to this gate.
+            for item in &s.inbox {
+                if item.status == "open" && item.payload.get("gateId").and_then(|v| v.as_str()) == Some(gate_id.as_str()) {
+                    events.push(MissionEvent::InboxAnswered {
+                        item_id: item.id.clone(),
+                        answer: json!({"decision": if passed { "pass" } else { "fail" }, "result": result}),
+                    });
                 }
-            } else {
-                events.push(MissionEvent::StageFailed { stage_id: gate.stage_id.clone(), reason: "gate failed".into() });
-                events.push(MissionEvent::MissionFailed { reason: format!("gate {gate_id} failed") });
+            }
+            if !passed {
+                events.push(MissionEvent::StageFailed { stage_id: gate.stage_id.clone(), reason: format!("gate {gate_id} rejected") });
+                events.push(MissionEvent::MissionFailed { reason: format!("gate {gate_id} rejected") });
             }
             Ok(events)
+        }
+        Command::SubmitReview { gate_id, review, decided_by } => {
+            let s = state.ok_or_else(|| "mission not found".to_string())?;
+            let gate = s.gates.iter().find(|g| &g.id == gate_id).ok_or_else(|| format!("gate not found: {gate_id}"))?;
+            if gate.status != "waiting_review" {
+                return Err(format!("gate {} is not waiting for review (status={})", gate_id, gate.status));
+            }
+            let required = judge::required_checks(&gate.name);
+            match judge::judge_review(review, &required) {
+                Verdict::Invalid(msg) => Err(format!("review invalid: {msg}")),
+                Verdict::Incomplete(missing) => Err(format!("review incomplete, missing checks: {}", missing.join(", "))),
+                Verdict::WaitingHuman => {
+                    let item_id = format!("inbox-{}-esc", gate_id);
+                    if s.inbox.iter().any(|i| i.id == item_id && i.status == "open") {
+                        Ok(Vec::new())
+                    } else {
+                        Ok(vec![MissionEvent::InboxOpened {
+                            item: InboxSeed {
+                                id: item_id,
+                                kind: "escalation".to_string(),
+                                blocking: true,
+                                payload: json!({"gateId": gate_id, "escalations": review.escalations}),
+                            },
+                        }])
+                    }
+                }
+                Verdict::Revise(blockers) => Ok(vec![
+                    MissionEvent::GateFinished {
+                        gate_id: gate_id.clone(),
+                        status: "failed".into(),
+                        result: Some(json!({"verdict": "revise", "blockers": blockers})),
+                        decided_by: Some(decided_by.clone()),
+                    },
+                    MissionEvent::StageFailed {
+                        stage_id: gate.stage_id.clone(),
+                        reason: format!("review revise: {}", blockers.join("; ")),
+                    },
+                    MissionEvent::MissionFailed { reason: format!("review revise: {}", blockers.join("; ")) },
+                ]),
+                Verdict::Approve => Ok(vec![MissionEvent::GateFinished {
+                    gate_id: gate_id.clone(),
+                    status: "passed".into(),
+                    result: Some(json!({"verdict": "approve"})),
+                    decided_by: Some(decided_by.clone()),
+                }]),
+            }
         }
         Command::OpenInbox { kind, blocking, payload } => {
             let s = state.ok_or_else(|| "mission not found".to_string())?;
@@ -277,10 +322,6 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
             ])
         }
     }
-}
-
-fn gate_seq(s: &MissionState, stage_id: &str) -> i64 {
-    s.stages.iter().find(|st| st.id == stage_id).map(|st| st.seq).unwrap_or(i64::MAX)
 }
 
 fn find_attempt<'a>(

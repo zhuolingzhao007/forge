@@ -410,7 +410,7 @@ export function createAppState() {
     createMissionFromPlan: mission.createMissionFromPlan, openMission: mission.openMission,
     refreshActiveMission: mission.refreshActiveMission, startMission: mission.startMission,
     pauseMission: mission.pauseMission, resumeMission: mission.resumeMission,
-    cancelMission: mission.cancelMission, archiveMission: mission.archiveMission, newMission: mission.newMission,
+    cancelMission: mission.cancelMission, answerInbox: mission.answerInbox, archiveMission: mission.archiveMission, newMission: mission.newMission,
     // selectors
     anyBusy: core.anyBusy, filteredTasks: core.filteredTasks, modelSpec: core.modelSpec,
     // settings & projects

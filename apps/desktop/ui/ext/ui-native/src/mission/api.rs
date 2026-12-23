@@ -156,15 +156,38 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             run_command(&svc, p, Command::FailAttempt { attempt_id, reason })
         }
         "/mission/gate" => {
-            let gate_id = p
-                .get("gateId")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| "gateId is required".to_string())?
-                .to_string();
+            let gate_id = str_field(p, "gateId")?;
             let decision = p.get("decision").and_then(|v| v.as_str()).unwrap_or("pass").to_string();
-            let result = p.get("result").cloned();
+            let result = p.get("result").cloned().filter(|v| !v.is_null());
             let decided_by = p.get("decidedBy").and_then(|v| v.as_str()).unwrap_or("user").to_string();
             run_command(&svc, p, Command::DecideGate { gate_id, decision, result, decided_by })
+        }
+        "/mission/review" => {
+            let gate_id = str_field(p, "gateId")?;
+            let review = serde_json::from_value::<super::judge::ReviewInput>(
+                p.get("review").cloned().unwrap_or_else(|| json!({})),
+            )
+            .map_err(|e| format!("invalid review payload: {e}"))?;
+            let decided_by = p.get("decidedBy").and_then(|v| v.as_str()).unwrap_or("reviewer").to_string();
+            run_command(&svc, p, Command::SubmitReview { gate_id, review, decided_by })
+        }
+        "/mission/inbox/answer" => {
+            let mission_id = id_field(p)?;
+            let state = svc.detail(&mission_id)?;
+            let inbox_id = str_field(p, "inboxId")?;
+            let item = state["inbox"]
+                .as_array()
+                .and_then(|a| a.iter().find(|i| i["id"].as_str() == Some(inbox_id.as_str())))
+                .cloned()
+                .ok_or_else(|| format!("inbox item not found: {inbox_id}"))?;
+            let gate_id = item["payload"]
+                .get("gateId")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "inbox item is not bound to a gate".to_string())?
+                .to_string();
+            let decision = p.get("decision").and_then(|v| v.as_str()).unwrap_or("pass").to_string();
+            let decided_by = p.get("decidedBy").and_then(|v| v.as_str()).unwrap_or("user").to_string();
+            run_command(&svc, p, Command::DecideGate { gate_id, decision, result: None, decided_by })
         }
         _ => Err(format!("unknown mission route: {route}")),
     }

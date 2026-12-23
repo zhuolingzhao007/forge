@@ -269,6 +269,16 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 decided_by: None,
             });
         }
+        MissionEvent::GateWaitingHuman { gate_id } => {
+            if let Some(g) = state.gates.iter_mut().find(|g| &g.id == gate_id) {
+                g.status = "waiting_human".to_string();
+            }
+        }
+        MissionEvent::GateWaitingReview { gate_id } => {
+            if let Some(g) = state.gates.iter_mut().find(|g| &g.id == gate_id) {
+                g.status = "waiting_review".to_string();
+            }
+        }
         MissionEvent::GateFinished {
             gate_id,
             status,
@@ -285,6 +295,9 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
             }
         }
         MissionEvent::InboxOpened { item } => {
+            if state.inbox.iter().any(|i| i.id == item.id) {
+                return;
+            }
             state.inbox.push(InboxState {
                 id: item.id.clone(),
                 kind: item.kind.clone(),

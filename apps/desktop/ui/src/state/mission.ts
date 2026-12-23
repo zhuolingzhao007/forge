@@ -103,6 +103,9 @@ export function createMission(core: StoreCore) {
   const resumeMission = () => action("/mission/resume");
   const cancelMission = () => action("/mission/cancel", { reason: "user" });
 
+  const answerInbox = (inboxId: string, decision: "pass" | "fail") =>
+    action("/mission/inbox/answer", { inboxId, decision });
+
   const archiveMission = async () => {
     const id = selectedMissionId();
     if (!id) return;
@@ -138,6 +141,7 @@ export function createMission(core: StoreCore) {
     pauseMission,
     resumeMission,
     cancelMission,
+    answerInbox,
     archiveMission,
     newMission,
   };

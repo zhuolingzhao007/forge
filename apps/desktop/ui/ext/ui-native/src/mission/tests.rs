@@ -53,7 +53,7 @@ fn lifecycle_create_start_pause_resume_cancel() {
 
     let state = svc.execute(&id, Command::Start, "user", None).unwrap();
     assert_eq!(state.status, STATUS_RUNNING);
-    assert_eq!(state.stages[0].status, "running");
+    assert_eq!(state.stages[0].status, "gating");
     let state = svc.execute(&id, Command::Pause { reason: None }, "user", None).unwrap();
     assert_eq!(state.status, STATUS_PAUSED);
     assert_eq!(state.pause_reason.as_deref(), Some("user"));
@@ -71,6 +71,8 @@ fn lifecycle_create_start_pause_resume_cancel() {
             "mission.created",
             "mission.started",
             "stage.started",
+            "stage.gating",
+            "gate.opened",
             "mission.paused",
             "mission.resumed",
             "mission.cancelled"
@@ -205,44 +207,182 @@ fn snapshots_at_interval_replay_identically() {
 }
 
 #[test]
-fn gate_pass_advances_stage_and_completes_last_stage() {
+fn w3_plan_lint_failure_skips_review_and_fails_mission() {
     let forge = test_forge();
     let svc = MissionService::new(&forge);
     let id = create(&svc, 1, None);
-    svc.execute(&id, Command::Start, "user", None).unwrap();
-    for kind in ["plan", "implement", "verify", "deliver"] {
-        let stage_id = format!("standard:{kind}");
-        let state = svc
-            .execute(
-                &id,
-                Command::OpenGate { stage_id: stage_id.clone(), kind: "human".into(), name: format!("{kind}_gate") },
-                "kernel",
-                None,
-            )
-            .unwrap();
-        let gate_id = state.gates.last().unwrap().id.clone();
-        let state = svc
-            .execute(
-                &id,
-                Command::DecideGate {
-                    gate_id,
-                    decision: "pass".into(),
-                    result: Some(json!({"ok": true})),
-                    decided_by: "user".into(),
-                },
-                "user",
-                None,
-            )
-            .unwrap();
-        if kind == "deliver" {
-            assert_eq!(state.status, "completed");
-            assert!(state.stages.iter().all(|s| s.status == "passed"));
-        } else {
-            assert_eq!(state.status, STATUS_RUNNING);
-            let next = state.stages.iter().find(|s| s.status == "running").unwrap();
-            assert_ne!(next.kind, kind);
-        }
-    }
+    let tasks = vec![task_card("T1", &[], &[], est(1000, 0.1))];
+    svc.execute(&id, Command::AddTasks { plan_version: 1, tasks }, "kernel", None).unwrap();
+    let state = svc.execute(&id, Command::Start, "user", None).unwrap();
+    assert_eq!(state.status, "failed");
+    assert_eq!(state.stages[0].status, "failed");
+    assert_eq!(state.gates.len(), 1, "must not open architect_review after plan_lint failure");
+    let gate = &state.gates[0];
+    assert_eq!(gate.name, "plan_lint");
+    assert_eq!(gate.status, "failed");
+    assert_eq!(gate.result["errors"][0]["code"], "PL009");
+    assert!(state.inbox.is_empty());
+}
+
+#[test]
+fn w3_plan_gates_order_review_skip_and_human_approval() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = create(&svc, 1, None);
+    let tasks = vec![task_card("T1", &[], &["src/a/**"], est(1000, 0.1))];
+    svc.execute(&id, Command::AddTasks { plan_version: 1, tasks }, "kernel", None).unwrap();
+    let state = svc.execute(&id, Command::Start, "user", None).unwrap();
+    assert_eq!(state.stages[0].status, "gating");
+    let names: Vec<(&str, &str)> = state.gates.iter().map(|g| (g.name.as_str(), g.status.as_str())).collect();
+    assert_eq!(names, vec![("plan_lint", "passed"), ("architect_review", "skipped"), ("plan_approval", "waiting_human")]);
+    assert_eq!(state.attempts.len(), 0, "workers must not start before plan approval");
+    assert_eq!(state.inbox.len(), 1);
+    assert!(state.inbox[0].blocking);
+    let inbox_id = state.inbox[0].id.clone();
+
+    let approved = api::dispatch(&forge, "/mission/inbox/answer", &json!({"id": id, "inboxId": inbox_id, "decision": "pass"})).unwrap();
+    let m = &approved["mission"];
+    assert_eq!(m["stages"][0]["status"], "passed");
+    assert_eq!(m["stages"][1]["status"], "gating");
+    assert_eq!(m["inbox"][0]["status"], "answered");
+    assert_eq!(m["attempts"][0]["id"], "T1-a1");
+    assert_eq!(m["attempts"][0]["status"], "queued");
+}
+
+#[test]
+fn w3_judge_review_branches() {
+    use super::judge::{judge_review, ReviewEscalation, ReviewFinding, ReviewInput, Verdict};
+    let base = ReviewInput {
+        checks_completed: vec!["cards".into(), "contracts".into(), "scope".into()],
+        findings: vec![],
+        escalations: vec![],
+    };
+    assert_eq!(judge_review(&base, &["cards", "contracts", "scope"]), Verdict::Approve);
+    let invalid = ReviewInput {
+        checks_completed: vec!["cards".into()],
+        findings: vec![ReviewFinding { severity: "fatal".into(), status: "open".into(), message: "x".into() }],
+        escalations: vec![],
+    };
+    assert!(matches!(judge_review(&invalid, &["cards"]), Verdict::Invalid(_)));
+    let incomplete = ReviewInput { checks_completed: vec!["cards".into()], ..base.clone() };
+    assert_eq!(judge_review(&incomplete, &["cards", "contracts", "scope"]), Verdict::Incomplete(vec!["contracts".into(), "scope".into()]));
+    let escalated = ReviewInput {
+        escalations: vec![ReviewEscalation { blocking: true, message: "need human".into() }],
+        ..base.clone()
+    };
+    assert_eq!(judge_review(&escalated, &["cards", "contracts", "scope"]), Verdict::WaitingHuman);
+    let revise = ReviewInput {
+        findings: vec![ReviewFinding { severity: "blocker".into(), status: "open".into(), message: "missing error handling".into() }],
+        ..base.clone()
+    };
+    assert_eq!(judge_review(&revise, &["cards", "contracts", "scope"]), Verdict::Revise(vec!["missing error handling".into()]));
+    let waived = ReviewInput {
+        findings: vec![ReviewFinding { severity: "blocker".into(), status: "waived".into(), message: "ok".into() }],
+        ..base
+    };
+    assert_eq!(judge_review(&waived, &["cards", "contracts", "scope"]), Verdict::Approve);
+}
+
+#[test]
+fn w3_review_gate_submit_verdicts() {
+    use super::judge::{ReviewEscalation, ReviewFinding, ReviewInput};
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    // Approve path
+    let id = create(&svc, 1, None);
+    svc.execute(&id, Command::AddTasks { plan_version: 1, tasks: vec![medium_task("T1", &[], &["src/a/**"])] }, "kernel", None).unwrap();
+    let state = svc.execute(&id, Command::Start, "user", None).unwrap();
+    let review_gate = state.gates.iter().find(|g| g.name == "architect_review").unwrap().clone();
+    assert_eq!(review_gate.status, "waiting_review");
+    let missing = svc.execute(
+        &id,
+        Command::SubmitReview { gate_id: review_gate.id.clone(), review: ReviewInput { checks_completed: vec!["cards".into()], ..Default::default() }, decided_by: "arch".into() },
+        "arch",
+        None,
+    );
+    assert!(missing.unwrap_err().contains("incomplete"));
+    let waiting = svc.execute(
+        &id,
+        Command::SubmitReview {
+            gate_id: review_gate.id.clone(),
+            review: ReviewInput {
+                checks_completed: vec!["cards".into(), "contracts".into(), "scope".into()],
+                findings: vec![],
+                escalations: vec![ReviewEscalation { blocking: true, message: "contract ambiguous".into() }],
+            },
+            decided_by: "arch".into(),
+        },
+        "arch",
+        None,
+    ).unwrap();
+    assert_eq!(waiting.gates.iter().find(|g| g.name == "architect_review").unwrap().status, "waiting_review");
+    assert_eq!(waiting.inbox.len(), 1);
+    let approved = svc.execute(
+        &id,
+        Command::SubmitReview {
+            gate_id: review_gate.id.clone(),
+            review: ReviewInput {
+                checks_completed: vec!["cards".into(), "contracts".into(), "scope".into()],
+                findings: vec![ReviewFinding { severity: "warning".into(), status: "open".into(), message: "note".into() }],
+                escalations: vec![],
+            },
+            decided_by: "arch".into(),
+        },
+        "arch",
+        None,
+    ).unwrap();
+    assert_eq!(approved.gates.iter().find(|g| g.name == "architect_review").unwrap().status, "passed");
+    let plan_gate = approved.gates.iter().find(|g| g.name == "plan_approval").unwrap();
+    assert_eq!(plan_gate.status, "waiting_human");
+
+    // Revise path fails mission
+    let id2 = create(&svc, 1, None);
+    svc.execute(&id2, Command::AddTasks { plan_version: 1, tasks: vec![medium_task("T1", &[], &["src/a/**"])] }, "kernel", None).unwrap();
+    let st2 = svc.execute(&id2, Command::Start, "user", None).unwrap();
+    let rg2 = st2.gates.iter().find(|g| g.name == "architect_review").unwrap().clone();
+    let revised = svc.execute(
+        &id2,
+        Command::SubmitReview {
+            gate_id: rg2.id,
+            review: ReviewInput {
+                checks_completed: vec!["cards".into(), "contracts".into(), "scope".into()],
+                findings: vec![ReviewFinding { severity: "blocker".into(), status: "open".into(), message: "bad contract".into() }],
+                escalations: vec![],
+            },
+            decided_by: "arch".into(),
+        },
+        "arch",
+        None,
+    ).unwrap();
+    assert_eq!(revised.status, "failed");
+    assert_eq!(revised.gates.iter().find(|g| g.name == "architect_review").unwrap().status, "failed");
+}
+
+#[test]
+fn w3_full_flow_plan_implement_verify_acceptance_completes_mission() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = create(&svc, 1, None);
+    svc.execute(&id, Command::AddTasks { plan_version: 1, tasks: vec![task_card("T1", &[], &["src/a/**"], est(1000, 0.1))] }, "kernel", None).unwrap();
+    let state = svc.execute(&id, Command::Start, "user", None).unwrap();
+    assert_eq!(state.gates.iter().find(|g| g.name == "plan_approval").unwrap().status, "waiting_human");
+    let after_plan = pass_gate(&svc, &id, "plan_approval");
+    assert_eq!(after_plan.stages[0].status, "passed");
+    assert_eq!(after_plan.stages[1].kind, "implement");
+    let attempt_id = after_plan.attempts[0].id.clone();
+    let after_t1 = settle_attempt(&svc, &id, &attempt_id, &["src/a/x.rs"]);
+    assert_eq!(after_t1.stages[1].status, "passed");
+    let verify_stage = after_t1.stages.iter().find(|s| s.kind == "verify").unwrap();
+    assert_eq!(verify_stage.status, "gating");
+    let acceptance = after_t1.gates.iter().find(|g| g.name == "acceptance").unwrap();
+    assert_eq!(acceptance.status, "waiting_human");
+    assert_eq!(after_t1.status, STATUS_RUNNING);
+    let final_state = pass_gate(&svc, &id, "acceptance");
+    assert_eq!(final_state.status, "completed");
+    assert!(final_state.stages.iter().all(|s| s.status == "passed"), "stages: {:?}", final_state.stages.iter().map(|s| (&s.kind, &s.status)).collect::<Vec<_>>());
+    assert_eq!(final_state.tasks[0].status, "merged");
+    assert_eq!(final_state.attempts[0].status, "accepted");
+    assert!(final_state.inbox.iter().all(|i| i.status == "answered"));
 }
 
 #[test]
@@ -308,13 +448,13 @@ fn api_create_detail_start_events_cancel_archive() {
 
     let started = api::dispatch(&forge, "/mission/start", &json!({"id": id, "idemKey": "k2"})).unwrap();
     assert_eq!(started["mission"]["status"], "running");
-    assert_eq!(started["mission"]["stages"][0]["status"], "running");
+    assert_eq!(started["mission"]["stages"][0]["status"], "passed");
 
     let detail = api::dispatch(&forge, "/mission/detail", &json!({"id": id})).unwrap();
-    assert_eq!(detail["mission"]["activeStageId"], "bugfix:repro");
+    assert_eq!(detail["mission"]["activeStageId"], "bugfix:implement");
 
     let events = api::dispatch(&forge, "/mission/events", &json!({"id": id, "since": 0})).unwrap();
-    assert_eq!(events["events"].as_array().unwrap().len(), 3);
+    assert!(events["events"].as_array().unwrap().len() >= 5);
 
     let list = api::dispatch(&forge, "/mission/list", &json!({"projectId": "proj-1"})).unwrap();
     assert_eq!(list["missions"].as_array().unwrap().len(), 1);
@@ -408,6 +548,36 @@ fn settle_attempt(svc: &MissionService, id: &str, attempt_id: &str, files: &[&st
         .unwrap_or(state)
 }
 
+fn pass_gate(svc: &MissionService, id: &str, name: &str) -> MissionState {
+    let st = svc.state(id).unwrap();
+    let gate = st
+        .gates
+        .iter()
+        .find(|g| g.status == "waiting_human" && g.name == name)
+        .unwrap_or_else(|| panic!("no waiting_human gate {name}: {:?}", st.gates.iter().map(|g| (&g.name, &g.status)).collect::<Vec<_>>()))
+        .clone();
+    svc.execute(
+        id,
+        Command::DecideGate { gate_id: gate.id, decision: "pass".into(), result: None, decided_by: "tester".into() },
+        "tester",
+        None,
+    )
+    .unwrap()
+}
+
+fn medium_task(id: &str, deps: &[&str], scope: &[&str]) -> super::events::TaskCard {
+    serde_json::from_value(json!({
+        "id": id,
+        "objective": format!("task {id}"),
+        "dependsOn": deps,
+        "writeScope": scope,
+        "risk": "medium",
+        "verifyLevel": 2,
+        "est": est(1000, 0.1),
+    }))
+    .unwrap()
+}
+
 #[test]
 fn w2_scheduler_bounds_parallelism_and_unlocks_dependents() {
     let forge = test_forge();
@@ -442,7 +612,9 @@ fn w2_scheduler_bounds_parallelism_and_unlocks_dependents() {
     // Draft missions do not dispatch workers yet.
     assert_eq!(state.attempts.len(), 0);
 
-    let state = svc.execute(&id, Command::Start, "user", None).unwrap();
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    pass_gate(&svc, &id, "plan_approval");
+    let state = svc.state(&id).unwrap();
     assert_bounds(&state, 2);
     let queued: Vec<&str> = state.attempts.iter().filter(|a| a.status == "queued").map(|a| a.id.as_str()).collect();
     assert_eq!(queued.len(), 2, "queued: {queued:?}");
@@ -518,7 +690,9 @@ fn w2_out_of_scope_and_locked_changes_fail_attempts_without_merge() {
         task_card("T3", &["T1"], &["src/c/**"], est(1000, 0.1)),
     ];
     svc.execute(&id, Command::AddTasks { plan_version: 1, tasks }, "kernel", None).unwrap();
-    let state = svc.execute(&id, Command::Start, "user", None).unwrap();
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    pass_gate(&svc, &id, "plan_approval");
+    let state = svc.state(&id).unwrap();
     assert_eq!(state.attempts.len(), 1);
     assert_eq!(state.attempts[0].id, "T1-a1");
 
@@ -597,7 +771,9 @@ fn w2_budget_limits_dispatch() {
         task_card("T2", &[], &["src/b/**"], est(1000, 0.8)),
     ];
     svc.execute(&id, Command::AddTasks { plan_version: 1, tasks }, "kernel", None).unwrap();
-    let state = svc.execute(&id, Command::Start, "user", None).unwrap();
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    pass_gate(&svc, &id, "plan_approval");
+    let state = svc.state(&id).unwrap();
     assert_eq!(state.attempts.len(), 1, "only one task fits the budget");
     assert_eq!(state.tasks[0].status, "running");
     assert_eq!(state.tasks[1].status, "ready");
@@ -641,6 +817,9 @@ fn w2_api_add_tasks_and_attempt_flow() {
     });
     api::dispatch(&forge, "/mission/tasks/add", &json!({"id": id, "tasks": [task]})).unwrap();
     api::dispatch(&forge, "/mission/start", &json!({"id": id})).unwrap();
+    let pending = api::dispatch(&forge, "/mission/detail", &json!({"id": id})).unwrap();
+    let inbox_id = pending["mission"]["inbox"][0]["id"].as_str().unwrap().to_string();
+    api::dispatch(&forge, "/mission/inbox/answer", &json!({"id": id, "inboxId": inbox_id, "decision": "pass"})).unwrap();
     let detail = api::dispatch(&forge, "/mission/detail", &json!({"id": id})).unwrap();
     assert_eq!(detail["mission"]["tasks"][0]["status"], "running");
     let attempt_id = detail["mission"]["attempts"][0]["id"].as_str().unwrap().to_string();

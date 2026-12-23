@@ -67,3 +67,30 @@ pub fn default_title(objective: &str) -> String {
     }
     if title.is_empty() { "未命名任务".to_string() } else { title }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GateSpec {
+    pub kind: &'static str,
+    pub name: &'static str,
+    /// Simple declarative condition evaluated by the gate runner; None = always.
+    pub when: Option<&'static str>,
+}
+
+/// Ordered gates for a stage kind. Gates run sequentially; failure stops the stage.
+pub fn stage_gates(stage_kind: &str) -> Vec<GateSpec> {
+    match stage_kind {
+        "spec" => vec![GateSpec { kind: "human", name: "spec_approval", when: None }],
+        "plan" => vec![
+            GateSpec { kind: "mechanical", name: "plan_lint", when: None },
+            GateSpec { kind: "review", name: "architect_review", when: Some("risk>=medium") },
+            GateSpec { kind: "human", name: "plan_approval", when: None },
+        ],
+        "implement" => vec![GateSpec { kind: "mechanical", name: "tasks_merged", when: None }],
+        "verify" => vec![
+            GateSpec { kind: "mechanical", name: "tasks_merged", when: None },
+            GateSpec { kind: "human", name: "acceptance", when: None },
+        ],
+        "deliver" | "repro" | "baseline" | "retro" => vec![],
+        _ => vec![],
+    }
+}

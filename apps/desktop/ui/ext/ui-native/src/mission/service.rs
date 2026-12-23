@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use super::decide::{decide, Command};
 use super::events::MissionEvent;
+use super::gates;
 use super::scheduler;
 use super::state::{reduce, replay, MissionState, STATUS_RUNNING};
 
@@ -156,6 +157,9 @@ impl MissionService {
         let _guard = lock.lock().unwrap();
         let state = self.load_state(id)?;
         let mut events = decide(Some(&state), &command)?;
+        if events.is_empty() {
+            return Ok(state);
+        }
         let ts = crate::now_ms();
         let mut post = state.clone();
         let mut next_seq = state.last_seq + 1;
@@ -165,7 +169,10 @@ impl MissionService {
         }
         // Reconcile: schedule ready tasks (and follow-ups unlocked by merges).
         for _ in 0..16 {
-            let extra = scheduler::reconcile_events(&post);
+            let mut extra = scheduler::reconcile_events(&post);
+            if extra.is_empty() {
+                extra = gates::reconcile_events(&post);
+            }
             if extra.is_empty() {
                 break;
             }
@@ -227,7 +234,10 @@ impl MissionService {
                 next_seq += 1;
             }
             for _ in 0..16 {
-                let extra = scheduler::reconcile_events(&post);
+                let mut extra = scheduler::reconcile_events(&post);
+                if extra.is_empty() {
+                    extra = gates::reconcile_events(&post);
+                }
                 if extra.is_empty() {
                     break;
                 }
@@ -259,6 +269,10 @@ impl MissionService {
             recovered += 1;
         }
         Ok(recovered)
+    }
+
+    pub fn state(&self, id: &str) -> Result<MissionState, String> {
+        self.load_state(id)
     }
 
     pub fn archive(&self, id: &str) -> Result<(), String> {
