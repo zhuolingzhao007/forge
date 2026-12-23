@@ -15,6 +15,7 @@ pub mod state;
 pub mod triage;
 pub mod tournament;
 pub mod redteam;
+pub mod learning;
 
 #[cfg(test)]
 mod tests;

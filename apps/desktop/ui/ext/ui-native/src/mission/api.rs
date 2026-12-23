@@ -169,6 +169,52 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             let summary = p.get("summary").and_then(|v| v.as_str()).map(str::to_string);
             run_command(&svc, p, Command::TakeoverEnd { attempt_id, summary })
         }
+        "/mission/trigger/list" => {
+            let project_id = p.get("projectId").and_then(|v| v.as_str());
+            Ok(json!({ "triggers": svc.trigger_list(project_id)? }))
+        }
+        "/mission/trigger/save" => {
+            let project_id = str_field(p, "projectId")?;
+            let name = str_field(p, "name")?;
+            let spec_val = p.get("spec").cloned().unwrap_or_else(|| json!({}));
+            let spec = serde_json::from_value::<super::learning::TriggerSpec>(spec_val)
+                .map_err(|e| format!("invalid trigger spec: {e}"))?;
+            let id = p.get("id").and_then(|v| v.as_str());
+            Ok(json!({ "trigger": svc.trigger_save(&project_id, &name, spec, id)? }))
+        }
+        "/mission/trigger/toggle" => {
+            let id = str_field(p, "id")?;
+            let enabled = p.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+            Ok(json!({ "trigger": svc.trigger_toggle(&id, enabled)? }))
+        }
+        "/mission/trigger/fire" => {
+            let id = str_field(p, "id")?;
+            let dedupe = p.get("dedupeKey").and_then(|v| v.as_str());
+            let params = p.get("params").cloned().unwrap_or_else(|| json!({}));
+            svc.trigger_fire(&id, dedupe, &params)
+        }
+        "/mission/playbook/save" => {
+            let mission_id = str_field(p, "missionId")?;
+            let name = str_field(p, "name")?;
+            let tags: Vec<String> = p
+                .get("tags")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .unwrap_or_default();
+            Ok(json!({ "playbook": svc.playbook_save(&mission_id, &name, tags)? }))
+        }
+        "/mission/playbook/list" => {
+            let project_id = p.get("projectId").and_then(|v| v.as_str());
+            Ok(json!({ "playbooks": svc.playbook_list(project_id)? }))
+        }
+        "/mission/playbook/apply" => {
+            let playbook_id = str_field(p, "playbookId")?;
+            let project_id = p.get("projectId").and_then(|v| v.as_str());
+            let objective = p.get("objective").and_then(|v| v.as_str());
+            let mission = svc.playbook_apply(&playbook_id, project_id, objective)?;
+            Ok(json!({ "mission": mission }))
+        }
+        "/mission/calibration/list" => Ok(json!({ "calibration": svc.calibration_list()? })),
         "/mission/tournament/start" => {
             let task_id = str_field(p, "taskId")?;
             let variants: Vec<TournamentVariantInput> = p

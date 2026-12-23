@@ -44,7 +44,7 @@ impl MissionService {
         Self { forge: forge.clone() }
     }
 
-    fn storage(&self) -> &Storage {
+    pub(crate) fn storage(&self) -> &Storage {
         self.forge.storage.as_ref()
     }
 
@@ -202,6 +202,7 @@ impl MissionService {
             .map_err(|e| e.to_string())?;
         if let Some(last) = stored.last() {
             post.last_seq = last.seq;
+            super::learning::after_mission_events(self, &post, &events);
             if post.event_count % SNAPSHOT_INTERVAL == 0 {
                 let snapshot = serde_json::to_string(&post).map_err(|e| e.to_string())?;
                 let _ = self.storage().mission_save_snapshot(id, post.last_seq, &snapshot);

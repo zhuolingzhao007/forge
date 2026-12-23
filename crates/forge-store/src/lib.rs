@@ -18,6 +18,8 @@ mod lab;
 mod layers;
 mod execution_store;
 mod mission_store;
+mod mission_learning_store;
+pub use mission_learning_store::{CalibrationRow, PlaybookRecord, TriggerRecord};
 mod resume;
 mod runs_store;
 mod teams;
@@ -61,6 +63,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0026_knowledge_memory", include_str!("../../../migrations/0026_knowledge_memory.sql")),
     ("0027_memory_layer", include_str!("../../../migrations/0027_memory_layer.sql")),
     ("0028_mission_kernel", include_str!("../../../migrations/0028_mission_kernel.sql")),
+    ("0029_mission_learning", include_str!("../../../migrations/0029_mission_learning.sql")),
 ];
 
 pub struct Storage {

@@ -1322,7 +1322,7 @@ fn w6_tournament_start_submit_judge_merges_winner_and_marks_losers_superseded() 
         .create("proj-1".into(), "".into(), "竞赛任务".into(), Some("standard".into()), Some(1), json!({"maxAgents": 2}), json!({"maxTokens": 1_000_000}), "user", None)
         .unwrap()
         .id;
-    let mut t1 = task_card("T1", &[], &["src/a/**"], est(1000, 0.1));
+    let t1 = task_card("T1", &[], &["src/a/**"], est(1000, 0.1));
     let t2 = task_card("T2", &["T1"], &["src/b/**"], est(1000, 0.1));
     svc.execute(&id, Command::AddTasks { plan_version: 0, tasks: vec![t1.clone(), t2] }, "kernel", None).unwrap();
     let st = svc.state(&id).unwrap();
@@ -1554,4 +1554,85 @@ fn w6_fork_copies_plan_shares_budget_compares_and_adopts() {
     // after adopting, two active children remain, so one more fork is allowed
     let c4 = svc.fork(&id, None, "plan_override".into(), None).unwrap();
     assert_eq!(c4.fork_seq, Some(4));
+}
+
+#[test]
+fn w7_triggers_playbooks_and_calibration() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    // trigger validation + save
+    let bad = super::learning::TriggerSpec { source: "ci_failed".into(), pipeline: "nope".into(), autonomy: 1, objective_template: "x".into(), policy: json!({}), budget: json!({}), rate_limit_per_hour: 0, rate_limit_per_day: 0 };
+    assert!(svc.trigger_save("proj-1", "bad", bad, None).is_err());
+    let spec = super::learning::TriggerSpec {
+        source: "ci_failed".into(),
+        pipeline: "bugfix".into(),
+        autonomy: 1,
+        objective_template: "修复 CI：{{reason}}".into(),
+        policy: json!({}),
+        budget: json!({"maxTokens": 100000}),
+        rate_limit_per_hour: 1,
+        rate_limit_per_day: 3,
+    };
+    let trg = svc.trigger_save("proj-1", "ci-fix", spec.clone(), None).unwrap();
+    let tid = trg["id"].as_str().unwrap().to_string();
+    assert_eq!(svc.trigger_list(Some("proj-1")).unwrap().len(), 1);
+    let fired = svc.trigger_fire(&tid, Some("sig-1"), &json!({"reason": "test failed"})).unwrap();
+    assert_eq!(fired["skipped"], false);
+    let mission = &fired["mission"];
+    assert_eq!(mission["objective"], "修复 CI：test failed");
+    assert_eq!(mission["pipeline"], "bugfix");
+    // duplicate dedupeKey within window is skipped
+    let dup = svc.trigger_fire(&tid, Some("sig-1"), &json!({"reason": "test failed"})).unwrap();
+    assert_eq!(dup["skipped"], true);
+    // second distinct fire exceeds per-hour limit
+    let err = svc.trigger_fire(&tid, Some("sig-2"), &json!({})).unwrap_err();
+    assert!(err.contains("rate limited"), "unexpected: {err}");
+    let off = svc.trigger_toggle(&tid, false).unwrap();
+    assert_eq!(off["enabled"], false);
+    assert!(svc.trigger_fire(&tid, Some("sig-3"), &json!({})).unwrap_err().contains("disabled"));
+
+    // playbook save/list/apply
+    let pid = svc
+        .create("proj-1".into(), "".into(), "退款标准流程".into(), Some("standard".into()), Some(1), json!({"maxAgents": 2}), json!({"maxTokens": 1_000_000}), "user", None)
+        .unwrap()
+        .id;
+    svc.execute(&pid, Command::AddTasks { plan_version: 0, tasks: vec![task_card("T1", &[], &["src/a/**"], est(1000, 0.1)), task_card("T2", &["T1"], &["src/b/**"], est(1000, 0.1))] }, "kernel", None).unwrap();
+    let pb = svc.playbook_save(&pid, "退款标准流程", vec!["refund".into()]).unwrap();
+    let pb_id = pb["id"].as_str().unwrap().to_string();
+    assert_eq!(pb["skeleton"]["tasks"].as_array().unwrap().len(), 2);
+    assert_eq!(svc.playbook_list(Some("proj-1")).unwrap().len(), 1);
+    let applied = svc.playbook_apply(&pb_id, None, Some("新退款需求")).unwrap();
+    assert_eq!(applied.objective, "新退款需求");
+    assert_eq!(applied.pipeline, "standard");
+    assert_eq!(applied.tasks.len(), 2);
+    assert_eq!(applied.policy["playbookId"], pb_id);
+    let listed = svc.playbook_list(Some("proj-1")).unwrap();
+    assert_eq!(listed[0]["uses"], 1);
+
+    // calibration: complete a mission and check auto-recorded sample
+    let mid = svc
+        .create("proj-1".into(), "".into(), "校准任务".into(), Some("standard".into()), Some(1), json!({"maxAgents": 1}), json!({"maxTokens": 1_000_000}), "user", None)
+        .unwrap()
+        .id;
+    svc.execute(&mid, Command::AddTasks { plan_version: 0, tasks: vec![task_card("T1", &[], &["src/c/**"], est(1000, 0.1))] }, "kernel", None).unwrap();
+    svc.execute(&mid, Command::Start, "user", None).unwrap();
+    let st = drive_to_verify(&svc, &mid, "T1", &["src/c/x.rs"]);
+    let acc = st.gates.iter().find(|g| g.name == "acceptance" && g.status == "waiting_human").expect("acceptance gate").id.clone();
+    let done = svc.execute(&mid, Command::DecideGate { gate_id: acc, decision: "pass".into(), result: None, decided_by: "user".into() }, "user", None).unwrap();
+    assert_eq!(done.status, "completed");
+    // reconcile happens within the same execute; calibration recorded via after_mission_events
+    let cal = svc.calibration_list().unwrap();
+    let std = cal.iter().find(|c| c["bucket"] == "standard").expect("standard calibration");
+    assert!(std["n"].as_i64().unwrap() >= 1);
+    assert_eq!(std["p50Tokens"].as_i64().unwrap(), 1000);
+    assert_eq!(std["retryRate"].as_f64().unwrap(), 0.0);
+    // summary quantiles are ordered
+    let s = super::learning::calibration_summary(&[
+        super::learning::CalibrationSample { minutes: 1.0, tokens: 10, cost_usd: 0.0, attempts: 1 },
+        super::learning::CalibrationSample { minutes: 5.0, tokens: 20, cost_usd: 0.0, attempts: 2 },
+        super::learning::CalibrationSample { minutes: 3.0, tokens: 30, cost_usd: 0.0, attempts: 1 },
+    ]);
+    assert_eq!(s["n"], 3);
+    assert!(s["p80Min"].as_f64().unwrap() >= s["p50Min"].as_f64().unwrap());
+    assert!((s["retryRate"].as_f64().unwrap() - 0.3333).abs() < 0.01);
 }
