@@ -91,19 +91,9 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
             return Err("任务正在执行，请先停止后再删除".into());
         }
     }
-    if let Ok(map) = team::team_map().lock() {
-        if ids.iter().any(|id| map.get(id).map(|t| t.running).unwrap_or(false)) {
-            return Err("团队任务正在执行，请先停止后再删除".into());
-        }
-    }
 
     let deleted = forge.storage.delete_runs(&ids).map_err(|e| e.to_string())?;
     if let Ok(mut map) = live_map().lock() {
-        for id in &ids {
-            map.remove(id);
-        }
-    }
-    if let Ok(mut map) = team::team_map().lock() {
         for id in &ids {
             map.remove(id);
         }

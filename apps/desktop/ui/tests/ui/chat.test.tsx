@@ -40,7 +40,6 @@ const RUN_DETAIL = {
   files: [],
   verification: [],
   plan: null,
-  team: null,
   attachments: [],
   transcript: "",
   segments: [],
@@ -79,7 +78,6 @@ async function openPendingQuestion(question: Record<string, unknown>) {
             pendingPlan: null,
           },
         },
-        teams: {},
       }),
       "/answer": () => {
         pendingQuestion = null;

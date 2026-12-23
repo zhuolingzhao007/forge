@@ -8,7 +8,7 @@ import { FileReview } from "./src/components/inspector/FileReview";
 import { SettingsDialog } from "./src/components/SettingsDialog";
 import { DeleteTaskDialog } from "./src/components/DeleteTaskDialog";
 import { RunsView } from "./src/components/RunsView";
-import { TeamView } from "./src/components/team/TeamView";
+import { MissionView } from "./src/components/mission/MissionView";
 import { VerifyView } from "./src/components/VerifyView";
 import { KnowledgeView } from "./src/components/KnowledgeView";
 import { FabricView } from "./src/components/FabricView";
@@ -31,7 +31,7 @@ function App() {
         <Sidebar state={state} />
         <If when={state.nav() === "chat"}><ChatPanel state={state} /></If>
         <If when={state.nav() === "runs"}><RunsView state={state} /></If>
-        <If when={state.nav() === "team"}><TeamView state={state} /></If>
+        <If when={state.nav() === "team"}><MissionView state={state} /></If>
         <If when={state.nav() === "verify"}><VerifyView state={state} /></If>
         <If when={state.nav() === "knowledge"}><KnowledgeView state={state} /></If>
         <If when={state.nav() === "fabric"}><FabricView state={state} /></If>

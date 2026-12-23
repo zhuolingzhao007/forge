@@ -543,7 +543,6 @@ pub(crate) async fn run_agent_background(
             "readonly" => WritePolicy::Deny,
             "ask" => WritePolicy::Ask(Arc::new(UiApprovalGate {
                 run_id: run_id.clone(),
-                task_id: None,
                 data_dir: Some(data_dir.clone()),
                 thread_id: Some(thread_id.clone()),
             })),
@@ -564,7 +563,7 @@ pub(crate) async fn run_agent_background(
                 .with_command_allowlist(remembered.command_prefixes.clone())
                 .with_action_allowlist(remembered.actions.clone())
                 .with_sandbox_tier(forge_tools::SandboxTier::parse(&sandbox_tier))
-                .with_question_gate(Arc::new(UiQuestionGate { run_id: run_id.clone(), task_id: None }))
+                .with_question_gate(Arc::new(UiQuestionGate { run_id: run_id.clone() }))
                 .with_plan_gate(Arc::new(UiPlanGate { run_id: run_id.clone() })),
         );
         tool_router().register(&session_id, gateway);
@@ -1186,7 +1185,6 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
         .thinking_level
         .filter(|v| valid_thinking_level(v))
         .unwrap_or_else(|| "medium".into());
-    let team_value = team::team_detail_json(forge, run_id, &events, &verification);
     let event_list: Vec<Value> = events
         .iter()
         .map(|e| json!({"seq": e.seq, "type": e.event_type, "createdAt": e.created_at}))
@@ -1199,7 +1197,6 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
         "files": files,
         "verification": verification,
         "plan": plan,
-        "team": team_value,
         "attachments": attachments,
         "transcript": transcript,
         "segments": segments,

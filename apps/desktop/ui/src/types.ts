@@ -273,93 +273,82 @@ export type RunPlan = {
   } | null;
 };
 
-export type TeamPlanTask = {
+export type MissionSummary = {
   id: string;
+  projectId: string;
+  parentId?: string | null;
+  title: string;
   objective: string;
-  dependsOn: string[];
-  skills: string[];
-  kind: string;
-  writeScope: string[];
-  resources: string[];
-  isolation: string;
-  acceptanceIds: string[];
-  agent?: string;
-  consumes?: string[];
+  pipeline: string;
+  autonomy: number;
+  status: string;
+  pauseReason?: string | null;
+  priority?: number;
+  createdAt: number;
+  updatedAt: number;
+  finishedAt?: number | null;
 };
 
-export type TeamContract = {
+export type MissionStage = {
   id: string;
-  owner?: string;
-  version?: string;
-  paths?: string[];
-  frozen?: boolean;
-  consumers?: string[];
-  description?: string;
-};
-
-export type TeamPlan = {
-  objective: string;
-  acceptanceCriteria: { id: string; description: string }[];
-  contracts?: TeamContract[];
-  tasks: TeamPlanTask[];
-};
-
-export type TeamTaskState = {
-  taskId: string;
-  localId: string;
-  objective: string;
   kind: string;
-  dependsOn: string[];
-  writeScope: string[];
-  resources: string[];
-  acceptanceIds?: string[];
-  agent?: string | null;
+  seq: number;
   status: string;
-  text: string;
-  summary: string;
-  error: string | null;
-  startedAt: number | null;
-  finishedAt: number | null;
-  durationMs: number;
-  usage: Usage;
-  tools: LiveTool[];
-  pendingApprovals: PendingApproval[];
-  pendingQuestion?: PendingQuestion | null;
+  iteration: number;
+  checkpoint: string | null;
 };
 
-export type TeamFailure = {
-  localId?: string;
-  taskId?: string;
-  status?: string;
-  error?: string;
-};
-
-export type TeamChangeSet = {
-  startSnapshotId: string;
-  endSnapshotId: string;
-  fingerprint: string;
-  changes: { path: string; kind: string }[];
-  dirtyAtStart?: string[];
-};
-
-export type TeamRunState = {
-  runId: string;
-  running: boolean;
+export type MissionGate = {
+  id: string;
+  stageId: string;
+  seq: number;
+  kind: string;
+  name: string;
   status: string;
+  attempt: number;
+  result: unknown;
+  decidedBy: string | null;
+};
+
+export type MissionInboxItem = {
+  id: string;
+  kind: string;
+  blocking: boolean;
+  payload: unknown;
+  status: string;
+  answer: unknown;
+  createdAt: number;
+  answeredAt: number | null;
+};
+
+export type MissionDetail = {
+  id: string;
+  projectId: string;
+  parentId: string | null;
+  forkSeq: number | null;
+  title: string;
   objective: string;
-  plan: TeamPlan;
-  maxAgents: number;
-  verifyLevel: string | null;
-  model: string;
-  startedAt: number;
+  pipeline: string;
+  autonomy: number;
+  status: string;
+  pauseReason: string | null;
+  priority: number;
+  policy: Record<string, unknown>;
+  budget: Record<string, unknown>;
+  playbookId: string | null;
+  triggerId: string | null;
+  stages: MissionStage[];
+  tasks: Record<string, unknown>[];
+  attempts: Record<string, unknown>[];
+  gates: MissionGate[];
+  inbox: MissionInboxItem[];
+  createdAt: number;
+  updatedAt: number;
   finishedAt: number | null;
-  elapsedMs: number;
-  tasks: TeamTaskState[];
-  verification: VerificationItem | null;
-  failures: TeamFailure[];
-  error: string | null;
-  changeSet?: TeamChangeSet | null;
-  dirtyAtStart?: string[];
+  lastSeq: number;
+  eventCount: number;
+  blockingInbox?: number;
+  activeStageId?: string | null;
 };
 
 export type RunDetail = {
@@ -370,7 +359,6 @@ export type RunDetail = {
   files: FileItem[];
   verification: VerificationItem[];
   plan: RunPlan | null;
-  team: TeamRunState | null;
   attachments: AttachmentMeta[];
   transcript: string;
   segments?: TurnSegment[];

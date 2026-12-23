@@ -54,11 +54,6 @@ pub(crate) async fn compact_thread_route(data_dir: &Path, params: &Value) -> Res
             return Err("任务正在执行，请等待完成后再压缩上下文".into());
         }
     }
-    if let Ok(map) = team::team_map().lock() {
-        if run_ids.iter().any(|id| map.get(id).map(|t| t.running).unwrap_or(false)) {
-            return Err("团队任务正在执行，请等待完成后再压缩上下文".into());
-        }
-    }
     let project = forge
         .projects
         .list()

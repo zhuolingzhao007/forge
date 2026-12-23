@@ -24,8 +24,15 @@
 - `/bootstrap` 返回 `missions` 并执行一次进程级恢复（`ensure_recovered`）。
 - 测试：`mission::tests` 10 个（生命周期、非法转换、幂等、事件重放一致性、崩溃恢复、快照一致性、gate 推进到 completed、inbox、API 校验、reducer 确定性）；`forge-store`/`forge-application`/`ui-native` 全量通过。
 
+## W1 前端与旧团队清理（已完成）
+
+- 新 `MissionView`（团队页）：Mission 列表、新建（目标/模板/自治度）、详情（阶段时间线、门禁、待处理、启动/暂停/继续/取消/归档/刷新）。
+- 侧栏「团队任务」区块与任务页统一列表加入 Mission 行（点击进入 Mission 详情）；不再出现「团队规划 / 团队任务」普通 run 任务。
+- 旧团队后端 `team.rs` / `team/{plan,run,live}.rs` / `team_tests.rs`、`/team/plan`、`/team/start`、`/live` teams、`RunDetail.team` 全部删除；旧 `UiQuestionGate`/`UiApprovalGate` 的 team task 分支移除。
+- 旧团队前端 `state/team.ts`、`components/team/*`、`lib/teamPlan.ts`、`Settings → 团队默认`、`tests/ui/team.test.tsx`、`teamPlan`/设置草稿 team 测试全部删除；对话 `PlanCard` 改为「创建团队任务」并导航到 Mission。
+- 测试：`nsh test` 178 passed；`nsh check` 通过；ui-native 62 passed（mission 11）；forge-store/forge-application 全过；真实窗口确认团队页为 Mission Control（空态 + 新建按钮）。
+
 ## 尚未完成（后续波次）
 
-- W1 前端：Mission 创建/详情/统一任务列表页面（当前仍是旧团队页）；旧 `/team/plan`、`/team/start`、`team_map`、`/live` teams 及旧团队前端删除。
 - W1 SSE：桌面桥暂以 `/mission/events?since=` 拉取替代，SSE/WS 推送待接入。
 - W2–W8：Profiles/GuardedFs、DAG 调度与合并队列、Gates/plan-lint、黑板/活计划、时间机器、竞赛/红队/分诊、自治度/触发器、指挥台全视图、学习飞轮（均未开始）。

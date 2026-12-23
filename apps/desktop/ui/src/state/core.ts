@@ -10,6 +10,8 @@ import type {
   FileItem,
   KnowledgeItem,
   LiveRun,
+  MissionDetail,
+  MissionSummary,
   ModelInfo,
   Project,
   ProviderInfo,
@@ -20,8 +22,6 @@ import type {
   RunPlan,
   RunRow,
   TaskRow,
-  TeamPlan,
-  TeamRunState,
   ToolCallItem,
   UiSettings,
   Usage,
@@ -125,22 +125,10 @@ export function createCore() {
   const pendingDelete = signal<TaskRow | null>(null);
   const deleteBusy = signal(false);
   const deleteError = signal("");
-  // Multi-agent team state
-  const teamGoal = signal("");
-  const teamPlanning = signal(false);
-  const teamPlan = signal<TeamPlan | null>(null);
-  const teamMaxAgents = signal("2");
-  const teamVerifyLevel = signal("none");
-  const teamVerifyNodes = signal("none");
-  const teamRun = signal<TeamRunState | null>(null);
-  const teamRunId = signal<string | null>(null);
-  /** Latest snapshot of the team run executing in the background (independent of the viewed task). */
-  const activeTeamRun = signal<TeamRunState | null>(null);
-  const teamActiveRunId = signal<string | null>(null);
-  const teamApprovalPolicy = signal("allow");
-  const teamModel = signal("auto");
-  const teamThinkingLevel = signal("medium");
-  const teamAttachments = signal<ChatAttachment[]>([]);
+  // Mission Control state (Mission 2.0)
+  const missions = signal<MissionSummary[]>([]);
+  const selectedMissionId = signal<string | null>(null);
+  const missionDetail = signal<MissionDetail | null>(null);
 
   let noticeTimer: number | undefined = undefined;
   const setNotice = (msg: string) => {
@@ -153,8 +141,7 @@ export function createCore() {
     }
   };
 
-  const teamRunning = () => !!(teamRun()?.running || activeTeamRun()?.running);
-  const anyBusy = () => busy() || activeRuns().length > 0 || teamRunning();
+  const anyBusy = () => busy() || activeRuns().length > 0;
 
   const modelSpec = (): { provider: string; id: string } | null => parseModelValue(model());
 
@@ -212,16 +199,6 @@ export function createCore() {
     rightPanelClosed.update((map) => ({ ...map, [page]: map[page] !== true }));
   };
 
-  const resetTeam = () => {
-    teamGoal.set("");
-    teamPlanning.set(false);
-    teamPlan.set(null);
-    teamRun.set(null);
-    teamRunId.set(null);
-    teamApprovalPolicy.set("allow");
-    teamModel.set(settings().model || "auto");
-    teamThinkingLevel.set(settings().thinkingLevel || "medium");
-  };
 
   return {
     projects, runs, models, providers, settings, project, model, approvalPolicy, thinkingLevel, agent, draft, busy, currentRun, selectedRun,
@@ -232,9 +209,8 @@ export function createCore() {
     reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, taskAlerts, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
     pendingDelete, deleteBusy, deleteError,
-    teamGoal, teamPlanning, teamPlan, teamMaxAgents, teamVerifyLevel, teamVerifyNodes, teamRun, teamRunId, activeTeamRun, teamActiveRunId, teamApprovalPolicy,
-    teamModel, teamThinkingLevel, teamAttachments,
-    setNotice, teamRunning, anyBusy, modelSpec, filteredTasks, clearRunDetail, clearRunState, resetThread, applyDetail, resetTeam,
+    missions, selectedMissionId, missionDetail,
+    setNotice, anyBusy, modelSpec, filteredTasks, clearRunDetail, clearRunState, resetThread, applyDetail,
   };
 }
 

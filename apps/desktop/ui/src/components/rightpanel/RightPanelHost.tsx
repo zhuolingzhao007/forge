@@ -19,13 +19,12 @@ export function RightPanelHost(props: { state: AppState }) {
     s.selectedRun() !== null ||
     s.busy() ||
     s.live() !== null ||
-    s.runMeta() !== null ||
-    s.teamRun() !== null;
+    s.runMeta() !== null;
   return (
     <View class="flex-row" style={{ flexShrink: 0, minHeight: 0 }}>
       <If
         when={
-          (s.nav() === "chat" || s.nav() === "team") &&
+          s.nav() === "chat" &&
           isOpen(s.nav()) &&
           (hasTask() || s.project() !== null)
         }

@@ -8,12 +8,10 @@ import { DataTab } from "./settings/DataTab";
 import { createSettingsDraft, type SettingsTab } from "./settings/draft";
 import { GeneralTab } from "./settings/GeneralTab";
 import { ModelsTab } from "./settings/ModelsTab";
-import { TeamTab } from "./settings/TeamTab";
 
 const TABS: { id: SettingsTab; label: string; icon: string }[] = [
   { id: "general", label: "通用", icon: "sliders-horizontal" },
   { id: "models", label: "模型与供应商", icon: "cpu" },
-  { id: "team", label: "团队默认", icon: "git-branch" },
   { id: "data", label: "数据与关于", icon: "database" },
 ];
 
@@ -39,9 +37,6 @@ export function SettingsDialog(props: { state: AppState }) {
     draft.shortcutHints.set(s.settings().showShortcutHints);
     const savedTheme = s.settings().theme;
     draft.theme.set(savedTheme === "dark" || (savedTheme !== "light" && colorScheme() === "dark") ? "dark" : "light");
-    draft.teamAgents.set(s.teamMaxAgents());
-    draft.teamVerify.set(s.teamVerifyLevel());
-    draft.teamVerifyNodes.set(s.teamVerifyNodes());
     tab.set("general");
     draft.openErr.set("");
     draft.modelHint.set("");
@@ -56,9 +51,6 @@ export function SettingsDialog(props: { state: AppState }) {
       contextMode: draft.contextMode(),
       showShortcutHints: draft.shortcutHints(),
       theme: draft.theme(),
-      teamMaxAgents: Number(draft.teamAgents()) || 2,
-      teamVerifyLevel: draft.teamVerify(),
-      teamVerifyNodes: draft.teamVerifyNodes(),
     });
     s.settingsOpen.set(false);
   };
@@ -125,9 +117,6 @@ export function SettingsDialog(props: { state: AppState }) {
                 </If>
                 <If when={tab() === "models"}>
                   <ModelsTab s={s} draft={draft} />
-                </If>
-                <If when={tab() === "team"}>
-                  <TeamTab s={s} draft={draft} />
                 </If>
                 <If when={tab() === "data"}>
                   <DataTab s={s} draft={draft} />

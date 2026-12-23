@@ -336,7 +336,7 @@ pub(crate) fn curate(data_dir: &Path, params: &Value) -> Result<String, String> 
     } else {
         let use_model = params.get("use_model").and_then(|v| v.as_bool()).unwrap_or(false);
         if use_model {
-            let model = crate::team::parse_model_param(params);
+            let model = crate::parse_model_param(params);
             let thinking = param_str(params, "thinkingLevel").map(str::to_string);
             match crate::memory_curator::curate_with_model(
                 data_dir,

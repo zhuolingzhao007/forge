@@ -1,23 +1,14 @@
 import { describe, expect, test } from "nsh/test";
 import {
-  AGENT_OPTIONS,
   APPROVAL_POLICY_OPTIONS,
-  TEAM_VERIFY_OPTIONS,
   THINKING_LEVELS,
   THINKING_LEVEL_OPTIONS,
   VERIFY_LEVELS,
 } from "../../src/lib/options";
 
 describe("option lists", () => {
-  test("agent options are the allowed team sizes", () => {
-    expect(AGENT_OPTIONS.map((o) => o.value)).toEqual(["1", "2", "3", "4", "6", "8"]);
-    expect(AGENT_OPTIONS.every((o) => o.title.endsWith("个 Agent"))).toBe(true);
-  });
-
-  test("verify levels expose L1..L5 and team verify prepends the none option", () => {
+  test("verify levels expose L1..L5", () => {
     expect(VERIFY_LEVELS.map((v) => v.value)).toEqual(["L1", "L2", "L3", "L4", "L5"]);
-    expect(TEAM_VERIFY_OPTIONS.map((o) => o.value)).toEqual(["none", "L1", "L2", "L3", "L4", "L5"]);
-    expect(TEAM_VERIFY_OPTIONS[0]).toEqual({ value: "none", title: "不自动验证" });
   });
 
   test("thinking levels cover off..xhigh with matching select options", () => {

@@ -7,7 +7,6 @@ import type {
   Report,
   RunMeta,
   RunPlan,
-  TeamRunState,
   Usage,
   VerificationItem,
 } from "../../types";
@@ -26,13 +25,11 @@ export type AttentionKind =
 export type AttentionItem = { kind: AttentionKind; label: string; detail?: string };
 
 export type InspectorInput = {
-  teamRun: TeamRunState | null;
   live: LiveRun | null;
   busy: boolean;
   selectedRun: string | null;
   runMeta: RunMeta | null;
   turns: ChatTurn[];
-  teamChanges: ChangeItem[];
   report: Report | null;
   verification: VerificationItem[];
   files: FileItem[];
@@ -83,10 +80,6 @@ function mergeFileItems(lists: FileItem[][]): FileItem[] {
 
 function deriveFiles(input: InspectorInput): FileItem[] {
   const lists: FileItem[][] = [];
-  const tr = input.teamRun;
-  if (tr) {
-    lists.push(collectFiles(tr.tasks.flatMap((task) => task.tools || [])));
-  }
   for (const turn of input.turns) {
     if (turn.live) {
       const lv = input.live;
@@ -110,7 +103,6 @@ function deriveFileRows(input: InspectorInput, files: FileItem[]): FileRow[] {
         break;
       }
     }
-    if (!change) change = input.teamChanges.find((c) => c.path === f.path) || null;
     const stats = change ? diffStats(change.diff) : { add: 0, del: 0 };
     return { path: f.path, tool: f.tool, add: stats.add, del: stats.del };
   });
@@ -125,11 +117,6 @@ function toolStates(input: InspectorInput): { name: string; state: string }[] {
     }
     for (const t of turn.tools) out.push({ name: t.name, state: t.state });
   }
-  if (input.teamRun) {
-    for (const task of input.teamRun.tasks) {
-      for (const t of task.tools || []) out.push({ name: t.name, state: t.state });
-    }
-  }
   return out;
 }
 
@@ -140,12 +127,11 @@ function lastVerificationOf(input: InspectorInput): VerificationItem | null {
 function deriveStatus(input: InspectorInput): string {
   if (input.live && input.live.running) return "running";
   if (input.runMeta && input.runMeta.status) return input.runMeta.status;
-  if (input.teamRun) return input.teamRun.status || "running";
   return input.turns.length > 0 ? "completed" : "idle";
 }
 
 function deriveTitle(input: InspectorInput): string {
-  return input.runMeta?.request || input.teamRun?.objective || input.turns[0]?.prompt || "";
+  return input.runMeta?.request || input.turns[0]?.prompt || "";
 }
 
 /** Things that need a person's attention now: pending prompts, failures, interrupted runs. */
@@ -166,18 +152,8 @@ function deriveAttention(input: InspectorInput, files: FileRow[], status: string
   if (live?.pendingPlan) {
     out.push({ kind: "plan", label: "计划等待批准", detail: live.pendingPlan.plan.objective || undefined });
   }
-  for (const task of input.teamRun?.tasks || []) {
-    if (task.pendingQuestion) {
-      out.push({
-        kind: "question",
-        label: `等待你的回答（${task.localId}）`,
-        detail: task.pendingQuestion.question || undefined,
-      });
-    }
-  }
   const interrupted =
     !input.busy &&
-    !input.teamRun &&
     input.runMeta !== null &&
     INTERRUPTED_STATUSES.includes(input.runMeta.status) &&
     !(live && live.running);
@@ -212,32 +188,8 @@ function deriveAttention(input: InspectorInput, files: FileRow[], status: string
   return out;
 }
 
-/** Acceptance criteria from the team plan (per-task status) or chat plan (final verification). */
+/** Acceptance criteria from the chat plan (final verification). */
 function deriveCriteria(input: InspectorInput): AcceptanceItem[] {
-  const tr = input.teamRun;
-  if (tr) {
-    const criteria = tr.plan?.acceptanceCriteria || [];
-    return criteria.map((c) => {
-      const tasks = tr.tasks.filter((t) => (t.acceptanceIds || []).includes(c.id));
-      let state: AcceptanceState = "pending";
-      if (tasks.length > 0) {
-        if (tasks.some((t) => t.status === "failed" || t.status === "blocked" || t.status === "cancelled")) state = "fail";
-        else if (tasks.every((t) => t.status === "succeeded")) state = "done";
-        else if (
-          tasks.some(
-            (t) =>
-              t.status === "running" ||
-              t.status === "verifying" ||
-              t.status === "waiting_approval" ||
-              t.status === "waiting_question" ||
-              !!t.pendingQuestion,
-          )
-        )
-          state = "active";
-      }
-      return { id: c.id, description: c.description, state };
-    });
-  }
   const criteria = input.plan?.plan?.acceptanceCriteria || [];
   if (criteria.length === 0) return [];
   const v = lastVerificationOf(input);
@@ -268,16 +220,7 @@ function deriveTotals(input: InspectorInput): { durationMs: number; toolCount: n
     tokenCount += turn.usage ? turn.usage.total : 0;
     costUsd += turn.usage ? turn.usage.costUsd : 0;
   }
-  const tr = input.teamRun;
-  if (tr) {
-    durationMs += tr.elapsedMs || 0;
-    for (const task of tr.tasks) {
-      toolCount += task.tools ? task.tools.length : 0;
-      tokenCount += task.usage ? task.usage.total : 0;
-      costUsd += task.usage ? task.usage.costUsd : 0;
-    }
-  }
-  if (input.turns.length === 0 && !tr) {
+  if (input.turns.length === 0) {
     if (input.report) {
       durationMs = input.report.wall_time_ms;
       toolCount = input.report.tool_calls;
@@ -302,7 +245,7 @@ export function buildInspectorModel(input: InspectorInput): InspectorModel {
     files: fileRows,
     criteria: deriveCriteria(input),
     attention: deriveAttention(input, fileRows, status),
-    hasRun: input.turns.length > 0 || !!input.live || !!input.teamRun || !!input.runMeta || files.length > 0,
+    hasRun: input.turns.length > 0 || !!input.live || !!input.runMeta || files.length > 0,
     status,
     title: deriveTitle(input),
     roundCount: input.turns.length,

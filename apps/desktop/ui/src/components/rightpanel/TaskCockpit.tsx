@@ -125,13 +125,11 @@ export function TaskCockpit(props: { state: AppState }) {
   const s = props.state;
   const model = computed(() =>
     buildInspectorModel({
-      teamRun: s.teamRun(),
       live: s.live(),
       busy: s.busy(),
       selectedRun: s.selectedRun(),
       runMeta: s.runMeta(),
       turns: s.turns(),
-      teamChanges: mergeChanges(uiToolsFromCalls(s.toolCalls()), s.files()),
       report: s.report(),
       verification: s.verification(),
       files: s.files(),
@@ -144,8 +142,7 @@ export function TaskCockpit(props: { state: AppState }) {
     s.selectedRun() !== null ||
     s.busy() ||
     s.live() !== null ||
-    s.runMeta() !== null ||
-    s.teamRun() !== null;
+    s.runMeta() !== null;
 
   /** Default tab follows the state until the person picks a tab explicitly. */
   const effectiveTab = () => {
@@ -166,7 +163,7 @@ export function TaskCockpit(props: { state: AppState }) {
     { id: "overview", label: "任务", testID: "inspector-tab-overview" },
     { id: "tree", label: "项目目录", icon: "folder", testID: "inspector-tab-tree" },
   ];
-  const page = () => (s.nav() === "team" ? "team" : "chat");
+  const page = () => "chat";
   const runIdForCost = () => s.selectedRun() || s.currentRun() || null;
   const totalsLine = () => {
     const parts: string[] = [];

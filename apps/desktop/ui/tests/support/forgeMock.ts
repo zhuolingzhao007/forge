@@ -45,6 +45,7 @@ export function createForgeMock(options: ForgeMockOptions = {}): ForgeMock {
   const baseBootstrap: Record<string, any> = {
     projects: [],
     runs: [],
+    missions: [],
     models: [],
     providers: [],
     settings: { ...DEFAULT_UI_SETTINGS },
@@ -66,7 +67,8 @@ export function createForgeMock(options: ForgeMockOptions = {}): ForgeMock {
     "/bootstrap": bootstrap,
     "/agents": { agents: [] },
     "/skills": { skills: [] },
-    "/live": { runs: {}, teams: {} },
+    "/live": { runs: {} },
+    "/mission/list": { missions: [] },
     ...(options.routes || {}),
   };
   const calls: ForgeMockCall[] = [];

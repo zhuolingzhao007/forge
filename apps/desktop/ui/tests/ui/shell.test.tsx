@@ -77,7 +77,7 @@ describe("App shell and navigation", () => {
     const { app } = await openShell();
     const steps: [string, string][] = [
       ["runs", "还没有任务记录"],
-      ["team", "先在下方输入框选择项目"],
+      ["team", "还没有团队任务"],
       ["verify", "在顶部选择项目后即可运行验证"],
       ["knowledge", "还没有知识条目"],
       ["skills", "0 个技能 · 内置 + 数据目录覆盖"],
@@ -102,16 +102,11 @@ describe("Settings dialog", () => {
     await app.press("id:settings-open");
     await waitText(app, "外观");
     expect(textIncludes(app, "模型与供应商")).toBe(true);
-    expect(textIncludes(app, "团队默认")).toBe(true);
     expect(textIncludes(app, "数据与关于")).toBe(true);
     expect(mock.count("/mcp/servers")).toBeGreaterThan(0);
 
     await app.press("id:settings-tab-models");
     await waitText(app, "模型供应商 Provider");
-    await app.press("id:settings-tab-team");
-    await waitText(app, "团队执行默认值");
-    await waitText(app, "每个写任务完成后自动验证");
-    expect(app.shows("id:settings-team-verify-nodes")).toBe(true);
     await app.press("id:settings-tab-data");
     await waitText(app, "存储位置");
     expect(textIncludes(app, "桌面端版本")).toBe(true);
@@ -120,7 +115,6 @@ describe("Settings dialog", () => {
 
     await app.press("id:settings-close");
     await app.waitUntil(() => !app.shows("id:settings-close"));
-    expect(textIncludes(app, "团队执行默认值")).toBe(false);
   });
 
   test("saves the edited draft and applies the patched settings", async () => {
@@ -143,9 +137,6 @@ describe("Settings dialog", () => {
     expect(body.model).toBe("auto");
     expect(body.thinkingLevel).toBe("medium");
     expect(body.sandboxTier).toBe("workspace");
-    expect(body.teamMaxAgents).toBe(2);
-    expect(body.teamVerifyLevel).toBe("none");
-    expect(body.teamVerifyNodes).toBe("none");
     await app.waitUntil(() => !app.shows("id:settings-close"));
   });
 });

@@ -15,6 +15,7 @@ pub fn is_terminal(status: &str) -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct StageState {
     pub id: String,
     pub kind: String,
@@ -25,6 +26,7 @@ pub struct StageState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct TaskState {
     pub id: String,
     pub plan_version: i64,
@@ -38,6 +40,7 @@ pub struct TaskState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct AttemptState {
     pub id: String,
     pub task_id: Option<String>,
@@ -57,6 +60,7 @@ pub struct AttemptState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct GateState {
     pub id: String,
     pub stage_id: String,
@@ -70,6 +74,7 @@ pub struct GateState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct InboxState {
     pub id: String,
     pub kind: String,
@@ -82,6 +87,7 @@ pub struct InboxState {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct MissionState {
     pub id: String,
     pub project_id: String,

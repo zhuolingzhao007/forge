@@ -6,13 +6,11 @@ import {
 
 function emptyInput(overrides: Partial<InspectorInput> = {}): InspectorInput {
   return {
-    teamRun: null,
     live: null,
     busy: false,
     selectedRun: null,
     runMeta: null,
     turns: [],
-    teamChanges: [],
     report: null,
     verification: [],
     files: [],
@@ -45,19 +43,8 @@ describe("buildInspectorModel", () => {
     });
   });
 
-  test("collects edited files from turns, live tools, team tasks and run files with first-wins order", () => {
+  test("collects edited files from turns, live tools and run files with first-wins order", () => {
     const input = emptyInput({
-      teamRun: {
-        tasks: [
-          {
-            tools: [
-              { name: "edit_file", arg: "src/shared.ts · 1 edit", state: "done" },
-              { name: "read_file", arg: "src/no.ts", state: "done" },
-              { name: "write_file", arg: "src/team.ts", state: "failed" },
-            ],
-          },
-        ],
-      } as any,
       turns: [
         {
           live: true,
@@ -82,8 +69,9 @@ describe("buildInspectorModel", () => {
       files: [{ path: "src/report.ts", tool: "write_file" }],
     });
     const model = buildInspectorModel(input);
-    expect(model.files.map((f) => f.path)).toEqual(["src/shared.ts", "src/live.ts", "src/turn.ts", "src/report.ts"]);
-    expect(model.files[0].tool).toBe("edit_file");
+    expect(model.files.map((f) => f.path)).toEqual(["src/live.ts", "src/shared.ts", "src/turn.ts", "src/report.ts"]);
+    expect(model.files[0].tool).toBe("replace_symbol_body");
+    expect(model.files[1].tool).toBe("write_file");
     expect(model.files[0]).toMatchObject({ add: 0, del: 0 });
     expect(model.files[2]).toMatchObject({ add: 2, del: 1 });
     expect(model.hasRun).toBe(true);
@@ -116,12 +104,6 @@ describe("buildInspectorModel", () => {
     expect(running.status).toBe("running");
     expect(running.title).toBe("");
     expect(running.roundCount).toBe(0);
-
-    const team = buildInspectorModel(
-      emptyInput({ teamRun: { objective: "并行修复", status: "running", running: true, tasks: [] } as any }),
-    );
-    expect(team.status).toBe("running");
-    expect(team.title).toBe("并行修复");
   });
 
   test("attention surfaces pending approval, question and plan from the live run", () => {
@@ -154,9 +136,6 @@ describe("buildInspectorModel", () => {
     expect(buildInspectorModel(emptyInput({ runMeta: runMeta as any, busy: true })).attention).toEqual([]);
     expect(
       buildInspectorModel(emptyInput({ runMeta: runMeta as any, live: { running: true, tools: [] } as any })).attention,
-    ).toEqual([]);
-    expect(
-      buildInspectorModel(emptyInput({ runMeta: runMeta as any, teamRun: { tasks: [] } as any })).attention,
     ).toEqual([]);
   });
 
@@ -207,36 +186,6 @@ describe("buildInspectorModel", () => {
     expect(verified.attention).toEqual([]);
   });
 
-  test("team acceptance criteria follow task statuses", () => {
-    const model = buildInspectorModel(
-      emptyInput({
-        teamRun: {
-          tasks: [
-            { acceptanceIds: ["a1"], status: "succeeded" },
-            { acceptanceIds: ["a1"], status: "succeeded" },
-            { acceptanceIds: ["a2"], status: "succeeded" },
-            { acceptanceIds: ["a2"], status: "failed" },
-            { acceptanceIds: ["a3"], status: "running" },
-          ],
-          plan: {
-            acceptanceCriteria: [
-              { id: "a1", description: "all succeeded" },
-              { id: "a2", description: "has failure" },
-              { id: "a3", description: "running" },
-              { id: "a4", description: "unassigned" },
-            ],
-          },
-        } as any,
-      }),
-    );
-    expect(model.criteria).toEqual([
-      { id: "a1", description: "all succeeded", state: "done" },
-      { id: "a2", description: "has failure", state: "fail" },
-      { id: "a3", description: "running", state: "active" },
-      { id: "a4", description: "unassigned", state: "pending" },
-    ]);
-  });
-
   test("chat plan acceptance criteria follow the last verification or busy state", () => {
     const plan = { plan: { acceptanceCriteria: [{ id: "c1", description: "passes" }] } } as any;
     const criteria = (verification: any[], busy: boolean) =>
@@ -250,7 +199,7 @@ describe("buildInspectorModel", () => {
     expect(buildInspectorModel(emptyInput()).criteria).toEqual([]);
   });
 
-  test("totals sum turns, live runs and team tasks; fall back to report/usage without turns", () => {
+  test("totals sum turns and live runs; fall back to report/usage without turns", () => {
     const usage = (total: number, costUsd: number) => ({ total, costUsd } as any);
     const model = buildInspectorModel(
       emptyInput({
@@ -267,16 +216,12 @@ describe("buildInspectorModel", () => {
           } as any,
         ],
         live: { elapsedMs: 50, tools: [{ name: "run_command" }], usage: usage(40, 0.02) } as any,
-        teamRun: {
-          elapsedMs: 300,
-          tasks: [{ tools: [{ name: "read_file" }], usage: usage(10, 0.001) }],
-        } as any,
       }),
     );
-    expect(model.durationMs).toBe(550);
-    expect(model.toolCount).toBe(3);
-    expect(model.tokenCount).toBe(150);
-    expect(Math.round(model.costUsd * 1000)).toBe(31);
+    expect(model.durationMs).toBe(250);
+    expect(model.toolCount).toBe(2);
+    expect(model.tokenCount).toBe(140);
+    expect(Math.round(model.costUsd * 1000)).toBe(30);
 
     const fallback = buildInspectorModel(
       emptyInput({

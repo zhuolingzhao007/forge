@@ -41,7 +41,6 @@ mod observability;
 mod review;
 mod skills;
 mod tasks;
-mod team;
 mod tool_retry;
 
 #[native_module("ui-native")]
@@ -398,6 +397,16 @@ fn has_session_files(dir: &Path) -> bool {
     std::fs::read_dir(dir).map(|mut it| it.next().is_some()).unwrap_or(false)
 }
 
+
+/// Parse the optional `{ provider, id }` model envelope shared by lab/graph/memory routes.
+pub(crate) fn parse_model_param(params: &Value) -> Option<(String, String)> {
+    params.get("model").and_then(|m| {
+        let provider = m.get("provider")?.as_str()?.to_string();
+        let id = m.get("id")?.as_str()?.to_string();
+        Some((provider, id))
+    })
+}
+
 pub(crate) fn event_field<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(|x| x.as_str()).unwrap_or("")
 }
@@ -636,9 +645,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             save_thread_policy(&data_dir, thread_id, policy)?;
             Ok(json!({"ok": true, "policy": policy}).to_string())
         }
-        "/team/plan" => team::plan_team_route(&data_dir, &params),
-        "/team/start" => team::start_team_route(&data_dir, &params),
-        "/live" => Ok(json!({"runs": live_json(), "teams": team::teams_json()}).to_string()),
+        "/live" => Ok(json!({"runs": live_json()}).to_string()),
         "/cancel" => {
             let run_id = params.get("run_id").and_then(|v| v.as_str()).ok_or("missing run_id")?;
             cancel_set().lock().map_err(|e| e.to_string())?.insert(run_id.to_string());

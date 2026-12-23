@@ -11,8 +11,6 @@ describe("createSettingsDraft", () => {
     expect(draft.contextMode()).toBe(false);
     expect(draft.shortcutHints()).toBe(false);
     expect(draft.theme()).toBe("light");
-    expect(draft.teamAgents()).toBe("2");
-    expect(draft.teamVerify()).toBe("none");
     expect(draft.openErr()).toBe("");
     expect(draft.refreshing()).toBe(false);
     expect(draft.modelHint()).toBe("");

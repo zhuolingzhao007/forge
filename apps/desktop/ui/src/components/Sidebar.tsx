@@ -89,6 +89,29 @@ export function Sidebar(props: { state: AppState }) {
         </Each>
       </View>
 
+      <If when={s.missions().length > 0}>
+        <View class="flex-col gap-[1px]">
+          <View class="flex-row items-center justify-between px-[9px] pt-1.5 pb-0.5">
+            <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 600 }}>团队任务</Text>
+            <Text class="text-faint" style={{ fontSize: 11, fontWeight: 600 }}>{String(s.missions().length)}</Text>
+          </View>
+          <Each of={s.missions().slice(0, 5)} key={(m) => m.id}>
+            {(m) => (
+              <Btn
+                variant="nav"
+                active={s.selectedMissionId() === m().id}
+                onPress={() => void s.openMission(m().id)}
+                class="w-full justify-start"
+                testID={"mission-nav-" + m().id}
+              >
+                <Chip label="团队" tone="accent" />
+                <Text class="text-[12px] truncate" style={{ fontWeight: 500 }}>{m().title}</Text>
+              </Btn>
+            )}
+          </Each>
+        </View>
+      </If>
+
       <View class="flex-row items-center justify-between px-[9px] pt-1.5 pb-0.5">
         <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 600 }}>最近任务</Text>
         <Text class="text-faint" style={{ fontSize: 11, fontWeight: 600 }}>{String(visibleTasks().length)}</Text>

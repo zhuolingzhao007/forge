@@ -11,12 +11,31 @@ export function RunsView(props: { state: AppState }) {
       <PageHeader title="任务记录" sub={`${s.filteredTasks().length} 个任务`} />
       <NoticeBar message={() => s.notice()} />
       <PageScroll gap={10}>
-        <If when={s.filteredTasks().length === 0}>
+        <If when={s.filteredTasks().length === 0 && s.missions().length === 0}>
           <View class="items-center pt-16">
             <Text class="text-[15px] text-foreground" style={{ fontWeight: 600 }}>还没有任务记录</Text>
-            <Text class="text-[13px] text-muted-foreground pt-1.5">回到对话页发送第一个任务，任务记录会出现在这里。</Text>
+            <Text class="text-[13px] text-muted-foreground pt-1.5">回到对话页或团队任务页创建第一个任务，记录会出现在这里。</Text>
           </View>
         </If>
+        <Each of={s.missions()} key={(m) => m.id}>
+          {(m) => (
+            <View
+              class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3 transition duration-150 hover:border-border-strong hover:bg-surface-2"
+              role="button"
+              accessibilityLabel={m().title}
+              testID={"runs-mission-" + m().id}
+              onPress={() => void s.openMission(m().id)}
+            >
+              <View class="flex-col gap-1 flex-1" style={{ minWidth: 0 }}>
+                <Text class="text-[13px] text-foreground truncate" style={{ fontWeight: 550 }}>{m().title}</Text>
+                <Text class="text-[11.5px] text-muted-foreground truncate">{m().objective}</Text>
+              </View>
+              <Chip label="团队" tone="accent" />
+              <Chip label={statusLabel(m().status)} tone={statusTone(m().status)} />
+              <Text class="text-[11.5px] text-muted-foreground">{relativeTime(m().updatedAt)}</Text>
+            </View>
+          )}
+        </Each>
         <Each of={s.filteredTasks()} key={(t) => t.id}>
           {(task) => (
             <View class="flex-row items-start rounded-[10px] border border-border bg-surface transition duration-150 hover:border-border-strong hover:bg-surface-2">

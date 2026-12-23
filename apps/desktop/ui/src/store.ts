@@ -14,8 +14,8 @@ import { createObservability } from "./state/observability";
 import { createReview } from "./state/review";
 import { createSettings } from "./state/settings";
 import { createSkills } from "./state/skills";
-import { createTeam } from "./state/team";
-import type { ContextManifest, LiveRun, MemoryInstruction, MemoryPlaybook, Project, TeamRunState, VerificationItem } from "./types";
+import { createMission } from "./state/mission";
+import type { ContextManifest, LiveRun, MemoryInstruction, MemoryPlaybook, Project, VerificationItem } from "./types";
 
 export type { NavPage };
 
@@ -32,9 +32,7 @@ export function createAppState() {
   const agents = createAgents(core);
   const approvals = createApprovals(core);
   const attachments = createAttachments(core, core.attachments, core.busy);
-  const teamBundle = createAttachments(core, core.teamAttachments, () => core.teamRunning() || core.teamPlanning());
-  const clearTeamAttachments = teamBundle.clearAttachments;
-  const settings = createSettings(core, { clearAttachments: attachments.clearAttachments, clearTeamAttachments });
+  const settings = createSettings(core, { clearAttachments: attachments.clearAttachments });
   const requestPoll = () => {
     void pollLive();
   };
@@ -67,15 +65,11 @@ export function createAppState() {
     selectProject,
   });
   stashQueue = chat.stashFollowUps;
-  const team = createTeam(core, {
-    clearTeamAttachments,
-    requestPoll,
-    refreshRunLists: settings.refreshRunLists,
-  });
+  const mission = createMission(core);
 
   let polling = false;
   async function pollLive() {
-    if ((core.activeRuns().length === 0 && !core.teamRunning()) || polling) return;
+    if (core.activeRuns().length === 0 || polling) return;
     polling = true;
     try {
       const data = await api("/live");
@@ -103,24 +97,6 @@ export function createAppState() {
         }
         if (!lv || !lv.running) await chat.finishRun(activeId);
       }
-      const trid = core.teamActiveRunId() || core.teamRunId() || (core.teamRun() ? core.teamRun()!.runId : null);
-      if (trid) {
-        const tv = (data.teams || {})[trid] as TeamRunState | undefined;
-        if (tv) {
-          core.activeTeamRun.set(tv);
-          if (!core.teamActiveRunId()) core.teamActiveRunId.set(trid);
-          const viewingTeam = core.teamRunId() === trid && core.teamRun() !== null;
-          if (viewingTeam) core.teamRun.set(tv);
-          if (tv.running) {
-            const waiting = tv.tasks.some((t) => (t.pendingApprovals || []).length > 0 || !!t.pendingQuestion);
-            if (!viewingTeam && waiting) {
-              core.taskAlerts.update((map) => ({ ...map, [trid]: "needs_input" }));
-            }
-          } else {
-            await team.finishTeamRun(trid);
-          }
-        }
-      }
     } catch {
       // backend may be restarting the agent thread
     } finally {
@@ -133,22 +109,6 @@ export function createAppState() {
       await api("/approve", { id, allow, remember });
       if (allow && remember) core.setNotice("已批准并记住，本次对话后续同类操作将自动允许");
       core.live.update((lv) => (lv && lv.pendingApproval && lv.pendingApproval.id === id ? { ...lv, pendingApproval: null } : lv));
-      const clearPending = (tr: TeamRunState | null) => {
-        if (!tr) return tr;
-        return {
-          ...tr,
-          tasks: tr.tasks.map((t) => {
-            const rest = (t.pendingApprovals || []).filter((p) => p.id !== id);
-            return {
-              ...t,
-              pendingApprovals: rest,
-              status: t.status === "waiting_approval" && rest.length === 0 ? "running" : t.status,
-            };
-          }),
-        };
-      };
-      core.teamRun.update(clearPending);
-      core.activeTeamRun.update(clearPending);
     } catch (err) {
       core.setNotice("审批失败: " + String(err));
     }
@@ -193,15 +153,6 @@ export function createAppState() {
     try {
       await api("/answer", { id, answer });
       core.live.update((lv) => (lv && lv.pendingQuestion && lv.pendingQuestion.id === id ? { ...lv, pendingQuestion: null } : lv));
-      const clearTeamQuestion = (tr: TeamRunState | null) => {
-        if (!tr) return tr;
-        return {
-          ...tr,
-          tasks: tr.tasks.map((t) => (t.pendingQuestion && t.pendingQuestion.id === id ? { ...t, pendingQuestion: null } : t)),
-        };
-      };
-      core.teamRun.update(clearTeamQuestion);
-      core.activeTeamRun.update(clearTeamQuestion);
     } catch (err) {
       core.setNotice("回答失败: " + String(err));
     }
@@ -362,6 +313,10 @@ export function createAppState() {
     if (id === "git") void git.loadGitStatus();
     if (id === "skills") void skills.loadSkills();
     if (id === "cost") void observability.loadObservability();
+    if (id === "team") {
+      void mission.refreshMissions();
+      if (core.selectedMissionId()) void mission.refreshActiveMission();
+    }
     if (id === "evolution") void engineering.loadEvolution();
     if (id === "lab") void engineering.loadLab();
   };
@@ -372,7 +327,7 @@ export function createAppState() {
   };
 
   const openProject = async () => {
-    if (!core.teamRunning()) stashQueue();
+    stashQueue();
     files.resetProjectTree();
     files.closeFileReview();
     engineering.resetGraph();
@@ -415,12 +370,9 @@ export function createAppState() {
   const openOnboarding = () => {
     core.onboardingOpen.set(true);
   };
-  const openActiveTeam = async () => {
-    const id = core.teamActiveRunId() || core.activeTeamRun()?.runId || null;
-    if (id) await chat.loadRun(id);
-  };
 
   void settings.refreshBootstrap();
+  void mission.refreshMissions();
   void agents.loadAgents();
   void skills.loadSkills();
   setInterval(() => {
@@ -452,15 +404,15 @@ export function createAppState() {
     knowledgeInstructions, knowledgeManifest, memoryPlaybook,
     verifyBusy: core.verifyBusy, verifyResult: core.verifyResult, expandedTools: core.expandedTools,
     pendingDelete: core.pendingDelete, deleteBusy: core.deleteBusy, deleteError: core.deleteError,
-    teamGoal: core.teamGoal, teamPlanning: core.teamPlanning, teamPlan: core.teamPlan,
-    teamMaxAgents: core.teamMaxAgents, teamVerifyLevel: core.teamVerifyLevel, teamVerifyNodes: core.teamVerifyNodes, teamRun: core.teamRun,
-    teamRunId: core.teamRunId, activeTeamRun: core.activeTeamRun, teamActiveRunId: core.teamActiveRunId, teamApprovalPolicy: core.teamApprovalPolicy,
-    teamModel: core.teamModel, teamThinkingLevel: core.teamThinkingLevel, teamAttachments: core.teamAttachments,
+    missions: core.missions, selectedMissionId: core.selectedMissionId, missionDetail: core.missionDetail,
+    // mission control
+    refreshMissions: mission.refreshMissions, createMission: mission.createMission,
+    createMissionFromPlan: mission.createMissionFromPlan, openMission: mission.openMission,
+    refreshActiveMission: mission.refreshActiveMission, startMission: mission.startMission,
+    pauseMission: mission.pauseMission, resumeMission: mission.resumeMission,
+    cancelMission: mission.cancelMission, archiveMission: mission.archiveMission, newMission: mission.newMission,
     // selectors
-    teamRunning: core.teamRunning, anyBusy: core.anyBusy, filteredTasks: core.filteredTasks, modelSpec: core.modelSpec,
-    // team
-    generateTeamPlan: team.generateTeamPlan, usePlanForTeam: team.usePlanForTeam, startTeam: team.startTeam,
-    cancelTeam: team.cancelTeam, resetTeamForm: team.resetTeamForm, openActiveTeam,
+    anyBusy: core.anyBusy, filteredTasks: core.filteredTasks, modelSpec: core.modelSpec,
     // settings & projects
     refreshBootstrap: settings.refreshBootstrap, saveSettings: settings.saveSettings, setModel: settings.setModel,
     setThinkingLevel: settings.setThinkingLevel,
@@ -485,9 +437,6 @@ export function createAppState() {
     pickFiles: attachments.pickFiles, pickImages: attachments.pickImages,
     handlePaste: attachments.handlePaste, pasteClipboard: attachments.pasteClipboard,
     removeAttachment: attachments.removeAttachment,
-    teamPickFiles: teamBundle.pickFiles, teamPickImages: teamBundle.pickImages,
-    teamHandlePaste: teamBundle.handlePaste, teamPasteClipboard: teamBundle.pasteClipboard,
-    removeTeamAttachment: teamBundle.removeAttachment,
     // engineering / evolution / lab
     snapshots: engineering.snapshots, layers: engineering.layers, selectedLayerId: engineering.selectedLayerId,
     layerDiff: engineering.layerDiff, fabricBusy: engineering.fabricBusy,

@@ -187,7 +187,7 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
           <If when={t().plan !== null}>
             <PlanCard
               plan={() => t().plan as RunPlan}
-              onRunTeam={() => s.usePlanForTeam(t().plan)}
+              onRunTeam={() => s.createMissionFromPlan((t().plan as RunPlan)?.plan?.objective || t().prompt || "")}
             />
           </If>
 

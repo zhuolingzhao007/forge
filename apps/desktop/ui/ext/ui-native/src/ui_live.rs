@@ -389,8 +389,6 @@ pub(crate) fn decide_pending_approval(id: &str, allow: bool, remember: bool) -> 
 
 pub(crate) struct UiApprovalGate {
     pub(crate) run_id: String,
-    /// Set for team workers: the approval shows on that task instead of the single-run slot.
-    pub(crate) task_id: Option<String>,
     pub(crate) data_dir: Option<PathBuf>,
     pub(crate) thread_id: Option<String>,
 }
@@ -410,11 +408,7 @@ impl ApprovalGate for UiApprovalGate {
             path: request.path.clone().unwrap_or_default(),
             summary: request.summary.clone(),
         };
-        if let Some(task_id) = &self.task_id {
-            team::task_add_pending_approval(&self.run_id, task_id, pending);
-        } else {
-            update_live(&self.run_id, |l| l.pending_approval = Some(pending));
-        }
+        update_live(&self.run_id, |l| l.pending_approval = Some(pending));
         let decision = match tokio::time::timeout(Duration::from_secs(600), rx).await {
             Ok(Ok(v)) => v,
             _ => ApprovalDecision { allow: false, remember: false },
@@ -422,11 +416,7 @@ impl ApprovalGate for UiApprovalGate {
         if let Ok(mut map) = pending_approvals().lock() {
             map.remove(&id);
         }
-        if let Some(task_id) = &self.task_id {
-            team::task_clear_pending_approval(&self.run_id, task_id, &id);
-        } else {
-            update_live(&self.run_id, |l| l.pending_approval = None);
-        }
+        update_live(&self.run_id, |l| l.pending_approval = None);
         if decision.allow && decision.remember {
             if let (Some(data_dir), Some(thread_id)) = (&self.data_dir, &self.thread_id) {
                 crate::approvals::remember(data_dir, thread_id, request);
@@ -484,8 +474,6 @@ pub(crate) fn release_questions_for_run(run_id: &str) {
 
 pub(crate) struct UiQuestionGate {
     pub(crate) run_id: String,
-    /// Set for team workers: the question shows on that task instead of the single-run slot.
-    pub(crate) task_id: Option<String>,
 }
 
 #[async_trait]
@@ -503,11 +491,7 @@ impl UserQuestionGate for UiQuestionGate {
             options: request.options.clone(),
             allow_free_text: request.allow_free_text,
         };
-        if let Some(task_id) = &self.task_id {
-            team::task_add_pending_question(&self.run_id, task_id, pending);
-        } else {
-            update_live(&self.run_id, |l| l.pending_question = Some(pending));
-        }
+        update_live(&self.run_id, |l| l.pending_question = Some(pending));
         let answer = match tokio::time::timeout(Duration::from_secs(1800), rx).await {
             Ok(Ok(v)) if !v.trim().is_empty() => v.trim().to_string(),
             _ => "（用户未回答；请按最佳判断继续，并在回复中说明你的假设）".to_string(),
@@ -515,11 +499,7 @@ impl UserQuestionGate for UiQuestionGate {
         if let Ok(mut map) = pending_questions().lock() {
             map.remove(&id);
         }
-        if let Some(task_id) = &self.task_id {
-            team::task_clear_pending_question(&self.run_id, task_id, &id);
-        } else {
-            update_live(&self.run_id, |l| l.pending_question = None);
-        }
+        update_live(&self.run_id, |l| l.pending_question = None);
         answer
     }
 }

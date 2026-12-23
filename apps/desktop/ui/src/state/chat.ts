@@ -26,8 +26,8 @@ type ThreadConfig = {
 export function createChat(core: StoreCore, deps: ChatDeps) {
   const {
     runs, projects, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, followUps, live,
-    activeRuns, liveRuns, attachments, nav, setNotice, taskAlerts, activeTeamRun, teamActiveRunId, modelSpec, applyDetail, resetThread, clearRunDetail,
-    teamRun, teamRunId, pendingDelete, deleteBusy, deleteError, approvalPolicy, teamApprovalPolicy,
+    activeRuns, liveRuns, attachments, nav, setNotice, taskAlerts, modelSpec, applyDetail, resetThread, clearRunDetail,
+    pendingDelete, deleteBusy, deleteError, approvalPolicy,
     model, thinkingLevel, agent, settings, files, toolCalls, runMeta,
   } = core;
 
@@ -277,13 +277,9 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       selectedRun.set(latestId);
       nav.set("chat");
 
-      // A task can contain ordinary chat runs and one or more team runs. Keep
-      // both in the timeline instead of treating a team run as another task.
       const entries = details.map((detail, index) => ({ detail, id: runIds[index] }));
-      const teamEntry = entries.filter((entry) => entry.detail.team !== null).pop();
-      const chatEntries = entries.filter((entry) => entry.detail.team === null);
-      const runningEntry = chatEntries.find((entry) => liveMap[entry.id]?.running === true);
-      const loadedTurns: ChatTurn[] = chatEntries.map((entry) => {
+      const runningEntry = entries.find((entry) => liveMap[entry.id]?.running === true);
+      const loadedTurns: ChatTurn[] = entries.map((entry) => {
         if (runningEntry && entry.id === runningEntry.id) {
           const liveTurn = emptyTurn(
             "live-" + entry.id,
@@ -296,25 +292,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         }
         return turnFromDetail(entry.detail, "");
       });
-      if (teamEntry?.detail.team) {
-        const tv = teamEntry.detail.team;
-        const active = activeTeamRun();
-        const liveSnapshot = active && active.runId === teamEntry.id ? active : null;
-        const shown = liveSnapshot || tv;
-        teamRun.set(shown);
-        teamRunId.set(teamEntry.id);
-        teamApprovalPolicy.set(teamEntry.detail.approvalPolicy || "allow");
-        if (shown.running) {
-          activeTeamRun.set(shown);
-          teamActiveRunId.set(teamEntry.id);
-        }
-      } else {
-        teamRun.set(null);
-        teamRunId.set(null);
-        teamApprovalPolicy.set("allow");
-      }
-      const lastChat = chatEntries[chatEntries.length - 1];
-      approvalPolicy.set(lastChat?.detail.approvalPolicy || latest.approvalPolicy || "allow");
+      approvalPolicy.set(latest.approvalPolicy || "allow");
       model.set(
         latest.modelRef && latest.modelRef.provider && latest.modelRef.id
           ? latest.modelRef.provider + "::" + latest.modelRef.id
@@ -631,9 +609,6 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   const newTask = () => {
     stashFollowUps();
     viewSeq += 1;
-    teamRun.set(null);
-    teamRunId.set(null);
-    teamApprovalPolicy.set("allow");
     resetThread();
     deps.clearAttachments();
     draft.set("");
@@ -661,15 +636,13 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       await api("/task/delete", { taskId: task.id });
       const ids = new Set(runs().filter((r) => (r.threadId || r.id) === task.id).map((r) => r.id));
       const sel = selectedRun();
-      const wasSelected = (sel !== null && ids.has(sel)) || threadId() === task.id || teamRunId() === task.id;
+      const wasSelected = (sel !== null && ids.has(sel)) || threadId() === task.id;
       runs.update((list) => list.filter((r) => !ids.has(r.id)));
       for (const id of ids) removeActiveRun(id);
       followUpQueues.delete(task.id);
       threadConfigs.delete(task.id);
       if (wasSelected) {
         stashFollowUps();
-        teamRun.set(null);
-        teamRunId.set(null);
         resetThread();
         deps.clearAttachments();
         draft.set("");

@@ -256,7 +256,7 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             if drafts.is_empty() && use_model {
                 match service.draft_inputs(&policy) {
                     Ok(inputs) if !inputs.is_empty() => {
-                        let model = crate::team::parse_model_param(params);
+                        let model = crate::parse_model_param(params);
                         let thinking = str_param(params, "thinkingLevel").map(str::to_string);
                         match crate::evolution_ai::draft_proposals_with_model(
                             data_dir,

@@ -286,6 +286,47 @@ fn api_advise_and_list_and_bad_project() {
 }
 
 #[test]
+fn api_create_detail_start_events_cancel_archive() {
+    let forge = test_forge();
+    let project = forge_domain::Project {
+        id: forge_domain::ProjectId::from("proj-1"),
+        name: "demo".into(),
+        root: "/tmp/demo".into(),
+        created_at: 1,
+        updated_at: 1,
+    };
+    forge.storage.upsert_project(&project).unwrap();
+    let created = api::dispatch(
+        &forge,
+        "/mission/create",
+        &json!({"projectId": "proj-1", "objective": "修复登录失败", "pipeline": "bugfix", "autonomy": 1, "idemKey": "k1"}),
+    )
+    .unwrap();
+    let id = created["mission"]["id"].as_str().unwrap().to_string();
+    assert_eq!(created["mission"]["status"], "draft");
+    assert_eq!(created["mission"]["pipeline"], "bugfix");
+
+    let started = api::dispatch(&forge, "/mission/start", &json!({"id": id, "idemKey": "k2"})).unwrap();
+    assert_eq!(started["mission"]["status"], "running");
+    assert_eq!(started["mission"]["stages"][0]["status"], "running");
+
+    let detail = api::dispatch(&forge, "/mission/detail", &json!({"id": id})).unwrap();
+    assert_eq!(detail["mission"]["activeStageId"], "bugfix:repro");
+
+    let events = api::dispatch(&forge, "/mission/events", &json!({"id": id, "since": 0})).unwrap();
+    assert_eq!(events["events"].as_array().unwrap().len(), 3);
+
+    let list = api::dispatch(&forge, "/mission/list", &json!({"projectId": "proj-1"})).unwrap();
+    assert_eq!(list["missions"].as_array().unwrap().len(), 1);
+
+    let cancelled = api::dispatch(&forge, "/mission/cancel", &json!({"id": id})).unwrap();
+    assert_eq!(cancelled["mission"]["status"], "cancelled");
+    api::dispatch(&forge, "/mission/archive", &json!({"id": id})).unwrap();
+    let list = api::dispatch(&forge, "/mission/list", &json!({})).unwrap();
+    assert_eq!(list["missions"].as_array().unwrap().len(), 0);
+}
+
+#[test]
 fn reducer_is_deterministic_on_repeated_replay() {
     let forge = test_forge();
     let svc = MissionService::new(&forge);
