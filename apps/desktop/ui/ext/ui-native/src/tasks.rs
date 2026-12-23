@@ -248,3 +248,70 @@ pub(crate) fn undo_run_route(data_dir: &Path, params: &Value) -> Result<String, 
 #[cfg(test)]
 #[path = "tasks_tests.rs"]
 mod tests;
+
+
+/// Unified task view across ordinary chat runs and Mission team tasks.
+/// Chat runs are grouped by conversation thread; missions are one task each.
+pub(crate) fn unified_tasks_json(forge: &std::sync::Arc<Forge>, project_id: Option<&str>) -> Result<Vec<Value>, String> {
+    let mut out: Vec<Value> = Vec::new();
+    let runs = list_runs_json(forge)?;
+    let mut groups: std::collections::BTreeMap<String, Vec<Value>> = std::collections::BTreeMap::new();
+    for r in runs {
+        if let Some(pid) = project_id {
+            if r.get("projectId").and_then(|v| v.as_str()) != Some(pid) {
+                continue;
+            }
+        }
+        let key = r
+            .get("threadId")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| r.get("id").and_then(|v| v.as_str()))
+            .unwrap_or_default()
+            .to_string();
+        groups.entry(key).or_default().push(r);
+    }
+    for (id, mut list) in groups {
+        list.sort_by_key(|r| r.get("createdAt").and_then(|v| v.as_i64()).unwrap_or(0));
+        let first = &list[0];
+        let latest = list.last().unwrap();
+        out.push(json!({
+            "id": id,
+            "kind": "chat",
+            "projectId": latest.get("projectId").cloned().unwrap_or(Value::Null),
+            "project": latest.get("project").cloned().unwrap_or(Value::Null),
+            "title": first.get("request").cloned().unwrap_or(Value::Null),
+            "status": latest.get("status").cloned().unwrap_or(Value::Null),
+            "strategy": latest.get("strategy").cloned().unwrap_or(Value::Null),
+            "createdAt": first.get("createdAt").cloned().unwrap_or(Value::Null),
+            "updatedAt": latest.get("updatedAt").cloned().unwrap_or(Value::Null),
+            "runCount": list.len(),
+            "latestRunId": latest.get("id").cloned().unwrap_or(Value::Null),
+        }));
+    }
+    let missions = crate::mission::api::list_json(forge, project_id, 200)?;
+    if let Some(arr) = missions.as_array() {
+        for m in arr {
+            out.push(json!({
+                "id": m.get("id").cloned().unwrap_or(Value::Null),
+                "kind": "mission",
+                "projectId": m.get("projectId").cloned().unwrap_or(Value::Null),
+                "project": Value::Null,
+                "title": m.get("title").cloned().unwrap_or(Value::Null),
+                "objective": m.get("objective").cloned().unwrap_or(Value::Null),
+                "status": m.get("status").cloned().unwrap_or(Value::Null),
+                "pipeline": m.get("pipeline").cloned().unwrap_or(Value::Null),
+                "autonomy": m.get("autonomy").cloned().unwrap_or(Value::Null),
+                "createdAt": m.get("createdAt").cloned().unwrap_or(Value::Null),
+                "updatedAt": m.get("updatedAt").cloned().unwrap_or(Value::Null),
+            }));
+        }
+    }
+    out.sort_by(|a, b| {
+        b.get("updatedAt")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+            .cmp(&a.get("updatedAt").and_then(|v| v.as_i64()).unwrap_or(0))
+    });
+    Ok(out)
+}

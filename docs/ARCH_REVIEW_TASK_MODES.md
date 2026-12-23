@@ -78,3 +78,14 @@ Mission 内核（`mission/*.rs` 约 5k 行，其中 tests 1.8k）完全放在 NS
 - **`services/context.rs`**：`base_context_items`（指令+mentions+repo map）供聊天使用；`rendered_workspace_context` 供 Mission planner/worker 使用（nested AGENTS.md、索引、repo map、附件）。
 - **前端**：抽出 `components/task/TraceList.tsx`，Mission 概览与实时输出复用；清理旧 team 配置字段（`UiSettings.team*`、`format.teamTaskLabel/teamTaskTone`）及测试。
 - **验证**：`cargo test ui-native` 92 passed（2 ignored 真实 Pi smoke 串行 `--test-threads=1` 通过），`nsh check` / `nsh test`（213 passed, 2 skipped）。
+
+## 6. 第二批实施进展
+
+- **P0 收尾**：
+  - `services/gateway.rs::scoped_gateway` 统一 Mission worker/planner 的 ToolGateway 构造。
+  - Chat `run_agent_background` 的 `create_session` 改用 `SessionSpec::into_params()`（会话参数构造与 mission/model_once 同源）；事件循环仍保留聊天特有的 LiveRun/工具/审批处理（下一切换点）。
+  - `compact.rs` 保留 session.compact 专用调用（非 prompt 事件循环）。
+- **P1 第一项（统一任务列表）**：
+  - 后端新增 `/tasks/list`：`tasks::unified_tasks_json` 把聊天线程（按 threadId 分组）与团队 Mission 投影为统一 TaskView（`id/kind/title/status/projectId/updatedAt/...`），按更新时间排序。
+  - 前端 `mergeUnifiedTasks` + `core.unifiedTasks`；Sidebar「最近任务」合并展示两类任务（团队任务带「团队」chip，点击分别走 `openMission` / `loadRun`，保留原有搜索与删除入口）；新增 `tests/unit/tasks.test.ts` 用例。
+- **验证**：`cargo test ui-native` 92 passed（2 ignored 真实 Pi smoke 串行通过），`nsh check` 通过，`nsh test` 214 passed / 2 skipped。

@@ -2,7 +2,7 @@ import { Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState, NavPage } from "../store";
-import { relativeTime, statusLabel } from "../ui/format";
+import { pipelineLabel, relativeTime, statusLabel } from "../ui/format";
 import { Btn, Chip, IconBtn, StatusDot } from "../ui/primitives";
 
 type NavItem = { id: NavPage; label: string; icon: string };
@@ -41,9 +41,9 @@ export function Sidebar(props: { state: AppState }) {
   const query = signal("");
   const visibleTasks = () => {
     const q = query().trim().toLowerCase();
-    const list = s.filteredTasks();
+    const list = s.unifiedTasks();
     if (!q) return list;
-    return list.filter((t) => t.title.toLowerCase().includes(q) || t.project.toLowerCase().includes(q));
+    return list.filter((t) => t.title.toLowerCase().includes(q) || (t.project || "").toLowerCase().includes(q));
   };
   const alertOf = (id: string) => s.taskAlerts()[id];
   return (
@@ -89,29 +89,6 @@ export function Sidebar(props: { state: AppState }) {
         </Each>
       </View>
 
-      <If when={s.missions().length > 0}>
-        <View class="flex-col gap-[1px]">
-          <View class="flex-row items-center justify-between px-[9px] pt-1.5 pb-0.5">
-            <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 600 }}>团队任务</Text>
-            <Text class="text-faint" style={{ fontSize: 11, fontWeight: 600 }}>{String(s.missions().length)}</Text>
-          </View>
-          <Each of={s.missions().slice(0, 5)} key={(m) => m.id}>
-            {(m) => (
-              <Btn
-                variant="nav"
-                active={s.selectedMissionId() === m().id}
-                onPress={() => void s.openMission(m().id)}
-                class="w-full justify-start"
-                testID={"mission-nav-" + m().id}
-              >
-                <Chip label="团队" tone="accent" />
-                <Text class="text-[12px] truncate" style={{ fontWeight: 500 }}>{m().title}</Text>
-              </Btn>
-            )}
-          </Each>
-        </View>
-      </If>
-
       <View class="flex-row items-center justify-between px-[9px] pt-1.5 pb-0.5">
         <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 600 }}>最近任务</Text>
         <Text class="text-faint" style={{ fontSize: 11, fontWeight: 600 }}>{String(visibleTasks().length)}</Text>
@@ -136,50 +113,70 @@ export function Sidebar(props: { state: AppState }) {
               {query().trim() !== "" ? "没有匹配的任务。" : "还没有对话任务，发送一个任务开始使用。"}
             </Text>
           </If>
-          <Each of={visibleTasks()} key={(t) => t.id}>
-            {(task) => (
-              <View
-                class={
-                  "flex-row items-start w-full rounded-[8px] border transition duration-150 " +
-                  (s.selectedRun() === task().latestRunId
-                    ? "bg-surface border-border"
-                    : "border-transparent hover:bg-surface")
-                }
-              >
-                <View
-                  class="flex-1 flex-col gap-[2px] px-[9px] py-2 transition duration-150 active:scale-[0.98]"
-                  style={{ minWidth: 0 }}
-                  role="button"
-                  accessibilityLabel={task().title}
-                  testID={"task-open-" + task().id}
-                  onPress={() => void s.loadRun(task().id)}
-                >
-                  <View class="flex-row items-center gap-1.5">
-                    <StatusDot status={task().status} />
-                    <Text class="text-[12.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>
-                      {task().title}
+          <Each of={visibleTasks()} key={(u) => u.kind + ":" + u.id}>
+            {(u) => (
+              <View class="flex-col">
+              <If when={u().kind === "mission"}>
+                <View class="flex-row items-start w-full rounded-[8px] border transition duration-150 border-transparent hover:bg-surface">
+                  <View
+                    class="flex-1 flex-col gap-[2px] px-[9px] py-2 transition duration-150 active:scale-[0.98]"
+                    style={{ minWidth: 0 }}
+                    role="button"
+                    accessibilityLabel={u().title}
+                    testID={"mission-nav-" + u().id}
+                    onPress={() => void s.openMission(u().id)}
+                  >
+                    <View class="flex-row items-center gap-1.5">
+                      <Chip label="团队" tone="accent" />
+                      <Text class="text-[12.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>{u().title}</Text>
+                    </View>
+                    <Text class="text-[11.5px] text-muted-foreground truncate">
+                      {u().mission ? pipelineLabel(u().mission!.pipeline) : "团队"} · {statusLabel(u().status)} · {relativeTime(u().updatedAt)}
                     </Text>
-                    <If when={!!alertOf(task().id)}>
-                      <Chip
-                        label={alertOf(task().id) === "needs_input" ? "待确认" : alertOf(task().id) === "failed" ? "失败" : "完成"}
-                        tone={alertOf(task().id) === "needs_input" ? "warning" : alertOf(task().id) === "failed" ? "danger" : "success"}
-                      />
-                    </If>
                   </View>
-                  <Text class="text-[11.5px] text-muted-foreground pl-3 truncate">
-                    {task().project} · {statusLabel(task().status)} · {task().runCount > 1 ? `${task().runCount} 轮 · ` : ""}{relativeTime(task().updatedAt)}
-                  </Text>
                 </View>
-                <View style={{ paddingTop: 6, paddingRight: 4, flexShrink: 0 }}>
-                  <IconBtn
-                    variant="icon-danger"
-                    name="trash-2"
-                    label={`删除任务 ${task().title}`}
-                    size={13}
-                    onPress={() => s.askDeleteTask(task())}
-                    testID={"task-delete-" + task().id}
-                  />
+              </If>
+              <If when={u().kind === "chat"}>
+                <View
+                  class={
+                    "flex-row items-start w-full rounded-[8px] border transition duration-150 " +
+                    (s.selectedRun() === u().chat?.latestRunId ? "bg-surface border-border" : "border-transparent hover:bg-surface")
+                  }
+                >
+                  <View
+                    class="flex-1 flex-col gap-[2px] px-[9px] py-2 transition duration-150 active:scale-[0.98]"
+                    style={{ minWidth: 0 }}
+                    role="button"
+                    accessibilityLabel={u().title}
+                    testID={"task-open-" + u().id}
+                    onPress={() => void s.loadRun(u().id)}
+                  >
+                    <View class="flex-row items-center gap-1.5">
+                      <StatusDot status={u().status} />
+                      <Text class="text-[12.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>{u().title}</Text>
+                      <If when={!!alertOf(u().id)}>
+                        <Chip
+                          label={alertOf(u().id) === "needs_input" ? "待确认" : alertOf(u().id) === "failed" ? "失败" : "完成"}
+                          tone={alertOf(u().id) === "needs_input" ? "warning" : alertOf(u().id) === "failed" ? "danger" : "success"}
+                        />
+                      </If>
+                    </View>
+                    <Text class="text-[11.5px] text-muted-foreground pl-3 truncate">
+                      {u().project} · {statusLabel(u().status)} · {(u().chat?.runCount || 1) > 1 ? `${u().chat!.runCount} 轮 · ` : ""}{relativeTime(u().updatedAt)}
+                    </Text>
+                  </View>
+                  <View style={{ paddingTop: 6, paddingRight: 4, flexShrink: 0 }}>
+                    <IconBtn
+                      variant="icon-danger"
+                      name="trash-2"
+                      label={`删除任务 ${u().title}`}
+                      size={13}
+                      onPress={() => s.askDeleteTask(u().chat!)}
+                      testID={"task-delete-" + u().id}
+                    />
+                  </View>
                 </View>
+              </If>
               </View>
             )}
           </Each>

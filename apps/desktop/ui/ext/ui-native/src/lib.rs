@@ -682,6 +682,12 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         "/knowledge/from_experience" => memory::knowledge_from_experience(&data_dir, &params),
         "/experience_policy" => memory::experience_policy(&data_dir, &params),
         "/memory/curate" => memory::curate(&data_dir, &params),
+        "/tasks/list" => {
+            let forge = forge_for(&data_dir)?;
+            let project_id = params.get("projectId").and_then(|v| v.as_str());
+            let tasks = tasks::unified_tasks_json(&forge, project_id)?;
+            Ok(json!({"tasks": tasks}).to_string())
+        }
         route if route.starts_with("/mission/") => {
             let forge = forge_for(&data_dir)?;
             Ok(mission::api::dispatch(&forge, route, &params)?.to_string())

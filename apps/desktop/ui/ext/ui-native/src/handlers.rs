@@ -997,22 +997,23 @@ pub(crate) async fn run_agent_background(
             forge_tools::extend_context_tools(&mut tools, allow_exec);
         }
         let session_dir = data_dir.join("sessions").join(&session_id);
+        let spec = crate::services::agent_session::SessionSpec {
+            session_id: session_id.clone(),
+            workspace_id: "workspace-local".into(),
+            cwd: workspace.to_string_lossy().into_owned(),
+            system_prompt,
+            model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
+            thinking_level: Some(thinking_level.clone()),
+            skills: vec![],
+            tools,
+            persistence: Some(SessionPersistence {
+                mode: "persistent".into(),
+                directory: Some(session_dir.to_string_lossy().into_owned()),
+                restore,
+            }),
+        };
         let created = runtime
-            .create_session(SessionCreateParams {
-                session_id: session_id.clone(),
-                workspace_id: "workspace-local".into(),
-                cwd: workspace.to_string_lossy().into_owned(),
-                system_prompt,
-                model: model.map(|(provider, id)| forge_protocol::runtime::ModelRef { provider, id }),
-                thinking_level: Some(thinking_level.clone()),
-                skills: vec![],
-                tools,
-                persistence: Some(SessionPersistence {
-                    mode: "persistent".into(),
-                    directory: Some(session_dir.to_string_lossy().into_owned()),
-                    restore,
-                }),
-            })
+            .create_session(spec.into_params())
             .await
             .map_err(|e| e.to_string())?;
         let model_label = created.model.as_ref().map(|m| format!("{}/{}", m.provider, m.id)).unwrap_or_default();

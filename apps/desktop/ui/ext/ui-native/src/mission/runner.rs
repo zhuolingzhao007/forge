@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use forge_application::Forge;
-use forge_tools::{ToolGateway, WritePolicy};
+use forge_tools::WritePolicy;
 use serde_json::{json, Value};
 
 use super::decide::Command;
@@ -162,12 +162,12 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
 
     trace(&forge, &mission_id, &attempt_id, "status", None, &format!("开始执行任务：{}", task.card.objective));
     let session_id = format!("mission-{}-{}", mission_id, attempt_id);
-    let gateway = Arc::new(
-        ToolGateway::new(&workspace, WritePolicy::Allow)
-            .map_err(|e| e.to_string())?
-            .with_write_scope(task.card.write_scope.clone())
-            .with_sandbox_tier(forge_tools::SandboxTier::Workspace),
-    );
+    let gateway = crate::services::gateway::scoped_gateway(
+        &workspace,
+        WritePolicy::Allow,
+        Some(task.card.write_scope.clone()),
+        forge_tools::SandboxTier::Workspace,
+    )?;
     tool_router().register(&session_id, gateway);
 
     let result: Result<(), String> = async {
@@ -353,11 +353,12 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
     let trace_id = format!("planner:{}", stage_id);
     trace(&forge, &mission_id, &trace_id, "status", None, "规划 Agent 开始阅读项目并拆分任务");
     let session_id = format!("mission-plan-{}-{}", mission_id, stage_id);
-    let gateway = Arc::new(
-        ToolGateway::new(&workspace, WritePolicy::Deny)
-            .map_err(|e| e.to_string())?
-            .with_sandbox_tier(forge_tools::SandboxTier::Workspace),
-    );
+    let gateway = crate::services::gateway::scoped_gateway(
+        &workspace,
+        WritePolicy::Deny,
+        None,
+        forge_tools::SandboxTier::Workspace,
+    )?;
     tool_router().register(&session_id, gateway);
     let result: Result<(), String> = async {
         let context = context_for(&workspace, &state);

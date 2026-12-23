@@ -1,6 +1,6 @@
 import { signal } from "nsh";
 import { parseModelValue } from "../lib/models";
-import { groupTasks } from "../lib/tasks";
+import { groupTasks, mergeUnifiedTasks } from "../lib/tasks";
 import type {
   ChatAttachment,
   ChatTurn,
@@ -148,6 +148,7 @@ export function createCore() {
 
   /** Recent tasks across every project (one task per thread), so switching projects keeps history visible. */
   const filteredTasks = () => groupTasks(runs());
+  const unifiedTasks = () => mergeUnifiedTasks(filteredTasks(), missions());
 
   /** Clears detail signals for the current run without touching the turn list. */
   const clearRunDetail = (keepVerifyResult = false) => {
@@ -211,7 +212,7 @@ export function createCore() {
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
     pendingDelete, deleteBusy, deleteError,
     missions, selectedMissionId, missionDetail, missionEvents, missionTrace,
-    setNotice, anyBusy, modelSpec, filteredTasks, clearRunDetail, clearRunState, resetThread, applyDetail,
+    setNotice, anyBusy, modelSpec, filteredTasks, unifiedTasks, clearRunDetail, clearRunState, resetThread, applyDetail,
   };
 }
 

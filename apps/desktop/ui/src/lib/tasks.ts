@@ -1,4 +1,4 @@
-import type { RunRow, TaskRow } from "../types";
+import type { MissionSummary, RunRow, TaskRow } from "../types";
 
 /** Groups runs into tasks by conversation thread; threadless runs are single-run tasks. */
 export function groupTasks(runs: RunRow[]): TaskRow[] {
@@ -29,4 +29,29 @@ export function groupTasks(runs: RunRow[]): TaskRow[] {
     });
   }
   return tasks.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+
+export type UnifiedTask = {
+  id: string;
+  kind: "chat" | "mission";
+  title: string;
+  projectId: string;
+  project: string;
+  status: string;
+  updatedAt: number;
+  chat?: TaskRow;
+  mission?: MissionSummary;
+};
+
+/** Merges ordinary chat tasks and Mission team tasks into one ordered list. */
+export function mergeUnifiedTasks(chat: TaskRow[], missions: MissionSummary[]): UnifiedTask[] {
+  const out: UnifiedTask[] = [];
+  for (const t of chat) {
+    out.push({ id: t.id, kind: "chat", title: t.title, projectId: t.projectId, project: t.project, status: t.status, updatedAt: t.updatedAt, chat: t });
+  }
+  for (const m of missions) {
+    out.push({ id: m.id, kind: "mission", title: m.title, projectId: m.projectId, project: "", status: m.status, updatedAt: m.updatedAt, mission: m });
+  }
+  return out.sort((a, b) => b.updatedAt - a.updatedAt);
 }

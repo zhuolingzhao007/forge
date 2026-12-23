@@ -1,6 +1,6 @@
 import { describe, expect, test } from "nsh/test";
-import { groupTasks } from "../../src/lib/tasks";
-import type { RunRow } from "../../src/types";
+import { groupTasks, mergeUnifiedTasks } from "../../src/lib/tasks";
+import type { MissionSummary, RunRow } from "../../src/types";
 
 function run(overrides: Partial<RunRow>): RunRow {
   return {
@@ -61,5 +61,32 @@ describe("groupTasks", () => {
     groupTasks(runs);
     expect(runs.map((r) => r.id)).toEqual(snapshot);
     expect(groupTasks([])).toEqual([]);
+  });
+});
+
+
+describe("mergeUnifiedTasks", () => {
+  test("merges chat tasks and missions ordered by updatedAt", () => {
+    const chat = groupTasks([run({ id: "r1", threadId: "t1", request: "chat task", updatedAt: 200 })]);
+    const missions: MissionSummary[] = [
+      {
+        id: "m1",
+        projectId: "p1",
+        title: "mission task",
+        objective: "obj",
+        pipeline: "standard",
+        autonomy: 1,
+        status: "running",
+        pauseReason: null,
+        priority: 0,
+        createdAt: 100,
+        updatedAt: 300,
+        finishedAt: null,
+      },
+    ];
+    const merged = mergeUnifiedTasks(chat, missions);
+    expect(merged.map((t) => `${t.kind}:${t.id}`)).toEqual(["mission:m1", "chat:t1"]);
+    expect(merged[0].mission?.pipeline).toBe("standard");
+    expect(merged[1].chat?.runCount).toBe(1);
   });
 });

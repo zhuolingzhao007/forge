@@ -1,0 +1,21 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use forge_tools::{SandboxTier, ToolGateway, WritePolicy};
+
+/// Builds a workspace-scoped ToolGateway for mission roles.
+/// Workers get the write scope from their task card; planners are read-only.
+pub(crate) fn scoped_gateway(
+    workspace: &Path,
+    policy: WritePolicy,
+    write_scope: Option<Vec<String>>,
+    sandbox: SandboxTier,
+) -> Result<Arc<ToolGateway>, String> {
+    let mut gateway = ToolGateway::new(workspace, policy)
+        .map_err(|e| e.to_string())?
+        .with_sandbox_tier(sandbox);
+    if let Some(scope) = write_scope {
+        gateway = gateway.with_write_scope(scope);
+    }
+    Ok(Arc::new(gateway))
+}

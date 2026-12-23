@@ -21,7 +21,7 @@ pub(crate) struct SessionSpec {
 }
 
 impl SessionSpec {
-    fn into_params(self) -> SessionCreateParams {
+    pub(crate) fn into_params(self) -> SessionCreateParams {
         SessionCreateParams {
             session_id: self.session_id,
             workspace_id: self.workspace_id,
