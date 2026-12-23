@@ -98,6 +98,7 @@ export function Composer(props: {
   const thinkingOpen = signal(false);
   const policyOpen = signal(false);
   const selection = signal(0);
+  const composing = signal(false);
   const slashIndex = signal(0);
   const slashDismissed = signal(false);
   const slashScroll = signal<ScrollRef>();
@@ -401,7 +402,7 @@ export function Composer(props: {
 
         <View class="px-[15px] pt-[11px] pb-1">
           <View class="relative">
-            <If when={props.draft() !== ""}>
+            <If when={props.draft() !== "" && !composing()}>
               <View
                 class="absolute left-0 right-0 top-0"
                 style={{ pointerEvents: "none", paddingVertical: 2 }}
@@ -416,6 +417,7 @@ export function Composer(props: {
                 if (slashDismissed()) slashDismissed.set(false);
                 props.draft.set(e.value);
               }}
+              onCompositionChange={(e) => composing.set(e.composing)}
               onSelectionChange={(e) => {
                 selection.set(e.start);
                 if (slashDismissed()) slashDismissed.set(false);
@@ -446,7 +448,7 @@ export function Composer(props: {
                 paddingVertical: 2,
                 paddingHorizontal: 0,
                 lineHeight: 21.5,
-                color: "transparent",
+                color: composing() ? token("foreground") : "transparent",
                 caretColor: token("foreground"),
                 selectionColor: token("accent-weak"),
               }}
