@@ -273,6 +273,16 @@ export type RunPlan = {
   } | null;
 };
 
+export type MissionEventItem = {
+  seq: number;
+  missionId?: string;
+  ts: number;
+  actor: string;
+  type: string;
+  payload: Record<string, unknown>;
+  idemKey?: string | null;
+};
+
 export type MissionSummary = {
   id: string;
   projectId: string;
@@ -349,6 +359,8 @@ export type MissionTask = {
 };
 
 export type MissionAttempt = {
+  steered?: string[];
+  takeoverSummary?: string | null;
   id: string;
   taskId: string | null;
   stageId: string | null;

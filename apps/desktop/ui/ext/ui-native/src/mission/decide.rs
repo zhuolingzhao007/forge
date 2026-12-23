@@ -33,6 +33,10 @@ pub enum Command {
     AcceptAttempt { attempt_id: String },
     RejectAttempt { attempt_id: String, reason: String },
     FailAttempt { attempt_id: String, reason: String },
+    SteerAttempt { attempt_id: String, message: String },
+    TakeoverStart { attempt_id: String },
+    TakeoverEnd { attempt_id: String, summary: Option<String> },
+    Rollback { target_stage_id: String, reason: Option<String> },
 }
 
 fn non_null(v: Value) -> Value {
@@ -218,7 +222,8 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
             if is_terminal(&s.status) {
                 return Err(format!("mission already {}", s.status));
             }
-            let existing: Vec<String> = s.tasks.iter().map(|t| t.id.clone()).collect();
+            let existing: Vec<String> =
+                s.tasks.iter().filter(|t| t.status != "stale").map(|t| t.id.clone()).collect();
             let locked = scheduler::locked_patterns(s);
             scheduler::validate_plan(tasks, &existing, &locked)?;
             Ok(tasks
@@ -320,6 +325,65 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                     cost_usd: attempt.reserved_cost_usd,
                 },
             ])
+        }
+        Command::SteerAttempt { attempt_id, message } => {
+            let s = state.ok_or_else(|| "mission not found".to_string())?;
+            if message.trim().is_empty() {
+                return Err("steer message is required".into());
+            }
+            let attempt = find_attempt(s, attempt_id)?;
+            if !matches!(attempt.status.as_str(), "queued" | "running") {
+                return Err(format!("attempt {attempt_id} is not running (status={})", attempt.status));
+            }
+            Ok(vec![MissionEvent::AttemptSteered { attempt_id: attempt_id.clone(), message: message.trim().to_string() }])
+        }
+        Command::TakeoverStart { attempt_id } => {
+            let s = state.ok_or_else(|| "mission not found".to_string())?;
+            let attempt = find_attempt(s, attempt_id)?;
+            if attempt.status != "running" && attempt.status != "queued" {
+                return Err(format!("attempt {attempt_id} cannot be taken over (status={})", attempt.status));
+            }
+            Ok(vec![MissionEvent::AttemptTakeoverStarted { attempt_id: attempt_id.clone() }])
+        }
+        Command::TakeoverEnd { attempt_id, summary } => {
+            let s = state.ok_or_else(|| "mission not found".to_string())?;
+            let attempt = find_attempt(s, attempt_id)?;
+            if attempt.status != "takeover" {
+                return Err(format!("attempt {attempt_id} is not in takeover (status={})", attempt.status));
+            }
+            Ok(vec![MissionEvent::AttemptTakeoverEnded { attempt_id: attempt_id.clone(), summary: summary.clone() }])
+        }
+        Command::Rollback { target_stage_id, reason } => {
+            let s = state.ok_or_else(|| "mission not found".to_string())?;
+            let target = s
+                .stages
+                .iter()
+                .find(|st| &st.id == target_stage_id)
+                .ok_or_else(|| format!("unknown stage: {target_stage_id}"))?;
+            if target.status != "passed" {
+                return Err(format!("can only rollback to a passed stage (status={})", target.status));
+            }
+            let mut events = Vec::new();
+            for a in &s.attempts {
+                if matches!(a.status.as_str(), "queued" | "running" | "takeover" | "submitted") {
+                    events.push(MissionEvent::AttemptAborted {
+                        attempt_id: a.id.clone(),
+                        reason: format!("rollback to {target_stage_id}"),
+                    });
+                    if a.reserved_tokens != 0 || a.reserved_cost_usd != 0.0 {
+                        events.push(MissionEvent::BudgetReleased {
+                            attempt_id: a.id.clone(),
+                            tokens: a.reserved_tokens,
+                            cost_usd: a.reserved_cost_usd,
+                        });
+                    }
+                }
+            }
+            events.push(MissionEvent::MissionRolledBack {
+                target_stage_id: target_stage_id.clone(),
+                reason: reason.clone(),
+            });
+            Ok(events)
         }
     }
 }

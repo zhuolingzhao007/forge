@@ -29,7 +29,7 @@ pub fn evaluate_spec(state: &MissionState, stage: &StageState, spec: &GateSpec, 
     match spec.kind {
         "mechanical" => match spec.name {
             "plan_lint" => {
-                if state.tasks.is_empty() {
+                if state.tasks.iter().all(|t| t.status == "stale") {
                     return GateOutcome::Pending;
                 }
                 let locked = super::scheduler::locked_patterns(state);
@@ -117,7 +117,7 @@ pub fn reconcile_events(state: &MissionState) -> Vec<MissionEvent> {
     };
     let specs = pipeline::stage_gates(&stage.kind);
     for (idx, spec) in specs.iter().enumerate() {
-        let gate_id = format!("{}:g{}", stage.id, idx + 1);
+        let gate_id = format!("{}:i{}:g{}", stage.id, stage.iteration, idx + 1);
         let existing = state.gates.iter().find(|g| g.id == gate_id);
         match existing {
             None => {

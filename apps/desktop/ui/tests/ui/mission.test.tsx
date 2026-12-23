@@ -228,4 +228,83 @@ describe("Mission Control", () => {
     await app.waitUntil(() => mock.count("/mission/inbox/answer") >= 1);
     expect(mock.last("/mission/inbox/answer")!.body).toEqual({ id: "m1", inboxId: "inbox-1", decision: "pass" });
   });
+
+  test("mission control tabs, steer/takeover/handback and rollback", async () => {
+    let attemptStatus = "running";
+    const fixture = () =>
+      detail("running", {
+        stages: [
+          { id: "standard:plan", kind: "plan", seq: 0, status: "passed", iteration: 0, checkpoint: null },
+          { id: "standard:implement", kind: "implement", seq: 1, status: "gating", iteration: 0, checkpoint: null },
+          { id: "standard:verify", kind: "verify", seq: 2, status: "pending", iteration: 0, checkpoint: null },
+          { id: "standard:deliver", kind: "deliver", seq: 3, status: "pending", iteration: 0, checkpoint: null },
+        ],
+        attempts: [
+          {
+            id: "T1-a1",
+            taskId: "T1",
+            stageId: "standard:implement",
+            role: "worker",
+            profile: "worker",
+            model: null,
+            variant: null,
+            status: attemptStatus,
+            runId: null,
+            tokens: 0,
+            cost: 0,
+            reservedTokens: 1000,
+            reservedCostUsd: 0.1,
+            changedFiles: [],
+            summary: "",
+            reason: null,
+            steered: [],
+            takeoverSummary: null,
+          },
+        ],
+      });
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], missions: [summary({ status: "running" })], settings: { projectId: "proj-1" } },
+      routes: {
+        "/mission/list": { missions: [summary({ status: "running" })] },
+        "/mission/detail": () => ({ mission: fixture() }),
+        "/mission/events": {
+          events: [{ seq: 1, ts: 1_700_000_000_000, actor: "user", type: "mission.created", payload: { objective: "x" } }],
+        },
+        "/mission/attempt/steer": () => ({ mission: fixture() }),
+        "/mission/attempt/takeover": () => {
+          attemptStatus = "takeover";
+          return { mission: fixture() };
+        },
+        "/mission/attempt/handback": () => {
+          attemptStatus = "running";
+          return { mission: fixture() };
+        },
+        "/mission/rollback": () => ({ mission: fixture() }),
+      },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:nav-team");
+    await waitText(app, "给退款服务加对账");
+    await app.press("id:mission-open-m1");
+    await waitText(app, "执行尝试（1）");
+
+    await app.press("id:mission-tab-graph");
+    await waitText(app, "无依赖（可并行）");
+    await app.press("id:mission-tab-timeline");
+    await waitText(app, "mission.created");
+    await app.press("id:mission-tab-overview");
+    await app.type("id:steer-input-T1-a1", "先写测试");
+    await app.press("id:steer-send-T1-a1");
+    await app.waitUntil(() => mock.count("/mission/attempt/steer") >= 1);
+    expect(mock.last("/mission/attempt/steer")!.body).toEqual({ id: "m1", attemptId: "T1-a1", message: "先写测试" });
+    await app.press("id:takeover-T1-a1");
+    await app.waitUntil(() => mock.count("/mission/attempt/takeover") >= 1);
+    await waitText(app, "交还");
+    await app.press("id:handback-T1-a1");
+    await app.waitUntil(() => mock.count("/mission/attempt/handback") >= 1);
+    await app.press("id:mission-rollback-standard:implement");
+    await app.waitUntil(() => mock.count("/mission/rollback") >= 1);
+    expect(mock.last("/mission/rollback")!.body.targetStageId).toBe("standard:implement");
+  });
 });

@@ -836,3 +836,152 @@ fn w2_api_add_tasks_and_attempt_flow() {
     assert_eq!(accepted["mission"]["attempts"][0]["status"], "accepted");
     assert_eq!(accepted["mission"]["budgetLedger"]["spentTokens"], 1000);
 }
+
+#[test]
+fn w4_steer_takeover_and_handback_on_running_attempt() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = create(&svc, 1, None);
+    svc.execute(&id, Command::AddTasks { plan_version: 1, tasks: vec![task_card("T1", &[], &["src/a/**"], est(1000, 0.1))] }, "kernel", None).unwrap();
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    pass_gate(&svc, &id, "plan_approval");
+    svc.execute(&id, Command::StartAttempt { attempt_id: "T1-a1".into(), run_id: Some("run-1".into()), snap_start: None }, "worker", None).unwrap();
+
+    let state = svc.execute(&id, Command::SteerAttempt { attempt_id: "T1-a1".into(), message: "聚焦错误分支".into() }, "user", None).unwrap();
+    assert_eq!(state.attempts[0].steered, vec!["聚焦错误分支".to_string()]);
+    assert_eq!(state.attempts[0].status, "running");
+
+    let state = svc.execute(&id, Command::TakeoverStart { attempt_id: "T1-a1".into() }, "user", None).unwrap();
+    assert_eq!(state.attempts[0].status, "takeover");
+    assert!(svc.execute(&id, Command::SteerAttempt { attempt_id: "T1-a1".into(), message: "x".into() }, "user", None).is_err());
+    assert!(svc.execute(&id, Command::TakeoverStart { attempt_id: "T1-a1".into() }, "user", None).is_err());
+
+    let state = svc
+        .execute(&id, Command::TakeoverEnd { attempt_id: "T1-a1".into(), summary: Some("手动补充校验".into()) }, "user", None)
+        .unwrap();
+    assert_eq!(state.attempts[0].status, "running");
+    assert_eq!(state.attempts[0].takeover_summary.as_deref(), Some("手动补充校验"));
+    assert_eq!(state.attempts[0].steered.last().map(String::as_str), Some("[takeover] 手动补充校验"));
+    let types: Vec<String> = svc.events(&id, 0).unwrap().into_iter().map(|e| e.event_type).collect();
+    assert!(types.contains(&"human.steer".to_string()));
+    assert!(types.contains(&"human.takeover_started".to_string()));
+    assert!(types.contains(&"human.takeover_ended".to_string()));
+
+    let submitted = svc
+        .execute(
+            &id,
+            Command::SubmitAttempt {
+                attempt_id: "T1-a1".into(),
+                changed_files: vec!["src/a/x.rs".into()],
+                summary: "done".into(),
+                tokens: 1000,
+                cost_usd: 0.1,
+            },
+            "worker",
+            None,
+        )
+        .unwrap();
+    assert_eq!(submitted.tasks[0].status, "verifying");
+    let settled = svc.execute(&id, Command::AcceptAttempt { attempt_id: "T1-a1".into() }, "kernel", None).unwrap();
+    assert_eq!(settled.tasks[0].status, "merged");
+    assert_eq!(settled.attempts[0].status, "accepted");
+}
+
+#[test]
+fn w4_rollback_to_plan_aborts_attempts_and_reopens_gates() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let state = svc
+        .create("proj-1".into(), "".into(), "回滚".into(), Some("standard".into()), Some(1), json!({"maxAgents": 2}), json!({"maxTokens": 100000}), "user", None)
+        .unwrap();
+    let id = state.id.clone();
+    svc.execute(&id, Command::AddTasks { plan_version: 1, tasks: vec![task_card("T1", &[], &["src/a/**"], est(1000, 0.1))] }, "kernel", None).unwrap();
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    pass_gate(&svc, &id, "plan_approval");
+    svc.execute(&id, Command::StartAttempt { attempt_id: "T1-a1".into(), run_id: None, snap_start: None }, "worker", None).unwrap();
+    let before = svc.state(&id).unwrap();
+    assert_eq!(before.budget_ledger.reserved_tokens, 1000);
+
+    let rolled = svc.execute(&id, Command::Rollback { target_stage_id: "standard:plan".into(), reason: Some("重做计划".into()) }, "user", None).unwrap();
+    assert_eq!(rolled.status, STATUS_RUNNING);
+    assert_eq!(rolled.stages[0].status, "gating");
+    assert_eq!(rolled.stages[0].iteration, 1);
+    assert_eq!(rolled.stages[1].status, "stale");
+    assert!(rolled.tasks.iter().all(|t| t.status == "stale"));
+    assert_eq!(rolled.attempts[0].status, "aborted");
+    assert_eq!(rolled.budget_ledger.reserved_tokens, 0);
+    assert_eq!(rolled.budget_ledger.spent_tokens, 0);
+    // reconcile restarts the plan stage; plan_lint waits for fresh tasks.
+    let restarted = svc.state(&id).unwrap();
+    assert_eq!(restarted.stages[0].status, "gating");
+    let fresh_gate = restarted.gates.iter().find(|g| g.name == "plan_lint" && g.status == "pending").expect("new iteration plan_lint pending");
+    assert!(fresh_gate.id.contains(":i1:"));
+    assert!(restarted.gates.iter().filter(|g| g.name == "plan_lint" && g.status == "stale").count() == 1);
+    assert!(restarted.attempts.iter().all(|a| a.status != "queued"));
+
+    // Re-add the task (stale id is replaced) and continue from plan.
+    let state = svc.execute(&id, Command::AddTasks { plan_version: 2, tasks: vec![task_card("T1", &[], &["src/a/**"], est(1000, 0.1))] }, "kernel", None).unwrap();
+    assert_eq!(state.tasks.len(), 1);
+    assert_eq!(state.tasks[0].status, "ready");
+    assert_eq!(state.gates.iter().find(|g| g.name == "plan_lint" && g.status == "passed").map(|g| g.id.contains(":i1:")), Some(true));
+    let after_approval = pass_gate(&svc, &id, "plan_approval");
+    assert_eq!(after_approval.stages[1].status, "gating");
+    let queued = after_approval.attempts.iter().find(|a| a.status == "queued").expect("new attempt queued");
+    assert_eq!(queued.id, "T1-a2");
+    let settled = settle_attempt(&svc, &id, "T1-a2", &["src/a/x.rs"]);
+    assert_eq!(settled.tasks[0].status, "merged");
+    let verify = settled.stages.iter().find(|s| s.kind == "verify").unwrap();
+    assert_eq!(verify.status, "gating");
+    assert!(settled.gates.iter().any(|g| g.stage_id == "standard:verify" && g.name == "acceptance" && g.status == "waiting_human"));
+}
+
+#[test]
+fn w4_rollback_to_implement_keeps_tasks_and_reopens_verify() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = create(&svc, 1, None);
+    svc.execute(&id, Command::AddTasks { plan_version: 1, tasks: vec![task_card("T1", &[], &["src/a/**"], est(1000, 0.1))] }, "kernel", None).unwrap();
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    pass_gate(&svc, &id, "plan_approval");
+    settle_attempt(&svc, &id, "T1-a1", &["src/a/x.rs"]);
+    let state = svc.state(&id).unwrap();
+    assert_eq!(state.stages[1].status, "passed");
+    assert!(state.gates.iter().any(|g| g.name == "acceptance" && g.status == "waiting_human"));
+    // can't rollback to a non-passed (gating) stage
+    assert!(svc.execute(&id, Command::Rollback { target_stage_id: "standard:verify".into(), reason: None }, "user", None).is_err());
+    let rolled = svc.execute(&id, Command::Rollback { target_stage_id: "standard:implement".into(), reason: None }, "user", None).unwrap();
+    assert_eq!(rolled.status, STATUS_RUNNING);
+    assert_eq!(rolled.stages[1].status, "gating");
+    assert_eq!(rolled.stages[1].iteration, 1);
+    assert_eq!(rolled.stages[2].status, "stale");
+    // tasks were merged during implement (target == implement) -> stale
+    assert_eq!(rolled.tasks[0].status, "stale");
+    assert!(rolled.gates.iter().filter(|g| g.stage_id == "standard:verify").all(|g| g.status == "stale"));
+    let restarted = svc.state(&id).unwrap();
+    assert_eq!(restarted.stages[1].status, "gating");
+    assert!(restarted.gates.iter().any(|g| g.stage_id == "standard:implement" && g.id.contains(":i1:") && g.status == "pending"));
+    assert_eq!(restarted.attempts[0].status, "stale");
+}
+
+#[test]
+fn w4_api_steer_takeover_handback_and_rollback() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = create(&svc, 1, None);
+    svc.execute(&id, Command::AddTasks { plan_version: 1, tasks: vec![task_card("T1", &[], &["src/a/**"], est(1000, 0.1))] }, "kernel", None).unwrap();
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    pass_gate(&svc, &id, "plan_approval");
+    svc.execute(&id, Command::StartAttempt { attempt_id: "T1-a1".into(), run_id: None, snap_start: None }, "worker", None).unwrap();
+
+    let steered = api::dispatch(&forge, "/mission/attempt/steer", &json!({"id": id, "attemptId": "T1-a1", "message": "先写测试"})).unwrap();
+    assert_eq!(steered["mission"]["attempts"][0]["steered"][0], "先写测试");
+    let taken = api::dispatch(&forge, "/mission/attempt/takeover", &json!({"id": id, "attemptId": "T1-a1"})).unwrap();
+    assert_eq!(taken["mission"]["attempts"][0]["status"], "takeover");
+    let back = api::dispatch(&forge, "/mission/attempt/handback", &json!({"id": id, "attemptId": "T1-a1", "summary": "修完"})).unwrap();
+    assert_eq!(back["mission"]["attempts"][0]["status"], "running");
+    assert_eq!(back["mission"]["attempts"][0]["takeoverSummary"], "修完");
+    let rolled = api::dispatch(&forge, "/mission/rollback", &json!({"id": id, "targetStageId": "standard:plan"})).unwrap();
+    assert_eq!(rolled["mission"]["status"], "running");
+    assert_eq!(rolled["mission"]["stages"][0]["status"], "gating");
+    assert_eq!(rolled["mission"]["attempts"][0]["status"], "aborted");
+}

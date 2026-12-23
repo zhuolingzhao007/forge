@@ -155,6 +155,30 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             let reason = p.get("reason").and_then(|v| v.as_str()).unwrap_or("failed").to_string();
             run_command(&svc, p, Command::FailAttempt { attempt_id, reason })
         }
+        "/mission/attempt/steer" => {
+            let attempt_id = str_field(p, "attemptId")?;
+            let message = str_field(p, "message")?;
+            run_command(&svc, p, Command::SteerAttempt { attempt_id, message })
+        }
+        "/mission/attempt/takeover" => {
+            let attempt_id = str_field(p, "attemptId")?;
+            run_command(&svc, p, Command::TakeoverStart { attempt_id })
+        }
+        "/mission/attempt/handback" => {
+            let attempt_id = str_field(p, "attemptId")?;
+            let summary = p.get("summary").and_then(|v| v.as_str()).map(str::to_string);
+            run_command(&svc, p, Command::TakeoverEnd { attempt_id, summary })
+        }
+        "/mission/rollback" => {
+            let target_stage_id = p
+                .get("targetStageId")
+                .or_else(|| p.get("stageId"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "targetStageId is required".to_string())?
+                .to_string();
+            let reason = p.get("reason").and_then(|v| v.as_str()).map(str::to_string);
+            run_command(&svc, p, Command::Rollback { target_stage_id, reason })
+        }
         "/mission/gate" => {
             let gate_id = str_field(p, "gateId")?;
             let decision = p.get("decision").and_then(|v| v.as_str()).unwrap_or("pass").to_string();

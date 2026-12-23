@@ -12,7 +12,8 @@ fn is_meta_task(kind: &str) -> bool {
 /// Full plan-lint rule set (subset of PL001-PL013 that can be evaluated without an LLM).
 /// Returns `{passed, errors: [{code, message, task?}], warnings: [...], infos: [...]}`.
 pub fn lint_tasks(tasks: &[TaskState], locked: &[String]) -> Value {
-    let cards: Vec<&TaskCard> = tasks.iter().map(|t| &t.card).collect();
+    let live: Vec<&TaskState> = tasks.iter().filter(|t| t.status != "stale").collect();
+    let cards: Vec<&TaskCard> = live.iter().map(|t| &t.card).collect();
     let mut errors: Vec<Value> = Vec::new();
     let mut warnings: Vec<Value> = Vec::new();
     let mut infos: Vec<Value> = Vec::new();

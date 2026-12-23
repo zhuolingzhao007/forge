@@ -11,6 +11,7 @@ import type {
   KnowledgeItem,
   LiveRun,
   MissionDetail,
+  MissionEventItem,
   MissionSummary,
   ModelInfo,
   Project,
@@ -129,6 +130,7 @@ export function createCore() {
   const missions = signal<MissionSummary[]>([]);
   const selectedMissionId = signal<string | null>(null);
   const missionDetail = signal<MissionDetail | null>(null);
+  const missionEvents = signal<MissionEventItem[]>([]);
 
   let noticeTimer: number | undefined = undefined;
   const setNotice = (msg: string) => {
@@ -209,7 +211,7 @@ export function createCore() {
     reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, taskAlerts, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
     pendingDelete, deleteBusy, deleteError,
-    missions, selectedMissionId, missionDetail,
+    missions, selectedMissionId, missionDetail, missionEvents,
     setNotice, anyBusy, modelSpec, filteredTasks, clearRunDetail, clearRunState, resetThread, applyDetail,
   };
 }

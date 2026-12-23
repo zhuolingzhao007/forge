@@ -194,6 +194,21 @@ pub enum MissionEvent {
         tokens: i64,
         cost_usd: f64,
     },
+    AttemptSteered {
+        attempt_id: String,
+        message: String,
+    },
+    AttemptTakeoverStarted {
+        attempt_id: String,
+    },
+    AttemptTakeoverEnded {
+        attempt_id: String,
+        summary: Option<String>,
+    },
+    MissionRolledBack {
+        target_stage_id: String,
+        reason: Option<String>,
+    },
 }
 
 impl MissionEvent {
@@ -207,6 +222,10 @@ impl MissionEvent {
             MissionEvent::MissionCancelled { .. } => "mission.cancelled",
             MissionEvent::MissionCompleted => "mission.completed",
             MissionEvent::MissionFailed { .. } => "mission.failed",
+            MissionEvent::MissionRolledBack { .. } => "mission.rolled_back",
+            MissionEvent::AttemptSteered { .. } => "human.steer",
+            MissionEvent::AttemptTakeoverStarted { .. } => "human.takeover_started",
+            MissionEvent::AttemptTakeoverEnded { .. } => "human.takeover_ended",
             MissionEvent::StageStarted { .. } => "stage.started",
             MissionEvent::StageGating { .. } => "stage.gating",
             MissionEvent::StagePassed { .. } => "stage.passed",

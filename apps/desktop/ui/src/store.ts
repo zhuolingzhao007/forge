@@ -404,13 +404,15 @@ export function createAppState() {
     knowledgeInstructions, knowledgeManifest, memoryPlaybook,
     verifyBusy: core.verifyBusy, verifyResult: core.verifyResult, expandedTools: core.expandedTools,
     pendingDelete: core.pendingDelete, deleteBusy: core.deleteBusy, deleteError: core.deleteError,
-    missions: core.missions, selectedMissionId: core.selectedMissionId, missionDetail: core.missionDetail,
+    missions: core.missions, selectedMissionId: core.selectedMissionId, missionDetail: core.missionDetail, missionEvents: core.missionEvents,
     // mission control
     refreshMissions: mission.refreshMissions, createMission: mission.createMission,
     createMissionFromPlan: mission.createMissionFromPlan, openMission: mission.openMission,
     refreshActiveMission: mission.refreshActiveMission, startMission: mission.startMission,
     pauseMission: mission.pauseMission, resumeMission: mission.resumeMission,
-    cancelMission: mission.cancelMission, answerInbox: mission.answerInbox, archiveMission: mission.archiveMission, newMission: mission.newMission,
+    cancelMission: mission.cancelMission, answerInbox: mission.answerInbox,
+    steerAttempt: mission.steerAttempt, takeoverAttempt: mission.takeoverAttempt, handbackAttempt: mission.handbackAttempt, rollbackMission: mission.rollbackMission,
+    archiveMission: mission.archiveMission, newMission: mission.newMission,
     // selectors
     anyBusy: core.anyBusy, filteredTasks: core.filteredTasks, modelSpec: core.modelSpec,
     // settings & projects

@@ -67,6 +67,10 @@ pub struct AttemptState {
     pub summary: String,
     #[serde(default)]
     pub reason: Option<String>,
+    #[serde(default)]
+    pub steered: Vec<String>,
+    #[serde(default)]
+    pub takeover_summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -226,6 +230,69 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
             state.pause_reason = None;
             state.finished_at = Some(ts);
         }
+        MissionEvent::AttemptSteered { attempt_id, message } => {
+            if let Some(a) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
+                a.steered.push(message.clone());
+            }
+        }
+        MissionEvent::AttemptTakeoverStarted { attempt_id } => {
+            if let Some(a) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
+                a.status = "takeover".to_string();
+            }
+        }
+        MissionEvent::AttemptTakeoverEnded { attempt_id, summary } => {
+            if let Some(a) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
+                a.status = "running".to_string();
+                a.takeover_summary = summary.clone();
+                if let Some(s) = summary {
+                    if !s.trim().is_empty() {
+                        a.steered.push(format!("[takeover] {s}"));
+                    }
+                }
+            }
+        }
+        MissionEvent::MissionRolledBack { target_stage_id, .. } => {
+            if let Some(tidx) = state.stages.iter().position(|s| &s.id == target_stage_id) {
+                let target_seq = state.stages[tidx].seq;
+                let implement_seq = state.stages.iter().find(|s| s.kind == "implement").map(|s| s.seq);
+                for st in state.stages.iter_mut() {
+                    if st.seq > target_seq {
+                        st.status = "stale".to_string();
+                    }
+                }
+                state.stages[tidx].status = "pending".to_string();
+                state.stages[tidx].iteration += 1;
+                let stale_stage_ids: Vec<String> =
+                    state.stages.iter().filter(|s| s.seq >= target_seq).map(|s| s.id.clone()).collect();
+                for g in state.gates.iter_mut() {
+                    if stale_stage_ids.contains(&g.stage_id) && g.status != "stale" {
+                        g.status = "stale".to_string();
+                    }
+                }
+                if let Some(impl_seq) = implement_seq {
+                    if target_seq <= impl_seq {
+                        let mut stale_tasks = std::collections::HashSet::new();
+                        for t in state.tasks.iter_mut() {
+                            if t.status != "stale" {
+                                t.status = "stale".to_string();
+                            }
+                            stale_tasks.insert(t.id.clone());
+                        }
+                        for a in state.attempts.iter_mut() {
+                            let tid = a.task_id.clone().unwrap_or_default();
+                            if stale_tasks.contains(&tid)
+                                && !matches!(a.status.as_str(), "aborted" | "rejected" | "stale")
+                            {
+                                a.status = "stale".to_string();
+                            }
+                        }
+                    }
+                }
+                state.status = STATUS_RUNNING.to_string();
+                state.pause_reason = None;
+                state.finished_at = None;
+            }
+        }
         MissionEvent::MissionFailed { .. } => {
             state.status = STATUS_FAILED.to_string();
             state.pause_reason = None;
@@ -238,6 +305,9 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
         }
         MissionEvent::StageStarted { stage_id } => {
             if let Some(stage) = state.stages.iter_mut().find(|s| &s.id == stage_id) {
+                if stage.status == "stale" {
+                    stage.iteration += 1;
+                }
                 stage.status = "running".to_string();
             }
         }
@@ -317,6 +387,11 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
             }
         }
         MissionEvent::TaskAdded { plan_version, task } => {
+            let prior_attempts =
+                state.attempts.iter().filter(|a| a.task_id.as_deref() == Some(task.id.as_str())).count() as i64;
+            if let Some(pos) = state.tasks.iter().position(|t| t.id == task.id) {
+                state.tasks.remove(pos);
+            }
             let status = if task.depends_on.is_empty() { "ready" } else { "blocked" };
             state.tasks.push(TaskState {
                 id: task.id.clone(),
@@ -325,7 +400,7 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 status: status.to_string(),
                 risk: task.risk.clone(),
                 verify_level: task.verify_level as i64,
-                attempts: 0,
+                attempts: prior_attempts,
                 branch: None,
                 est: task.est.clone(),
             });
@@ -377,6 +452,8 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 changed_files: Vec::new(),
                 summary: String::new(),
                 reason: None,
+                steered: Vec::new(),
+                takeover_summary: None,
             });
         }
         MissionEvent::AttemptStarted { attempt_id, run_id, snap_start } => {

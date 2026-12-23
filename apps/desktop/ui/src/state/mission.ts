@@ -1,5 +1,5 @@
 import { api } from "../api";
-import type { MissionDetail, MissionSummary } from "../types";
+import type { MissionDetail, MissionEventItem, MissionSummary } from "../types";
 import type { StoreCore } from "./core";
 
 function summaryOf(m: MissionDetail): MissionSummary {
@@ -22,12 +22,22 @@ function summaryOf(m: MissionDetail): MissionSummary {
 
 /** Mission Control 2.0 state: list, detail, and lifecycle commands. */
 export function createMission(core: StoreCore) {
-  const { missions, missionDetail, selectedMissionId, project, nav, setNotice } = core;
+  const { missions, missionDetail, missionEvents, selectedMissionId, project, nav, setNotice } = core;
+
+  const loadEvents = async (id: string) => {
+    try {
+      const res = await api("/mission/events", { id, since: 0 });
+      if (selectedMissionId() === id) missionEvents.set((res.events || []) as MissionEventItem[]);
+    } catch {
+      // keep whatever events we already have
+    }
+  };
 
   const remember = (m: MissionDetail) => {
     missionDetail.set(m);
     selectedMissionId.set(m.id);
     missions.update((list) => [summaryOf(m), ...list.filter((x) => x.id !== m.id)]);
+    void loadEvents(m.id);
   };
 
   const refreshMissions = async () => {
@@ -105,6 +115,12 @@ export function createMission(core: StoreCore) {
 
   const answerInbox = (inboxId: string, decision: "pass" | "fail") =>
     action("/mission/inbox/answer", { inboxId, decision });
+  const steerAttempt = (attemptId: string, message: string) => action("/mission/attempt/steer", { attemptId, message });
+  const takeoverAttempt = (attemptId: string) => action("/mission/attempt/takeover", { attemptId });
+  const handbackAttempt = (attemptId: string, summary?: string) =>
+    action("/mission/attempt/handback", { attemptId, summary: summary && summary.trim() ? summary.trim() : undefined });
+  const rollbackMission = (targetStageId: string) =>
+    action("/mission/rollback", { targetStageId, reason: "rollback from mission control" });
 
   const archiveMission = async () => {
     const id = selectedMissionId();
@@ -113,6 +129,7 @@ export function createMission(core: StoreCore) {
       await api("/mission/archive", { id });
       missions.update((list) => list.filter((x) => x.id !== id));
       missionDetail.set(null);
+      missionEvents.set([]);
       selectedMissionId.set(null);
       setNotice("团队任务已归档");
     } catch (err) {
@@ -123,6 +140,7 @@ export function createMission(core: StoreCore) {
   const newMission = () => {
     selectedMissionId.set(null);
     missionDetail.set(null);
+    missionEvents.set([]);
     nav.set("team");
   };
 
@@ -142,6 +160,10 @@ export function createMission(core: StoreCore) {
     resumeMission,
     cancelMission,
     answerInbox,
+    steerAttempt,
+    takeoverAttempt,
+    handbackAttempt,
+    rollbackMission,
     archiveMission,
     newMission,
   };
