@@ -235,7 +235,7 @@ describe("Mission Control", () => {
       detail("running", {
         stages: [
           { id: "standard:plan", kind: "plan", seq: 0, status: "passed", iteration: 0, checkpoint: null },
-          { id: "standard:implement", kind: "implement", seq: 1, status: "gating", iteration: 0, checkpoint: null },
+          { id: "standard:implement", kind: "implement", seq: 1, status: "passed", iteration: 0, checkpoint: null },
           { id: "standard:verify", kind: "verify", seq: 2, status: "pending", iteration: 0, checkpoint: null },
           { id: "standard:deliver", kind: "deliver", seq: 3, status: "pending", iteration: 0, checkpoint: null },
         ],
