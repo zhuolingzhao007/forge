@@ -1,6 +1,6 @@
 import { api } from "../api";
 import { attachmentMetaOf, attachmentPayloadOf } from "../lib/attachments";
-import { emptyTurn, turnFromDetail } from "../lib/turns";
+import { emptyTurn, fallbackBlocks, turnFromDetail } from "../lib/turns";
 import type { ChatAttachment, ChatTurn, LiveRun, Project, QueuedFollowUp, RunDetail, TaskRow } from "../types";
 import { approvalPolicyLabel } from "../ui/format";
 import type { StoreCore } from "./core";
@@ -36,6 +36,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   let policySeq = 0;
   let viewSeq = 0;
   const finishingRuns = new Set<string>();
+  const syncFailures = new Map<string, number>();
   /** Follow-up queues per thread; `followUps` mirrors the queue of the viewed thread. */
   const followUpQueues = new Map<string, QueuedFollowUp[]>();
   const threadConfigs = new Map<string, ThreadConfig>();
@@ -101,24 +102,42 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     finishingRuns.add(rid);
     const view = viewSeq;
     try {
-      const isCurrent = currentRun() === rid && busy();
-      if (!isCurrent) {
-        removeActiveRun(rid);
-        await deps.refreshRunLists();
-        const thread = threadOfRun(rid);
-        const status = runs().find((r) => r.id === rid)?.status || "";
-        markTaskAlert(thread, status === "failed" || status === "cancelled" ? "failed" : "done");
-        dispatchBackgroundFollowUps(rid, thread);
+      const detail = (await api("/events", { run_id: rid })) as RunDetail;
+      const status = detail.run?.status || "";
+      const terminal = status === "completed" || status === "failed" || status === "cancelled";
+      const paused = status === "paused";
+      if (!terminal && !paused) {
+        syncFailures.delete(rid);
         return;
       }
-      const detail = (await api("/events", { run_id: rid })) as RunDetail;
+      syncFailures.delete(rid);
       removeActiveRun(rid);
-      const stillCurrent = view === viewSeq && currentRun() === rid && busy();
-      if (!stillCurrent) {
+      const isCurrent = view === viewSeq && currentRun() === rid && busy();
+      if (!isCurrent) {
         await deps.refreshRunLists();
         const thread = detail.threadId || threadOfRun(rid);
-        markTaskAlert(thread, detail.run?.status === "failed" || detail.run?.status === "cancelled" ? "failed" : "done");
-        dispatchBackgroundFollowUps(rid, thread);
+        if (terminal) {
+          markTaskAlert(thread, status === "failed" || status === "cancelled" ? "failed" : "done");
+          dispatchBackgroundFollowUps(rid, thread);
+        }
+        return;
+      }
+      if (paused) {
+        const turn = turnFromDetail(detail, currentPrompt());
+        turns.update((list) => {
+          const idx = list.map((t) => t.live).lastIndexOf(true);
+          if (idx >= 0) {
+            const copy = list.slice();
+            copy[idx] = { ...turn, id: copy[idx].id };
+            return copy;
+          }
+          return list.concat([turn]);
+        });
+        applyDetail(detail);
+        threadId.set(detail.threadId || threadId() || rid);
+        live.set(null);
+        busy.set(false);
+        await deps.refreshRunLists();
         return;
       }
       if (detail.approvalPolicy) approvalPolicy.set(detail.approvalPolicy);
@@ -170,29 +189,42 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       } else {
         dispatchBackgroundFollowUps(rid, finishedThread);
       }
-    } catch (err) {
-      removeActiveRun(rid);
-      if (view === viewSeq && currentRun() === rid && busy()) {
-        live.set(null);
-        busy.set(false);
-        turns.update((list) => {
-          const copy = list.slice();
-          const idx = copy.map((t) => t.live).lastIndexOf(true);
-          if (idx >= 0) {
-            copy[idx] = { ...copy[idx], live: false, running: false, status: "failed", error: "读取运行结果失败: " + String(err) };
-          }
-          return copy;
-        });
-        await deps.refreshRunLists().catch(() => {});
-        dispatchFollowUps();
-      } else {
-        await deps.refreshRunLists().catch(() => {});
-        markTaskAlert(threadOfRun(rid), "failed");
-        dispatchBackgroundFollowUps(rid);
+    } catch {
+      const failures = (syncFailures.get(rid) || 0) + 1;
+      syncFailures.set(rid, failures);
+      if (failures >= 5 && view === viewSeq && currentRun() === rid && busy()) {
+        setNotice("运行状态同步异常：持续无法读取结果，请重启后继续该任务");
       }
     } finally {
       finishingRuns.delete(rid);
     }
+  };
+
+  /** A run finished executing but its result could not be committed; stop busy
+   *  polling and keep the streamed text plus the save diagnostic visible. */
+  const finishSaveFailure = async (rid: string, lv: LiveRun) => {
+    removeActiveRun(rid);
+    if (currentRun() === rid && busy()) {
+      live.set(null);
+      busy.set(false);
+      turns.update((list) => {
+        const idx = list.map((t) => t.live).lastIndexOf(true);
+        if (idx < 0) return list;
+        const copy = list.slice();
+        const text = lv.text || "";
+        copy[idx] = {
+          ...copy[idx],
+          live: false,
+          running: false,
+          status: "保存失败（待恢复）",
+          error: lv.error || "结果保存失败",
+          text,
+          blocks: fallbackBlocks(text, []),
+        };
+        return copy;
+      });
+    }
+    await deps.refreshRunLists().catch(() => {});
   };
 
   async function startBackgroundTurn(thread: string, item: QueuedFollowUp) {
@@ -709,10 +741,13 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     }
   };
 
+  const viewVersion = () => viewSeq;
+
   return {
     loadRun, finishRun, send, retry, cancel, newTask, setApprovalPolicy, compactContext, resumeInterrupted,
     forkFromTurn,
     queueFollowUp, removeFollowUp, stashFollowUps,
     askDeleteTask, cancelDeleteTask, confirmDeleteTask,
+    viewVersion, finishSaveFailure,
   };
 }

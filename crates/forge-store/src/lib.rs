@@ -11,16 +11,17 @@ mod context_mode;
 pub use context_mode::{ContextChunkRecord, ContextSourceRecord, ContextStats};
 mod conversations;
 mod evolution;
+mod execution_store;
 mod fabric;
 mod index_store;
 mod knowledge_store;
 mod lab;
 mod layers;
-mod execution_store;
-mod mission_store;
 mod mission_learning_store;
+mod mission_store;
 pub use mission_learning_store::{CalibrationRow, PlaybookRecord, TriggerRecord};
 mod resume;
+pub use resume::{RunPauseOutcome, RunPauseResult};
 mod runs_store;
 mod teams;
 pub use mission_store::*;
@@ -36,35 +37,123 @@ pub enum StorageError {
 }
 
 const MIGRATIONS: &[(&str, &str)] = &[
-    ("0001_initial", include_str!("../../../migrations/0001_initial.sql")),
-    ("0002_tasks", include_str!("../../../migrations/0002_tasks.sql")),
-    ("0003_verification", include_str!("../../../migrations/0003_verification.sql")),
-    ("0004_knowledge_cache", include_str!("../../../migrations/0004_knowledge_cache.sql")),
-    ("0005_sessions", include_str!("../../../migrations/0005_sessions.sql")),
-    ("0007_execution_plans", include_str!("../../../migrations/0007_execution_plans.sql")),
-    ("0008_knowledge_deps", include_str!("../../../migrations/0008_knowledge_deps.sql")),
-    ("0009_observability", include_str!("../../../migrations/0009_observability.sql")),
-    ("0010_missions", include_str!("../../../migrations/0010_missions.sql")),
-    ("0011_project_index", include_str!("../../../migrations/0011_project_index.sql")),
-    ("0012_agents", include_str!("../../../migrations/0012_agents.sql")),
-    ("0013_conversations", include_str!("../../../migrations/0013_conversations.sql")),
-    ("0014_artifacts", include_str!("../../../migrations/0014_artifacts.sql")),
-    ("0015_teams", include_str!("../../../migrations/0015_teams.sql")),
-    ("0016_team_collab", include_str!("../../../migrations/0016_team_collab.sql")),
-    ("0017_fabric_foundation", include_str!("../../../migrations/0017_fabric_foundation.sql")),
-    ("0018_virtual_workspace", include_str!("../../../migrations/0018_virtual_workspace.sql")),
-    ("0019_evolution", include_str!("../../../migrations/0019_evolution.sql")),
+    (
+        "0001_initial",
+        include_str!("../../../migrations/0001_initial.sql"),
+    ),
+    (
+        "0002_tasks",
+        include_str!("../../../migrations/0002_tasks.sql"),
+    ),
+    (
+        "0003_verification",
+        include_str!("../../../migrations/0003_verification.sql"),
+    ),
+    (
+        "0004_knowledge_cache",
+        include_str!("../../../migrations/0004_knowledge_cache.sql"),
+    ),
+    (
+        "0005_sessions",
+        include_str!("../../../migrations/0005_sessions.sql"),
+    ),
+    (
+        "0007_execution_plans",
+        include_str!("../../../migrations/0007_execution_plans.sql"),
+    ),
+    (
+        "0008_knowledge_deps",
+        include_str!("../../../migrations/0008_knowledge_deps.sql"),
+    ),
+    (
+        "0009_observability",
+        include_str!("../../../migrations/0009_observability.sql"),
+    ),
+    (
+        "0010_missions",
+        include_str!("../../../migrations/0010_missions.sql"),
+    ),
+    (
+        "0011_project_index",
+        include_str!("../../../migrations/0011_project_index.sql"),
+    ),
+    (
+        "0012_agents",
+        include_str!("../../../migrations/0012_agents.sql"),
+    ),
+    (
+        "0013_conversations",
+        include_str!("../../../migrations/0013_conversations.sql"),
+    ),
+    (
+        "0014_artifacts",
+        include_str!("../../../migrations/0014_artifacts.sql"),
+    ),
+    (
+        "0015_teams",
+        include_str!("../../../migrations/0015_teams.sql"),
+    ),
+    (
+        "0016_team_collab",
+        include_str!("../../../migrations/0016_team_collab.sql"),
+    ),
+    (
+        "0017_fabric_foundation",
+        include_str!("../../../migrations/0017_fabric_foundation.sql"),
+    ),
+    (
+        "0018_virtual_workspace",
+        include_str!("../../../migrations/0018_virtual_workspace.sql"),
+    ),
+    (
+        "0019_evolution",
+        include_str!("../../../migrations/0019_evolution.sql"),
+    ),
     ("0020_lab", include_str!("../../../migrations/0020_lab.sql")),
-    ("0021_run_threads", include_str!("../../../migrations/0021_run_threads.sql")),
-    ("0022_context_mode", include_str!("../../../migrations/0022_context_mode.sql")),
-    ("0023_run_resume", include_str!("../../../migrations/0023_run_resume.sql")),
-    ("0024_team_tasks", include_str!("../../../migrations/0024_team_tasks.sql")),
-    ("0025_evolution_evidence", include_str!("../../../migrations/0025_evolution_evidence.sql")),
-    ("0026_knowledge_memory", include_str!("../../../migrations/0026_knowledge_memory.sql")),
-    ("0027_memory_layer", include_str!("../../../migrations/0027_memory_layer.sql")),
-    ("0028_mission_kernel", include_str!("../../../migrations/0028_mission_kernel.sql")),
-    ("0029_mission_learning", include_str!("../../../migrations/0029_mission_learning.sql")),
-    ("0030_mission_trace", include_str!("../../../migrations/0030_mission_trace.sql")),
+    (
+        "0021_run_threads",
+        include_str!("../../../migrations/0021_run_threads.sql"),
+    ),
+    (
+        "0022_context_mode",
+        include_str!("../../../migrations/0022_context_mode.sql"),
+    ),
+    (
+        "0023_run_resume",
+        include_str!("../../../migrations/0023_run_resume.sql"),
+    ),
+    (
+        "0024_team_tasks",
+        include_str!("../../../migrations/0024_team_tasks.sql"),
+    ),
+    (
+        "0025_evolution_evidence",
+        include_str!("../../../migrations/0025_evolution_evidence.sql"),
+    ),
+    (
+        "0026_knowledge_memory",
+        include_str!("../../../migrations/0026_knowledge_memory.sql"),
+    ),
+    (
+        "0027_memory_layer",
+        include_str!("../../../migrations/0027_memory_layer.sql"),
+    ),
+    (
+        "0028_mission_kernel",
+        include_str!("../../../migrations/0028_mission_kernel.sql"),
+    ),
+    (
+        "0029_mission_learning",
+        include_str!("../../../migrations/0029_mission_learning.sql"),
+    ),
+    (
+        "0030_mission_trace",
+        include_str!("../../../migrations/0030_mission_trace.sql"),
+    ),
+    (
+        "0031_edit_journal_workspace",
+        include_str!("../../../migrations/0031_edit_journal_workspace.sql"),
+    ),
 ];
 
 pub struct Storage {
@@ -127,6 +216,8 @@ pub struct EditJournalRecord {
     pub session_id: Option<String>,
     pub tool: String,
     pub path: String,
+    #[serde(default)]
+    pub workspace_root: Option<String>,
     pub before_hash: Option<String>,
     pub after_hash: String,
     pub status: String,
@@ -266,7 +357,10 @@ impl Storage {
             // WAL + NORMAL keeps commits durable across app crashes while avoiding an fsync per write.
             let _ = conn.pragma_update(None, "synchronous", "NORMAL");
         }
-        let storage = Self { conn: Mutex::new(conn), path };
+        let storage = Self {
+            conn: Mutex::new(conn),
+            path,
+        };
         storage.migrate()?;
         Ok(storage)
     }
@@ -329,12 +423,12 @@ impl Storage {
 
     pub fn list_projects(&self) -> Result<Vec<Project>, StorageError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, name, root, created_at, updated_at FROM projects ORDER BY updated_at DESC")?;
+        let mut stmt = conn.prepare(
+            "SELECT id, name, root, created_at, updated_at FROM projects ORDER BY updated_at DESC",
+        )?;
         let rows = stmt.query_map([], map_project)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
-
-
 
     pub fn cache_get(&self, key: &str) -> Result<Option<(String, String)>, StorageError> {
         let conn = self.conn.lock().unwrap();
@@ -347,7 +441,12 @@ impl Storage {
         .map_err(Into::into)
     }
 
-    pub fn cache_put(&self, key: &str, outcome: &str, result_json: &str) -> Result<(), StorageError> {
+    pub fn cache_put(
+        &self,
+        key: &str,
+        outcome: &str,
+        result_json: &str,
+    ) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO verification_cache(cache_key, outcome, result_json, created_at) VALUES (?1,?2,?3,?4)
@@ -356,8 +455,6 @@ impl Storage {
         )?;
         Ok(())
     }
-
-
 }
 
 fn map_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
@@ -384,7 +481,8 @@ fn map_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
             )),
         )
     };
-    let strategy = ExecutionStrategy::parse(&strategy).ok_or_else(|| invalid("strategy", &strategy))?;
+    let strategy =
+        ExecutionStrategy::parse(&strategy).ok_or_else(|| invalid("strategy", &strategy))?;
     let status = RunStatus::parse(&status).ok_or_else(|| invalid("status", &status))?;
     let risk = RiskLevel::parse(&risk).ok_or_else(|| invalid("risk", &risk))?;
     Ok(Run {
@@ -427,8 +525,14 @@ impl From<StorageError> for ForgeError {
 
 fn map_mission(row: &rusqlite::Row<'_>) -> rusqlite::Result<MissionRecord> {
     Ok(MissionRecord {
-        id: row.get(0)?, project_id: row.get(1)?, objective: row.get(2)?, status: row.get(3)?,
-        milestones_json: row.get(4)?, decisions_json: row.get(5)?, unresolved_json: row.get(6)?,
-        created_at: row.get(7)?, updated_at: row.get(8)?,
+        id: row.get(0)?,
+        project_id: row.get(1)?,
+        objective: row.get(2)?,
+        status: row.get(3)?,
+        milestones_json: row.get(4)?,
+        decisions_json: row.get(5)?,
+        unresolved_json: row.get(6)?,
+        created_at: row.get(7)?,
+        updated_at: row.get(8)?,
     })
 }

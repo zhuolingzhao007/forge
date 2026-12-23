@@ -3,9 +3,9 @@ use async_trait::async_trait;
 use forge_application::default_data_dir;
 use forge_context::SkillRegistry;
 use forge_domain::*;
-use forge_tools::{ApprovalGate, ApprovalRequest, ToolGateway, WritePolicy};
 use forge_protocol::tools::*;
 use forge_runtime::{model_ref, ToolHandler};
+use forge_tools::{ApprovalGate, ApprovalRequest, ToolGateway, WritePolicy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -21,6 +21,7 @@ pub(crate) fn lease_owner() -> String {
 
 pub(crate) struct LeaseHeartbeat {
     stop: Arc<AtomicBool>,
+    lost: Arc<AtomicBool>,
     handle: tokio::task::JoinHandle<()>,
 }
 
@@ -34,24 +35,43 @@ impl LeaseHeartbeat {
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_c = stop.clone();
+        let lost = Arc::new(AtomicBool::new(false));
+        let lost_c = lost.clone();
         let interval = std::time::Duration::from_millis((ttl_ms.max(1000) / 3).max(200) as u64);
         let handle = tokio::spawn(async move {
+            let mut last_ok = std::time::Instant::now();
             loop {
                 tokio::time::sleep(interval).await;
                 if stop_c.load(Ordering::Relaxed) {
                     break;
                 }
                 match service.renew_lease(&run_id, &owner, generation, ttl_ms) {
-                    Ok(true) => {}
+                    Ok(true) => {
+                        last_ok = std::time::Instant::now();
+                    }
                     Ok(false) => {
                         eprintln!("[forge] lease lost for run {run_id} generation {generation}");
+                        lost_c.store(true, Ordering::SeqCst);
                         break;
                     }
-                    Err(err) => eprintln!("[forge] lease renewal failed for run {run_id}: {err}"),
+                    Err(err) => {
+                        eprintln!("[forge] lease renewal failed for run {run_id}: {err}");
+                        if last_ok.elapsed().as_millis() as i64 >= ttl_ms {
+                            eprintln!(
+                                "[forge] lease expired after retry window for run {run_id} generation {generation}"
+                            );
+                            lost_c.store(true, Ordering::SeqCst);
+                            break;
+                        }
+                    }
                 }
             }
         });
-        Self { stop, handle }
+        Self { stop, lost, handle }
+    }
+
+    pub(crate) fn lost(&self) -> bool {
+        self.lost.load(Ordering::SeqCst)
     }
 
     pub(crate) fn stop(&self) {
@@ -185,7 +205,10 @@ impl RunResumePayload {
 /// Resolve the active Lab runtime bundle for the configured target (default
 /// `forge`). Promotion is a pointer switch, so a restarted worker picks up the
 /// new Pi runtime without editing the installed runtime directory.
-pub(crate) fn resolve_active_runtime_dir(forge: &forge_application::Forge, fallback: &Path) -> PathBuf {
+pub(crate) fn resolve_active_runtime_dir(
+    forge: &forge_application::Forge,
+    fallback: &Path,
+) -> PathBuf {
     let target = std::env::var("FORGE_RUNTIME_TARGET").unwrap_or_else(|_| "forge".into());
     if let Ok(Some(bundle)) = forge.lab().active_bundle(&target, "global", "*") {
         if let Some(path) = bundle
@@ -240,7 +263,10 @@ pub(crate) fn remembered_model(data_dir: &Path) -> Option<(String, String)> {
 pub(crate) fn remembered_context_mode(data_dir: &Path) -> bool {
     let text = std::fs::read_to_string(data_dir.join("ui-settings.json")).unwrap_or_default();
     let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-    value.get("contextMode").and_then(|v| v.as_bool()).unwrap_or(false)
+    value
+        .get("contextMode")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
 }
 
 /// Global UI setting: reasoning effort for Pi sessions (`medium` is the Pi default).
@@ -285,7 +311,10 @@ pub(crate) struct ExecutionEnvironment {
 
 /// Preflight the workspace and assemble deterministic execution services. Any
 /// required reference or invalid declared command fails before a run is created.
-pub(crate) fn prepare_execution_environment(root: &Path, data_dir: &Path) -> Result<ExecutionEnvironment, String> {
+pub(crate) fn prepare_execution_environment(
+    root: &Path,
+    data_dir: &Path,
+) -> Result<ExecutionEnvironment, String> {
     let report = forge_environment::preflight(root);
     for warning in &report.warnings {
         eprintln!("[forge] preflight warning: {warning}");
@@ -297,21 +326,21 @@ pub(crate) fn prepare_execution_environment(root: &Path, data_dir: &Path) -> Res
     let references = if config.references.is_empty() {
         None
     } else {
-        Some(forge_environment::ReferenceRegistry::from_config(root, &config)?)
+        Some(forge_environment::ReferenceRegistry::from_config(
+            root, &config,
+        )?)
     };
     let supervisor = forge_environment::ProcessSupervisor::new(Some(data_dir.to_path_buf()));
-    let reconciled = supervisor.reconcile();
-    if reconciled.checked > 0 {
-        eprintln!(
-            "[forge] process reconcile: checked={} terminated={} exited={} unknown={}",
-            reconciled.checked, reconciled.terminated, reconciled.exited, reconciled.unknown
-        );
-        for entry in &reconciled.entries {
-            eprintln!("[forge]   {} pid={} {} ({})", entry.action, entry.pid, entry.id, entry.detail);
-        }
-    }
-    let resources = Arc::new(forge_environment::ResourceCoordinator::from_config(root.to_path_buf(), &config));
-    Ok(ExecutionEnvironment { config, references, supervisor, resources })
+    let resources = Arc::new(forge_environment::ResourceCoordinator::from_config(
+        root.to_path_buf(),
+        &config,
+    ));
+    Ok(ExecutionEnvironment {
+        config,
+        references,
+        supervisor,
+        resources,
+    })
 }
 
 pub(crate) fn resolve_run_model(
@@ -332,7 +361,9 @@ pub(crate) fn resolve_run_model_with_agent(
 ) -> Result<Option<forge_protocol::runtime::ModelRef>, String> {
     match (provider, model) {
         (Some(p), Some(m)) => Ok(model_ref(p, m)),
-        (Some(_), None) | (None, Some(_)) => Err("--provider and --model must be given together".into()),
+        (Some(_), None) | (None, Some(_)) => {
+            Err("--provider and --model must be given together".into())
+        }
         (None, None) => {
             if let Some((p, m)) = agent_model {
                 if let Some(resolved) = model_ref(p, m) {
@@ -389,7 +420,9 @@ pub(crate) fn parse_run_args(raw: Vec<String>) -> Result<RunArgs, String> {
             "--worktree" => worktree = true,
             "--verify" => {
                 let value = next("--verify")?;
-                verify = Some(VerificationLevel::parse(&value).ok_or(format!("invalid level: {value}"))?);
+                verify = Some(
+                    VerificationLevel::parse(&value).ok_or(format!("invalid level: {value}"))?,
+                );
             }
             "-h" | "--help" => return Err(USAGE.into()),
             other if other.starts_with('-') => return Err(format!("unknown option: {other}")),
@@ -434,7 +467,10 @@ impl ApprovalGate for CliApprovalGate {
         eprintln!("\n[approval] {tool}: {summary}\n[approval] allow? [y/N]");
         tokio::task::spawn_blocking(|| {
             let mut line = String::new();
-            std::io::stdin().read_line(&mut line).map(|_| ()).unwrap_or(());
+            std::io::stdin()
+                .read_line(&mut line)
+                .map(|_| ())
+                .unwrap_or(());
             matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes")
         })
         .await
@@ -488,4 +524,3 @@ pub(crate) fn load_skill_registry(data_dir: &Path) -> Result<SkillRegistry, Stri
     }
     Ok(registry)
 }
-

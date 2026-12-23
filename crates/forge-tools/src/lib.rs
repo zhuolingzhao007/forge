@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use forge_domain::{now_millis, RunId};
 use forge_environment::{
-    shared_cache_violation, validate_command, ProcessError, ProcessSpec, ProcessSupervisor, ProjectConfig,
-    ReferenceRegistry, ResourceCoordinator,
+    shared_cache_violation, validate_command, ProcessError, ProcessSpec, ProcessSupervisor,
+    ProjectConfig, ReferenceRegistry, ResourceCoordinator,
 };
 use forge_protocol::tools::{ToolExecuteParams, ToolExecuteResult};
 use forge_runtime::ToolHandler;
@@ -10,8 +10,8 @@ use forge_store::{Storage, ToolCallRecord};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
 use std::collections::{HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -19,18 +19,18 @@ mod helpers;
 mod mcp;
 mod tools_codegraph;
 mod tools_context;
+mod tools_memory;
 mod tools_read;
 mod tools_run;
-mod tools_memory;
 mod tools_team;
 mod tools_web;
 mod tools_write;
 
-pub use mcp::configured_servers;
 use helpers::*;
+pub use mcp::configured_servers;
 pub use tools_context::{
-    extend_context_tools, CONTEXT_EXEC_TOOL_NAMES, CONTEXT_MODE_INSTRUCTIONS, CONTEXT_READ_TOOL_NAMES,
-    CONTEXT_TOOL_NAMES,
+    extend_context_tools, CONTEXT_EXEC_TOOL_NAMES, CONTEXT_MODE_INSTRUCTIONS,
+    CONTEXT_READ_TOOL_NAMES, CONTEXT_TOOL_NAMES,
 };
 
 /// Tool names exposed to a Pi session; Context Mode appends its ctx_* toolset.
@@ -101,16 +101,33 @@ const MAX_LIST_ENTRIES: usize = 500;
 const MAX_SEARCH_MATCHES: usize = 100;
 const MAX_SCAN_FILES: usize = 5000;
 const SKIP_DIRS: &[&str] = &[
-    ".git", "node_modules", "target", "dist", ".forge", ".build", ".swiftpm", "DerivedData",
-    "__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".gradle", ".dart_tool",
-    ".next", ".nuxt", "Pods", ".cache", ".nsh", ".codegraph",
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    ".forge",
+    ".build",
+    ".swiftpm",
+    "DerivedData",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".gradle",
+    ".dart_tool",
+    ".next",
+    ".nuxt",
+    "Pods",
+    ".cache",
+    ".nsh",
+    ".codegraph",
 ];
 const SKIP_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "png", "gif", "webp", "bmp", "ico", "tiff", "tif", "heic",
-    "mp3", "wav", "ogg", "flac", "mp4", "mov", "avi", "mkv", "webm",
-    "pdf", "zip", "tar", "gz", "bz2", "xz", "7z", "rar", "jar",
-    "bin", "dat", "class", "o", "a", "dylib", "so", "dll", "exe",
-    "ttf", "otf", "woff", "woff2", "eot", "sqlite", "db",
+    "jpg", "jpeg", "png", "gif", "webp", "bmp", "ico", "tiff", "tif", "heic", "mp3", "wav", "ogg",
+    "flac", "mp4", "mov", "avi", "mkv", "webm", "pdf", "zip", "tar", "gz", "bz2", "xz", "7z",
+    "rar", "jar", "bin", "dat", "class", "o", "a", "dylib", "so", "dll", "exe", "ttf", "otf",
+    "woff", "woff2", "eot", "sqlite", "db",
 ];
 
 fn is_skipped_file(name: &str) -> bool {
@@ -118,7 +135,11 @@ fn is_skipped_file(name: &str) -> bool {
         return true;
     }
     name.rsplit_once('.')
-        .map(|(_, ext)| SKIP_EXTENSIONS.iter().any(|skip| ext.eq_ignore_ascii_case(skip)))
+        .map(|(_, ext)| {
+            SKIP_EXTENSIONS
+                .iter()
+                .any(|skip| ext.eq_ignore_ascii_case(skip))
+        })
         .unwrap_or(false)
 }
 
@@ -139,23 +160,43 @@ fn has_output_redirect(script: &str) -> bool {
 
 fn looks_like_file_write(code: &str) -> bool {
     const WRITE_MARKERS: &[&str] = &[
-        ".write(", "write_text(", "write_bytes(", "writefile(", "writefilesync(",
-        "write_file(", "fs.write", "os.remove(", "os.unlink(", "os.rename(", "os.replace(",
-        "shutil.", "fileutils.",
+        ".write(",
+        "write_text(",
+        "write_bytes(",
+        "writefile(",
+        "writefilesync(",
+        "write_file(",
+        "fs.write",
+        "os.remove(",
+        "os.unlink(",
+        "os.rename(",
+        "os.replace(",
+        "shutil.",
+        "fileutils.",
     ];
     if WRITE_MARKERS.iter().any(|marker| code.contains(marker)) {
         return true;
     }
     let opens_file = code.contains("open(") || code.contains(".open(");
-    let write_mode = ["'w'", "\"w\"", "'wb'", "\"wb\"", "'a'", "\"a\"", "'x'", "\"x\""]
-        .iter()
-        .any(|mode| code.contains(mode));
+    let write_mode = [
+        "'w'", "\"w\"", "'wb'", "\"wb\"", "'a'", "\"a\"", "'x'", "\"x\"",
+    ]
+    .iter()
+    .any(|mode| code.contains(mode));
     opens_file && write_mode
 }
 
 fn shell_write_verb(code: &str) -> bool {
     const VERBS: &[&str] = &[
-        "touch ", "cp ", "mv ", "rm ", "ln ", "truncate ", "install ", "dd ", "mkdir ",
+        "touch ",
+        "cp ",
+        "mv ",
+        "rm ",
+        "ln ",
+        "truncate ",
+        "install ",
+        "dd ",
+        "mkdir ",
     ];
     code.split(|c| matches!(c, ';' | '&' | '|' | '\n'))
         .map(str::trim)
@@ -167,7 +208,11 @@ fn shell_write_verb(code: &str) -> bool {
 /// through inline shell/interpreter commands instead of edit_file/write_file.
 /// Script-file invocations (build/test scripts) stay allowed.
 fn shell_edit_reason(program: &str, args: &[String]) -> Option<&'static str> {
-    let exe = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
+    let exe = program
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(program)
+        .to_ascii_lowercase();
     let exe = exe.trim_end_matches(".exe").trim_end_matches(".cmd");
     let inline = args.iter().any(|a| {
         if matches!(a.as_str(), "-c" | "-e" | "--eval" | "-p" | "--print") {
@@ -200,8 +245,14 @@ fn shell_edit_reason(program: &str, args: &[String]) -> Option<&'static str> {
         .collect::<Vec<_>>()
         .join(" ")
         .to_ascii_lowercase();
-    if matches!(exe, "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "cmd" | "powershell" | "pwsh") {
-        if has_output_redirect(&script) || looks_like_file_write(&script) || shell_write_verb(&script) {
+    if matches!(
+        exe,
+        "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "cmd" | "powershell" | "pwsh"
+    ) {
+        if has_output_redirect(&script)
+            || looks_like_file_write(&script)
+            || shell_write_verb(&script)
+        {
             return Some("shell file writing");
         }
         return None;
@@ -210,7 +261,10 @@ fn shell_edit_reason(program: &str, args: &[String]) -> Option<&'static str> {
         if looks_like_file_write(&code) {
             return Some("interpreter file writing");
         }
-    } else if matches!(exe, "awk" | "gawk" | "nawk") && code.contains("print") && has_output_redirect(&code) {
+    } else if matches!(exe, "awk" | "gawk" | "nawk")
+        && code.contains("print")
+        && has_output_redirect(&code)
+    {
         return Some("awk file writing");
     }
     None
@@ -227,6 +281,12 @@ pub struct ApprovalRequest {
 #[async_trait]
 pub trait ApprovalGate: Send + Sync {
     async fn approve(&self, request: &ApprovalRequest) -> bool;
+}
+
+/// Synchronous last-moment write check (e.g. mission paused / attempt aborted).
+/// Called immediately before approval and file mutation for every policy.
+pub trait WriteGuard: Send + Sync {
+    fn check_write(&self, tool: &str, path: &str) -> Result<(), String>;
 }
 
 #[derive(Clone)]
@@ -316,6 +376,7 @@ pub struct ToolGateway {
     action_allowlist: Vec<String>,
     sandbox_tier: SandboxTier,
     plan_gate: Option<Arc<dyn PlanApprovalGate>>,
+    write_guard: Option<Arc<dyn WriteGuard>>,
     /// Team channel recipient id (`team:<run_id>`) for team_publish/team_inbox.
     team_channel: Option<String>,
     /// Sender id (task local id) used by team_publish.
@@ -329,7 +390,10 @@ struct ToolFailure {
 
 impl ToolFailure {
     fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Self { code, message: message.into() }
+        Self {
+            code,
+            message: message.into(),
+        }
     }
     fn into_result(self) -> ToolExecuteResult {
         ToolExecuteResult::failure(self.code, self.message)
@@ -492,7 +556,10 @@ struct EditArgs {
 }
 
 impl ToolGateway {
-    pub fn new(root: impl AsRef<Path>, policy: WritePolicy) -> Result<Self, forge_domain::ForgeError> {
+    pub fn new(
+        root: impl AsRef<Path>,
+        policy: WritePolicy,
+    ) -> Result<Self, forge_domain::ForgeError> {
         let root = root.as_ref().canonicalize()?;
         let context_scope_path = root.to_string_lossy().into_owned();
         Ok(Self {
@@ -520,13 +587,18 @@ impl ToolGateway {
             action_allowlist: Vec::new(),
             sandbox_tier: SandboxTier::Off,
             plan_gate: None,
+            write_guard: None,
             team_channel: None,
             team_sender: None,
         })
     }
 
     /// Enable team_publish/team_inbox on a shared channel for this worker task.
-    pub fn with_team_channel(mut self, channel: impl Into<String>, sender: impl Into<String>) -> Self {
+    pub fn with_team_channel(
+        mut self,
+        channel: impl Into<String>,
+        sender: impl Into<String>,
+    ) -> Self {
         self.team_channel = Some(channel.into());
         self.team_sender = Some(sender.into());
         self
@@ -535,6 +607,11 @@ impl ToolGateway {
     /// Require user approval before a submitted plan is accepted.
     pub fn with_plan_gate(mut self, gate: Arc<dyn PlanApprovalGate>) -> Self {
         self.plan_gate = Some(gate);
+        self
+    }
+
+    pub fn with_write_guard(mut self, guard: Arc<dyn WriteGuard>) -> Self {
+        self.write_guard = Some(guard);
         self
     }
 
@@ -599,7 +676,9 @@ impl ToolGateway {
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| ToolFailure::new("INVALID_ARGUMENT", "ask_user requires a non-empty question"))?
+            .ok_or_else(|| {
+                ToolFailure::new("INVALID_ARGUMENT", "ask_user requires a non-empty question")
+            })?
             .to_string();
         let options: Vec<String> = args
             .get("options")
@@ -615,7 +694,11 @@ impl ToolGateway {
                     .collect()
             })
             .unwrap_or_default();
-        let allow_free_text = args.get("allowFreeText").and_then(|v| v.as_bool()).unwrap_or(true) || options.is_empty();
+        let allow_free_text = args
+            .get("allowFreeText")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true)
+            || options.is_empty();
         let answer = match &self.question_gate {
             Some(gate) => {
                 gate.ask(&UserQuestionRequest {
@@ -732,7 +815,10 @@ impl ToolGateway {
             "memory_get" => self.memory_get(args),
             "team_publish" => self.team_publish(args),
             "team_inbox" => self.team_inbox(args),
-            other => Err(ToolFailure::new("UNKNOWN_TOOL", format!("unknown tool: {other}"))),
+            other => Err(ToolFailure::new(
+                "UNKNOWN_TOOL",
+                format!("unknown tool: {other}"),
+            )),
         };
         match outcome {
             Ok(result) => result,
@@ -742,7 +828,12 @@ impl ToolGateway {
 
     /// Executes a tool without recording a span or tool_call row (used when retrying an
     /// existing persisted tool call).
-    pub async fn execute_direct(&self, name: &str, arguments: Value, session_id: &str) -> ToolExecuteResult {
+    pub async fn execute_direct(
+        &self,
+        name: &str,
+        arguments: Value,
+        session_id: &str,
+    ) -> ToolExecuteResult {
         self.execute_inner(name, arguments, session_id).await
     }
 }
@@ -751,7 +842,9 @@ impl ToolGateway {
 impl ToolHandler for ToolGateway {
     async fn execute(&self, params: forge_protocol::tools::ToolExecuteParams) -> ToolExecuteResult {
         let started = Instant::now();
-        let result = self.execute_inner(&params.name, params.arguments.clone(), &params.session_id).await;
+        let result = self
+            .execute_inner(&params.name, params.arguments.clone(), &params.session_id)
+            .await;
         let duration_ms = started.elapsed().as_millis() as i64;
         if let Some(storage) = &self.storage {
             let started_at = (now_millis() - duration_ms).max(0) as u64;
@@ -809,33 +902,64 @@ impl Default for SessionToolRouter {
 
 impl SessionToolRouter {
     pub fn new() -> Self {
-        Self { gateways: Mutex::new(HashMap::new()) }
+        Self {
+            gateways: Mutex::new(HashMap::new()),
+        }
     }
 
-    pub fn register(&self, session_id: &str, gateway: Arc<ToolGateway>) {
-        self.gateways.lock().unwrap().insert(session_id.to_string(), gateway);
+    /// Register a session gateway without replacing an existing owner. A
+    /// duplicate registration means another run still owns that session.
+    pub fn register(&self, session_id: &str, gateway: Arc<ToolGateway>) -> Result<(), String> {
+        let mut gateways = self.gateways.lock().unwrap();
+        if gateways.contains_key(session_id) {
+            return Err(format!(
+                "session {session_id} already has a registered tool gateway"
+            ));
+        }
+        gateways.insert(session_id.to_string(), gateway);
+        Ok(())
     }
 
     pub fn unregister(&self, session_id: &str) {
         self.gateways.lock().unwrap().remove(session_id);
+    }
+
+    /// Remove only if the registered gateway is still this exact instance.
+    /// Stale cleanup from an older run must not remove a new owner's route.
+    pub fn unregister_if(&self, session_id: &str, gateway: &Arc<ToolGateway>) -> bool {
+        let mut gateways = self.gateways.lock().unwrap();
+        let owned = gateways
+            .get(session_id)
+            .map(|current| Arc::ptr_eq(current, gateway))
+            .unwrap_or(false);
+        if owned {
+            gateways.remove(session_id);
+        }
+        owned
     }
 }
 
 #[async_trait]
 impl ToolHandler for SessionToolRouter {
     async fn execute(&self, params: ToolExecuteParams) -> ToolExecuteResult {
-        let gateway = self.gateways.lock().unwrap().get(&params.session_id).cloned();
+        let gateway = self
+            .gateways
+            .lock()
+            .unwrap()
+            .get(&params.session_id)
+            .cloned();
         match gateway {
             Some(gateway) => gateway.execute(params).await,
             None => ToolExecuteResult::failure(
                 "SESSION_NOT_FOUND",
-                format!("no tool gateway registered for session {}", params.session_id),
+                format!(
+                    "no tool gateway registered for session {}",
+                    params.session_id
+                ),
             ),
         }
     }
 }
-
-
 
 #[cfg(test)]
 #[path = "router_tests.rs"]

@@ -25,7 +25,39 @@ fn id_field(p: &Value) -> Result<String, String> {
         .ok_or_else(|| "id is required".to_string())
 }
 
-pub fn list_json(forge: &Arc<Forge>, project_id: Option<&str>, limit: usize) -> Result<Value, String> {
+fn validate_approval_policy(value: &Value) -> Result<(), String> {
+    let Some(raw) = value.as_str() else {
+        return Err("approvalPolicy must be a string".into());
+    };
+    if !matches!(raw, "allow" | "ask" | "readonly") {
+        return Err(format!("invalid approvalPolicy: {raw}"));
+    }
+    Ok(())
+}
+
+fn validate_policy_approval(policy: &Value) -> Result<(), String> {
+    if let Some(value) = policy.get("approvalPolicy") {
+        validate_approval_policy(value)?;
+    }
+    Ok(())
+}
+
+fn parse_tool_approval_decision(decision: Option<&Value>) -> Result<bool, String> {
+    let raw = decision
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "decision is required for tool approval".to_string())?;
+    match raw {
+        "pass" | "passed" | "approve" | "approved" | "allow" | "allowed" => Ok(true),
+        "fail" | "failed" | "reject" | "rejected" | "deny" | "denied" => Ok(false),
+        other => Err(format!("invalid tool approval decision: {other}")),
+    }
+}
+
+pub fn list_json(
+    forge: &Arc<Forge>,
+    project_id: Option<&str>,
+    limit: usize,
+) -> Result<Value, String> {
     let rows = MissionService::new(forge).list(project_id, limit.clamp(1, 500))?;
     Ok(Value::Array(rows.iter().map(mission_summary).collect()))
 }
@@ -36,7 +68,11 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
         "/mission/trace" => {
             let id = str_field(p, "id")?;
             let since = p.get("since").and_then(|v| v.as_i64()).unwrap_or(0);
-            let limit = p.get("limit").and_then(|v| v.as_u64()).unwrap_or(300).min(1000) as usize;
+            let limit = p
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(300)
+                .min(1000) as usize;
             let trace = forge
                 .storage
                 .mission_trace_list(&id, since, limit)
@@ -59,13 +95,23 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
                 return Err(format!("project not found: {project_id}"));
             }
             let objective = str_field(p, "objective")?;
-            let title = p.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let pipeline = p.get("pipeline").and_then(|v| v.as_str()).map(str::to_string);
+            let title = p
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let pipeline = p
+                .get("pipeline")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
             let autonomy = p.get("autonomy").and_then(|v| v.as_u64()).map(|n| n as u8);
             let policy = p.get("policy").cloned().unwrap_or_else(|| json!({}));
+            validate_policy_approval(&policy)?;
             let budget = p.get("budget").cloned().unwrap_or_else(|| json!({}));
             let idem = p.get("idemKey").and_then(|v| v.as_str());
-            let state = svc.create(project_id, title, objective, pipeline, autonomy, policy, budget, "user", idem)?;
+            let state = svc.create(
+                project_id, title, objective, pipeline, autonomy, policy, budget, "user", idem,
+            )?;
             Ok(json!({ "mission": state }))
         }
         "/mission/detail" => {
@@ -107,7 +153,14 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             let tasks_value = p.get("tasks").cloned().unwrap_or(Value::Array(vec![]));
             let tasks: Vec<TaskCard> =
                 serde_json::from_value(tasks_value).map_err(|e| format!("invalid tasks: {e}"))?;
-            run_command(&svc, p, Command::AddTasks { plan_version, tasks })
+            run_command(
+                &svc,
+                p,
+                Command::AddTasks {
+                    plan_version,
+                    tasks,
+                },
+            )
         }
         "/mission/attempt/start" => {
             let attempt_id = p
@@ -116,8 +169,19 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
                 .ok_or_else(|| "attemptId is required".to_string())?
                 .to_string();
             let run_id = p.get("runId").and_then(|v| v.as_str()).map(str::to_string);
-            let snap_start = p.get("snapStart").and_then(|v| v.as_str()).map(str::to_string);
-            run_command(&svc, p, Command::StartAttempt { attempt_id, run_id, snap_start })
+            let snap_start = p
+                .get("snapStart")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            run_command(
+                &svc,
+                p,
+                Command::StartAttempt {
+                    attempt_id,
+                    run_id,
+                    snap_start,
+                },
+            )
         }
         "/mission/attempt/submit" => {
             let attempt_id = p
@@ -128,15 +192,29 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             let changed_files: Vec<String> = p
                 .get("changedFiles")
                 .and_then(|v| v.as_array())
-                .map(|arr| arr.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default();
-            let summary = p.get("summary").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let summary = p
+                .get("summary")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             let tokens = p.get("tokens").and_then(|v| v.as_i64()).unwrap_or(0);
             let cost_usd = p.get("costUsd").and_then(|v| v.as_f64()).unwrap_or(0.0);
             run_command(
                 &svc,
                 p,
-                Command::SubmitAttempt { attempt_id, changed_files, summary, tokens, cost_usd },
+                Command::SubmitAttempt {
+                    attempt_id,
+                    changed_files,
+                    summary,
+                    tokens,
+                    cost_usd,
+                },
             )
         }
         "/mission/attempt/accept" => {
@@ -153,7 +231,11 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "attemptId is required".to_string())?
                 .to_string();
-            let reason = p.get("reason").and_then(|v| v.as_str()).unwrap_or("rejected").to_string();
+            let reason = p
+                .get("reason")
+                .and_then(|v| v.as_str())
+                .unwrap_or("rejected")
+                .to_string();
             run_command(&svc, p, Command::RejectAttempt { attempt_id, reason })
         }
         "/mission/attempt/fail" => {
@@ -162,13 +244,24 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "attemptId is required".to_string())?
                 .to_string();
-            let reason = p.get("reason").and_then(|v| v.as_str()).unwrap_or("failed").to_string();
+            let reason = p
+                .get("reason")
+                .and_then(|v| v.as_str())
+                .unwrap_or("failed")
+                .to_string();
             run_command(&svc, p, Command::FailAttempt { attempt_id, reason })
         }
         "/mission/attempt/steer" => {
             let attempt_id = str_field(p, "attemptId")?;
             let message = str_field(p, "message")?;
-            run_command(&svc, p, Command::SteerAttempt { attempt_id, message })
+            run_command(
+                &svc,
+                p,
+                Command::SteerAttempt {
+                    attempt_id,
+                    message,
+                },
+            )
         }
         "/mission/attempt/takeover" => {
             let attempt_id = str_field(p, "attemptId")?;
@@ -176,8 +269,18 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
         }
         "/mission/attempt/handback" => {
             let attempt_id = str_field(p, "attemptId")?;
-            let summary = p.get("summary").and_then(|v| v.as_str()).map(str::to_string);
-            run_command(&svc, p, Command::TakeoverEnd { attempt_id, summary })
+            let summary = p
+                .get("summary")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            run_command(
+                &svc,
+                p,
+                Command::TakeoverEnd {
+                    attempt_id,
+                    summary,
+                },
+            )
         }
         "/mission/trigger/list" => {
             let project_id = p.get("projectId").and_then(|v| v.as_str());
@@ -209,7 +312,11 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             let tags: Vec<String> = p
                 .get("tags")
                 .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default();
             Ok(json!({ "playbook": svc.playbook_save(&mission_id, &name, tags)? }))
         }
@@ -235,32 +342,64 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
                 .map_err(|e| format!("invalid variants: {e}"))?
                 .unwrap_or_default();
             let mode = p.get("mode").and_then(|v| v.as_str()).map(str::to_string);
-            run_command(&svc, p, Command::StartTournament { task_id, variants, mode })
+            run_command(
+                &svc,
+                p,
+                Command::StartTournament {
+                    task_id,
+                    variants,
+                    mode,
+                },
+            )
         }
         "/mission/tournament/judge" => {
             let tournament_id = str_field(p, "tournamentId")?;
             let ranking: Vec<String> = p
                 .get("ranking")
                 .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default();
-            let rationale = p.get("rationale").and_then(|v| v.as_str()).map(str::to_string);
-            run_command(&svc, p, Command::JudgeTournament { tournament_id, ranking, rationale })
+            let rationale = p
+                .get("rationale")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            run_command(
+                &svc,
+                p,
+                Command::JudgeTournament {
+                    tournament_id,
+                    ranking,
+                    rationale,
+                },
+            )
         }
         "/mission/redteam/report" => {
             let gate_id = str_field(p, "gateId")?;
             let report: RedteamReport = if let Some(r) = p.get("report") {
                 serde_json::from_value(r.clone()).map_err(|e| format!("invalid report: {e}"))?
             } else {
-                serde_json::from_value(json!({ "attacks": p.get("attacks").cloned().unwrap_or(json!([])) }))
-                    .map_err(|e| format!("invalid report: {e}"))?
+                serde_json::from_value(
+                    json!({ "attacks": p.get("attacks").cloned().unwrap_or(json!([])) }),
+                )
+                .map_err(|e| format!("invalid report: {e}"))?
             };
             run_command(&svc, p, Command::SubmitRedteamReport { gate_id, report })
         }
         "/mission/fork" => {
             let parent_id = id_field(p)?;
-            let at_stage_id = p.get("atStageId").and_then(|v| v.as_str()).map(str::to_string);
-            let variant = p.get("variant").and_then(|v| v.as_str()).unwrap_or("plan_override").to_string();
+            let at_stage_id = p
+                .get("atStageId")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            let variant = p
+                .get("variant")
+                .and_then(|v| v.as_str())
+                .unwrap_or("plan_override")
+                .to_string();
             let reason = p.get("reason").and_then(|v| v.as_str()).map(str::to_string);
             let child = svc.fork(&parent_id, at_stage_id, variant, reason)?;
             super::auto_schedule(svc.forge(), &child);
@@ -279,9 +418,27 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
         "/mission/message" => {
             let text = str_field(p, "text")?;
             let model = p.get("model").and_then(|v| v.as_str()).map(str::to_string);
-            let thinking_level = p.get("thinkingLevel").and_then(|v| v.as_str()).map(str::to_string);
-            let approval_policy = p.get("approvalPolicy").and_then(|v| v.as_str()).map(str::to_string);
-            run_command(&svc, p, Command::SendMessage { text, model, thinking_level, approval_policy })
+            let thinking_level = p
+                .get("thinkingLevel")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            let approval_policy = p
+                .get("approvalPolicy")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            if let Some(value) = p.get("approvalPolicy") {
+                validate_approval_policy(value)?;
+            }
+            run_command(
+                &svc,
+                p,
+                Command::SendMessage {
+                    text,
+                    model,
+                    thinking_level,
+                    approval_policy,
+                },
+            )
         }
         "/mission/rollback" => {
             let target_stage_id = p
@@ -291,20 +448,46 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
                 .ok_or_else(|| "targetStageId is required".to_string())?
                 .to_string();
             let reason = p.get("reason").and_then(|v| v.as_str()).map(str::to_string);
-            run_command(&svc, p, Command::Rollback { target_stage_id, reason })
+            run_command(
+                &svc,
+                p,
+                Command::Rollback {
+                    target_stage_id,
+                    reason,
+                },
+            )
         }
         "/mission/blackboard/post" => {
             let kind = str_field(p, "kind")?;
             let key = str_field(p, "key")?;
             let value = p.get("value").cloned().unwrap_or(Value::Null);
-            let author = p.get("author").and_then(|v| v.as_str()).unwrap_or("user").to_string();
+            let author = p
+                .get("author")
+                .and_then(|v| v.as_str())
+                .unwrap_or("user")
+                .to_string();
             let evidence = p
                 .get("evidence")
                 .and_then(|v| v.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
                 .unwrap_or_default();
             let expected_version = p.get("expectedVersion").and_then(|v| v.as_i64());
-            run_command(&svc, p, Command::PostBlackboard { kind, key, value, author, evidence, expected_version })
+            run_command(
+                &svc,
+                p,
+                Command::PostBlackboard {
+                    kind,
+                    key,
+                    value,
+                    author,
+                    evidence,
+                    expected_version,
+                },
+            )
         }
         "/mission/plan/change" => {
             let proposal = serde_json::from_value::<super::events::PlanProposal>(
@@ -315,10 +498,27 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
         }
         "/mission/gate" => {
             let gate_id = str_field(p, "gateId")?;
-            let decision = p.get("decision").and_then(|v| v.as_str()).unwrap_or("pass").to_string();
+            let decision = p
+                .get("decision")
+                .and_then(|v| v.as_str())
+                .unwrap_or("pass")
+                .to_string();
             let result = p.get("result").cloned().filter(|v| !v.is_null());
-            let decided_by = p.get("decidedBy").and_then(|v| v.as_str()).unwrap_or("user").to_string();
-            run_command(&svc, p, Command::DecideGate { gate_id, decision, result, decided_by })
+            let decided_by = p
+                .get("decidedBy")
+                .and_then(|v| v.as_str())
+                .unwrap_or("user")
+                .to_string();
+            run_command(
+                &svc,
+                p,
+                Command::DecideGate {
+                    gate_id,
+                    decision,
+                    result,
+                    decided_by,
+                },
+            )
         }
         "/mission/review" => {
             let gate_id = str_field(p, "gateId")?;
@@ -326,8 +526,20 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
                 p.get("review").cloned().unwrap_or_else(|| json!({})),
             )
             .map_err(|e| format!("invalid review payload: {e}"))?;
-            let decided_by = p.get("decidedBy").and_then(|v| v.as_str()).unwrap_or("reviewer").to_string();
-            run_command(&svc, p, Command::SubmitReview { gate_id, review, decided_by })
+            let decided_by = p
+                .get("decidedBy")
+                .and_then(|v| v.as_str())
+                .unwrap_or("reviewer")
+                .to_string();
+            run_command(
+                &svc,
+                p,
+                Command::SubmitReview {
+                    gate_id,
+                    review,
+                    decided_by,
+                },
+            )
         }
         "/mission/inbox/answer" => {
             let mission_id = id_field(p)?;
@@ -335,25 +547,93 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             let inbox_id = str_field(p, "inboxId")?;
             let item = state["inbox"]
                 .as_array()
-                .and_then(|a| a.iter().find(|i| i["id"].as_str() == Some(inbox_id.as_str())))
+                .and_then(|a| {
+                    a.iter()
+                        .find(|i| i["id"].as_str() == Some(inbox_id.as_str()))
+                })
                 .cloned()
                 .ok_or_else(|| format!("inbox item not found: {inbox_id}"))?;
-            let decision = p.get("decision").and_then(|v| v.as_str()).unwrap_or("pass").to_string();
-            if let Some(gate_id) = item["payload"].get("gateId").and_then(|v| v.as_str()) {
-                let decided_by = p.get("decidedBy").and_then(|v| v.as_str()).unwrap_or("user").to_string();
+            if item["kind"].as_str() == Some("tool_approval") {
+                if item["status"].as_str() != Some("open") {
+                    return Err(format!("inbox item already {}", item["status"]));
+                }
+                if state["status"].as_str() != Some("running") {
+                    return Err("mission is not running".into());
+                }
+                let attempt_id = item["payload"]["attemptId"]
+                    .as_str()
+                    .ok_or_else(|| "tool approval is missing attemptId".to_string())?;
+                let attempt_active = state["attempts"]
+                    .as_array()
+                    .map(|attempts| {
+                        attempts.iter().any(|a| {
+                            a["id"].as_str() == Some(attempt_id)
+                                && matches!(a["status"].as_str(), Some("running" | "takeover"))
+                        })
+                    })
+                    .unwrap_or(false);
+                if !attempt_active {
+                    return Err(format!("attempt {attempt_id} is no longer active"));
+                }
+                if let Some(operation_id) = p.get("operationId").and_then(|v| v.as_str()) {
+                    if item["payload"]["operationId"].as_str() != Some(operation_id) {
+                        return Err("operationId does not match the pending approval".into());
+                    }
+                }
+                let allow = parse_tool_approval_decision(p.get("decision"))?;
+                let raw = p
+                    .get("decision")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
                 return run_command(
                     &svc,
                     p,
-                    Command::DecideGate { gate_id: gate_id.to_string(), decision, result: None, decided_by },
+                    Command::AnswerInbox {
+                        item_id: inbox_id,
+                        answer: json!({"allow": allow, "decision": raw}),
+                    },
+                );
+            }
+            let decision = p
+                .get("decision")
+                .and_then(|v| v.as_str())
+                .unwrap_or("pass")
+                .to_string();
+            if let Some(gate_id) = item["payload"].get("gateId").and_then(|v| v.as_str()) {
+                let decided_by = p
+                    .get("decidedBy")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("user")
+                    .to_string();
+                return run_command(
+                    &svc,
+                    p,
+                    Command::DecideGate {
+                        gate_id: gate_id.to_string(),
+                        decision,
+                        result: None,
+                        decided_by,
+                    },
                 );
             }
             if let Some(proposal_id) = item["payload"].get("proposalId").and_then(|v| v.as_str()) {
-                let approved = matches!(decision.as_str(), "pass" | "passed" | "approve" | "approved");
-                let feedback = p.get("feedback").and_then(|v| v.as_str()).map(str::to_string);
+                let approved = matches!(
+                    decision.as_str(),
+                    "pass" | "passed" | "approve" | "approved"
+                );
+                let feedback = p
+                    .get("feedback")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
                 return run_command(
                     &svc,
                     p,
-                    Command::DecidePlanChange { proposal_id: proposal_id.to_string(), approved, feedback },
+                    Command::DecidePlanChange {
+                        proposal_id: proposal_id.to_string(),
+                        approved,
+                        feedback,
+                    },
                 );
             }
             Err(format!("unsupported inbox item kind: {}", item["kind"]))

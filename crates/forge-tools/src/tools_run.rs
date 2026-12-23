@@ -17,12 +17,18 @@ impl ToolGateway {
         if matches!(base.as_str(), "sudo" | "doas") {
             return Err(ToolFailure::new(
                 "SANDBOX_DENIED",
-                format!("sandbox tier {} blocks privilege escalation ({base})", self.sandbox_tier.as_str()),
+                format!(
+                    "sandbox tier {} blocks privilege escalation ({base})",
+                    self.sandbox_tier.as_str()
+                ),
             ));
         }
         let root = &self.root;
         for arg in args {
-            let candidate = arg.split_once('=').map(|(_, value)| value).unwrap_or(arg.as_str());
+            let candidate = arg
+                .split_once('=')
+                .map(|(_, value)| value)
+                .unwrap_or(arg.as_str());
             if !(candidate.starts_with('/') || candidate.starts_with("~/")) {
                 continue;
             }
@@ -51,7 +57,9 @@ impl ToolGateway {
             }
         }
         if self.sandbox_tier == SandboxTier::Strict {
-            const NETWORK_PROGRAMS: &[&str] = &["curl", "wget", "ssh", "scp", "sftp", "nc", "ncat", "netcat", "telnet", "ftp"];
+            const NETWORK_PROGRAMS: &[&str] = &[
+                "curl", "wget", "ssh", "scp", "sftp", "nc", "ncat", "netcat", "telnet", "ftp",
+            ];
             if NETWORK_PROGRAMS.contains(&base.as_str()) {
                 return Err(ToolFailure::new(
                     "SANDBOX_DENIED",
@@ -68,7 +76,8 @@ impl ToolGateway {
                 forge_environment::config::program_matches(&cmd.program, program, &base) && {
                     let cfg_args: Vec<&str> = cmd.args.iter().map(String::as_str).collect();
                     let actual: Vec<&str> = args.iter().map(String::as_str).collect();
-                    cfg_args.len() <= actual.len() && cfg_args.iter().zip(&actual).all(|(a, b)| a == b)
+                    cfg_args.len() <= actual.len()
+                        && cfg_args.iter().zip(&actual).all(|(a, b)| a == b)
                 }
             });
             if !configured {
@@ -100,7 +109,10 @@ impl ToolGateway {
         approval: bool,
     ) -> Result<CommandOutcome, ToolFailure> {
         if program.trim().is_empty() {
-            return Err(ToolFailure::new("INVALID_ARGS", format!("{tool} requires a program")));
+            return Err(ToolFailure::new(
+                "INVALID_ARGS",
+                format!("{tool} requires a program"),
+            ));
         }
         validate_command(&self.config, &program, &args)
             .map_err(|reason| ToolFailure::new("INVALID_ARGS", reason))?;
@@ -121,7 +133,9 @@ impl ToolGateway {
         }
         let probe_key = format!("{} {} @{}", program, args.join(" "), cwd.display());
         if let Ok(probes) = self.probes.lock() {
-            if let forge_intelligence::ProbeDecision::Block { reason, .. } = probes.check(&probe_key) {
+            if let forge_intelligence::ProbeDecision::Block { reason, .. } =
+                probes.check(&probe_key)
+            {
                 return Err(ToolFailure::new("PROBE_LIMIT", reason));
             }
         }
@@ -129,7 +143,8 @@ impl ToolGateway {
             let remembered = matches!(&self.policy, WritePolicy::Ask(_))
                 && self.command_allowlisted(&program, &args);
             if !remembered {
-                self.approve_write(tool, approval_path, approval_summary).await?;
+                self.approve_write(tool, approval_path, approval_summary)
+                    .await?;
             }
         }
         let lease = if let Some(coordinator) = &self.resources {
@@ -137,13 +152,21 @@ impl ToolGateway {
             if keys.is_empty() {
                 None
             } else {
-                Some(coordinator.acquire(&keys).await.map_err(|e| ToolFailure::new("RESOURCE_ERROR", e))?)
+                Some(
+                    coordinator
+                        .acquire(&keys)
+                        .await
+                        .map_err(|e| ToolFailure::new("RESOURCE_ERROR", e))?,
+                )
             }
         } else {
             None
         };
         let resource_wait_ms = lease.as_ref().map(|l| l.wait_ms()).unwrap_or(0);
-        let resource_keys = lease.as_ref().map(|l| l.keys().to_vec()).unwrap_or_default();
+        let resource_keys = lease
+            .as_ref()
+            .map(|l| l.keys().to_vec())
+            .unwrap_or_default();
         let spec = ProcessSpec {
             program: program.clone(),
             args,
@@ -165,35 +188,60 @@ impl ToolGateway {
             Ok(output) => output,
             Err(ProcessError::Timeout { seconds, .. }) => {
                 record_probe(false);
-                return Err(ToolFailure::new("COMMAND_TIMEOUT", format!("command timed out after {seconds}s")))
+                return Err(ToolFailure::new(
+                    "COMMAND_TIMEOUT",
+                    format!("command timed out after {seconds}s"),
+                ));
             }
             Err(ProcessError::Spawn { program, message }) => {
                 record_probe(false);
-                return Err(ToolFailure::new("COMMAND_FAILED", format!("failed to start {program}: {message}")))
+                return Err(ToolFailure::new(
+                    "COMMAND_FAILED",
+                    format!("failed to start {program}: {message}"),
+                ));
             }
             Err(ProcessError::Io(err)) => {
                 record_probe(false);
-                return Err(ToolFailure::new("COMMAND_FAILED", format!("failed to run {program}: {err}")))
+                return Err(ToolFailure::new(
+                    "COMMAND_FAILED",
+                    format!("failed to run {program}: {err}"),
+                ));
             }
         };
         record_probe(output.exit_code == Some(0));
-        Ok(CommandOutcome { output, timeout_secs, resource_wait_ms, resource_keys })
+        Ok(CommandOutcome {
+            output,
+            timeout_secs,
+            resource_wait_ms,
+            resource_keys,
+        })
     }
 
-    pub(crate) async fn run_command(&self, args: Value, session_id: &str) -> Result<ToolExecuteResult, ToolFailure> {
+    pub(crate) async fn run_command(
+        &self,
+        args: Value,
+        session_id: &str,
+    ) -> Result<ToolExecuteResult, ToolFailure> {
         let args: RunCommandArgs = serde_json::from_value(args)
             .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("run_command: {e}")))?;
         let cwd = match args.cwd.as_deref() {
             Some(path) if !path.is_empty() => {
                 let resolved = self.resolve_existing(path)?;
                 if !resolved.is_dir() {
-                    return Err(ToolFailure::new("INVALID_ARGS", "run_command cwd must be a directory"));
+                    return Err(ToolFailure::new(
+                        "INVALID_ARGS",
+                        "run_command cwd must be a directory",
+                    ));
                 }
                 resolved
             }
             _ => self.root.clone(),
         };
-        let approval_path = cwd.strip_prefix(&self.root).unwrap_or(&cwd).to_string_lossy().into_owned();
+        let approval_path = cwd
+            .strip_prefix(&self.root)
+            .unwrap_or(&cwd)
+            .to_string_lossy()
+            .into_owned();
         let cmd_label = format!("{} {}", args.program, args.args.join(" "));
         let timeout_secs = args.timeout_seconds.unwrap_or(60).clamp(1, 600);
         let summary = format!("run {cmd_label}");
@@ -214,7 +262,8 @@ impl ToolGateway {
         let duration_ms = outcome.output.duration_ms;
         let full_stdout = outcome.output.stdout;
         let full_stderr = outcome.output.stderr;
-        let combined = format!("$ {cmd_label}\n--- stdout ---\n{full_stdout}\n--- stderr ---\n{full_stderr}");
+        let combined =
+            format!("$ {cmd_label}\n--- stdout ---\n{full_stdout}\n--- stderr ---\n{full_stderr}");
         let mut stdout = truncate_output(&full_stdout);
         let mut stderr = truncate_output(&full_stderr);
         let mut context_note: Option<String> = None;
@@ -224,10 +273,24 @@ impl ToolGateway {
             && combined.len() > crate::tools_context::CONTEXT_OUTPUT_CAP
             && (!full_stdout.trim().is_empty() || !full_stderr.trim().is_empty())
         {
-            let label = format!("run_command: {}", crate::helpers::truncate_chars(&cmd_label, 80));
-            let tail_out = truncate_output_limit(&full_stdout, crate::tools_context::CONTEXT_COMMAND_PREVIEW_BYTES);
-            let tail_err = truncate_output_limit(&full_stderr, crate::tools_context::CONTEXT_COMMAND_PREVIEW_BYTES);
-            match self.index_context_text(&label, "command", &combined, tail_out.len() + tail_err.len()) {
+            let label = format!(
+                "run_command: {}",
+                crate::helpers::truncate_chars(&cmd_label, 80)
+            );
+            let tail_out = truncate_output_limit(
+                &full_stdout,
+                crate::tools_context::CONTEXT_COMMAND_PREVIEW_BYTES,
+            );
+            let tail_err = truncate_output_limit(
+                &full_stderr,
+                crate::tools_context::CONTEXT_COMMAND_PREVIEW_BYTES,
+            );
+            match self.index_context_text(
+                &label,
+                "command",
+                &combined,
+                tail_out.len() + tail_err.len(),
+            ) {
                 Ok(source) => {
                     stdout = tail_out;
                     stderr = tail_err;
@@ -239,11 +302,17 @@ impl ToolGateway {
                     context_meta = Some(source);
                 }
                 Err(err) => {
-                    context_note = Some(format!("[context-mode] failed to index output: {}", err.message));
+                    context_note = Some(format!(
+                        "[context-mode] failed to index output: {}",
+                        err.message
+                    ));
                 }
             }
         }
-        let mut text = format!("exit_code: {:?}\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}", exit_code);
+        let mut text = format!(
+            "exit_code: {:?}\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}",
+            exit_code
+        );
         if let Some(note) = &context_note {
             text = format!("{note}\n{text}");
         }
@@ -299,7 +368,9 @@ impl ToolGateway {
                 let message = if feedback.is_empty() {
                     "User rejected the plan. Revise it and call submit_plan again.".to_string()
                 } else {
-                    format!("User rejected the plan: {feedback}. Revise it and call submit_plan again.")
+                    format!(
+                        "User rejected the plan: {feedback}. Revise it and call submit_plan again."
+                    )
                 };
                 return Err(ToolFailure::new("PLAN_REJECTED", message));
             }
@@ -310,7 +381,13 @@ impl ToolGateway {
             match storage.next_plan_revision(run_id.as_str()) {
                 Ok(rev) => {
                     let graph_json = serde_json::to_string(&plan.tasks).unwrap_or_default();
-                    if let Err(err) = storage.insert_plan_revision(run_id.as_str(), rev, &serde_json::to_string(&plan).unwrap_or_default(), &graph_json, &fp) {
+                    if let Err(err) = storage.insert_plan_revision(
+                        run_id.as_str(),
+                        rev,
+                        &serde_json::to_string(&plan).unwrap_or_default(),
+                        &graph_json,
+                        &fp,
+                    ) {
                         return Ok(ToolExecuteResult::failure("STORE_ERROR", err.to_string()));
                     }
                     revision = Some(rev);
@@ -383,6 +460,7 @@ impl ToolGateway {
             session_id: Some(session_id.to_string()),
             tool: tool.to_string(),
             path: rel.to_string(),
+            workspace_root: Some(self.root.to_string_lossy().into_owned()),
             before_hash: before.map(hash_text),
             after_hash: after_hash.to_string(),
             status: "intent".to_string(),
@@ -397,7 +475,9 @@ impl ToolGateway {
     }
 
     pub(crate) fn finish_edit(&self, intent: Option<String>, rel: &str, after_hash: &str) {
-        let Some(storage) = self.storage.as_ref() else { return };
+        let Some(storage) = self.storage.as_ref() else {
+            return;
+        };
         let _ = storage.invalidate_knowledge_for_path(rel);
         let _ = forge_project::invalidate_path(storage, &self.root, rel);
         if let Some(id) = intent {
@@ -428,12 +508,23 @@ impl ToolGateway {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "project".into());
-        let markers: Vec<&str> = ["Cargo.toml", "package.json", "Package.swift", "pyproject.toml", "go.mod", ".agent/project.toml"]
-            .into_iter()
-            .filter(|m| self.root.join(m).exists())
-            .collect();
+        let markers: Vec<&str> = [
+            "Cargo.toml",
+            "package.json",
+            "Package.swift",
+            "pyproject.toml",
+            "go.mod",
+            ".agent/project.toml",
+        ]
+        .into_iter()
+        .filter(|m| self.root.join(m).exists())
+        .collect();
         ToolExecuteResult::text(
-            format!("project: {name}\nroot: {}\nmarkers: {}", self.root.display(), markers.join(", ")),
+            format!(
+                "project: {name}\nroot: {}\nmarkers: {}",
+                self.root.display(),
+                markers.join(", ")
+            ),
             json!({"name": name, "root": self.root, "markers": markers}),
         )
     }
@@ -444,7 +535,10 @@ impl ToolGateway {
             .canonicalize()
             .map_err(|e| ToolFailure::new("NOT_FOUND", format!("cannot resolve {raw}: {e}")))?;
         if !resolved.starts_with(&self.root) {
-            return Err(ToolFailure::new("PERMISSION_DENIED", "path is outside the workspace root"));
+            return Err(ToolFailure::new(
+                "PERMISSION_DENIED",
+                "path is outside the workspace root",
+            ));
         }
         if resolved.components().any(|c| c.as_os_str() == ".git") {
             return Err(ToolFailure::new("PERMISSION_DENIED", ".git is protected"));
@@ -469,11 +563,14 @@ impl ToolGateway {
                 return Err(ToolFailure::new("INVALID_ARGS", "invalid path"));
             }
         }
-        let mut base = ancestor
-            .canonicalize()
-            .map_err(|e| ToolFailure::new("NOT_FOUND", format!("cannot resolve parent of {raw}: {e}")))?;
+        let mut base = ancestor.canonicalize().map_err(|e| {
+            ToolFailure::new("NOT_FOUND", format!("cannot resolve parent of {raw}: {e}"))
+        })?;
         if !base.starts_with(&self.root) {
-            return Err(ToolFailure::new("PERMISSION_DENIED", "path is outside the workspace root"));
+            return Err(ToolFailure::new(
+                "PERMISSION_DENIED",
+                "path is outside the workspace root",
+            ));
         }
         for name in tail.into_iter().rev() {
             base.push(name);
@@ -487,10 +584,16 @@ impl ToolGateway {
             return Err(ToolFailure::new("INVALID_ARGS", "path must not be empty"));
         }
         if path.is_absolute() {
-            return Err(ToolFailure::new("PERMISSION_DENIED", "absolute paths are not allowed"));
+            return Err(ToolFailure::new(
+                "PERMISSION_DENIED",
+                "absolute paths are not allowed",
+            ));
         }
         if path.components().any(|c| matches!(c, Component::ParentDir)) {
-            return Err(ToolFailure::new("PERMISSION_DENIED", "'..' is not allowed in workspace paths"));
+            return Err(ToolFailure::new(
+                "PERMISSION_DENIED",
+                "'..' is not allowed in workspace paths",
+            ));
         }
         if path.components().any(|c| c.as_os_str() == ".git") {
             return Err(ToolFailure::new("PERMISSION_DENIED", ".git is protected"));

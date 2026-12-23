@@ -71,22 +71,38 @@ export function createAppState() {
   async function pollLive() {
     if (core.activeRuns().length === 0 || polling) return;
     polling = true;
+    const requestedActive = new Set(core.activeRuns());
     try {
       const data = await api("/live");
       const runsMap = (data.runs || {}) as Record<string, LiveRun>;
-      core.liveRuns.set(runsMap);
+      const currentActive = new Set(core.activeRuns());
+      const targetIds = Array.from(requestedActive).filter((id) => currentActive.has(id));
+      core.liveRuns.update((prev) => {
+        const next = { ...prev };
+        for (const id of targetIds) {
+          if (runsMap[id]) next[id] = runsMap[id];
+          else delete next[id];
+        }
+        return next;
+      });
       const rid = core.currentRun();
-      const selectedRunning = core.busy() && rid !== null;
+      const selectedRunning = core.busy() && rid !== null && targetIds.includes(rid);
       if (selectedRunning) {
         const lv = runsMap[rid as string];
         if (lv) {
           core.live.set(lv);
-          if (!lv.running) await chat.finishRun(rid as string);
+          if (!lv.running) {
+            if (lv.status.includes("保存失败") || (lv.error || "").includes("结果保存失败")) {
+              await chat.finishSaveFailure(rid as string, lv);
+            } else {
+              await chat.finishRun(rid as string);
+            }
+          }
         } else {
           await chat.finishRun(rid as string);
         }
       }
-      for (const activeId of core.activeRuns().slice()) {
+      for (const activeId of targetIds) {
         if (selectedRunning && activeId === rid) continue;
         const lv = runsMap[activeId];
         if (lv && lv.running && (lv.pendingApproval || lv.pendingQuestion)) {
@@ -95,7 +111,13 @@ export function createAppState() {
             core.taskAlerts.update((map) => ({ ...map, [thread]: "needs_input" }));
           }
         }
-        if (!lv || !lv.running) await chat.finishRun(activeId);
+        if (!lv || !lv.running) {
+          if (lv && (lv.status.includes("保存失败") || (lv.error || "").includes("结果保存失败"))) {
+            await chat.finishSaveFailure(activeId, lv);
+          } else {
+            await chat.finishRun(activeId);
+          }
+        }
       }
     } catch {
       // backend may be restarting the agent thread
@@ -189,31 +211,45 @@ export function createAppState() {
     await settings.openProject();
   };
 
+  let verifyRequestSeq = 0;
   const runVerify = async (level: string) => {
     const p = core.project();
-    if (!p || core.verifyBusy()) return;
+    if (!p) return;
+    const runId = core.selectedRun() || "";
+    const view = chat.viewVersion();
+    const requestId = ++verifyRequestSeq;
     core.verifyBusy.set(true);
     core.setNotice("");
     try {
-      const res = await api("/verify", { workspace: p.root, run_id: core.selectedRun() || "", level });
+      const res = await api("/verify", { workspace: p.root, run_id: runId, level });
       const result = res.result || {};
       const item: VerificationItem = {
         outcome: result.outcome || "inconclusive",
         level: res.level || String(result.executed_level || level).toUpperCase(),
         result,
       };
+      const stillMatches =
+        chat.viewVersion() === view &&
+        core.project()?.id === p.id &&
+        (core.selectedRun() || "") === runId;
+      if (!stillMatches) return;
       core.verification.update((list) => [...list, item]);
       core.verifyResult.set(item);
-      core.turns.update((list) => {
-        const copy = list.slice();
-        const idx = copy.length - 1;
-        if (idx >= 0) copy[idx] = { ...copy[idx], verification: item };
-        return copy;
-      });
+      if (runId) {
+        core.turns.update((list) =>
+          list.map((t) => (t.runId === runId ? { ...t, verification: item } : t)),
+        );
+      }
     } catch (err) {
-      core.setNotice("验证失败: " + String(err));
+      if (
+        chat.viewVersion() === view &&
+        core.project()?.id === p.id &&
+        (core.selectedRun() || "") === runId
+      ) {
+        core.setNotice("验证失败: " + String(err));
+      }
     } finally {
-      core.verifyBusy.set(false);
+      if (requestId === verifyRequestSeq) core.verifyBusy.set(false);
     }
   };
 

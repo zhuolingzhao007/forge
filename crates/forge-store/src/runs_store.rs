@@ -113,7 +113,11 @@ impl Storage {
         .map_err(Into::into)
     }
 
-    pub fn list_runs(&self, project_id: Option<&str>, limit: usize) -> Result<Vec<Run>, StorageError> {
+    pub fn list_runs(
+        &self,
+        project_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<Run>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut rows = Vec::new();
         let sql = if project_id.is_some() {
@@ -197,7 +201,9 @@ impl Storage {
              ORDER BY created_at DESC, id DESC LIMIT ?2",
         )?;
         let rows = stmt
-            .query_map(params![task_id, limit as i64], |row| Ok((map_run(row)?, row.get(10)?)))?
+            .query_map(params![task_id, limit as i64], |row| {
+                Ok((map_run(row)?, row.get(10)?))
+            })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
@@ -279,7 +285,10 @@ impl Storage {
                 now_millis()
             ],
         )?;
-        conn.execute("DELETE FROM task_dependencies WHERE task_id=?1", params![task.id.as_str()])?;
+        conn.execute(
+            "DELETE FROM task_dependencies WHERE task_id=?1",
+            params![task.id.as_str()],
+        )?;
         for dep in &task.dependencies {
             conn.execute(
                 "INSERT INTO task_dependencies(task_id, dependency_id) VALUES (?1, ?2)",
@@ -289,16 +298,70 @@ impl Storage {
         Ok(())
     }
 
-    pub fn list_task_ids_by_status(&self, run_id: &str) -> Result<Vec<(String, String)>, StorageError> {
+    /// Version-conditioned terminal update: only succeeds if the stored task is
+    /// still at `expected_revision`. Returns false when another writer won.
+    pub fn save_task_if_revision(
+        &self,
+        task: &Task,
+        expected_revision: u64,
+    ) -> Result<bool, StorageError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let config = serde_json::json!({
+            "scope": task.scope,
+            "skills": task.skills,
+            "isolation": task.isolation,
+            "risk": task.risk,
+            "acceptance": task.acceptance,
+        });
+        let changed = tx.execute(
+            "UPDATE tasks SET objective=?2, kind=?3, status=?4, profile=?5, config_json=?6, revision=?7, updated_at=?8\n             WHERE id=?1 AND revision=?9",
+            params![
+                task.id.as_str(),
+                task.objective,
+                task.kind.as_str(),
+                task.status.as_str(),
+                task.profile,
+                config.to_string(),
+                task.revision as i64,
+                now_millis(),
+                expected_revision as i64
+            ],
+        )?;
+        if changed == 0 {
+            return Ok(false);
+        }
+        tx.execute(
+            "DELETE FROM task_dependencies WHERE task_id=?1",
+            params![task.id.as_str()],
+        )?;
+        for dep in &task.dependencies {
+            tx.execute(
+                "INSERT INTO task_dependencies(task_id, dependency_id) VALUES (?1, ?2)",
+                params![task.id.as_str(), dep.as_str()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    pub fn list_task_ids_by_status(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<(String, String)>, StorageError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT id, status FROM tasks WHERE run_id=?1 ORDER BY rowid")?;
+        let mut stmt =
+            conn.prepare("SELECT id, status FROM tasks WHERE run_id=?1 ORDER BY rowid")?;
         let rows = stmt.query_map(params![run_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     /// Persisted task dependency edges for a run (`(task_id, dependency_id)`), used by
     /// critical-path analysis.
-    pub fn list_task_dependencies(&self, run_id: &str) -> Result<Vec<(String, String)>, StorageError> {
+    pub fn list_task_dependencies(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<(String, String)>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT d.task_id, d.dependency_id FROM task_dependencies d JOIN tasks t ON t.id=d.task_id WHERE t.run_id=?1 ORDER BY d.task_id, d.dependency_id",
@@ -345,7 +408,12 @@ impl Storage {
         Ok(conn.last_insert_rowid())
     }
 
-    pub fn list_events(&self, run_id: Option<&str>, after_seq: i64, limit: usize) -> Result<Vec<EventRecord>, StorageError> {
+    pub fn list_events(
+        &self,
+        run_id: Option<&str>,
+        after_seq: i64,
+        limit: usize,
+    ) -> Result<Vec<EventRecord>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut rows = Vec::new();
         if let Some(run_id) = run_id {
@@ -368,6 +436,51 @@ impl Storage {
         Ok(rows)
     }
 
+    /// Read the run status, its latest transcript and any compaction markers
+    /// that follow it inside one read transaction. This keeps conversation
+    /// reconstruction correct even when the run has far more than 500 events.
+    pub fn run_detail_transcript(
+        &self,
+        run_id: &str,
+    ) -> Result<(Option<Run>, Option<EventRecord>, Vec<EventRecord>), StorageError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let run = tx
+            .query_row(
+                "SELECT id, project_id, request, strategy, status, risk, base_revision, plan_revision, created_at, updated_at\n                 FROM runs WHERE id=?1",
+                params![run_id],
+                map_run,
+            )
+            .optional()?;
+        let transcript = tx
+            .query_row(
+                "SELECT seq, event_id, project_id, run_id, task_id, attempt_id, event_type, payload_json, created_at\n                 FROM events WHERE run_id=?1 AND event_type='agent.transcript'\n                 ORDER BY seq DESC LIMIT 1",
+                params![run_id],
+                map_event,
+            )
+            .optional()?;
+        let mut compactions = Vec::new();
+        if let Some(transcript) = &transcript {
+            let mut stmt = tx.prepare(
+                "SELECT seq, event_id, project_id, run_id, task_id, attempt_id, event_type, payload_json, created_at\n                 FROM events WHERE run_id=?1 AND event_type='thread.compacted' AND seq > ?2\n                 ORDER BY seq ASC",
+            )?;
+            let rows = stmt.query_map(params![run_id, transcript.seq], map_event)?;
+            for row in rows {
+                compactions.push(row?);
+            }
+        } else {
+            let mut stmt = tx.prepare(
+                "SELECT seq, event_id, project_id, run_id, task_id, attempt_id, event_type, payload_json, created_at\n                 FROM events WHERE run_id=?1 AND event_type='thread.compacted'\n                 ORDER BY seq ASC",
+            )?;
+            let rows = stmt.query_map(params![run_id], map_event)?;
+            for row in rows {
+                compactions.push(row?);
+            }
+        }
+        tx.commit()?;
+        Ok((run, transcript, compactions))
+    }
+
     /// Most recent event of `event_type`, optionally scoped to a project.
     pub fn latest_event_by_type(
         &self,
@@ -387,10 +500,15 @@ impl Storage {
     }
 
     /// Read cursor + projects + runs inside one transaction so UI snapshots are consistent.
-    pub fn read_snapshot(&self, run_limit: usize) -> Result<(i64, Vec<Project>, Vec<Run>), StorageError> {
+    pub fn read_snapshot(
+        &self,
+        run_limit: usize,
+    ) -> Result<(i64, Vec<Project>, Vec<Run>), StorageError> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        let cursor: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) FROM events", [], |row| row.get(0))?;
+        let cursor: i64 = tx.query_row("SELECT COALESCE(MAX(seq), 0) FROM events", [], |row| {
+            row.get(0)
+        })?;
         let mut projects = Vec::new();
         {
             let mut stmt = tx.prepare("SELECT id, name, root, created_at, updated_at FROM projects ORDER BY updated_at DESC")?;
@@ -415,7 +533,8 @@ impl Storage {
 
     pub fn latest_event_seq(&self) -> Result<i64, StorageError> {
         let conn = self.conn.lock().unwrap();
-        let seq: Option<i64> = conn.query_row("SELECT MAX(seq) FROM events", [], |row| row.get(0))?;
+        let seq: Option<i64> =
+            conn.query_row("SELECT MAX(seq) FROM events", [], |row| row.get(0))?;
         Ok(seq.unwrap_or(0))
     }
 }

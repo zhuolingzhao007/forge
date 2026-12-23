@@ -692,7 +692,34 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         }
         route if route.starts_with("/mission/") => {
             let forge = forge_for(&data_dir)?;
-            Ok(mission::api::dispatch(&forge, route, &params)?.to_string())
+            let result = mission::api::dispatch(&forge, route, &params);
+            if result.is_ok() {
+                let mission_id = params
+                    .get("id")
+                    .or_else(|| params.get("missionId"))
+                    .and_then(|v| v.as_str());
+                match route {
+                    "/mission/pause" | "/mission/cancel" | "/mission/rollback" => {
+                        if let Some(id) = mission_id {
+                            mission::approval::release_for_mission(id);
+                        }
+                    }
+                    "/mission/inbox/answer" => {
+                        if let (Some(id), Some(inbox_id)) = (
+                            mission_id,
+                            params.get("inboxId").and_then(|v| v.as_str()),
+                        ) {
+                            if let Ok(allow) =
+                                mission::approval::parse_tool_decision(params.get("decision"))
+                            {
+                                mission::approval::notify_answered(id, inbox_id, allow);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            result.map(|value| value.to_string())
         }
         other if other.starts_with("/fabric/") || other.starts_with("/graph/") || other.starts_with("/evolution/") || other.starts_with("/lab/") => {
             engineering::handle(other, &params, &data_dir)

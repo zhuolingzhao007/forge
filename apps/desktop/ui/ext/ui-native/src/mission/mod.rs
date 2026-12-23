@@ -3,6 +3,7 @@
 
 pub use forge_mission::*;
 
+pub(crate) mod approval;
 pub mod runner;
 
 #[cfg(test)]

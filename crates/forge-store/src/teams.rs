@@ -21,7 +21,11 @@ fn map_team_definition(row: &rusqlite::Row<'_>) -> rusqlite::Result<TeamDefiniti
         name: row.get(1)?,
         description: row.get(2)?,
         active_revision: row.get::<_, i64>(3)? as u64,
-        status: parse_enum(&row.get::<_, String>(4)?, "team status", TeamDefinitionStatus::parse)?,
+        status: parse_enum(
+            &row.get::<_, String>(4)?,
+            "team status",
+            TeamDefinitionStatus::parse,
+        )?,
         created_at: row.get(5)?,
         updated_at: row.get(6)?,
     })
@@ -35,7 +39,11 @@ fn map_agent_instance(row: &rusqlite::Row<'_>) -> rusqlite::Result<AgentInstance
         team_instance_id: row.get::<_, Option<String>>(3)?.map(TeamInstanceId::from),
         conversation_id: row.get::<_, Option<String>>(4)?.map(ConversationId::from),
         display_name: row.get(5)?,
-        status: parse_enum(&row.get::<_, String>(6)?, "agent instance status", AgentInstanceStatus::parse)?,
+        status: parse_enum(
+            &row.get::<_, String>(6)?,
+            "agent instance status",
+            AgentInstanceStatus::parse,
+        )?,
         generation: row.get::<_, i64>(7)? as u64,
         current_assignment: row.get(8)?,
         session_id: row.get::<_, Option<String>>(9)?.map(SessionId::from),
@@ -50,7 +58,11 @@ fn map_member_binding(row: &rusqlite::Row<'_>) -> rusqlite::Result<MemberBinding
         instance_id: row.get::<_, String>(0)?.into(),
         agent_id: row.get::<_, String>(1)?.into(),
         agent_revision: row.get::<_, i64>(2)? as u64,
-        origin: parse_enum(&row.get::<_, String>(3)?, "membership origin", MembershipOrigin::parse)?,
+        origin: parse_enum(
+            &row.get::<_, String>(3)?,
+            "membership origin",
+            MembershipOrigin::parse,
+        )?,
         pinned: row.get::<_, i64>(4)? != 0,
         responsibility: row.get(5)?,
         joined_at: row.get(6)?,
@@ -68,7 +80,10 @@ fn load_team_members(
          WHERE team_instance_id=?1 AND (?2=0 OR left_at IS NULL)
          ORDER BY joined_at, rowid",
     )?;
-    let rows = stmt.query_map(params![team_instance_id, if active_only { 1 } else { 0 }], map_member_binding)?;
+    let rows = stmt.query_map(
+        params![team_instance_id, if active_only { 1 } else { 0 }],
+        map_member_binding,
+    )?;
     rows.collect()
 }
 
@@ -79,10 +94,18 @@ fn map_team_instance_base(row: &rusqlite::Row<'_>) -> rusqlite::Result<TeamInsta
         team_revision: row.get::<_, Option<i64>>(2)?.map(|r| r as u64),
         conversation_id: row.get::<_, Option<String>>(3)?.map(ConversationId::from),
         project_id: row.get::<_, Option<String>>(4)?.map(ProjectId::from),
-        status: parse_enum(&row.get::<_, String>(5)?, "team instance status", TeamStatus::parse)?,
+        status: parse_enum(
+            &row.get::<_, String>(5)?,
+            "team instance status",
+            TeamStatus::parse,
+        )?,
         revision: row.get::<_, i64>(6)? as u64,
         members: Vec::new(),
-        coordination: parse_enum(&row.get::<_, String>(7)?, "coordination mode", CoordinationMode::parse)?,
+        coordination: parse_enum(
+            &row.get::<_, String>(7)?,
+            "coordination mode",
+            CoordinationMode::parse,
+        )?,
         created_at: row.get(8)?,
         updated_at: row.get(9)?,
     })
@@ -140,7 +163,10 @@ impl Storage {
         .map_err(Into::into)
     }
 
-    pub fn list_team_definitions(&self, include_archived: bool) -> Result<Vec<TeamDefinition>, StorageError> {
+    pub fn list_team_definitions(
+        &self,
+        include_archived: bool,
+    ) -> Result<Vec<TeamDefinition>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut out = Vec::new();
         let sql = if include_archived {
@@ -158,7 +184,11 @@ impl Storage {
         Ok(out)
     }
 
-    pub fn get_team_revision(&self, team_id: &str, revision: u64) -> Result<Option<TeamRevision>, StorageError> {
+    pub fn get_team_revision(
+        &self,
+        team_id: &str,
+        revision: u64,
+    ) -> Result<Option<TeamRevision>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let row: Option<(String, String)> = conn
             .query_row(
@@ -170,8 +200,9 @@ impl Storage {
         let Some((definition_json, content_hash)) = row else {
             return Ok(None);
         };
-        let mut parsed: TeamRevision = serde_json::from_str(&definition_json)
-            .map_err(|e| StorageError::InvalidValue(format!("team revision {team_id}@{revision}: {e}")))?;
+        let mut parsed: TeamRevision = serde_json::from_str(&definition_json).map_err(|e| {
+            StorageError::InvalidValue(format!("team revision {team_id}@{revision}: {e}"))
+        })?;
         if parsed.content_hash.is_empty() {
             parsed.content_hash = content_hash;
         }
@@ -180,9 +211,14 @@ impl Storage {
 
     pub fn list_team_revisions(&self, team_id: &str) -> Result<Vec<u64>, StorageError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare("SELECT revision FROM team_revisions WHERE team_id=?1 ORDER BY revision")?;
+        let mut stmt =
+            conn.prepare("SELECT revision FROM team_revisions WHERE team_id=?1 ORDER BY revision")?;
         let rows = stmt.query_map(params![team_id], |row| row.get::<_, i64>(0))?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?.into_iter().map(|r| r as u64).collect())
+        Ok(rows
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .map(|r| r as u64)
+            .collect())
     }
 
     pub fn latest_team_revision_number(&self, team_id: &str) -> Result<u64, StorageError> {
@@ -398,10 +434,188 @@ impl Storage {
             params![team_instance_id, updated_at],
         )?;
         if changed == 0 {
-            return Err(StorageError::InvalidValue(format!("team instance not found: {team_instance_id}")));
+            return Err(StorageError::InvalidValue(format!(
+                "team instance not found: {team_instance_id}"
+            )));
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// Transactional member-limit check: the active member count is re-read
+    /// inside the same write transaction as the new instance/member rows.
+    pub fn add_team_member_with_instance_limited(
+        &self,
+        team_instance_id: &str,
+        instance: &AgentInstance,
+        member: &MemberBinding,
+        updated_at: i64,
+        max_members: u32,
+    ) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM team_members WHERE team_instance_id=?1 AND left_at IS NULL",
+            params![team_instance_id],
+            |row| row.get(0),
+        )?;
+        if count as u32 + 1 > max_members {
+            return Err(StorageError::InvalidValue(format!(
+                "team membership limit reached ({max_members})"
+            )));
+        }
+        insert_agent_instance_tx(&tx, instance)?;
+        tx.execute(
+            "INSERT INTO team_members(team_instance_id, instance_id, agent_id, agent_revision, origin, pinned, responsibility, joined_at, left_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)",
+            params![
+                team_instance_id,
+                member.instance_id.as_str(),
+                member.agent_id.as_str(),
+                member.agent_revision as i64,
+                member.origin.as_str(),
+                if member.pinned { 1 } else { 0 },
+                member.responsibility,
+                member.joined_at
+            ],
+        )?;
+        let changed = tx.execute(
+            "UPDATE team_instances SET revision=revision+1, updated_at=?2 WHERE id=?1",
+            params![team_instance_id, updated_at],
+        )?;
+        if changed == 0 {
+            return Err(StorageError::InvalidValue(format!(
+                "team instance not found: {team_instance_id}"
+            )));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Replace an active member and its agent instance in one transaction. The
+    /// limit is checked against the member count after the replacement.
+    pub fn replace_team_member_with_instance_limited(
+        &self,
+        team_instance_id: &str,
+        old_instance_id: &str,
+        instance: &AgentInstance,
+        member: &MemberBinding,
+        updated_at: i64,
+        max_members: u32,
+    ) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let removed = tx.execute(
+            "UPDATE team_members SET left_at=?3 WHERE team_instance_id=?1 AND instance_id=?2 AND left_at IS NULL",
+            params![team_instance_id, old_instance_id, updated_at],
+        )?;
+        if removed == 0 {
+            return Err(StorageError::InvalidValue(format!(
+                "active member not found: {old_instance_id} in {team_instance_id}"
+            )));
+        }
+        tx.execute(
+            "UPDATE agent_instances SET status=?2, current_assignment=NULL, updated_at=?3 WHERE id=?1 AND team_instance_id=?4",
+            params![
+                old_instance_id,
+                AgentInstanceStatus::Disposed.as_str(),
+                updated_at,
+                team_instance_id
+            ],
+        )?;
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM team_members WHERE team_instance_id=?1 AND left_at IS NULL",
+            params![team_instance_id],
+            |row| row.get(0),
+        )?;
+        if count as u32 + 1 > max_members {
+            return Err(StorageError::InvalidValue(format!(
+                "team membership limit reached ({max_members})"
+            )));
+        }
+        insert_agent_instance_tx(&tx, instance)?;
+        tx.execute(
+            "INSERT INTO team_members(team_instance_id, instance_id, agent_id, agent_revision, origin, pinned, responsibility, joined_at, left_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)",
+            params![
+                team_instance_id,
+                member.instance_id.as_str(),
+                member.agent_id.as_str(),
+                member.agent_revision as i64,
+                member.origin.as_str(),
+                if member.pinned { 1 } else { 0 },
+                member.responsibility,
+                member.joined_at
+            ],
+        )?;
+        tx.execute(
+            "UPDATE team_instances SET revision=revision+1, updated_at=?2 WHERE id=?1",
+            params![team_instance_id, updated_at],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Claim one execution slot on a team instance. Returns false when all
+    /// `max_active_agents` slots are occupied; the caller queues and retries.
+    pub fn claim_team_slot(
+        &self,
+        team_instance_id: &str,
+        instance_id: &str,
+        max_active_agents: u32,
+        task_id: Option<&str>,
+        updated_at: i64,
+    ) -> Result<bool, StorageError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let current: Option<String> = tx
+            .query_row(
+                "SELECT status FROM agent_instances WHERE id=?1 AND team_instance_id=?2",
+                params![instance_id, team_instance_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(current) = current else {
+            return Err(StorageError::InvalidValue(format!(
+                "agent instance not found: {instance_id} in {team_instance_id}"
+            )));
+        };
+        if matches!(
+            current.as_str(),
+            "initializing"
+                | "assigned"
+                | "running"
+                | "waiting_tool"
+                | "waiting_approval"
+                | "reviewing"
+                | "draining"
+        ) {
+            return Ok(true);
+        }
+        let active_member: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM team_members WHERE team_instance_id=?1 AND instance_id=?2 AND left_at IS NULL",
+            params![team_instance_id, instance_id],
+            |row| row.get(0),
+        )?;
+        if active_member == 0 {
+            return Err(StorageError::InvalidValue(format!(
+                "agent instance {instance_id} is not an active member of {team_instance_id}"
+            )));
+        }
+        let occupied: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM agent_instances WHERE team_instance_id=?1 AND status IN ('initializing','assigned','running','waiting_tool','waiting_approval','reviewing','draining')",
+            params![team_instance_id],
+            |row| row.get(0),
+        )?;
+        if occupied as u32 >= max_active_agents {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE agent_instances SET status='assigned', current_assignment=COALESCE(?2, current_assignment), updated_at=?3 WHERE id=?1",
+            params![instance_id, task_id, updated_at],
+        )?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Mark a membership as left and update the AgentInstance status atomically.
@@ -457,7 +671,10 @@ impl Storage {
         .map_err(Into::into)
     }
 
-    pub fn list_agent_instances(&self, team_instance_id: &str) -> Result<Vec<AgentInstance>, StorageError> {
+    pub fn list_agent_instances(
+        &self,
+        team_instance_id: &str,
+    ) -> Result<Vec<AgentInstance>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT id, agent_id, agent_revision, team_instance_id, conversation_id, display_name, status, generation, current_assignment, session_id, assignment_json, created_at, updated_at
@@ -497,7 +714,10 @@ impl Storage {
     }
 }
 
-fn insert_agent_instance_tx(tx: &rusqlite::Transaction<'_>, agent: &AgentInstance) -> rusqlite::Result<()> {
+fn insert_agent_instance_tx(
+    tx: &rusqlite::Transaction<'_>,
+    agent: &AgentInstance,
+) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO agent_instances(id, agent_id, agent_revision, team_instance_id, conversation_id, display_name, status, generation, current_assignment, session_id, assignment_json, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",

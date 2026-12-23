@@ -66,6 +66,8 @@ pub(crate) async fn compact_thread_route(data_dir: &Path, params: &Value) -> Res
     if !has_session_files(&session_dir) {
         return Err("这个任务还没有可压缩的会话记录".into());
     }
+    let mut session_lease =
+        crate::services::agent_session::acquire_session_lease(data_dir, &session_id)?;
     let settings = load_ui_settings(data_dir);
     let thinking_level = settings
         .thinking_level
@@ -93,7 +95,13 @@ pub(crate) async fn compact_thread_route(data_dir: &Path, params: &Value) -> Res
         .await
         .map_err(|e| e.to_string())?;
     let compacted = runtime.compact_session(&session_id, instructions.as_deref()).await;
-    let _ = runtime.close_session(&session_id).await;
+    if compacted.is_err() {
+        let _ = runtime.abort(&session_id).await;
+    }
+    let close_result = runtime.close_session(&session_id).await;
+    if let Err(err) = close_result {
+        return Err(format!("failed to close session {session_id}: {err}"));
+    }
     let result = compacted.map_err(|e| e.to_string())?;
     let summary = result.get("summary").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let tokens_before = result.get("tokensBefore").and_then(|v| v.as_u64()).unwrap_or(0);
@@ -116,6 +124,7 @@ pub(crate) async fn compact_thread_route(data_dir: &Path, params: &Value) -> Res
         event_type: "thread.compacted".into(),
         payload_json: payload.to_string(),
     });
+    session_lease.release();
     Ok(json!({
         "ok": true,
         "summary": summary,

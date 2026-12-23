@@ -25,7 +25,9 @@ export function MissionHome(props: { s: AppState }) {
     }
     draft.set("");
     creating.set(false);
-    void s.createMission(text, pipeline(), Number(autonomy()) || 1);
+    const raw = Number(autonomy());
+    const level = Number.isInteger(raw) && raw >= 0 && raw <= 4 ? raw : 1;
+    void s.createMission(text, pipeline(), level);
   };
   return (
 <View class="flex-col flex-1" style={{ minHeight: 0 }}>

@@ -4,12 +4,12 @@ use crate::team_run::*;
 use forge_application::{default_data_dir, Forge, RunLeaseGuard};
 use forge_context::{assemble_context, ContextItem};
 use forge_domain::*;
-use forge_tools::*;
-use forge_verification::VerificationOutcome;
-use forge_workspace::WorkspaceManager;
 use forge_protocol::runtime::{SessionCreateParams, SessionPersistence};
 use forge_runtime::{PiRuntime, RuntimeOptions, ToolHandler};
 use forge_store::AgentSessionRecord;
+use forge_tools::*;
+use forge_verification::VerificationOutcome;
+use forge_workspace::WorkspaceManager;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -26,16 +26,21 @@ pub(crate) fn build_context(
     skill_filter: Option<&[String]>,
 ) -> Result<String, String> {
     let registry = load_skill_registry(forge.data_dir()).unwrap_or_default();
-    let mut items = vec![ContextItem::new("base-instructions", "instruction", base, 100, 1.0, true).with_confidence(1.0)];
+    let mut items =
+        vec![
+            ContextItem::new("base-instructions", "instruction", base, 100, 1.0, true)
+                .with_confidence(1.0),
+        ];
     let (selected_skills, skill_limit): (Vec<&forge_context::Skill>, usize) = match skill_filter {
-        Some(ids) if !ids.is_empty() => (
-            ids.iter().filter_map(|id| registry.get(id)).collect(),
-            4,
-        ),
+        Some(ids) if !ids.is_empty() => (ids.iter().filter_map(|id| registry.get(id)).collect(), 4),
         _ => (registry.select_for_phase(objective_phase), 2),
     };
     for skill in selected_skills.into_iter().take(skill_limit) {
-        let content: String = skill.content.chars().take(skill.max_context_tokens * 3).collect();
+        let content: String = skill
+            .content
+            .chars()
+            .take(skill.max_context_tokens * 3)
+            .collect();
         items.push(ContextItem::new(
             &skill.id,
             "skill",
@@ -52,7 +57,14 @@ pub(crate) fn build_context(
         phase: objective_phase.to_string(),
     };
     for item in registry.context_items(&request) {
-        items.push(ContextItem::new(&item.id, &item.kind, item.content, item.priority, item.relevance, item.required));
+        items.push(ContextItem::new(
+            &item.id,
+            &item.kind,
+            item.content,
+            item.priority,
+            item.relevance,
+            item.required,
+        ));
     }
     let knowledge = forge.knowledge();
     let (fragment, applied_experience_ids, applied_knowledge_ids) = knowledge
@@ -60,17 +72,31 @@ pub(crate) fn build_context(
         .unwrap_or_default();
     let mut applied_memory: Option<(Vec<String>, Vec<String>)> = None;
     if !fragment.trim().is_empty() {
-        items.push(ContextItem::new("project-knowledge", "knowledge", fragment, 72, 0.8, false));
+        items.push(ContextItem::new(
+            "project-knowledge",
+            "knowledge",
+            fragment,
+            72,
+            0.8,
+            false,
+        ));
         applied_memory = Some((applied_experience_ids, applied_knowledge_ids));
     }
     let budget = forge.evolution().context_budget(8000);
     let artifact = assemble_context(items, budget)?;
     if let Some(run_id) = run_id {
-        if artifact.manifest.iter().any(|(_, id, _)| id == "project-knowledge") {
+        if artifact
+            .manifest
+            .iter()
+            .any(|(_, id, _)| id == "project-knowledge")
+        {
             if let Some((experiences, knowledge_ids)) = &applied_memory {
-                if let Err(err) =
-                    knowledge.record_applied_memory(run_id, Some(project_id), experiences, knowledge_ids)
-                {
+                if let Err(err) = knowledge.record_applied_memory(
+                    run_id,
+                    Some(project_id),
+                    experiences,
+                    knowledge_ids,
+                ) {
                     eprintln!("[evolve] failed to record applied memory: {err}");
                 }
             }
@@ -88,11 +114,14 @@ pub(crate) fn build_context(
     eprintln!(
         "[forge] context tokens≈{} items={:?}",
         artifact.used_tokens,
-        artifact.manifest.iter().map(|(k, id, _)| format!("{k}:{id}")).collect::<Vec<_>>()
+        artifact
+            .manifest
+            .iter()
+            .map(|(k, id, _)| format!("{k}:{id}"))
+            .collect::<Vec<_>>()
     );
     Ok(artifact.text)
 }
-
 
 pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     let mut args = parse_run_args(args)?;
@@ -138,9 +167,8 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     if !is_resume && !args.context_mode {
         args.context_mode = remembered_context_mode(&args.data_dir);
     }
-    let thinking_level = Some(
-        remembered_thinking_level(&args.data_dir).unwrap_or_else(|| "medium".into()),
-    );
+    let thinking_level =
+        Some(remembered_thinking_level(&args.data_dir).unwrap_or_else(|| "medium".into()));
     let forge = Forge::open(&args.data_dir).map_err(|e| e.to_string())?;
     let recovery = forge.recovery();
     let runtime_dir = resolve_active_runtime_dir(&forge, &args.runtime_dir);
@@ -154,7 +182,10 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             let rev = agent_registry
                 .revision(def.id.as_str(), def.active_revision)
                 .map_err(|e| e.to_string())?;
-            eprintln!("[forge] agent={} rev={} ({})", def.id, rev.revision, rev.identity.name);
+            eprintln!(
+                "[forge] agent={} rev={} ({})",
+                def.id, rev.revision, rev.identity.name
+            );
             Some(rev)
         }
         None => None,
@@ -173,7 +204,11 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
 
     if !is_resume {
         if let Some(session_id) = &args.resume {
-            if let Some(record) = forge.storage.get_agent_session(session_id).map_err(|e| e.to_string())? {
+            if let Some(record) = forge
+                .storage
+                .get_agent_session(session_id)
+                .map_err(|e| e.to_string())?
+            {
                 if !args.workspace_explicit {
                     args.workspace = PathBuf::from(&record.workspace_root);
                 }
@@ -183,10 +218,14 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         }
     }
 
-    let project_root = args.workspace.canonicalize().map_err(|e| {
-        format!("cannot open workspace {}: {e}", args.workspace.display())
-    })?;
-    let project = forge.projects.open_project(&project_root).map_err(|e| e.to_string())?;
+    let project_root = args
+        .workspace
+        .canonicalize()
+        .map_err(|e| format!("cannot open workspace {}: {e}", args.workspace.display()))?;
+    let project = forge
+        .projects
+        .open_project(&project_root)
+        .map_err(|e| e.to_string())?;
     let environment = prepare_execution_environment(&project_root, &args.data_dir)?;
     let base_revision = if let Some(payload) = &resume_payload {
         payload.base_revision.clone()
@@ -202,9 +241,15 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         {
             Some(snapshot) => Some(snapshot),
             None => {
-                eprintln!("[forge] stored start snapshot unavailable; capturing current workspace state");
+                eprintln!(
+                    "[forge] stored start snapshot unavailable; capturing current workspace state"
+                );
                 object_store
-                    .capture_snapshot(&project.id, &project_root, &forge_artifacts::CaptureOptions::default())
+                    .capture_snapshot(
+                        &project.id,
+                        &project_root,
+                        &forge_artifacts::CaptureOptions::default(),
+                    )
                     .ok()
             }
         }
@@ -218,7 +263,11 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
                 eprintln!(
                     "[forge] snapshot start={} files={} source={}",
                     snapshot.id,
-                    snapshot.metadata.get("file_count").and_then(|v| v.as_u64()).unwrap_or(0),
+                    snapshot
+                        .metadata
+                        .get("file_count")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0),
                     snapshot.source.as_str()
                 );
                 Some(snapshot)
@@ -267,7 +316,10 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     }
 
     let mut workspace_root = project_root.clone();
-    let mut layerfs_single: Option<(Arc<forge_workspace::LayerFsRun>, forge_workspace::LayerFsTaskWorkspace)> = None;
+    let mut layerfs_single: Option<(
+        Arc<forge_workspace::LayerFsRun>,
+        forge_workspace::LayerFsTaskWorkspace,
+    )> = None;
     if is_resume {
         if let Some(state) = &resume_state {
             if !state.workspace_root.is_empty() {
@@ -278,7 +330,8 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             }
         }
     } else if args.worktree {
-        let cfg = forge_workspace::LayerFsConfig::for_data_dir(&args.data_dir).map_err(|e| e.to_string())?;
+        let cfg = forge_workspace::LayerFsConfig::for_data_dir(&args.data_dir)
+            .map_err(|e| e.to_string())?;
         let lfs_run = Arc::new(
             forge_workspace::LayerFsRun::start(
                 cfg,
@@ -291,7 +344,10 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             .await
             .map_err(|e| format!("layerfs workspace start failed: {e}"))?,
         );
-        let ws = lfs_run.fork_task(run.id.as_str(), "run").await.map_err(|e| e.to_string())?;
+        let ws = lfs_run
+            .fork_task(run.id.as_str(), "run")
+            .await
+            .map_err(|e| e.to_string())?;
         eprintln!(
             "[forge] layerfs branch={} workspace={} path={}",
             ws.branch,
@@ -340,7 +396,10 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             }
         }
         generation = guard.generation();
-        forge.runs.transition(&mut run, RunStatus::Recovering).map_err(|e| e.to_string())?;
+        forge
+            .runs
+            .transition(&mut run, RunStatus::Recovering)
+            .map_err(|e| e.to_string())?;
         heartbeat = Some(LeaseHeartbeat::spawn(
             recovery.clone(),
             run.id.to_string(),
@@ -349,7 +408,10 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             DEFAULT_RUN_LEASE_TTL_MS,
         ));
         lease_guard = Some(guard);
-        forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
+        forge
+            .runs
+            .transition(&mut run, RunStatus::Executing)
+            .map_err(|e| e.to_string())?;
     } else {
         let mut payload = RunResumePayload::from_args(&args);
         payload.workspace = project_root.to_string_lossy().into_owned();
@@ -379,7 +441,10 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             DEFAULT_RUN_LEASE_TTL_MS,
         ));
         lease_guard = Some(guard);
-        forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
+        forge
+            .runs
+            .transition(&mut run, RunStatus::Executing)
+            .map_err(|e| e.to_string())?;
     }
 
     let gateway = Arc::new(
@@ -395,12 +460,19 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
                 Some(environment.resources),
             ),
     );
-    let (runtime, pi_sdk_version) = start_runtime(runtime_dir.clone(), args.data_dir.clone(), Arc::new(SharedGateway(gateway))).await?;
+    let (runtime, pi_sdk_version) = start_runtime(
+        runtime_dir.clone(),
+        args.data_dir.clone(),
+        Arc::new(SharedGateway(gateway)),
+    )
+    .await?;
 
     let invocation_id = format!("invocation-{}-gen{}", run.id, generation);
-    let agent_model = agent_revision.as_ref().and_then(|rev| match (&rev.model_policy.provider, &rev.model_policy.model) {
-        (Some(p), Some(m)) => Some((p.as_str(), m.as_str())),
-        _ => None,
+    let agent_model = agent_revision.as_ref().and_then(|rev| {
+        match (&rev.model_policy.provider, &rev.model_policy.model) {
+            (Some(p), Some(m)) => Some((p.as_str(), m.as_str())),
+            _ => None,
+        }
     });
     let model = resolve_run_model_with_agent(
         args.provider.as_deref(),
@@ -409,16 +481,23 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         agent_model,
     )?;
     let conversation_context = match &conversation_id {
-        Some(cid) => conversation_service.context_text(cid, 6000).unwrap_or_else(|err| {
-            eprintln!("[forge] conversation context unavailable: {err}");
-            String::new()
-        }),
+        Some(cid) => conversation_service
+            .context_text(cid, 6000)
+            .unwrap_or_else(|err| {
+                eprintln!("[forge] conversation context unavailable: {err}");
+                String::new()
+            }),
         None => String::new(),
     };
     let mut base_prompt = match &args.mission {
-        Some(mission_id) => match forge_application::MissionService::new(forge.storage.clone()).resume_context(mission_id) {
+        Some(mission_id) => match forge_application::MissionService::new(forge.storage.clone())
+            .resume_context(mission_id)
+        {
             Ok(ctx) => format!("{ctx}\n\n{}", args.system_prompt),
-            Err(err) => { eprintln!("[forge] mission context unavailable: {err}"); args.system_prompt.clone() }
+            Err(err) => {
+                eprintln!("[forge] mission context unavailable: {err}");
+                args.system_prompt.clone()
+            }
         },
         None => args.system_prompt.clone(),
     };
@@ -428,10 +507,15 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         }
     }
     if !conversation_context.is_empty() {
-        base_prompt = format!("Conversation history (oldest to newest):\n{conversation_context}\n\n{base_prompt}");
+        base_prompt = format!(
+            "Conversation history (oldest to newest):\n{conversation_context}\n\n{base_prompt}"
+        );
     }
     if args.context_mode {
-        base_prompt = format!("{base_prompt}\n\n{}", forge_tools::CONTEXT_MODE_INSTRUCTIONS);
+        base_prompt = format!(
+            "{base_prompt}\n\n{}",
+            forge_tools::CONTEXT_MODE_INSTRUCTIONS
+        );
     }
     let agent_skills = agent_revision
         .as_ref()
@@ -490,8 +574,15 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     eprintln!(
         "[forge] session={} model={} file={}",
         created.session_id,
-        created.model.as_ref().map(|m| format!("{}/{}", m.provider, m.id)).unwrap_or_else(|| "default".into()),
-        created.session_file.clone().unwrap_or_else(|| "memory".into())
+        created
+            .model
+            .as_ref()
+            .map(|m| format!("{}/{}", m.provider, m.id))
+            .unwrap_or_else(|| "default".into()),
+        created
+            .session_file
+            .clone()
+            .unwrap_or_else(|| "memory".into())
     );
     let now = now_millis();
     let _ = forge.storage.upsert_agent_session(&AgentSessionRecord {
@@ -542,9 +633,10 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             eprintln!("[forge] execution manifest unavailable: {err}");
         }
     }
-    if let Err(err) = recovery.checkpoint(
+    if let Err(err) = recovery.checkpoint_fenced(
         run.id.as_str(),
-        Some(generation),
+        &owner,
+        generation,
         "session_created",
         None,
         Some(&session_id),
@@ -563,7 +655,14 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     let mut prompt_images: Vec<forge_protocol::runtime::PromptImage> = Vec::new();
     if let Some(cid) = &conversation_id {
         if !is_resume {
-            if let Err(err) = conversation_service.send_message(cid, SenderKind::User, None, &args.prompt, &[], None) {
+            if let Err(err) = conversation_service.send_message(
+                cid,
+                SenderKind::User,
+                None,
+                &args.prompt,
+                &[],
+                None,
+            ) {
                 eprintln!("[forge] failed to record user message: {err}");
             }
         }
@@ -575,14 +674,19 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
                             data: forge_application::base64_encode(&bytes),
                             mime_type: att.media_type.clone(),
                         }),
-                        Err(err) => eprintln!("[forge] image {} unavailable: {err}", att.display_name),
+                        Err(err) => {
+                            eprintln!("[forge] image {} unavailable: {err}", att.display_name)
+                        }
                     }
                 }
             }
             Err(err) => eprintln!("[forge] failed to load conversation images: {err}"),
         }
         if !prompt_images.is_empty() {
-            eprintln!("[forge] attached {} image(s) from conversation", prompt_images.len());
+            eprintln!(
+                "[forge] attached {} image(s) from conversation",
+                prompt_images.len()
+            );
         }
     }
 
@@ -615,18 +719,31 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     let mut assistant_text = String::new();
     let mut failure_message: Option<String> = None;
     loop {
-        let event = match events.recv().await {
-            Ok(e) => e,
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                eprintln!("[forge] dropped {n} events");
+        let event = tokio::select! {
+            _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => {
+                if heartbeat.as_ref().map(|h| h.lost()).unwrap_or(false) {
+                    let _ = runtime.abort(&session_id).await;
+                    failure_message = Some("lease lost; execution stopped".into());
+                    agent_failed = true;
+                    break;
+                }
                 continue;
             }
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                return Err("runtime event stream closed".into())
-            }
+            received = events.recv() => match received {
+                Ok(e) => e,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                    eprintln!("[forge] dropped {n} events");
+                    continue;
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                    return Err("runtime event stream closed".into())
+                }
+            },
         };
         let params = &event.params;
-        if event_field(params, "sessionId") != session_id || event_field(params, "invocationId") != invocation_id {
+        if event_field(params, "sessionId") != session_id
+            || event_field(params, "invocationId") != invocation_id
+        {
             continue;
         }
         match event.method.as_str() {
@@ -638,11 +755,19 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             }
             "agent.toolStarted" => {
                 let tool_name = event_field(params, "name");
-                let tool_call_id = params.get("toolCallId").and_then(|v| v.as_str()).unwrap_or("");
-                eprintln!("\n[forge] → {}({})", tool_name, params.get("arguments").cloned().unwrap_or(Value::Null));
-                if let Err(err) = recovery.checkpoint(
+                let tool_call_id = params
+                    .get("toolCallId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                eprintln!(
+                    "\n[forge] → {}({})",
+                    tool_name,
+                    params.get("arguments").cloned().unwrap_or(Value::Null)
+                );
+                if let Err(err) = recovery.checkpoint_fenced(
                     run.id.as_str(),
-                    Some(generation),
+                    &owner,
+                    generation,
                     "tool_started",
                     None,
                     Some(&session_id),
@@ -654,12 +779,23 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             }
             "agent.toolFinished" => {
                 let tool_name = event_field(params, "name");
-                let ok = !params.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
-                let tool_call_id = params.get("toolCallId").and_then(|v| v.as_str()).unwrap_or("");
-                eprintln!("[forge] ← {} {}", tool_name, if ok { "ok" } else { "error" });
-                if let Err(err) = recovery.checkpoint(
+                let ok = !params
+                    .get("isError")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let tool_call_id = params
+                    .get("toolCallId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                eprintln!(
+                    "[forge] ← {} {}",
+                    tool_name,
+                    if ok { "ok" } else { "error" }
+                );
+                if let Err(err) = recovery.checkpoint_fenced(
                     run.id.as_str(),
-                    Some(generation),
+                    &owner,
+                    generation,
                     "tool_finished",
                     None,
                     Some(&session_id),
@@ -672,7 +808,10 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             "agent.usage" => {
                 if let Some(usage) = params.get("usage") {
                     let cache_read = usage.get("cacheRead").and_then(|v| v.as_u64()).unwrap_or(0);
-                    let latency = params.pointer("/timing/totalMs").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let latency = params
+                        .pointer("/timing/totalMs")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0);
                     eprintln!(
                         "[forge] usage in={} out={} cache_read={} latency_ms={}",
                         usage.get("input").and_then(|v| v.as_u64()).unwrap_or(0),
@@ -685,9 +824,10 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             }
             "agent.completed" => {
                 println!("\n[forge] completed");
-                if let Err(err) = recovery.checkpoint(
+                if let Err(err) = recovery.checkpoint_fenced(
                     run.id.as_str(),
-                    Some(generation),
+                    &owner,
+                    generation,
                     "agent_completed",
                     None,
                     Some(&session_id),
@@ -759,7 +899,13 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         }
     }
 
-    let mut exit_code = if agent_failed { 1 } else if cancelled { 130 } else { 0 };
+    let mut exit_code = if agent_failed {
+        1
+    } else if cancelled {
+        130
+    } else {
+        0
+    };
     let mut layerfs_failed = false;
     if let Some((lfs_run, ws)) = layerfs_single.take() {
         match lfs_run.commit_task(&ws, &format!("run {}", run.id)).await {
@@ -797,9 +943,26 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         let _ = forge.runs.transition(&mut run, RunStatus::Cancelled);
     } else if let Some(level) = args.verify {
         let _ = forge.runs.transition(&mut run, RunStatus::Verifying);
-        match run_verification(&forge, &workspace_root, level, &[], project.id.as_str(), run.id.as_str(), true).await {
+        match run_verification(
+            &forge,
+            &workspace_root,
+            level,
+            &[],
+            project.id.as_str(),
+            run.id.as_str(),
+            true,
+        )
+        .await
+        {
             Ok(passed) => {
-                let _ = forge.runs.transition(&mut run, if passed { RunStatus::Completed } else { RunStatus::Failed });
+                let _ = forge.runs.transition(
+                    &mut run,
+                    if passed {
+                        RunStatus::Completed
+                    } else {
+                        RunStatus::Failed
+                    },
+                );
                 if !passed {
                     exit_code = 1;
                 }
@@ -814,7 +977,11 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         let _ = forge.runs.transition(&mut run, RunStatus::Completed);
     }
     if let Some(mission_id) = &args.mission {
-        let remaining = if run.status == RunStatus::Completed { String::new() } else { run.status.as_str().to_string() };
+        let remaining = if run.status == RunStatus::Completed {
+            String::new()
+        } else {
+            run.status.as_str().to_string()
+        };
         let service = forge_application::MissionService::new(forge.storage.clone());
         if let Err(err) = service.add_handoff(
             mission_id,
@@ -827,9 +994,10 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         }
     }
     let final_status = run.status.as_str().to_string();
-    if let Err(err) = recovery.finish(
+    if let Err(err) = recovery.finish_fenced(
         run.id.as_str(),
-        Some(generation),
+        &owner,
+        generation,
         &final_status,
         &final_status,
         &json!({"exit_code": exit_code, "status": final_status}),
@@ -854,7 +1022,11 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     .await;
     run_evolution(&forge, run.id.as_str());
     collect_run_observations(&forge, run.id.as_str());
-    eprintln!("[forge] run {} finished with status {}", run.id, run.status.as_str());
+    eprintln!(
+        "[forge] run {} finished with status {}",
+        run.id,
+        run.status.as_str()
+    );
     Ok(exit_code)
 }
 
@@ -890,15 +1062,25 @@ pub(crate) fn record_execution_manifest(
                 skill_id: skill.id.clone(),
                 version: skill.version.clone(),
             }),
-            None => unavailable.push(format!("skill '{id}' not found in resources; version unavailable")),
+            None => unavailable.push(format!(
+                "skill '{id}' not found in resources; version unavailable"
+            )),
         }
     }
-    if let Ok(items) = forge.knowledge().list_knowledge(Some(project_id.as_str()), 8) {
+    if let Ok(items) = forge
+        .knowledge()
+        .list_knowledge(Some(project_id.as_str()), 8)
+    {
         for item in items {
-            manifest.knowledge.push(KnowledgeRevisionRef { knowledge_id: item.id, revision: 0 });
+            manifest.knowledge.push(KnowledgeRevisionRef {
+                knowledge_id: item.id,
+                revision: 0,
+            });
         }
         if !manifest.knowledge.is_empty() {
-            unavailable.push("knowledge revisions are not versioned yet; ids recorded with revision 0".into());
+            unavailable.push(
+                "knowledge revisions are not versioned yet; ids recorded with revision 0".into(),
+            );
         }
     } else {
         unavailable.push("knowledge context unavailable".into());
@@ -937,12 +1119,19 @@ pub(crate) fn record_execution_manifest(
         "policy": policy,
     });
     manifest.unavailable = unavailable;
-    let stored = forge.manifests().record(manifest).map_err(|e| e.to_string())?;
+    let stored = forge
+        .manifests()
+        .record(manifest)
+        .map_err(|e| e.to_string())?;
     eprintln!(
         "[forge] manifest run={} fingerprint={} snapshot={}",
         stored.run_id,
         stored.fingerprint,
-        stored.project_snapshot.as_ref().map(|s| s.as_str()).unwrap_or("-")
+        stored
+            .project_snapshot
+            .as_ref()
+            .map(|s| s.as_str())
+            .unwrap_or("-")
     );
     Ok(stored)
 }
@@ -994,9 +1183,21 @@ pub(crate) async fn capture_run_change_set(
     }) {
         eprintln!("[forge] failed to record change set event: {err}");
     }
-    let created = diff.changes.iter().filter(|c| c.kind == SnapshotChangeKind::Created).count();
-    let modified = diff.changes.iter().filter(|c| c.kind == SnapshotChangeKind::Modified).count();
-    let deleted = diff.changes.iter().filter(|c| c.kind == SnapshotChangeKind::Deleted).count();
+    let created = diff
+        .changes
+        .iter()
+        .filter(|c| c.kind == SnapshotChangeKind::Created)
+        .count();
+    let modified = diff
+        .changes
+        .iter()
+        .filter(|c| c.kind == SnapshotChangeKind::Modified)
+        .count();
+    let deleted = diff
+        .changes
+        .iter()
+        .filter(|c| c.kind == SnapshotChangeKind::Deleted)
+        .count();
     eprintln!(
         "[forge] change_set start={} end={} files={} created={} modified={} deleted={} fingerprint={}",
         start.id,
@@ -1029,7 +1230,11 @@ fn session_dir_has_files(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
-pub(crate) async fn start_runtime(runtime_dir: PathBuf, data_dir: PathBuf, handler: Arc<dyn ToolHandler>) -> Result<(Arc<PiRuntime>, String), String> {
+pub(crate) async fn start_runtime(
+    runtime_dir: PathBuf,
+    data_dir: PathBuf,
+    handler: Arc<dyn ToolHandler>,
+) -> Result<(Arc<PiRuntime>, String), String> {
     let runtime = Arc::new(
         PiRuntime::new(RuntimeOptions {
             runtime_dir,
@@ -1039,8 +1244,14 @@ pub(crate) async fn start_runtime(runtime_dir: PathBuf, data_dir: PathBuf, handl
         })
         .map_err(|e| e.to_string())?,
     );
-    let info = runtime.initialize(env!("CARGO_PKG_VERSION")).await.map_err(|e| e.to_string())?;
-    eprintln!("[forge] runtime={} sdk={} protocol={}", info.runtime, info.sdk_version, info.protocol_version);
+    let info = runtime
+        .initialize(env!("CARGO_PKG_VERSION"))
+        .await
+        .map_err(|e| e.to_string())?;
+    eprintln!(
+        "[forge] runtime={} sdk={} protocol={}",
+        info.runtime, info.sdk_version, info.protocol_version
+    );
     Ok((runtime, info.sdk_version))
 }
 
@@ -1071,13 +1282,26 @@ pub(crate) async fn run_verification(
     run_id: &str,
     use_cache: bool,
 ) -> Result<bool, String> {
-    let plan = forge.verification.plan(project_root, level, changed).map_err(|e| e.to_string())?;
-    println!("[verify] level={} revision={}", plan.level.as_str(), plan.revision);
+    let plan = forge
+        .verification
+        .plan(project_root, level, changed)
+        .map_err(|e| e.to_string())?;
+    println!(
+        "[verify] level={} revision={}",
+        plan.level.as_str(),
+        plan.revision
+    );
     for rationale in &plan.rationale {
         println!("[verify] rationale: {rationale}");
     }
     for check in &plan.checks {
-        println!("[verify] check {} ({}): {} {}", check.id, check.kind, check.program, check.args.join(" "));
+        println!(
+            "[verify] check {} ({}): {} {}",
+            check.id,
+            check.kind,
+            check.program,
+            check.args.join(" ")
+        );
     }
     let engine = if use_cache {
         (*forge.verification).clone()
@@ -1089,7 +1313,12 @@ pub(crate) async fn run_verification(
         .await
         .map_err(|e| e.to_string())?;
     for check in &result.checks {
-        println!("[verify] {} {} ({} ms)", check.outcome.as_str(), check.check_id, check.duration_ms);
+        println!(
+            "[verify] {} {} ({} ms)",
+            check.outcome.as_str(),
+            check.check_id,
+            check.duration_ms
+        );
         if check.outcome != VerificationOutcome::Passed {
             if let Some(err) = &check.error {
                 println!("         error: {err}");
@@ -1131,7 +1360,8 @@ pub(crate) async fn cmd_verify(args: Vec<String>) -> Result<i32, String> {
             "--data-dir" => data_dir = PathBuf::from(next("--data-dir")?),
             "--level" => {
                 let value = next("--level")?;
-                level = VerificationLevel::parse(&value).ok_or(format!("invalid level: {value}"))?;
+                level =
+                    VerificationLevel::parse(&value).ok_or(format!("invalid level: {value}"))?;
             }
             "--changed" => changed.push(next("--changed")?),
             "--no-cache" => use_cache = false,
@@ -1140,7 +1370,19 @@ pub(crate) async fn cmd_verify(args: Vec<String>) -> Result<i32, String> {
     }
     let root = workspace.canonicalize().map_err(|e| e.to_string())?;
     let forge = Forge::open(&data_dir).map_err(|e| e.to_string())?;
-    let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
-    let passed = run_verification(&forge, &root, level, &changed, project.id.as_str(), "", use_cache).await?;
+    let project = forge
+        .projects
+        .open_project(&root)
+        .map_err(|e| e.to_string())?;
+    let passed = run_verification(
+        &forge,
+        &root,
+        level,
+        &changed,
+        project.id.as_str(),
+        "",
+        use_cache,
+    )
+    .await?;
     Ok(if passed { 0 } else { 1 })
 }

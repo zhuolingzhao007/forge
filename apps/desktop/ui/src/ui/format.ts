@@ -268,6 +268,7 @@ export function gateNameLabel(name: string): string {
 export function inboxKindLabel(kind: string): string {
   switch (kind) {
     case "approval": return "等待审批";
+    case "tool_approval": return "工具操作审批";
     case "plan_change": return "计划变更审批";
     case "triage": return "失败需要人工处理";
     case "env": return "环境问题需要人工处理";

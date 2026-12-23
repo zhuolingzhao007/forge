@@ -8,7 +8,9 @@ use std::sync::Arc;
 fn validate_team_id(id: &str) -> Result<(), ForgeError> {
     let id = id.trim();
     if id.is_empty() || id.len() > 128 {
-        return Err(ForgeError::InvalidInput("team id must be 1-128 characters".into()));
+        return Err(ForgeError::InvalidInput(
+            "team id must be 1-128 characters".into(),
+        ));
     }
     if !id
         .chars()
@@ -27,7 +29,6 @@ pub fn compute_team_revision_hash(revision: &TeamRevision) -> String {
     let canonical = serde_json::to_string(&blank).unwrap_or_default();
     blake3::hash(canonical.as_bytes()).to_hex().to_string()
 }
-
 
 #[path = "teams_manifest.rs"]
 mod manifest;
@@ -50,13 +51,14 @@ impl TeamService {
         &self,
         manifest_path: &Path,
     ) -> Result<(TeamDefinition, TeamRevision), ForgeError> {
-        let (file, ) = if manifest_path.is_dir() {
+        let (file,) = if manifest_path.is_dir() {
             (manifest_path.join("team.toml"),)
         } else {
             (manifest_path.to_path_buf(),)
         };
-        let text = std::fs::read_to_string(&file)
-            .map_err(|e| ForgeError::InvalidInput(format!("cannot read team manifest {}: {e}", file.display())))?;
+        let text = std::fs::read_to_string(&file).map_err(|e| {
+            ForgeError::InvalidInput(format!("cannot read team manifest {}: {e}", file.display()))
+        })?;
         self.create_from_toml(&text, None, None)
     }
 
@@ -71,7 +73,9 @@ impl TeamService {
             .map(|s| s.trim().to_string())
             .or_else(|| raw.team.id.clone().map(|s| s.trim().to_string()))
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| ForgeError::InvalidInput("[team].id is required (or pass --id)".into()))?;
+            .ok_or_else(|| {
+                ForgeError::InvalidInput("[team].id is required (or pass --id)".into())
+            })?;
         validate_team_id(&team_id)?;
         if self.storage.get_team_definition(&team_id)?.is_some() {
             return Err(ForgeError::InvalidInput(format!(
@@ -90,7 +94,8 @@ impl TeamService {
             updated_at: now,
         };
         let json = serde_json::to_string(&revision)?;
-        self.storage.insert_team_with_revision(&definition, &revision, &json)?;
+        self.storage
+            .insert_team_with_revision(&definition, &revision, &json)?;
         Ok((definition, revision))
     }
 
@@ -107,16 +112,22 @@ impl TeamService {
             return Err(ForgeError::InvalidInput("team name is required".into()));
         }
         if self.storage.get_team_definition(id)?.is_some() {
-            return Err(ForgeError::InvalidInput(format!("team already exists: {id}")));
+            return Err(ForgeError::InvalidInput(format!(
+                "team already exists: {id}"
+            )));
         }
         let mut seen = std::collections::HashSet::new();
         for member in &members {
             let agent = member.agent_id.as_str().trim();
             if agent.is_empty() {
-                return Err(ForgeError::InvalidInput("member agent id cannot be empty".into()));
+                return Err(ForgeError::InvalidInput(
+                    "member agent id cannot be empty".into(),
+                ));
             }
             if !seen.insert(agent.to_string()) {
-                return Err(ForgeError::InvalidInput(format!("duplicate team member agent: {agent}")));
+                return Err(ForgeError::InvalidInput(format!(
+                    "duplicate team member agent: {agent}"
+                )));
             }
         }
         let now = now_millis();
@@ -149,7 +160,8 @@ impl TeamService {
             updated_at: now,
         };
         let json = serde_json::to_string(&revision)?;
-        self.storage.insert_team_with_revision(&definition, &revision, &json)?;
+        self.storage
+            .insert_team_with_revision(&definition, &revision, &json)?;
         Ok((definition, revision))
     }
 
@@ -167,7 +179,9 @@ impl TeamService {
         self.get(id)?;
         self.storage
             .get_team_revision(id, revision)?
-            .ok_or_else(|| ForgeError::InvalidInput(format!("team revision not found: {id}@{revision}")))
+            .ok_or_else(|| {
+                ForgeError::InvalidInput(format!("team revision not found: {id}@{revision}"))
+            })
     }
 
     pub fn active_revision(&self, id: &str) -> Result<TeamRevision, ForgeError> {
@@ -187,7 +201,13 @@ impl TeamService {
     ) -> Result<TeamRevision, ForgeError> {
         let def = self.get(team_id)?;
         let raw = parse_manifest(manifest_text)?;
-        if let Some(id) = raw.team.id.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        if let Some(id) = raw
+            .team
+            .id
+            .as_deref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
             if id != def.id.as_str() {
                 return Err(ForgeError::InvalidInput(format!(
                     "manifest id '{id}' does not match target team '{}'",
@@ -209,11 +229,18 @@ impl TeamService {
         Ok(revision)
     }
 
-    pub fn duplicate(&self, team_id: &str, new_id: &str, new_name: Option<&str>) -> Result<TeamDefinition, ForgeError> {
+    pub fn duplicate(
+        &self,
+        team_id: &str,
+        new_id: &str,
+        new_name: Option<&str>,
+    ) -> Result<TeamDefinition, ForgeError> {
         validate_team_id(new_id)?;
         let source_def = self.get(team_id)?;
         if self.storage.get_team_definition(new_id)?.is_some() {
-            return Err(ForgeError::InvalidInput(format!("team already exists: {new_id}")));
+            return Err(ForgeError::InvalidInput(format!(
+                "team already exists: {new_id}"
+            )));
         }
         let mut revision = self.active_revision(source_def.id.as_str())?;
         let now = now_millis();
@@ -236,13 +263,22 @@ impl TeamService {
             updated_at: now,
         };
         let json = serde_json::to_string(&revision)?;
-        self.storage.insert_team_with_revision(&definition, &revision, &json)?;
+        self.storage
+            .insert_team_with_revision(&definition, &revision, &json)?;
         Ok(definition)
     }
 
-    pub fn activate_revision(&self, team_id: &str, revision: u64) -> Result<TeamDefinition, ForgeError> {
+    pub fn activate_revision(
+        &self,
+        team_id: &str,
+        revision: u64,
+    ) -> Result<TeamDefinition, ForgeError> {
         let def = self.get(team_id)?;
-        if self.storage.get_team_revision(def.id.as_str(), revision)?.is_none() {
+        if self
+            .storage
+            .get_team_revision(def.id.as_str(), revision)?
+            .is_none()
+        {
             return Err(ForgeError::InvalidInput(format!(
                 "team revision not found: {}@{revision}",
                 def.id
@@ -255,11 +291,15 @@ impl TeamService {
 
     pub fn archive(&self, team_id: &str) -> Result<(), ForgeError> {
         let def = self.get(team_id)?;
-        let changed = self
-            .storage
-            .set_team_status(def.id.as_str(), TeamDefinitionStatus::Archived, now_millis())?;
+        let changed = self.storage.set_team_status(
+            def.id.as_str(),
+            TeamDefinitionStatus::Archived,
+            now_millis(),
+        )?;
         if !changed {
-            return Err(ForgeError::InvalidInput(format!("team not found: {team_id}")));
+            return Err(ForgeError::InvalidInput(format!(
+                "team not found: {team_id}"
+            )));
         }
         Ok(())
     }
@@ -274,13 +314,23 @@ impl TeamService {
     ) -> Result<TeamInstance, ForgeError> {
         let def = self.get(team_id)?;
         if def.status == TeamDefinitionStatus::Archived {
-            return Err(ForgeError::InvalidInput(format!("team is archived: {team_id}")));
+            return Err(ForgeError::InvalidInput(format!(
+                "team is archived: {team_id}"
+            )));
         }
         let revision = self.active_revision(def.id.as_str())?;
         if revision.members.is_empty() {
             return Err(ForgeError::InvalidInput(format!(
                 "team '{}' has no members; add [[members]] or use add-member first",
                 def.id
+            )));
+        }
+        if revision.members.len() > revision.membership_policy.max_members as usize {
+            return Err(ForgeError::InvalidInput(format!(
+                "team template '{}' has {} members, exceeding max_members {}",
+                def.id,
+                revision.members.len(),
+                revision.membership_policy.max_members
             )));
         }
         let registry = AgentRegistry::new(self.storage.clone());
@@ -344,7 +394,8 @@ impl TeamService {
             created_at: now,
             updated_at: now,
         };
-        self.storage.create_team_instance(&instance, &agent_instances, &members)?;
+        self.storage
+            .create_team_instance(&instance, &agent_instances, &members)?;
         Ok(instance)
     }
 
@@ -358,7 +409,9 @@ impl TeamService {
         project_id: Option<ProjectId>,
     ) -> Result<TeamInstance, ForgeError> {
         if agent_ids.is_empty() {
-            return Err(ForgeError::InvalidInput("at least one agent is required".into()));
+            return Err(ForgeError::InvalidInput(
+                "at least one agent is required".into(),
+            ));
         }
         let registry = AgentRegistry::new(self.storage.clone());
         let mut members_defs = Vec::new();
@@ -366,10 +419,16 @@ impl TeamService {
         for raw in agent_ids {
             let def = registry.get(raw.trim())?;
             if def.status == AgentDefinitionStatus::Archived {
-                return Err(ForgeError::InvalidInput(format!("agent is archived: {}", def.id)));
+                return Err(ForgeError::InvalidInput(format!(
+                    "agent is archived: {}",
+                    def.id
+                )));
             }
             if !seen.insert(def.id.to_string()) {
-                return Err(ForgeError::InvalidInput(format!("duplicate agent: {}", def.id)));
+                return Err(ForgeError::InvalidInput(format!(
+                    "duplicate agent: {}",
+                    def.id
+                )));
             }
             members_defs.push(TeamMemberDefinition {
                 agent_id: def.id.clone(),
@@ -379,6 +438,14 @@ impl TeamService {
             });
         }
         let now = now_millis();
+        let temporary_policy = MembershipPolicy::default();
+        if members_defs.len() > temporary_policy.max_members as usize {
+            return Err(ForgeError::InvalidInput(format!(
+                "temporary team template has {} members, exceeding max_members {}",
+                members_defs.len(),
+                temporary_policy.max_members
+            )));
+        }
         let team_id = format!("temp-{}", uuid::Uuid::new_v4());
         let mut revision = TeamRevision {
             team_id: TeamId::from(team_id.as_str()),
@@ -393,7 +460,7 @@ impl TeamService {
             },
             members: members_defs,
             coordination: CoordinationMode::Adaptive,
-            membership_policy: MembershipPolicy::default(),
+            membership_policy: temporary_policy,
             selection_policy: SelectionPolicy::default(),
             communication_policy: CommunicationPolicy::default(),
             execution_policy: TeamExecutionPolicy::default(),
@@ -412,7 +479,8 @@ impl TeamService {
             updated_at: now,
         };
         let json = serde_json::to_string(&revision)?;
-        self.storage.insert_team_with_revision(&definition, &revision, &json)?;
+        self.storage
+            .insert_team_with_revision(&definition, &revision, &json)?;
         self.instantiate(team_id.as_str(), conversation_id, project_id)
     }
 
@@ -426,7 +494,10 @@ impl TeamService {
         Ok(self.storage.list_team_instances(limit)?)
     }
 
-    fn membership_policy_for(&self, instance: &TeamInstance) -> Result<MembershipPolicy, ForgeError> {
+    pub fn membership_policy_for(
+        &self,
+        instance: &TeamInstance,
+    ) -> Result<MembershipPolicy, ForgeError> {
         if let (Some(team_id), Some(rev)) = (&instance.team_id, instance.team_revision) {
             if let Some(revision) = self.storage.get_team_revision(team_id.as_str(), rev)? {
                 return Ok(revision.membership_policy);
@@ -474,7 +545,10 @@ impl TeamService {
         let registry = AgentRegistry::new(self.storage.clone());
         let def = registry.get(agent_input.trim())?;
         if def.status == AgentDefinitionStatus::Archived {
-            return Err(ForgeError::InvalidInput(format!("agent is archived: {}", def.id)));
+            return Err(ForgeError::InvalidInput(format!(
+                "agent is archived: {}",
+                def.id
+            )));
         }
         if instance.members.iter().any(|m| m.agent_id == def.id) {
             return Err(ForgeError::InvalidInput(format!(
@@ -507,10 +581,17 @@ impl TeamService {
             joined_at: now,
             origin,
             pinned,
-            responsibility: responsibility.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+            responsibility: responsibility
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
         };
-        self.storage
-            .add_team_member_with_instance(instance.id.as_str(), &agent_instance, &member, now)?;
+        self.storage.add_team_member_with_instance_limited(
+            instance.id.as_str(),
+            &agent_instance,
+            &member,
+            now,
+            policy.max_members,
+        )?;
         Ok(member)
     }
 
@@ -523,10 +604,20 @@ impl TeamService {
         pinned: bool,
     ) -> Result<MemberBinding, ForgeError> {
         let instance = self.get_instance(team_instance_id)?;
-        self.add_member_impl(&instance, agent_input, origin, responsibility, pinned, instance.members.len() + 1)
+        self.add_member_impl(
+            &instance,
+            agent_input,
+            origin,
+            responsibility,
+            pinned,
+            instance.members.len() + 1,
+        )
     }
 
-    fn find_member<'a>(instance: &'a TeamInstance, target: &str) -> Result<&'a MemberBinding, ForgeError> {
+    fn find_member<'a>(
+        instance: &'a TeamInstance,
+        target: &str,
+    ) -> Result<&'a MemberBinding, ForgeError> {
         instance
             .members
             .iter()
@@ -539,7 +630,11 @@ impl TeamService {
             })
     }
 
-    pub fn remove_member(&self, team_instance_id: &str, target: &str) -> Result<MemberBinding, ForgeError> {
+    pub fn remove_member(
+        &self,
+        team_instance_id: &str,
+        target: &str,
+    ) -> Result<MemberBinding, ForgeError> {
         self.remove_member_with_status(team_instance_id, target, AgentInstanceStatus::Disposed)
     }
 
@@ -570,7 +665,24 @@ impl TeamService {
         responsibility: Option<&str>,
     ) -> Result<MemberBinding, ForgeError> {
         let instance = self.get_instance(team_instance_id)?;
+        if matches!(
+            instance.status,
+            TeamStatus::Completed | TeamStatus::Failed | TeamStatus::Archived
+        ) {
+            return Err(ForgeError::InvalidInput(format!(
+                "team instance {} is not active (status={})",
+                instance.id,
+                instance.status.as_str()
+            )));
+        }
         let old = Self::find_member(&instance, old_target)?.clone();
+        let policy = self.membership_policy_for(&instance)?;
+        if instance.members.len() > policy.max_members as usize {
+            return Err(ForgeError::InvalidInput(format!(
+                "team membership limit reached ({})",
+                policy.max_members
+            )));
+        }
         let registry = AgentRegistry::new(self.storage.clone());
         let new_def = registry.get(new_agent_input.trim())?;
         if new_def.id == old.agent_id {
@@ -578,21 +690,58 @@ impl TeamService {
                 "replacement agent is the same as the existing member".into(),
             ));
         }
-        let new_member = self.add_member_impl(
-            &instance,
-            new_agent_input,
-            MembershipOrigin::UserSelected,
-            responsibility,
-            false,
-            instance.members.len(),
-        )?;
+        if new_def.status == AgentDefinitionStatus::Archived {
+            return Err(ForgeError::InvalidInput(format!(
+                "agent is archived: {}",
+                new_def.id
+            )));
+        }
+        if instance
+            .members
+            .iter()
+            .any(|m| m.agent_id == new_def.id && m.instance_id != old.instance_id)
+        {
+            return Err(ForgeError::InvalidInput(format!(
+                "agent already in team: {}",
+                new_def.id
+            )));
+        }
+        let revision = registry.revision(new_def.id.as_str(), new_def.active_revision)?;
         let now = now_millis();
-        self.storage.remove_team_member_with_status(
+        let agent_instance_id = AgentInstanceId::new();
+        let agent_instance = AgentInstance {
+            id: agent_instance_id.clone(),
+            agent_id: new_def.id.clone(),
+            agent_revision: new_def.active_revision,
+            team_instance_id: Some(instance.id.clone()),
+            conversation_id: instance.conversation_id.clone(),
+            display_name: revision.identity.name.clone(),
+            status: AgentInstanceStatus::Created,
+            generation: 0,
+            current_assignment: None,
+            session_id: None,
+            assignment_json: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let new_member = MemberBinding {
+            instance_id: agent_instance_id,
+            agent_id: new_def.id,
+            agent_revision: new_def.active_revision,
+            joined_at: now,
+            origin: MembershipOrigin::UserSelected,
+            pinned: false,
+            responsibility: responsibility
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+        };
+        self.storage.replace_team_member_with_instance_limited(
             instance.id.as_str(),
             old.instance_id.as_str(),
+            &agent_instance,
+            &new_member,
             now,
-            AgentInstanceStatus::Disposed,
-            now,
+            policy.max_members,
         )?;
         let handoff = Handoff {
             source_instance: old.instance_id.clone(),
@@ -616,7 +765,8 @@ impl TeamService {
             workspace_snapshot: None,
             created_at: now,
         };
-        self.storage.insert_team_handoff(instance.id.as_str(), &handoff)?;
+        self.storage
+            .insert_team_handoff(instance.id.as_str(), &handoff)?;
         Ok(new_member)
     }
 
@@ -640,7 +790,10 @@ impl TeamService {
         Ok(out)
     }
 
-    pub fn agent_instances(&self, team_instance_id: &str) -> Result<Vec<AgentInstance>, ForgeError> {
+    pub fn agent_instances(
+        &self,
+        team_instance_id: &str,
+    ) -> Result<Vec<AgentInstance>, ForgeError> {
         Ok(self.storage.list_agent_instances(team_instance_id)?)
     }
 
@@ -649,7 +802,11 @@ impl TeamService {
         team_instance_id: &str,
         success: bool,
     ) -> Result<TeamInstance, ForgeError> {
-        let status = if success { TeamStatus::Completed } else { TeamStatus::Failed };
+        let status = if success {
+            TeamStatus::Completed
+        } else {
+            TeamStatus::Failed
+        };
         self.storage
             .update_team_instance_status(team_instance_id, status, now_millis())?;
         self.get_instance(team_instance_id)
@@ -674,7 +831,9 @@ impl TeamService {
             .unwrap_or_else(|| format!("team-{}", uuid::Uuid::new_v4()));
         validate_team_id(&team_id)?;
         if self.storage.get_team_definition(&team_id)?.is_some() {
-            return Err(ForgeError::InvalidInput(format!("team already exists: {team_id}")));
+            return Err(ForgeError::InvalidInput(format!(
+                "team already exists: {team_id}"
+            )));
         }
         let source_revision = match (&instance.team_id, instance.team_revision) {
             (Some(team_id), Some(rev)) => self.storage.get_team_revision(team_id.as_str(), rev)?,
@@ -697,7 +856,11 @@ impl TeamService {
         let mut revision = TeamRevision {
             team_id: TeamId::from(team_id.as_str()),
             revision: 1,
-            identity: TeamIdentity { name, version: "1.0.0".into(), description: description.clone() },
+            identity: TeamIdentity {
+                name,
+                version: "1.0.0".into(),
+                description: description.clone(),
+            },
             members: instance
                 .members
                 .iter()
@@ -743,7 +906,8 @@ impl TeamService {
             updated_at: now,
         };
         let json = serde_json::to_string(&revision)?;
-        self.storage.insert_team_with_revision(&definition, &revision, &json)?;
+        self.storage
+            .insert_team_with_revision(&definition, &revision, &json)?;
         Ok(definition)
     }
 }

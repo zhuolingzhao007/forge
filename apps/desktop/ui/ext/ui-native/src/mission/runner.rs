@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -9,6 +9,7 @@ use forge_tools::WritePolicy;
 use serde_json::{json, Value};
 
 use super::decide::Command;
+use super::approval::{self, MissionApprovalGate, MissionWriteGuard};
 use super::service::MissionService;
 use super::state::MissionState;
 use crate::services::agent_session::{run_prompt_session, LoopControl, SessionSpec};
@@ -80,6 +81,7 @@ pub fn schedule(forge: &Arc<Forge>, state: &MissionState) {
                     None,
                 );
             }
+            approval::release_for_attempt(&mission_id, &attempt_id);
             RUNNING.lock().unwrap().remove(&attempt_id);
             if let Ok(st) = svc.state(&mission_id) {
                 schedule(&forge_c, &st);
@@ -172,13 +174,32 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
 
     trace(&forge, &mission_id, &attempt_id, "status", None, &format!("开始执行任务：{}", task.card.objective));
     let session_id = format!("mission-{}-{}", mission_id, attempt_id);
+    let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
+    let profile = resolve_execution(&settings, Some(&state.policy), None, None);
+    let write_policy = match profile.approval_policy.as_str() {
+        "readonly" => WritePolicy::Deny,
+        "ask" => WritePolicy::Ask(Arc::new(MissionApprovalGate::new(
+            forge.clone(),
+            mission_id.clone(),
+            attempt_id.clone(),
+        ))),
+        _ => WritePolicy::Allow,
+    };
     let gateway = crate::services::gateway::scoped_gateway(
         &workspace,
-        WritePolicy::Allow,
+        write_policy,
         Some(task.card.write_scope.clone()),
-        forge_tools::SandboxTier::Workspace,
+        forge_tools::SandboxTier::parse(&profile.sandbox_tier),
+        Some(Arc::new(MissionWriteGuard::new(
+            forge.clone(),
+            mission_id.clone(),
+            attempt_id.clone(),
+        ))),
     )?;
-    tool_router().register(&session_id, gateway);
+    tool_router()
+        .register(&session_id, gateway.clone())
+        .map_err(|e| e.to_string())?;
+    let profile_for_spec = profile.clone();
 
     let result: Result<(), String> = async {
         let card_json = serde_json::to_string(&task.card).unwrap_or_default();
@@ -194,21 +215,20 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
             "Execute task {}: {}\nWrite scope: {}.",
             task.id, task.card.objective, scope
         );
-        let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
-        let profile = resolve_execution(&settings, Some(&state.policy), None, None);
         let spec = SessionSpec {
             session_id: session_id.clone(),
             workspace_id: "workspace-local".into(),
             cwd: workspace.to_string_lossy().into_owned(),
             system_prompt,
-            model: profile.model,
-            thinking_level: Some(profile.thinking_level),
+            model: profile_for_spec.model,
+            thinking_level: Some(profile_for_spec.thinking_level),
             skills: vec![],
             tools: forge_tools::session_tool_names(false),
             persistence: None,
         };
         let invocation_id = format!("mission-{}-{}", mission_id, attempt_id);
         let mut changed: Vec<String> = Vec::new();
+        let mut pending_writes: HashMap<String, String> = HashMap::new();
         let mut text_buf = String::new();
         let mut last_text_flush = Instant::now();
         let run = run_prompt_session(
@@ -238,7 +258,29 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
                                 .and_then(|a| a.get("path"))
                                 .and_then(|v| v.as_str())
                             {
-                                let p = path.trim_start_matches("./").to_string();
+                                let call_id = params
+                                    .get("toolCallId")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or(name)
+                                    .to_string();
+                                pending_writes
+                                    .insert(call_id, path.trim_start_matches("./").to_string());
+                            }
+                        }
+                    }
+                    "agent.toolFinished" => {
+                        let name = event_field(params, "name");
+                        let ok = !params
+                            .get("isError")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        if ok && matches!(name, "write_file" | "edit_file" | "replace_symbol_body") {
+                            let call_id = params
+                                .get("toolCallId")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or(name)
+                                .to_string();
+                            if let Some(p) = pending_writes.remove(&call_id) {
                                 if !changed.contains(&p) {
                                     changed.push(p);
                                 }
@@ -251,8 +293,16 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
             },
             |_| {
                 if let Ok(st) = svc.state(&mission_id) {
-                    if st.status == "cancelled" {
-                        return Some(LoopControl::Fail("mission cancelled".into()));
+                    if st.status != "running" {
+                        approval::release_for_mission(&mission_id);
+                        return Some(LoopControl::Fail(format!("mission {}", st.status)));
+                    }
+                    let active = st.attempts.iter().any(|a| {
+                        a.id == attempt_id && matches!(a.status.as_str(), "running" | "takeover")
+                    });
+                    if !active {
+                        approval::release_for_attempt(&mission_id, &attempt_id);
+                        return Some(LoopControl::Fail("attempt no longer active".into()));
                     }
                 }
                 None
@@ -293,7 +343,7 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         Ok(())
     }
     .await;
-    tool_router().unregister(&session_id);
+    tool_router().unregister_if(&session_id, &gateway);
     result
 }
 
@@ -359,13 +409,19 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
     let trace_id = format!("planner:{}", stage_id);
     trace(&forge, &mission_id, &trace_id, "status", None, "规划 Agent 开始阅读项目并拆分任务");
     let session_id = format!("mission-plan-{}-{}", mission_id, stage_id);
+    let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
+    let profile = resolve_execution(&settings, Some(&state.policy), None, None);
     let gateway = crate::services::gateway::scoped_gateway(
         &workspace,
         WritePolicy::Deny,
         None,
-        forge_tools::SandboxTier::Workspace,
+        forge_tools::SandboxTier::parse(&profile.sandbox_tier),
+        None,
     )?;
-    tool_router().register(&session_id, gateway);
+    tool_router()
+        .register(&session_id, gateway.clone())
+        .map_err(|e| e.to_string())?;
+    let profile_for_spec = profile.clone();
     let result: Result<(), String> = async {
         let context = context_for(&workspace, &state);
         let system_prompt = format!(
@@ -384,15 +440,13 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
             .into_iter()
             .filter(|n| !matches!(n.as_str(), "write_file" | "edit_file" | "replace_symbol_body" | "run_command" | "screenshot" | "web_search" | "mcp_call"))
             .collect();
-        let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
-        let profile = resolve_execution(&settings, Some(&state.policy), None, None);
         let spec = SessionSpec {
             session_id: session_id.clone(),
             workspace_id: "workspace-local".into(),
             cwd: workspace.to_string_lossy().into_owned(),
             system_prompt,
-            model: profile.model,
-            thinking_level: Some(profile.thinking_level),
+            model: profile_for_spec.model,
+            thinking_level: Some(profile_for_spec.thinking_level),
             skills: vec![],
             tools,
             persistence: None,
@@ -425,7 +479,14 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
                 }
                 LoopControl::Continue
             },
-            |_| None,
+            |_| {
+                if let Ok(st) = svc.state(&mission_id) {
+                    if st.status != "running" {
+                        return Some(LoopControl::Fail(format!("mission {}", st.status)));
+                    }
+                }
+                None
+            },
         )
         .await;
         if !buf.trim().is_empty() {
@@ -468,6 +529,6 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
         Ok(())
     }
     .await;
-    tool_router().unregister(&session_id);
+    tool_router().unregister_if(&session_id, &gateway);
     result
 }

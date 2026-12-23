@@ -40,7 +40,11 @@ fn thread_ids_group_runs_and_fall_back_to_run_id() {
     storage.set_run_thread_id("r2", "r1").unwrap();
 
     let rows = storage.list_runs_with_thread(Some("p1"), 10).unwrap();
-    let find = |id: &str| rows.iter().find(|(run, _)| run.id.as_str() == id).map(|(_, tid)| tid.clone());
+    let find = |id: &str| {
+        rows.iter()
+            .find(|(run, _)| run.id.as_str() == id)
+            .map(|(_, tid)| tid.clone())
+    };
     assert_eq!(find("r1").as_deref(), Some("r1"));
     assert_eq!(find("r2").as_deref(), Some("r1"));
     assert_eq!(find("r3").as_deref(), Some("r3"));
@@ -73,7 +77,10 @@ fn recent_runs_and_task_queries_scope_in_sql() {
 
     let recent = storage.list_recent_runs_with_project(3).unwrap();
     assert_eq!(
-        recent.iter().map(|(run, _, _)| run.id.as_str()).collect::<Vec<_>>(),
+        recent
+            .iter()
+            .map(|(run, _, _)| run.id.as_str())
+            .collect::<Vec<_>>(),
         vec!["noise", "r3", "r2"]
     );
     assert_eq!(recent[0].2, "Beta");
@@ -81,7 +88,9 @@ fn recent_runs_and_task_queries_scope_in_sql() {
 
     let task = storage.list_runs_for_task("r1", 10).unwrap();
     assert_eq!(
-        task.iter().map(|(run, tid)| (run.id.as_str(), tid.as_str())).collect::<Vec<_>>(),
+        task.iter()
+            .map(|(run, tid)| (run.id.as_str(), tid.as_str()))
+            .collect::<Vec<_>>(),
         vec![("r2", "r1"), ("r1", "r1")]
     );
     assert_eq!(storage.list_runs_for_task("r3", 10).unwrap().len(), 1);
@@ -105,7 +114,10 @@ fn task_and_recent_queries_fall_back_to_run_id_for_threadless_runs() {
     assert_eq!(task[0].0.id.as_str(), "solo");
     assert_eq!(task[0].1, "solo");
 
-    assert!(storage.list_runs_for_task("missing", 10).unwrap().is_empty());
+    assert!(storage
+        .list_runs_for_task("missing", 10)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -180,15 +192,100 @@ fn delete_runs_removes_owned_rows_and_keeps_other_runs() {
 
     let conn = storage.conn.lock().unwrap();
     let count = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).unwrap() };
-    assert_eq!(count("SELECT COUNT(*) FROM runs WHERE id IN ('r1','r2')"), 0);
-    assert_eq!(count("SELECT COUNT(*) FROM tasks WHERE run_id IN ('r1','r2')"), 0);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM runs WHERE id IN ('r1','r2')"),
+        0
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM tasks WHERE run_id IN ('r1','r2')"),
+        0
+    );
     assert_eq!(count("SELECT COUNT(*) FROM attempts"), 0);
     assert_eq!(count("SELECT COUNT(*) FROM task_dependencies"), 0);
-    assert_eq!(count("SELECT COUNT(*) FROM tool_calls WHERE run_id IN ('r1','r2')"), 0);
-    assert_eq!(count("SELECT COUNT(*) FROM events WHERE run_id IN ('r1','r2')"), 0);
-    assert_eq!(count("SELECT COUNT(*) FROM observations WHERE run_id IN ('r1','r2')"), 0);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM tool_calls WHERE run_id IN ('r1','r2')"),
+        0
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM events WHERE run_id IN ('r1','r2')"),
+        0
+    );
+    assert_eq!(
+        count("SELECT COUNT(*) FROM observations WHERE run_id IN ('r1','r2')"),
+        0
+    );
     assert_eq!(count("SELECT COUNT(*) FROM opportunity_observations"), 0);
-    assert_eq!(count("SELECT COUNT(*) FROM execution_manifests WHERE run_id IN ('r1','r2')"), 0);
+    assert_eq!(
+        count("SELECT COUNT(*) FROM execution_manifests WHERE run_id IN ('r1','r2')"),
+        0
+    );
     assert_eq!(count("SELECT COUNT(*) FROM runs WHERE id='keep'"), 1);
     assert_eq!(count("SELECT COUNT(*) FROM events WHERE run_id='keep'"), 1);
+}
+
+#[test]
+fn run_detail_transcript_survives_more_than_500_events_and_interleaved_runs() {
+    let storage = Storage::open_in_memory().unwrap();
+    let project = sample_project("p1");
+    storage.upsert_project(&project).unwrap();
+    let run = sample_run("r1", "p1");
+    let other = sample_run("r2", "p1");
+    storage.insert_run(&run).unwrap();
+    storage.insert_run(&other).unwrap();
+    let event = |run_id: &str, kind: &str, payload: &str| NewEvent {
+        project_id: Some("p1".into()),
+        run_id: Some(run_id.into()),
+        task_id: None,
+        attempt_id: None,
+        event_type: kind.into(),
+        payload_json: payload.into(),
+    };
+    for i in 0..600 {
+        storage
+            .append_event(event("r1", "agent.toolStarted", &format!(r#"{{"i":{i}}}"#)))
+            .unwrap();
+    }
+    storage
+        .append_event(event(
+            "r1",
+            "agent.transcript",
+            r#"{"text":"answer-r1","segments":[{"type":"text","text":"answer-r1"}]}"#,
+        ))
+        .unwrap();
+    storage
+        .append_event(event(
+            "r2",
+            "agent.transcript",
+            r#"{"text":"answer-r2","segments":[{"type":"text","text":"answer-r2"}]}"#,
+        ))
+        .unwrap();
+    storage
+        .append_event(event("r1", "thread.compacted", r#"{"segment":{"type":"compaction","reason":"manual","summary":"one"},"contextUsage":{"used":10}}"#))
+        .unwrap();
+    storage
+        .append_event(event("r1", "thread.compacted", r#"{"segment":{"type":"compaction","reason":"manual","summary":"two"},"contextUsage":{"used":20}}"#))
+        .unwrap();
+    for i in 0..600 {
+        storage
+            .append_event(event(
+                "r1",
+                "agent.toolFinished",
+                &format!(r#"{{"i":{i}}}"#),
+            ))
+            .unwrap();
+    }
+
+    let (run_row, transcript, compactions) = storage.run_detail_transcript("r1").unwrap();
+    assert_eq!(run_row.unwrap().id.as_str(), "r1");
+    let transcript = transcript.unwrap();
+    let payload: serde_json::Value = serde_json::from_str(&transcript.payload_json).unwrap();
+    assert_eq!(payload["text"], "answer-r1");
+    assert_eq!(compactions.len(), 2);
+    assert!(compactions[0].seq < compactions[1].seq);
+
+    let (_, other_transcript, other_compactions) = storage.run_detail_transcript("r2").unwrap();
+    let other_payload: serde_json::Value =
+        serde_json::from_str(&other_transcript.unwrap().payload_json).unwrap();
+    assert_eq!(other_payload["text"], "answer-r2");
+    assert!(other_compactions.is_empty());
 }

@@ -120,6 +120,14 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
             }
         }
     }
+    let mut session_lease = if let Some(thread_id) = &requested_thread {
+        Some(crate::services::agent_session::acquire_session_lease(
+            data_dir,
+            &format!("session-{thread_id}"),
+        )?)
+    } else {
+        None
+    };
     let project = forge.projects.open_project(&workspace).map_err(|e| e.to_string())?;
     let mut run = forge
         .runs
@@ -157,6 +165,15 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         )
     };
     let session_id = format!("session-{thread_id}");
+    if session_lease.is_none() {
+        match crate::services::agent_session::acquire_session_lease(data_dir, &session_id) {
+            Ok(lease) => session_lease = Some(lease),
+            Err(err) => {
+                let _ = forge.runs.transition(&mut run, RunStatus::Failed);
+                return Err(err);
+            }
+        }
+    }
     let session_dir = data_dir.join("sessions").join(&session_id);
     let restore = has_session_files(&session_dir);
     let recovery_payload = json!({
@@ -228,6 +245,7 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
     let project_id_c = project.id.to_string();
     let thread_id_c = thread_id.clone();
     let session_id_c = session_id.clone();
+    let session_lease = session_lease.expect("session lease acquired above");
     tokio_rt().spawn(async move {
         crate::chat_run::run_agent_background(
             data_dir_c,
@@ -248,6 +266,7 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
             agent,
             selected_skills,
             lease_guard,
+            session_lease,
         )
         .await;
     });
@@ -307,7 +326,10 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
     let events = forge.runs.events(run_id, 0, 500).map_err(|e| e.to_string())?;
     let report = build_run_report(&forge.storage, run_id).ok();
     let calls = forge.storage.list_tool_calls(run_id).map_err(|e| e.to_string())?;
-    let run = forge.storage.get_run(run_id).map_err(|e| e.to_string())?;
+    let (run, latest_transcript, compactions) = forge
+        .storage
+        .run_detail_transcript(run_id)
+        .map_err(|e| e.to_string())?;
     let verification_raw = forge.storage.list_verification_results(run_id).map_err(|e| e.to_string())?;
     let plan_raw = forge.storage.latest_plan_revision(run_id).ok().flatten();
 
@@ -324,55 +346,54 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
     let mut selected_skills: Vec<String> = Vec::new();
     let mut segments: Vec<Value> = Vec::new();
     let mut context_usage: Option<Value> = None;
-    for event in &events {
-        if event.event_type == "agent.transcript" {
-            if let Ok(v) = serde_json::from_str::<Value>(&event.payload_json) {
-                if let Some(t) = v.get("text").and_then(|x| x.as_str()) {
-                    transcript = t.to_string();
-                }
-                if let Some(arr) = v.get("segments").and_then(|x| x.as_array()) {
-                    segments = arr.clone();
-                }
-                if let Some(tid) = transcript_thread_id(&v) {
-                    thread_id = Some(tid);
-                }
-                if let Some(u) = v.get("usage") {
-                    usage = Some(u.clone());
-                }
-                if let Some(m) = v.get("model").and_then(|x| x.as_str()) {
-                    model = m.to_string();
-                }
-                if let Some(mr) = v.get("modelRef").filter(|x| x.is_object()) {
-                    model_ref = Some(mr.clone());
-                }
-                if let Some(t) = v.get("thinkingLevel").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
-                    thinking_level = Some(t.to_string());
-                }
-                if let Some(a) = v.get("agentId").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
-                    agent_id = Some(a.to_string());
-                }
-                if let Some(arr) = v.get("attachments").and_then(|x| x.as_array()) {
-                    attachments = arr.clone();
-                }
-                if let Some(arr) = v.get("skills").and_then(|x| x.as_array()) {
-                    skills = arr.iter().filter_map(|s| s.as_str()).map(str::to_string).collect();
-                }
-                if let Some(arr) = v.get("selectedSkills").and_then(|x| x.as_array()) {
-                    selected_skills = arr.iter().filter_map(|s| s.as_str()).map(str::to_string).collect();
-                }
-                if let Some(cu) = v.get("contextUsage").filter(|x| x.is_object()) {
-                    context_usage = Some(cu.clone());
-                }
-                transcript_error = v.get("error").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+    if let Some(event) = &latest_transcript {
+        if let Ok(v) = serde_json::from_str::<Value>(&event.payload_json) {
+            if let Some(t) = v.get("text").and_then(|x| x.as_str()) {
+                transcript = t.to_string();
             }
-        } else if event.event_type == "thread.compacted" {
-            if let Ok(v) = serde_json::from_str::<Value>(&event.payload_json) {
-                if let Some(segment) = v.get("segment") {
-                    segments.push(segment.clone());
-                }
-                if let Some(cu) = v.get("contextUsage").filter(|x| x.is_object()) {
-                    context_usage = Some(cu.clone());
-                }
+            if let Some(arr) = v.get("segments").and_then(|x| x.as_array()) {
+                segments = arr.clone();
+            }
+            if let Some(tid) = transcript_thread_id(&v) {
+                thread_id = Some(tid);
+            }
+            if let Some(u) = v.get("usage") {
+                usage = Some(u.clone());
+            }
+            if let Some(m) = v.get("model").and_then(|x| x.as_str()) {
+                model = m.to_string();
+            }
+            if let Some(mr) = v.get("modelRef").filter(|x| x.is_object()) {
+                model_ref = Some(mr.clone());
+            }
+            if let Some(t) = v.get("thinkingLevel").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                thinking_level = Some(t.to_string());
+            }
+            if let Some(a) = v.get("agentId").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                agent_id = Some(a.to_string());
+            }
+            if let Some(arr) = v.get("attachments").and_then(|x| x.as_array()) {
+                attachments = arr.clone();
+            }
+            if let Some(arr) = v.get("skills").and_then(|x| x.as_array()) {
+                skills = arr.iter().filter_map(|s| s.as_str()).map(str::to_string).collect();
+            }
+            if let Some(arr) = v.get("selectedSkills").and_then(|x| x.as_array()) {
+                selected_skills = arr.iter().filter_map(|s| s.as_str()).map(str::to_string).collect();
+            }
+            if let Some(cu) = v.get("contextUsage").filter(|x| x.is_object()) {
+                context_usage = Some(cu.clone());
+            }
+            transcript_error = v.get("error").and_then(|x| x.as_str()).filter(|s| !s.is_empty()).map(str::to_string);
+        }
+    }
+    for event in &compactions {
+        if let Ok(v) = serde_json::from_str::<Value>(&event.payload_json) {
+            if let Some(segment) = v.get("segment") {
+                segments.push(segment.clone());
+            }
+            if let Some(cu) = v.get("contextUsage").filter(|x| x.is_object()) {
+                context_usage = Some(cu.clone());
             }
         }
     }
@@ -467,6 +488,19 @@ pub(crate) fn verify(data_dir: &Path, params: &Value) -> Result<String, String> 
     let forge = forge_for(data_dir)?;
     let root = PathBuf::from(&workspace);
     let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
+    if !run_id.is_empty() {
+        let run = forge
+            .storage
+            .get_run(&run_id)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("run not found: {run_id}"))?;
+        if run.project_id.as_str() != project.id.as_str() {
+            return Err(format!(
+                "run {run_id} does not belong to project {}",
+                project.id
+            ));
+        }
+    }
     let mut changed: Vec<String> = Vec::new();
     if !run_id.is_empty() {
         if let Ok(calls) = forge.storage.list_tool_calls(&run_id) {

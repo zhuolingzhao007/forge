@@ -4,17 +4,16 @@ use crate::run_cmd::*;
 use forge_application::{default_data_dir, Forge, RunLeaseGuard};
 use forge_domain::*;
 use forge_execution::SchedulerConfig;
+use forge_protocol::runtime::{SessionCreateParams, SessionPersistence};
+use forge_runtime::model_ref;
 use forge_tools::*;
 use forge_verification::VerificationOutcome;
 use forge_workspace::{LayerFsConfig, LayerFsRun, WorkspaceManager};
-use forge_protocol::runtime::{SessionCreateParams, SessionPersistence};
-use forge_runtime::model_ref;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
 
 mod helpers;
 pub(crate) use helpers::*;
@@ -57,7 +56,10 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         args.ask = payload.ask;
         args.context_mode = payload.context_mode;
         args.verify = payload.verify.as_deref().and_then(VerificationLevel::parse);
-        args.verify_nodes = payload.verify_nodes.as_deref().and_then(VerificationLevel::parse);
+        args.verify_nodes = payload
+            .verify_nodes
+            .as_deref()
+            .and_then(VerificationLevel::parse);
         args.mission = payload.mission.clone();
         args.team = payload.team.clone();
         args.team_instance = payload.team_instance.clone();
@@ -68,12 +70,16 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     if !is_resume && !args.context_mode {
         args.context_mode = remembered_context_mode(&args.data_dir);
     }
-    let thinking_level = Some(
-        remembered_thinking_level(&args.data_dir).unwrap_or_else(|| "medium".into()),
-    );
-    let root = args.workspace.canonicalize().map_err(|e| format!("cannot open workspace: {e}"))?;
-    let plan_text = std::fs::read_to_string(&args.plan_path).map_err(|e| format!("cannot read plan: {e}"))?;
-    let plan: PlanFile = serde_json::from_str(&plan_text).map_err(|e| format!("invalid plan json: {e}"))?;
+    let thinking_level =
+        Some(remembered_thinking_level(&args.data_dir).unwrap_or_else(|| "medium".into()));
+    let root = args
+        .workspace
+        .canonicalize()
+        .map_err(|e| format!("cannot open workspace: {e}"))?;
+    let plan_text =
+        std::fs::read_to_string(&args.plan_path).map_err(|e| format!("cannot read plan: {e}"))?;
+    let plan: PlanFile =
+        serde_json::from_str(&plan_text).map_err(|e| format!("invalid plan json: {e}"))?;
     if plan.tasks.is_empty() {
         return Err("plan has no tasks".into());
     }
@@ -82,7 +88,10 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     for (key, capacity) in &environment.config.resources {
         args.resources.entry(key.clone()).or_insert(*capacity);
     }
-    let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
+    let project = forge
+        .projects
+        .open_project(&root)
+        .map_err(|e| e.to_string())?;
     let base_revision = if let Some(payload) = &resume_payload {
         payload.base_revision.clone()
     } else {
@@ -97,9 +106,15 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         {
             Some(snapshot) => Some(snapshot),
             None => {
-                eprintln!("[team] stored start snapshot unavailable; capturing current workspace state");
+                eprintln!(
+                    "[team] stored start snapshot unavailable; capturing current workspace state"
+                );
                 object_store
-                    .capture_snapshot(&project.id, &root, &forge_artifacts::CaptureOptions::default())
+                    .capture_snapshot(
+                        &project.id,
+                        &root,
+                        &forge_artifacts::CaptureOptions::default(),
+                    )
                     .ok()
             }
         }
@@ -113,7 +128,11 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 eprintln!(
                     "[team] snapshot start={} files={} source={}",
                     snapshot.id,
-                    snapshot.metadata.get("file_count").and_then(|v| v.as_u64()).unwrap_or(0),
+                    snapshot
+                        .metadata
+                        .get("file_count")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0),
                     snapshot.source.as_str()
                 );
                 Some(snapshot)
@@ -134,7 +153,9 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     let mut member_contexts: HashMap<String, AgentRunContext> = HashMap::new();
     let mut member_order: Vec<String> = Vec::new();
     if let Some(instance_id) = &args.team_instance {
-        let instance = team_service.get_instance(instance_id).map_err(|e| e.to_string())?;
+        let instance = team_service
+            .get_instance(instance_id)
+            .map_err(|e| e.to_string())?;
         if matches!(
             instance.status,
             TeamStatus::Completed | TeamStatus::Failed | TeamStatus::Archived
@@ -145,20 +166,57 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 instance.status.as_str()
             ));
         }
-        load_team_member_contexts(&team_service, instance.id.as_str(), &mut member_contexts, &mut member_order)?;
+        load_team_member_contexts(
+            &team_service,
+            instance.id.as_str(),
+            &mut member_contexts,
+            &mut member_order,
+        )?;
         team_instance_id = Some(instance.id.to_string());
-        eprintln!("[team] team_instance={} members={}", instance.id, member_order.len());
+        eprintln!(
+            "[team] team_instance={} members={}",
+            instance.id,
+            member_order.len()
+        );
     } else if let Some(team_id) = &args.team {
         let instance = team_service
             .instantiate(team_id, None, Some(project.id.clone()))
             .map_err(|e| e.to_string())?;
-        load_team_member_contexts(&team_service, instance.id.as_str(), &mut member_contexts, &mut member_order)?;
+        load_team_member_contexts(
+            &team_service,
+            instance.id.as_str(),
+            &mut member_contexts,
+            &mut member_order,
+        )?;
         team_instance_id = Some(instance.id.to_string());
-        eprintln!("[team] team={} team_instance={} members={}", team_id, instance.id, member_order.len());
+        eprintln!(
+            "[team] team={} team_instance={} members={}",
+            team_id,
+            instance.id,
+            member_order.len()
+        );
     }
     let team_mode = team_instance_id.is_some();
+    let team_max_active = if let Some(instance_id) = &team_instance_id {
+        let instance = team_service
+            .get_instance(instance_id)
+            .map_err(|e| e.to_string())?;
+        Some(
+            team_service
+                .membership_policy_for(&instance)
+                .map_err(|e| e.to_string())?
+                .max_active_agents
+                .max(1),
+        )
+    } else {
+        None
+    };
+    let effective_max_agents = team_max_active
+        .map(|limit| args.max_agents.max(1).min(limit as usize))
+        .unwrap_or(args.max_agents.max(1));
     let mut task_assignments: HashMap<String, AgentRunContext> = HashMap::new();
-    let mut member_loads: HashMap<String, usize> = member_order.iter().map(|k| (k.clone(), 0)).collect();
+    let mut member_loads: HashMap<String, usize> =
+        member_order.iter().map(|k| (k.clone(), 0)).collect();
     if team_mode {
         if member_order.is_empty() {
             return Err("team instance has no active members".into());
@@ -166,18 +224,24 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         for task in &plan.tasks {
             let ctx = if let Some(raw_agent) = &task.agent {
                 let def = registry.get(raw_agent).map_err(|e| e.to_string())?;
-                member_contexts.get(def.id.as_str()).cloned().ok_or_else(|| {
-                    format!(
+                member_contexts
+                    .get(def.id.as_str())
+                    .cloned()
+                    .ok_or_else(|| {
+                        format!(
                         "plan task {} assigns agent {} which is not a member of the team instance",
                         task.id, def.id
                     )
-                })?
+                    })?
             } else {
                 choose_member_for_task(task, &member_order, &member_contexts, &member_loads)
                     .ok_or_else(|| "could not assign a team member to a task".to_string())?
             };
             *member_loads.entry(ctx.agent_id.clone()).or_insert(0) += 1;
-            eprintln!("[team] task {} -> agent {} ({})", task.id, ctx.agent_id, ctx.display_name);
+            eprintln!(
+                "[team] task {} -> agent {} ({})",
+                task.id, ctx.agent_id, ctx.display_name
+            );
             task_assignments.insert(task.id.clone(), ctx);
         }
     } else {
@@ -190,14 +254,21 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 let revision = registry
                     .revision(def.id.as_str(), def.active_revision)
                     .map_err(|e| e.to_string())?;
-                eprintln!("[team] task {} -> agent {} ({})", task.id, def.id, revision.identity.name);
+                eprintln!(
+                    "[team] task {} -> agent {} ({})",
+                    task.id, def.id, revision.identity.name
+                );
                 task_assignments.insert(task.id.clone(), agent_run_context(&revision, None));
             }
         }
     }
     let task_assignments = Arc::new(task_assignments);
     let cli_model_explicit = args.provider.is_some() && args.model.is_some();
-    let strategy = if plan.tasks.len() > 1 { ExecutionStrategy::Parallel } else { ExecutionStrategy::Planned };
+    let strategy = if plan.tasks.len() > 1 {
+        ExecutionStrategy::Parallel
+    } else {
+        ExecutionStrategy::Planned
+    };
     let mut run = if let Some(state) = &resume_state {
         forge
             .storage
@@ -207,13 +278,28 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     } else {
         let run = forge
             .runs
-            .create_run(&project.id, &format!("team plan: {}", args.plan_path.display()), strategy, RiskLevel::Low, base_revision.clone())
+            .create_run(
+                &project.id,
+                &format!("team plan: {}", args.plan_path.display()),
+                strategy,
+                RiskLevel::Low,
+                base_revision.clone(),
+            )
             .map_err(|e| e.to_string())?;
-        eprintln!("[team] run={} tasks={} max_agents={}", run.id, plan.tasks.len(), args.max_agents);
+        eprintln!(
+            "[team] run={} tasks={} max_agents={}",
+            run.id,
+            plan.tasks.len(),
+            args.max_agents
+        );
         run
     };
     if run.status.is_terminal() {
-        return Err(format!("run {} is already terminal (status={})", run.id, run.status.as_str()));
+        return Err(format!(
+            "run {} is already terminal (status={})",
+            run.id,
+            run.status.as_str()
+        ));
     }
     let owner = lease_owner();
     let pid = std::process::id() as i64;
@@ -242,7 +328,10 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             }
         }
         generation = guard.generation();
-        forge.runs.transition(&mut run, RunStatus::Recovering).map_err(|e| e.to_string())?;
+        forge
+            .runs
+            .transition(&mut run, RunStatus::Recovering)
+            .map_err(|e| e.to_string())?;
         heartbeat = Some(LeaseHeartbeat::spawn(
             recovery.clone(),
             run.id.to_string(),
@@ -251,7 +340,10 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             DEFAULT_RUN_LEASE_TTL_MS,
         ));
         lease_guard = Some(guard);
-        forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
+        forge
+            .runs
+            .transition(&mut run, RunStatus::Executing)
+            .map_err(|e| e.to_string())?;
     } else {
         let mut payload = TeamResumePayload::from_args(&args);
         payload.workspace = root.to_string_lossy().into_owned();
@@ -291,14 +383,20 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             DEFAULT_RUN_LEASE_TTL_MS,
         ));
         lease_guard = Some(guard);
-        forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
+        forge
+            .runs
+            .transition(&mut run, RunStatus::Executing)
+            .map_err(|e| e.to_string())?;
     }
 
     let mut contracts = plan.contracts.clone();
     for task in &plan.tasks {
         for cid in &task.consumes {
             let Some(contract) = contracts.iter_mut().find(|c| &c.id == cid) else {
-                return Err(format!("plan lint: task {} consumes unknown contract '{cid}'", task.id));
+                return Err(format!(
+                    "plan lint: task {} consumes unknown contract '{cid}'",
+                    task.id
+                ));
             };
             if !contract.consumers.contains(&task.id) {
                 contract.consumers.push(task.id.clone());
@@ -308,7 +406,10 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     for contract in &contracts {
         if let Some(owner) = &contract.owner {
             if !plan.tasks.iter().any(|t| &t.id == owner) {
-                return Err(format!("contract lint: contract '{}' owner task '{}' does not exist", contract.id, owner));
+                return Err(format!(
+                    "contract lint: contract '{}' owner task '{}' does not exist",
+                    contract.id, owner
+                ));
             }
         }
     }
@@ -343,15 +444,22 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         .collect();
 
     let uses_layerfs = plan.tasks.iter().any(|t| {
-        normalize_isolation(&t.isolation).map(|v| v == "layerfs").unwrap_or(false)
+        normalize_isolation(&t.isolation)
+            .map(|v| v == "layerfs")
+            .unwrap_or(false)
     });
     let mut graph = TaskGraph::new();
     for pt in &plan.tasks {
-        let isolation = normalize_isolation(&pt.isolation).map_err(|err| format!("task {}: {err}", pt.id))?;
+        let isolation =
+            normalize_isolation(&pt.isolation).map_err(|err| format!("task {}: {err}", pt.id))?;
         let resources = pt
             .resources
             .iter()
-            .map(|key| ResourceRequirement { key: key.clone(), units: 1, access: ResourceAccess::Exclusive })
+            .map(|key| ResourceRequirement {
+                key: key.clone(),
+                units: 1,
+                access: ResourceAccess::Exclusive,
+            })
             .collect();
         let mut dependencies: Vec<String> = pt.depends_on.clone();
         for cid in &pt.consumes {
@@ -359,14 +467,23 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 if !contract.contract.frozen {
                     if let Some(owner) = &contract.contract.owner {
                         if owner == &pt.id {
-                            return Err(format!("task {} consumes its own non-frozen contract '{cid}'", pt.id));
+                            return Err(format!(
+                                "task {} consumes its own non-frozen contract '{cid}'",
+                                pt.id
+                            ));
                         }
                         if !dependencies.contains(owner) {
                             dependencies.push(owner.clone());
-                            eprintln!("[team] contract {cid}: task {} waits for contract owner {owner}", pt.id);
+                            eprintln!(
+                                "[team] contract {cid}: task {} waits for contract owner {owner}",
+                                pt.id
+                            );
                         }
                     } else {
-                        return Err(format!("task {} consumes non-frozen contract '{cid}' which has no owner task", pt.id));
+                        return Err(format!(
+                            "task {} consumes non-frozen contract '{cid}' which has no owner task",
+                            pt.id
+                        ));
                     }
                 }
             }
@@ -378,17 +495,27 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             objective: pt.objective.clone(),
             kind: task_kind,
             status: TaskStatus::Pending,
-            dependencies: dependencies.iter().map(|d| TaskId::from(d.as_str())).collect(),
+            dependencies: dependencies
+                .iter()
+                .map(|d| TaskId::from(d.as_str()))
+                .collect(),
             profile: task_kind.profile(&pt.skills).into(),
             skills: pt.skills.clone(),
-            scope: FileScope { read: vec!["**".into()], write: pt.write_scope.clone(), exclude: vec![], protected: vec![".agent/**".into()] },
+            scope: FileScope {
+                read: vec!["**".into()],
+                write: pt.write_scope.clone(),
+                exclude: vec![],
+                protected: vec![".agent/**".into()],
+            },
             isolation,
             risk: RiskLevel::Low,
             acceptance: vec![],
             resources,
             revision: 0,
         };
-        graph.add_task(task).map_err(|e| format!("plan lint: {e}"))?;
+        graph
+            .add_task(task)
+            .map_err(|e| format!("plan lint: {e}"))?;
     }
     let lint = graph.lint();
     for warning in &lint.warnings {
@@ -429,9 +556,10 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             Ok(run) => Some(Arc::new(run)),
             Err(err) => {
                 let _ = forge.runs.transition(&mut run, RunStatus::Failed);
-                let _ = recovery.finish(
+                let _ = recovery.finish_fenced(
                     run.id.as_str(),
-                    Some(generation),
+                    &owner,
+                    generation,
                     "failed",
                     "failed",
                     &json!({"error": err.to_string(), "source": "cli"}),
@@ -450,9 +578,14 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     };
 
     let router = Arc::new(SessionToolRouter::new());
-    let (runtime, pi_sdk_version) = start_runtime(runtime_dir.clone(), args.data_dir.clone(), router.clone()).await?;
+    let (runtime, pi_sdk_version) =
+        start_runtime(runtime_dir.clone(), args.data_dir.clone(), router.clone()).await?;
     let policy = policy_from_flags(args.read_only, args.ask);
-    let model = resolve_run_model(args.provider.as_deref(), args.model.as_deref(), &args.data_dir)?;
+    let model = resolve_run_model(
+        args.provider.as_deref(),
+        args.model.as_deref(),
+        &args.data_dir,
+    )?;
 
     let rt = runtime.clone();
     let router_c = router.clone();
@@ -466,7 +599,10 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     let env_resources = environment.resources;
     let engine = forge.verification.clone();
     let project_id_c = project.id.clone();
-    let summaries = Arc::new(std::sync::Mutex::new(HashMap::<String, forge_intelligence::StructuredHandoff>::new()));
+    let summaries = Arc::new(std::sync::Mutex::new(HashMap::<
+        String,
+        forge_intelligence::StructuredHandoff,
+    >::new()));
     if is_resume {
         let handoff_dir = data_dir.join("runs").join(run_id.as_str()).join("handoffs");
         if let Ok(entries) = std::fs::read_dir(&handoff_dir) {
@@ -477,7 +613,9 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         continue;
                     }
                     if let Ok(text) = std::fs::read_to_string(&path) {
-                        if let Ok(handoff) = serde_json::from_str::<forge_intelligence::StructuredHandoff>(&text) {
+                        if let Ok(handoff) =
+                            serde_json::from_str::<forge_intelligence::StructuredHandoff>(&text)
+                        {
                             map.insert(handoff.task_id.clone(), handoff);
                         }
                     }
@@ -491,8 +629,15 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         .into_iter()
         .take(1)
         .map(|skill| {
-            let content: String = skill.content.chars().take(skill.max_context_tokens.saturating_mul(3)).collect();
-            (skill.id.clone(), format!("{}\n{}", skill.description, content))
+            let content: String = skill
+                .content
+                .chars()
+                .take(skill.max_context_tokens.saturating_mul(3))
+                .collect();
+            (
+                skill.id.clone(),
+                format!("{}\n{}", skill.description, content),
+            )
         })
         .collect();
     let stable_skill_ids: Vec<String> = stable_skills.iter().map(|(id, _)| id.clone()).collect();
@@ -501,9 +646,15 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             .skills
             .iter()
             .map(|skill| {
-                let content: String =
-                    skill.content.chars().take(skill.max_context_tokens.saturating_mul(3)).collect();
-                (skill.id.clone(), format!("{}\n{}", skill.description, content))
+                let content: String = skill
+                    .content
+                    .chars()
+                    .take(skill.max_context_tokens.saturating_mul(3))
+                    .collect();
+                (
+                    skill.id.clone(),
+                    format!("{}\n{}", skill.description, content),
+                )
             })
             .collect(),
     );
@@ -512,13 +663,16 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         .context_fragment(Some(project.id.as_str()), 4)
         .unwrap_or_default();
     {
-        let mut team_agents: std::collections::BTreeMap<String, AgentRevisionRef> = std::collections::BTreeMap::new();
+        let mut team_agents: std::collections::BTreeMap<String, AgentRevisionRef> =
+            std::collections::BTreeMap::new();
         for ctx in task_assignments.values().chain(member_contexts.values()) {
-            team_agents.entry(ctx.agent_id.clone()).or_insert_with(|| AgentRevisionRef {
-                agent_id: AgentId::from(ctx.agent_id.as_str()),
-                revision: ctx.agent_revision,
-                content_hash: ctx.content_hash.clone(),
-            });
+            team_agents
+                .entry(ctx.agent_id.clone())
+                .or_insert_with(|| AgentRevisionRef {
+                    agent_id: AgentId::from(ctx.agent_id.as_str()),
+                    revision: ctx.agent_revision,
+                    content_hash: ctx.content_hash.clone(),
+                });
         }
         let team_agent_refs: Vec<AgentRevisionRef> = team_agents.into_values().collect();
         let mut team_tools: Vec<String> = if task_assignments.is_empty() {
@@ -582,19 +736,31 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         &knowledge_fragment,
     );
     let stable_system_prompt = if args.context_mode {
-        format!("{stable_system_prompt}\n\n{}", forge_tools::CONTEXT_MODE_INSTRUCTIONS)
+        format!(
+            "{stable_system_prompt}\n\n{}",
+            forge_tools::CONTEXT_MODE_INSTRUCTIONS
+        )
     } else {
         stable_system_prompt
     };
     let progress_policy = progress_policy(&env_config.progress);
     let worker_policy = worker_pool_policy(&env_config.execution);
-    let facts_path = data_dir.join("runs").join(run_id.as_str()).join("facts.json");
+    let facts_path = data_dir
+        .join("runs")
+        .join(run_id.as_str())
+        .join("facts.json");
     let mut fact_store = forge_intelligence::FactStore::load(&facts_path)
         .unwrap_or_else(|_| forge_intelligence::FactStore::persisted(&facts_path));
     if fact_store.list().is_empty() {
-        if let Ok(items) = forge_knowledge::KnowledgeService::new(forge.storage.clone()).list_knowledge(Some(project.id.as_str()), 20) {
+        if let Ok(items) = forge_knowledge::KnowledgeService::new(forge.storage.clone())
+            .list_knowledge(Some(project.id.as_str()), 20)
+        {
             for item in items {
-                let statement = format!("{}: {}", item.title, item.content.chars().take(280).collect::<String>());
+                let statement = format!(
+                    "{}: {}",
+                    item.title,
+                    item.content.chars().take(280).collect::<String>()
+                );
                 fact_store.add(&statement, &format!("knowledge:{}", item.id), true, vec![]);
             }
             let _ = fact_store.save();
@@ -602,22 +768,50 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     }
     let facts = Arc::new(std::sync::Mutex::new(fact_store));
     let contracts_state = Arc::new(std::sync::Mutex::new(contract_registry));
-    let worker_pool = Arc::new(std::sync::Mutex::new(forge_intelligence::WorkerPool::new(args.max_agents.max(1), worker_policy)));
-    let model_router = Arc::new(std::sync::Mutex::new(build_model_router(&env_config, model.as_ref(), &data_dir)));
-    let live_sessions = Arc::new(std::sync::Mutex::new(std::collections::HashSet::<String>::new()));
+    let worker_pool = Arc::new(std::sync::Mutex::new(forge_intelligence::WorkerPool::new(
+        effective_max_agents,
+        worker_policy,
+    )));
+    let model_router = Arc::new(std::sync::Mutex::new(build_model_router(
+        &env_config,
+        model.as_ref(),
+        &data_dir,
+    )));
+    let live_sessions = Arc::new(std::sync::Mutex::new(
+        std::collections::HashSet::<String>::new(),
+    ));
     let router_for_save = model_router.clone();
     let verification_commands: Vec<String> = env_config
         .commands
         .iter()
-        .filter(|c| matches!(c.capability.as_str(), "type-check" | "lint" | "test" | "targeted-test" | "integration-test" | "verify" | "model-check"))
+        .filter(|c| {
+            matches!(
+                c.capability.as_str(),
+                "type-check"
+                    | "lint"
+                    | "test"
+                    | "targeted-test"
+                    | "integration-test"
+                    | "verify"
+                    | "model-check"
+            )
+        })
         .map(|c| format!("{} {}", c.program, c.args.join(" ")))
         .collect();
-    let reference_lines: Vec<String> = env_config.references.iter().map(|r| format!("{}: {}", r.id, r.path)).collect();
+    let reference_lines: Vec<String> = env_config
+        .references
+        .iter()
+        .map(|r| format!("{}: {}", r.id, r.path))
+        .collect();
     let context_mode_enabled = args.context_mode;
     let thinking_level_c = thinking_level;
     let recovery_for_tasks = recovery.clone();
+    let owner_for_tasks = owner.clone();
+    let team_instance_for_tasks = team_instance_id.clone();
+    let team_max_active_for_tasks = team_max_active;
     let layerfs_run_exec = layerfs_run.clone();
-    let executor: Arc<dyn forge_execution::TaskExecutor> = Arc::new(forge_execution::AsyncFnExecutor(move |task: Task| {
+    let executor: Arc<dyn forge_execution::TaskExecutor> = Arc::new(
+        forge_execution::AsyncFnExecutor(move |task: Task| {
             let context_mode = context_mode_enabled;
             let thinking_level = thinking_level_c.clone();
             let rt = rt.clone();
@@ -652,15 +846,25 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             let task_assignments = task_assignments.clone();
             let cli_model_explicit = cli_model_explicit;
             let recovery = recovery_for_tasks.clone();
+            let lease_owner = owner_for_tasks.clone();
+            let team_instance_id_c = team_instance_for_tasks.clone();
+            let team_max_active_c = team_max_active_for_tasks;
             let generation = generation;
             let layerfs_run = layerfs_run_exec.clone();
             let verify_nodes_level = verify_nodes_level;
             async move {
                 let task_id = task.id.to_string();
-                let mut task_persistence = TaskPersistence::start(storage.clone(), &task);
-                if let Err(err) = recovery.checkpoint(
+                let mut task_persistence = match TaskPersistence::start(storage.clone(), &task) {
+                    Ok(persistence) => persistence,
+                    Err(err) => {
+                        eprintln!("[team][{task_id}] {err}");
+                        return TaskStatus::Failed;
+                    }
+                };
+                if let Err(err) = recovery.checkpoint_fenced(
                     run_id.as_str(),
-                    Some(generation),
+                    &lease_owner,
+                    generation,
                     "task_started",
                     Some(task_id.as_str()),
                     None,
@@ -697,7 +901,10 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                                 Ok(ws) => Some(ws),
                                 Err(err) => {
                                     eprintln!("[team][{task_id}] verification workspace fork failed: {err}");
-                                    task_persistence.finish(TaskStatus::Failed);
+                                    let _ = finish_task_status(
+                                        &mut task_persistence,
+                                        TaskStatus::Failed,
+                                    );
                                     return TaskStatus::Failed;
                                 }
                             },
@@ -706,7 +913,10 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     } else {
                         None
                     };
-                    let verify_root = verify_ws.as_ref().map(|ws| ws.path.clone()).unwrap_or_else(|| root.clone());
+                    let verify_root = verify_ws
+                        .as_ref()
+                        .map(|ws| ws.path.clone())
+                        .unwrap_or_else(|| root.clone());
                     let plan = match engine.plan(&verify_root, level, &[]) {
                         Ok(p) => p,
                         Err(err) => {
@@ -714,32 +924,44 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                             if let (Some(ws), Some(run)) = (&verify_ws, layerfs_run.as_ref()) {
                                 run.abort_task(ws).await;
                             }
-                            task_persistence.finish(TaskStatus::Failed);
+                            let _ = finish_task_status(&mut task_persistence, TaskStatus::Failed);
                             return TaskStatus::Failed;
                         }
                     };
-                    let result =
-                        engine.execute(&verify_root, &plan, Some(project_id_c.as_str()), Some(run_id.as_str())).await;
+                    let result = engine
+                        .execute(
+                            &verify_root,
+                            &plan,
+                            Some(project_id_c.as_str()),
+                            Some(run_id.as_str()),
+                        )
+                        .await;
                     if let (Some(ws), Some(run)) = (&verify_ws, layerfs_run.as_ref()) {
                         run.abort_task(ws).await;
                     }
                     match result {
                         Ok(res) if res.outcome == VerificationOutcome::Passed => {
                             eprintln!("[team][{task_id}] verification {} passed", level.as_str());
-                            task_persistence.finish(TaskStatus::Succeeded);
-                            return TaskStatus::Succeeded;
+                            return finish_task_status(
+                                &mut task_persistence,
+                                TaskStatus::Succeeded,
+                            );
                         }
                         Ok(res) => {
-                            eprintln!("[team][{task_id}] verification {} {}", level.as_str(), res.outcome.as_str());
+                            eprintln!(
+                                "[team][{task_id}] verification {} {}",
+                                level.as_str(),
+                                res.outcome.as_str()
+                            );
                             if let Some(feedback) = &res.feedback {
                                 eprintln!("[team][{task_id}] {}", feedback.format_for_prompt());
                             }
-                            task_persistence.finish(TaskStatus::Failed);
+                            let _ = finish_task_status(&mut task_persistence, TaskStatus::Failed);
                             return TaskStatus::Failed;
                         }
                         Err(err) => {
                             eprintln!("[team][{task_id}] verification error: {err}");
-                            task_persistence.finish(TaskStatus::Failed);
+                            let _ = finish_task_status(&mut task_persistence, TaskStatus::Failed);
                             return TaskStatus::Failed;
                         }
                     }
@@ -758,13 +980,14 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                             }
                             Err(err) => {
                                 eprintln!("[team][{task_id}] layerfs fork failed: {err}");
-                                task_persistence.finish(TaskStatus::Failed);
+                                let _ =
+                                    finish_task_status(&mut task_persistence, TaskStatus::Failed);
                                 return TaskStatus::Failed;
                             }
                         },
                         None => {
                             eprintln!("[team][{task_id}] layerfs isolation requested but no layerfs run is active");
-                            task_persistence.finish(TaskStatus::Failed);
+                            let _ = finish_task_status(&mut task_persistence, TaskStatus::Failed);
                             return TaskStatus::Failed;
                         }
                     }
@@ -780,12 +1003,20 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 } else if let Some(ctx) = &agent_ctx {
                     format!("agent:{}", ctx.agent_id)
                 } else {
-                    affinity_map.get(&task_id).cloned().unwrap_or_else(|| forge_execution::affinity_key(&task))
+                    affinity_map
+                        .get(&task_id)
+                        .cloned()
+                        .unwrap_or_else(|| forge_execution::affinity_key(&task))
                 };
                 let handoffs_for_task: Vec<forge_intelligence::StructuredHandoff> = summaries
                     .lock()
                     .ok()
-                    .map(|map| task.dependencies.iter().filter_map(|dep| map.get(dep.as_str()).cloned()).collect())
+                    .map(|map| {
+                        task.dependencies
+                            .iter()
+                            .filter_map(|dep| map.get(dep.as_str()).cloned())
+                            .collect()
+                    })
                     .unwrap_or_default();
                 let contract_lines: Vec<String> = contracts_state
                     .lock()
@@ -802,7 +1033,11 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                                     c.contract.owner.clone().unwrap_or_else(|| "-".into()),
                                     c.ready,
                                     c.contract.paths.join(","),
-                                    c.contract.description.as_ref().map(|d| format!(" — {d}")).unwrap_or_default()
+                                    c.contract
+                                        .description
+                                        .as_ref()
+                                        .map(|d| format!(" — {d}"))
+                                        .unwrap_or_default()
                                 )
                             })
                             .collect()
@@ -823,9 +1058,17 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 let fact_lines: Vec<String> = facts
                     .lock()
                     .ok()
-                    .map(|store| store.verified().iter().take(12).map(|f| f.statement.clone()).collect())
+                    .map(|store| {
+                        store
+                            .verified()
+                            .iter()
+                            .take(12)
+                            .map(|f| f.statement.clone())
+                            .collect()
+                    })
                     .unwrap_or_default();
-                let mut pack = forge_context::ContextPack::new(format!("Task {task_id}: {}", task.objective));
+                let mut pack =
+                    forge_context::ContextPack::new(format!("Task {task_id}: {}", task.objective));
                 pack.acceptance = acceptance_map.get(&task_id).cloned().unwrap_or_default();
                 pack.owned_files = task.scope.write.clone();
                 pack.contracts = contract_lines;
@@ -842,7 +1085,11 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 let mut notes = vec![format!(
                     "Workspace: {} ({})",
                     task_root.display(),
-                    if layerfs_task.is_some() { "isolated LayerFS workspace" } else { "shared workspace" }
+                    if layerfs_task.is_some() {
+                        "isolated LayerFS workspace"
+                    } else {
+                        "shared workspace"
+                    }
                 )];
                 if let Some(ctx) = &agent_ctx {
                     notes.push(format!(
@@ -870,7 +1117,10 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     })
                     .collect();
                 if !team_notes.is_empty() {
-                    notes.push(format!("Team notes from other tasks:\n{}", team_notes.join("\n")));
+                    notes.push(format!(
+                        "Team notes from other tasks:\n{}",
+                        team_notes.join("\n")
+                    ));
                 }
                 notes.push(
                     "Share findings or blockers with other tasks via team_publish; read teammates' notes with team_inbox."
@@ -890,21 +1140,19 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 let worker_id = assignment.worker_id.clone();
                 let session_id = worker_id.clone();
                 let invocation_id = format!("inv-{}", task_id);
-                let gateway = match ToolGateway::new(&task_root, policy.clone())
-                    .map(|g| {
-                        g.with_storage(storage.clone(), Some(run_id.clone()))
-                            .with_write_scope(task.scope.write.clone())
-                            .with_context_mode(context_mode)
-                            .with_context_scope(root.to_string_lossy().into_owned())
-                            .with_team_channel(format!("team:{run_id}"), task_id.clone())
-                            .with_environment(
-                                env_config.clone(),
-                                env_references.clone(),
-                                env_supervisor.clone(),
-                                Some(env_resources.clone()),
-                            )
-                    })
-                {
+                let gateway = match ToolGateway::new(&task_root, policy.clone()).map(|g| {
+                    g.with_storage(storage.clone(), Some(run_id.clone()))
+                        .with_write_scope(task.scope.write.clone())
+                        .with_context_mode(context_mode)
+                        .with_context_scope(root.to_string_lossy().into_owned())
+                        .with_team_channel(format!("team:{run_id}"), task_id.clone())
+                        .with_environment(
+                            env_config.clone(),
+                            env_references.clone(),
+                            env_supervisor.clone(),
+                            Some(env_resources.clone()),
+                        )
+                }) {
                     Ok(g) => Arc::new(g),
                     Err(err) => {
                         eprintln!("[team][{task_id}] gateway error: {err}");
@@ -916,11 +1164,15 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                                 run.abort_task(ws).await;
                             }
                         }
-                        task_persistence.finish(TaskStatus::Failed);
+                        let _ = finish_task_status(&mut task_persistence, TaskStatus::Failed);
                         return TaskStatus::Failed;
                     }
                 };
-                router.register(&session_id, gateway);
+                if let Err(err) = router.register(&session_id, gateway.clone()) {
+                    eprintln!("[team][{task_id}] gateway registration failed: {err}");
+                    let _ = finish_task_status(&mut task_persistence, TaskStatus::Failed);
+                    return TaskStatus::Failed;
+                }
                 let knowledge = forge_knowledge::KnowledgeService::new(knowledge_storage);
                 if let Ok((_fragment, experience_ids, knowledge_ids)) =
                     knowledge.context_fragment_with_refs(Some(project_id_c.as_str()), 4)
@@ -935,22 +1187,31 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     }
                 }
                 let tier = model_tier_for_kind(task.kind.as_str());
-                let chosen_candidate = model_router.lock().ok().and_then(|router| router.choose(tier));
+                let chosen_candidate = model_router
+                    .lock()
+                    .ok()
+                    .and_then(|router| router.choose(tier));
                 let mut chosen_model = chosen_candidate
                     .as_ref()
                     .and_then(|c| model_ref(&c.provider, &c.id))
                     .or(model.clone());
                 if !cli_model_explicit {
                     if let Some(ctx) = &agent_ctx {
-                        if let (Some(provider), Some(model_id)) = (&ctx.model_provider, &ctx.model_model) {
+                        if let (Some(provider), Some(model_id)) =
+                            (&ctx.model_provider, &ctx.model_model)
+                        {
                             if let Some(bound) = model_ref(provider, model_id) {
                                 chosen_model = Some(bound);
                             }
                         }
                     }
                 }
-                let session_alive = live_sessions.lock().map(|set| set.contains(&session_id)).unwrap_or(false);
-                let reuse_existing = assignment.kind == forge_intelligence::AssignmentKind::Reused && session_alive;
+                let session_alive = live_sessions
+                    .lock()
+                    .map(|set| set.contains(&session_id))
+                    .unwrap_or(false);
+                let reuse_existing =
+                    assignment.kind == forge_intelligence::AssignmentKind::Reused && session_alive;
                 let agent_preamble = agent_ctx
                     .as_ref()
                     .map(|ctx| {
@@ -972,6 +1233,32 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     .unwrap_or_else(|| TOOL_NAMES.iter().map(|s| s.to_string()).collect());
                 if context_mode {
                     forge_tools::extend_context_tools(&mut session_tools, false);
+                }
+                if let (Some(team_instance_id), Some(instance_id)) = (
+                    &team_instance_id_c,
+                    agent_ctx.as_ref().and_then(|c| c.instance_id.clone()),
+                ) {
+                    let max_active = team_max_active_c.unwrap_or(1);
+                    loop {
+                        match storage.claim_team_slot(
+                            team_instance_id,
+                            &instance_id,
+                            max_active,
+                            Some(task_id.as_str()),
+                            now_millis(),
+                        ) {
+                            Ok(true) => break,
+                            Ok(false) => {
+                                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                            }
+                            Err(err) => {
+                                eprintln!("[team][{task_id}] team slot claim failed: {err}");
+                                let _ =
+                                    finish_task_status(&mut task_persistence, TaskStatus::Failed);
+                                return TaskStatus::Failed;
+                            }
+                        }
+                    }
                 }
                 if !reuse_existing {
                     let _ = rt.close_session(&session_id).await;
@@ -998,7 +1285,9 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         .await;
                     if let Err(err) = created {
                         eprintln!("[team][{task_id}] create session failed: {err}");
-                        if let Some(instance_id) = agent_ctx.as_ref().and_then(|c| c.instance_id.as_deref()) {
+                        if let Some(instance_id) =
+                            agent_ctx.as_ref().and_then(|c| c.instance_id.as_deref())
+                        {
                             let _ = storage.update_agent_instance_status(
                                 instance_id,
                                 AgentInstanceStatus::Failed,
@@ -1006,7 +1295,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                                 now_millis(),
                             );
                         }
-                        router.unregister(&session_id);
+                        router.unregister_if(&session_id, &gateway);
                         if let Ok(mut pool) = worker_pool.lock() {
                             pool.complete(&worker_id, false, 0);
                         }
@@ -1015,7 +1304,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                                 run.abort_task(ws).await;
                             }
                         }
-                        task_persistence.finish(TaskStatus::Failed);
+                        let _ = finish_task_status(&mut task_persistence, TaskStatus::Failed);
                         return TaskStatus::Failed;
                     }
                     if let Ok(mut set) = live_sessions.lock() {
@@ -1030,7 +1319,11 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                             Some(task_id.as_str()),
                             now_millis(),
                         );
-                        let _ = storage.set_agent_instance_session(instance_id, Some(session_id.as_str()), now_millis());
+                        let _ = storage.set_agent_instance_session(
+                            instance_id,
+                            Some(session_id.as_str()),
+                            now_millis(),
+                        );
                     }
                     eprintln!(
                         "[team][{task_id}] agent={}@{} instance={}",
@@ -1046,7 +1339,9 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 let mut events = rt.subscribe();
                 if let Err(err) = rt.prompt(&session_id, &invocation_id, &prompt).await {
                     eprintln!("[team][{task_id}] prompt failed: {err}");
-                    if let Some(instance_id) = agent_ctx.as_ref().and_then(|c| c.instance_id.as_deref()) {
+                    if let Some(instance_id) =
+                        agent_ctx.as_ref().and_then(|c| c.instance_id.as_deref())
+                    {
                         let _ = storage.update_agent_instance_status(
                             instance_id,
                             AgentInstanceStatus::Failed,
@@ -1058,7 +1353,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     if let Ok(mut set) = live_sessions.lock() {
                         set.remove(&session_id);
                     }
-                    router.unregister(&session_id);
+                    router.unregister_if(&session_id, &gateway);
                     if let Ok(mut pool) = worker_pool.lock() {
                         pool.complete(&worker_id, false, estimated_tokens);
                     }
@@ -1067,7 +1362,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                             run.abort_task(ws).await;
                         }
                     }
-                    task_persistence.finish(TaskStatus::Failed);
+                    let _ = finish_task_status(&mut task_persistence, TaskStatus::Failed);
                     return TaskStatus::Failed;
                 }
                 let mut status = TaskStatus::Succeeded;
@@ -1077,7 +1372,8 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 let mut submitted_status: Option<String> = None;
                 let mut edit_files: Vec<String> = Vec::new();
                 let mut tool_paths: HashMap<String, String> = HashMap::new();
-                let mut progress = forge_intelligence::ProgressTracker::new(progress_policy.clone());
+                let mut progress =
+                    forge_intelligence::ProgressTracker::new(progress_policy.clone());
                 let mut no_progress_message: Option<String> = None;
                 loop {
                     let event = match events.recv().await {
@@ -1089,7 +1385,9 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         }
                     };
                     let p = &event.params;
-                    if event_field(p, "sessionId") != session_id || event_field(p, "invocationId") != invocation_id {
+                    if event_field(p, "sessionId") != session_id
+                        || event_field(p, "invocationId") != invocation_id
+                    {
                         continue;
                     }
                     match event.method.as_str() {
@@ -1105,7 +1403,9 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                             if matches!(name, "write_file" | "edit_file") {
                                 if let (Some(call_id), Some(path)) = (
                                     p.get("toolCallId").and_then(|v| v.as_str()),
-                                    p.get("arguments").and_then(|a| a.get("path")).and_then(|v| v.as_str()),
+                                    p.get("arguments")
+                                        .and_then(|a| a.get("path"))
+                                        .and_then(|v| v.as_str()),
                                 ) {
                                     tool_paths.insert(call_id.to_string(), path.to_string());
                                 }
@@ -1119,27 +1419,49 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                                     submitted_status = Some(status.to_string());
                                 }
                             }
-                            let args = p.get("arguments").cloned().unwrap_or(Value::Null).to_string();
+                            let args = p
+                                .get("arguments")
+                                .cloned()
+                                .unwrap_or(Value::Null)
+                                .to_string();
                             let truncated: String = args.chars().take(160).collect();
-                            let ellipsis = if args.chars().count() > 160 { "…" } else { "" };
+                            let ellipsis = if args.chars().count() > 160 {
+                                "…"
+                            } else {
+                                ""
+                            };
                             eprintln!("[team][{task_id}] → {} {}{}", name, truncated, ellipsis);
                         }
                         "agent.usage" => {
                             if let Some(usage) = p.get("usage") {
-                                let input = usage.get("input").and_then(|v| v.as_u64()).unwrap_or(0);
-                                let output = usage.get("output").and_then(|v| v.as_u64()).unwrap_or(0);
-                                let cache_read = usage.get("cacheRead").and_then(|v| v.as_u64()).unwrap_or(0);
-                                let cache_write = usage.get("cacheWrite").and_then(|v| v.as_u64()).unwrap_or(0);
+                                let input =
+                                    usage.get("input").and_then(|v| v.as_u64()).unwrap_or(0);
+                                let output =
+                                    usage.get("output").and_then(|v| v.as_u64()).unwrap_or(0);
+                                let cache_read =
+                                    usage.get("cacheRead").and_then(|v| v.as_u64()).unwrap_or(0);
+                                let cache_write = usage
+                                    .get("cacheWrite")
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(0);
                                 requests += 1;
                                 max_input = max_input.max(input);
                                 total_input += input;
                                 total_output += output;
                                 total_cache_read += cache_read;
                                 total_cache_write += cache_write;
-                                let latency = p.pointer("/timing/totalMs").and_then(|v| v.as_u64()).unwrap_or(0);
+                                let latency = p
+                                    .pointer("/timing/totalMs")
+                                    .and_then(|v| v.as_u64())
+                                    .unwrap_or(0);
                                 eprintln!("[team][{task_id}] usage in={input} out={output} cache_read={cache_read} cache_write={cache_write} latency_ms={latency}");
                             }
-                            record_model_usage(&span_storage, run_id.as_str(), Some(task_id.as_str()), p);
+                            record_model_usage(
+                                &span_storage,
+                                run_id.as_str(),
+                                Some(task_id.as_str()),
+                                p,
+                            );
                             record_model_observation(&model_router, chosen_candidate.as_ref(), p);
                             match progress.record_request() {
                                 forge_intelligence::ProgressVerdict::Warn(msg) => {
@@ -1157,11 +1479,13 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         }
                         "agent.toolFinished" => {
                             let name = event_field(p, "name");
-                            let is_error = p.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
+                            let is_error =
+                                p.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
                             if !is_error && (name == "write_file" || name == "edit_file") {
                                 edit_calls += 1;
                                 progress.record_edit();
-                                if let Some(call_id) = p.get("toolCallId").and_then(|v| v.as_str()) {
+                                if let Some(call_id) = p.get("toolCallId").and_then(|v| v.as_str())
+                                {
                                     if let Some(path) = tool_paths.remove(call_id) {
                                         if !edit_files.contains(&path) {
                                             edit_files.push(path);
@@ -1186,7 +1510,11 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 if status == TaskStatus::Succeeded {
                     status = apply_submitted_status(status, submitted_status.as_deref());
                     if status != TaskStatus::Succeeded {
-                        eprintln!("[team][{task_id}] {}: worker reported {}", status.as_str(), submitted_status.as_deref().unwrap_or(""));
+                        eprintln!(
+                            "[team][{task_id}] {}: worker reported {}",
+                            status.as_str(),
+                            submitted_status.as_deref().unwrap_or("")
+                        );
                     }
                 }
                 if status == TaskStatus::Succeeded && completed_without_edits(&task, edit_calls) {
@@ -1237,14 +1565,19 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                                             Err(err) => {
                                                 eprintln!("[team][{task_id}] shift-left verification error: {err}");
                                                 status = TaskStatus::Failed;
-                                                summary_last = format!("shift-left verification error: {err}");
+                                                summary_last =
+                                                    format!("shift-left verification error: {err}");
                                                 summary_all = summary_last.clone();
                                             }
                                         }
                                     }
                                     if status == TaskStatus::Succeeded {
-                                        if let Err(err) = run.merge_task(ws, &format!("task {task_id}")).await {
-                                            eprintln!("[team][{task_id}] layerfs merge failed: {err}");
+                                        if let Err(err) =
+                                            run.merge_task(ws, &format!("task {task_id}")).await
+                                        {
+                                            eprintln!(
+                                                "[team][{task_id}] layerfs merge failed: {err}"
+                                            );
                                             status = TaskStatus::Failed;
                                             summary_last = format!("layerfs merge failed: {err}");
                                             summary_all = summary_last.clone();
@@ -1281,7 +1614,10 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         .await
                         {
                             Ok(None) => {
-                                eprintln!("[team][{task_id}] shift-left verification {} passed/skipped", level.as_str());
+                                eprintln!(
+                                    "[team][{task_id}] shift-left verification {} passed/skipped",
+                                    level.as_str()
+                                );
                             }
                             Ok(Some(feedback)) => {
                                 eprintln!("[team][{task_id}] {feedback}");
@@ -1298,10 +1634,25 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         }
                     }
                 }
-                task_persistence.finish(status);
-                if let Err(err) = recovery.checkpoint(
+                if let Err(err) = task_persistence.finish(status) {
+                    eprintln!("[team][{task_id}] {err}");
+                    let save_note = format!("结果保存失败: {err}");
+                    summary_last = if summary_last.trim().is_empty() {
+                        save_note.clone()
+                    } else {
+                        format!("{}; {save_note}", summary_last.trim())
+                    };
+                    summary_all = if summary_all.trim().is_empty() {
+                        save_note
+                    } else {
+                        format!("{}; {save_note}", summary_all.trim())
+                    };
+                    status = TaskStatus::Failed;
+                }
+                if let Err(err) = recovery.checkpoint_fenced(
                     run_id.as_str(),
-                    Some(generation),
+                    &lease_owner,
+                    generation,
                     "task_finished",
                     Some(task_id.as_str()),
                     None,
@@ -1318,7 +1669,11 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     }
                     if !trimmed.is_empty() {
                         store.add(
-                            &format!("Task {task_id} {}: {}", status.as_str(), trimmed.chars().take(240).collect::<String>()),
+                            &format!(
+                                "Task {task_id} {}: {}",
+                                status.as_str(),
+                                trimmed.chars().take(240).collect::<String>()
+                            ),
                             &format!("task:{task_id}"),
                             status == TaskStatus::Succeeded,
                             edit_files.clone(),
@@ -1332,8 +1687,15 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     if status == TaskStatus::Succeeded {
                         let ready = registry.mark_ready_for_task(&task_id);
                         if !ready.is_empty() {
-                            let consumers: Vec<String> = ready.iter().flat_map(|id| registry.consumers_of(id)).collect();
-                            eprintln!("[team][{task_id}] contracts ready: {} (consumers: {})", ready.join(","), consumers.join(","));
+                            let consumers: Vec<String> = ready
+                                .iter()
+                                .flat_map(|id| registry.consumers_of(id))
+                                .collect();
+                            eprintln!(
+                                "[team][{task_id}] contracts ready: {} (consumers: {})",
+                                ready.join(","),
+                                consumers.join(",")
+                            );
                         }
                     }
                     if let Ok(json) = serde_json::to_string_pretty(&*registry) {
@@ -1347,7 +1709,11 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     changed_files: edit_files.clone(),
                     contracts: contract_ids,
                     evidence: vec![],
-                    open_issues: if status == TaskStatus::Succeeded { vec![] } else { vec![trimmed.chars().take(240).collect()] },
+                    open_issues: if status == TaskStatus::Succeeded {
+                        vec![]
+                    } else {
+                        vec![trimmed.chars().take(240).collect()]
+                    },
                     verification: None,
                 };
                 let handoff_dir = run_dir.join("handoffs");
@@ -1367,11 +1733,20 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         } else {
                             AgentInstanceStatus::Failed
                         };
-                        let _ = storage.update_agent_instance_status(instance_id, final_status, None, now_millis());
+                        let _ = storage.update_agent_instance_status(
+                            instance_id,
+                            final_status,
+                            None,
+                            now_millis(),
+                        );
                     }
                 }
                 if let Ok(mut pool) = worker_pool.lock() {
-                    pool.complete(&worker_id, status == TaskStatus::Succeeded, max_input.max(estimated_tokens as u64) as usize);
+                    pool.complete(
+                        &worker_id,
+                        status == TaskStatus::Succeeded,
+                        max_input.max(estimated_tokens as u64) as usize,
+                    );
                 }
                 let keep_session = status == TaskStatus::Succeeded && layerfs_task.is_none();
                 if !keep_session {
@@ -1379,7 +1754,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     if let Ok(mut set) = live_sessions.lock() {
                         set.remove(&session_id);
                     }
-                    router.unregister(&session_id);
+                    router.unregister_if(&session_id, &gateway);
                 }
                 eprintln!(
                     "[team][{task_id}] metrics worker={worker_id} elapsed_ms={} requests={} max_in={} total_in={} total_out={} cache_read={} cache_write={}",
@@ -1391,14 +1766,30 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     total_cache_read,
                     total_cache_write
                 );
-                eprintln!("[team][{task_id}] {} {}", status.as_str(), trimmed.chars().take(400).collect::<String>().replace('\n', " "));
+                eprintln!(
+                    "[team][{task_id}] {} {}",
+                    status.as_str(),
+                    trimmed
+                        .chars()
+                        .take(400)
+                        .collect::<String>()
+                        .replace('\n', " ")
+                );
                 status
             }
-    }));
+        }),
+    );
     let (scheduler, actor) = forge_execution::SchedulerHandle::spawn();
     let actor_task = tokio::spawn(actor.run());
     let final_graph = scheduler
-        .submit(graph, SchedulerConfig { max_concurrent: args.max_agents, resources: args.resources.clone() }, executor)
+        .submit(
+            graph,
+            SchedulerConfig {
+                max_concurrent: effective_max_agents,
+                resources: args.resources.clone(),
+            },
+            executor,
+        )
         .await
         .map_err(|e| e.to_string())?;
     scheduler.shutdown().await;
@@ -1416,7 +1807,12 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         println!("{}\t{}\t{}", task.id, task.status.as_str(), task.objective);
         if task.status != TaskStatus::Succeeded {
             failures += 1;
-            remaining_tasks.push(format!("{}: {} ({})", task.id, task.objective, task.status.as_str()));
+            remaining_tasks.push(format!(
+                "{}: {} ({})",
+                task.id,
+                task.objective,
+                task.status.as_str()
+            ));
         }
     }
     if let Some(run) = layerfs_run.as_ref() {
@@ -1440,8 +1836,24 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     if failures == 0 {
         if let Some(level) = args.verify {
             let _ = forge.runs.transition(&mut run, RunStatus::Verifying);
-            let passed = run_verification(&forge, &root, level, &[], project.id.as_str(), run.id.as_str(), true).await?;
-            let _ = forge.runs.transition(&mut run, if passed { RunStatus::Completed } else { RunStatus::Failed });
+            let passed = run_verification(
+                &forge,
+                &root,
+                level,
+                &[],
+                project.id.as_str(),
+                run.id.as_str(),
+                true,
+            )
+            .await?;
+            let _ = forge.runs.transition(
+                &mut run,
+                if passed {
+                    RunStatus::Completed
+                } else {
+                    RunStatus::Failed
+                },
+            );
             if !passed {
                 exit_code = 1;
             }
@@ -1458,9 +1870,10 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
         }
     }
     let final_status = run.status.as_str().to_string();
-    if let Err(err) = recovery.finish(
+    if let Err(err) = recovery.finish_fenced(
         run.id.as_str(),
-        Some(generation),
+        &owner,
+        generation,
         &final_status,
         &final_status,
         &json!({"failures": failures, "status": final_status}),
@@ -1497,10 +1910,12 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
             eprintln!("[team] mission handoff failed: {err}");
         }
     }
-    eprintln!("[team] run {} finished with {} failure(s)", run.id, failures);
+    eprintln!(
+        "[team] run {} finished with {} failure(s)",
+        run.id, failures
+    );
     Ok(exit_code)
 }
-
 
 pub(crate) async fn cmd_benchmark(args: Vec<String>) -> Result<i32, String> {
     let mut fixture_dir = None;
@@ -1532,15 +1947,23 @@ pub(crate) async fn cmd_benchmark(args: Vec<String>) -> Result<i32, String> {
         let mut passed = 0u32;
         let mut total_ms = 0u64;
         for _ in 0..repetitions {
-            let outcome = forge_evaluation::run_variant(Some(forge.storage.clone()), &fixture, variant).await?;
+            let outcome =
+                forge_evaluation::run_variant(Some(forge.storage.clone()), &fixture, variant)
+                    .await?;
             total_ms += outcome.duration_ms;
             if outcome.success {
                 passed += 1;
             } else {
-                eprintln!("[benchmark][{}] attempt failed: {}", outcome.variant_id, outcome.output_tail);
+                eprintln!(
+                    "[benchmark][{}] attempt failed: {}",
+                    outcome.variant_id, outcome.output_tail
+                );
                 for check in &outcome.checks {
                     if !check.success {
-                        eprintln!("[benchmark][{}] check {} failed: {}", outcome.variant_id, check.id, check.output_tail);
+                        eprintln!(
+                            "[benchmark][{}] check {} failed: {}",
+                            outcome.variant_id, check.id, check.output_tail
+                        );
                     }
                 }
             }

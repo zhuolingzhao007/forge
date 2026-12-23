@@ -2,7 +2,17 @@ use super::*;
 use crate::helpers::*;
 
 impl ToolGateway {
-    pub(crate) async fn approve_write(&self, tool: &str, path: &str, summary: &str) -> Result<(), ToolFailure> {
+    pub(crate) async fn approve_write(
+        &self,
+        tool: &str,
+        path: &str,
+        summary: &str,
+    ) -> Result<(), ToolFailure> {
+        if let Some(guard) = &self.write_guard {
+            guard
+                .check_write(tool, path)
+                .map_err(|reason| ToolFailure::new("WRITE_BLOCKED", reason))?;
+        }
         if matches!(&self.policy, WritePolicy::Ask(_))
             && tool != "run_command"
             && !path.is_empty()
@@ -26,13 +36,20 @@ impl ToolGateway {
                 if gate.approve(&request).await {
                     Ok(())
                 } else {
-                    Err(ToolFailure::new("APPROVAL_DENIED", format!("user rejected {tool} on {path}")))
+                    Err(ToolFailure::new(
+                        "APPROVAL_DENIED",
+                        format!("user rejected {tool} on {path}"),
+                    ))
                 }
             }
         }
     }
 
-    pub(crate) async fn write_file(&self, args: Value, session_id: &str) -> Result<ToolExecuteResult, ToolFailure> {
+    pub(crate) async fn write_file(
+        &self,
+        args: Value,
+        session_id: &str,
+    ) -> Result<ToolExecuteResult, ToolFailure> {
         let args: WriteArgs = serde_json::from_value(args)
             .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("write_file: {e}")))?;
         let resolved = self.resolve_for_write(&args.path)?;
@@ -61,14 +78,27 @@ impl ToolGateway {
         } else {
             None
         };
-        self.approve_write("write_file", &rel, &format!("write {} ({} bytes)", rel, args.content.len())).await?;
+        self.approve_write(
+            "write_file",
+            &rel,
+            &format!("write {} ({} bytes)", rel, args.content.len()),
+        )
+        .await?;
         if let Some(parent) = resolved.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
+            std::fs::create_dir_all(parent)
+                .map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
         }
         let after_hash = hash_text(&args.content);
         self.checkpoint_before_write(&rel, "write_file");
-        let intent = self.begin_edit_intent("write_file", &rel, current.as_deref(), &after_hash, session_id);
-        std::fs::write(&resolved, &args.content).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
+        let intent = self.begin_edit_intent(
+            "write_file",
+            &rel,
+            current.as_deref(),
+            &after_hash,
+            session_id,
+        );
+        std::fs::write(&resolved, &args.content)
+            .map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
         self.finish_edit(intent, &rel, &after_hash);
         if let Ok(mut probes) = self.probes.lock() {
             probes.note_edit();
@@ -80,11 +110,18 @@ impl ToolGateway {
         ))
     }
 
-    pub(crate) async fn edit_file(&self, args: Value, session_id: &str) -> Result<ToolExecuteResult, ToolFailure> {
+    pub(crate) async fn edit_file(
+        &self,
+        args: Value,
+        session_id: &str,
+    ) -> Result<ToolExecuteResult, ToolFailure> {
         let args: EditArgs = serde_json::from_value(args)
             .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("edit_file: {e}")))?;
         if args.edits.is_empty() {
-            return Err(ToolFailure::new("INVALID_ARGS", "edit_file requires at least one edit"));
+            return Err(ToolFailure::new(
+                "INVALID_ARGS",
+                "edit_file requires at least one edit",
+            ));
         }
         let resolved = self.resolve_existing(&args.path)?;
         self.ensure_not_reference(&resolved)?;
@@ -100,7 +137,10 @@ impl ToolGateway {
         let mut updated = original.clone();
         for (index, edit) in args.edits.iter().enumerate() {
             if edit.old_text.is_empty() {
-                return Err(ToolFailure::new("INVALID_ARGS", format!("edit {index} has empty old_text")));
+                return Err(ToolFailure::new(
+                    "INVALID_ARGS",
+                    format!("edit {index} has empty old_text"),
+                ));
             }
             let Some(pos) = updated.find(&edit.old_text) else {
                 return Err(ToolFailure::new(
@@ -110,11 +150,18 @@ impl ToolGateway {
             };
             updated.replace_range(pos..pos + edit.old_text.len(), &edit.new_text);
         }
-        self.approve_write("edit_file", &rel, &format!("edit {rel} ({} edits)", args.edits.len())).await?;
+        self.approve_write(
+            "edit_file",
+            &rel,
+            &format!("edit {rel} ({} edits)", args.edits.len()),
+        )
+        .await?;
         let after_hash = hash_text(&updated);
         self.checkpoint_before_write(&rel, "edit_file");
-        let intent = self.begin_edit_intent("edit_file", &rel, Some(&original), &after_hash, session_id);
-        std::fs::write(&resolved, &updated).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
+        let intent =
+            self.begin_edit_intent("edit_file", &rel, Some(&original), &after_hash, session_id);
+        std::fs::write(&resolved, &updated)
+            .map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
         self.finish_edit(intent, &rel, &after_hash);
         if let Ok(mut probes) = self.probes.lock() {
             probes.note_edit();
@@ -126,7 +173,11 @@ impl ToolGateway {
         ))
     }
 
-    pub(crate) async fn replace_symbol_body(&self, args: Value, session_id: &str) -> Result<ToolExecuteResult, ToolFailure> {
+    pub(crate) async fn replace_symbol_body(
+        &self,
+        args: Value,
+        session_id: &str,
+    ) -> Result<ToolExecuteResult, ToolFailure> {
         let args: ReplaceSymbolBodyArgs = serde_json::from_value(args)
             .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("replace_symbol_body: {e}")))?;
         let resolved = self.resolve_existing(&args.path)?;
@@ -140,26 +191,37 @@ impl ToolGateway {
                 format!("{rel} changed since it was read (hash mismatch); re-read the file and use its sha256 metadata value (BLAKE3) as expected_hash"),
             ));
         }
-        let (updated, symbol) = forge_codegraph::replace_symbol_body_text(&rel, &original, &args.symbol, &args.body)
-            .map_err(|e| {
-                let message = e.to_string();
-                let code = if message.contains("symbol not found") {
-                    "SYMBOL_NOT_FOUND"
-                } else {
-                    "INVALID_ARGS"
-                };
-                ToolFailure::new(code, format!("replace_symbol_body: {message}"))
-            })?;
+        let (updated, symbol) =
+            forge_codegraph::replace_symbol_body_text(&rel, &original, &args.symbol, &args.body)
+                .map_err(|e| {
+                    let message = e.to_string();
+                    let code = if message.contains("symbol not found") {
+                        "SYMBOL_NOT_FOUND"
+                    } else {
+                        "INVALID_ARGS"
+                    };
+                    ToolFailure::new(code, format!("replace_symbol_body: {message}"))
+                })?;
         self.approve_write(
             "replace_symbol_body",
             &rel,
-            &format!("replace {} body of {} ({})", rel, symbol.name, symbol.stable_key),
+            &format!(
+                "replace {} body of {} ({})",
+                rel, symbol.name, symbol.stable_key
+            ),
         )
         .await?;
         let after_hash = hash_text(&updated);
         self.checkpoint_before_write(&rel, "replace_symbol_body");
-        let intent = self.begin_edit_intent("replace_symbol_body", &rel, Some(&original), &after_hash, session_id);
-        std::fs::write(&resolved, &updated).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
+        let intent = self.begin_edit_intent(
+            "replace_symbol_body",
+            &rel,
+            Some(&original),
+            &after_hash,
+            session_id,
+        );
+        std::fs::write(&resolved, &updated)
+            .map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
         self.finish_edit(intent, &rel, &after_hash);
         if let Ok(mut probes) = self.probes.lock() {
             probes.note_edit();
@@ -181,7 +243,9 @@ impl ToolGateway {
     /// Records the pre-edit state of `rel`: a run-start backup once per file for
     /// undo/review, plus a per-write step entry for multi-step rollback.
     pub(crate) fn checkpoint_before_write(&self, rel: &str, tool: &str) {
-        let (Some(base), Some(run_id)) = (&self.checkpoint_dir, &self.run_id) else { return };
+        let (Some(base), Some(run_id)) = (&self.checkpoint_dir, &self.run_id) else {
+            return;
+        };
         let run_dir = base.join(run_id.as_str());
         let is_first = match self.checkpoint_paths.lock() {
             Ok(mut seen) => seen.insert(rel.to_string()),
@@ -210,13 +274,20 @@ impl ToolGateway {
                 let _ = std::fs::copy(&source, &backup);
             }
         }
-        let Ok(_guard) = self.checkpoint_history_lock.lock() else { return };
+        let Ok(_guard) = self.checkpoint_history_lock.lock() else {
+            return;
+        };
         let history_path = run_dir.join("history.json");
         let mut history: Vec<Value> = std::fs::read_to_string(&history_path)
             .ok()
             .and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok())
             .unwrap_or_default();
-        let step = history.iter().filter_map(|e| e.get("step").and_then(|v| v.as_u64())).max().unwrap_or(0) + 1;
+        let step = history
+            .iter()
+            .filter_map(|e| e.get("step").and_then(|v| v.as_u64()))
+            .max()
+            .unwrap_or(0)
+            + 1;
         if existed {
             let history_dir = run_dir.join("history");
             if std::fs::create_dir_all(&history_dir).is_err() {
@@ -246,7 +317,11 @@ impl ToolGateway {
 
     pub(crate) fn ensure_write_scope(&self, rel: &str) -> Result<(), ToolFailure> {
         if let Some(patterns) = &self.write_scope {
-            if patterns.is_empty() || !patterns.iter().any(|p| forge_domain::paths::path_matches(p, rel)) {
+            if patterns.is_empty()
+                || !patterns
+                    .iter()
+                    .any(|p| forge_domain::paths::path_matches(p, rel))
+            {
                 return Err(ToolFailure::new(
                     "SCOPE_DENIED",
                     format!("{rel} is outside this task's write scope"),

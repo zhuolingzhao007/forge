@@ -39,7 +39,10 @@ impl Storage {
         Ok(changed > 0)
     }
 
-    pub fn insert_verification_result(&self, record: &VerificationResultRecord) -> Result<(), StorageError> {
+    pub fn insert_verification_result(
+        &self,
+        record: &VerificationResultRecord,
+    ) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO verification_results(id, project_id, run_id, outcome, executed_level, plan_json, result_json, created_at)\n             VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
@@ -90,7 +93,10 @@ impl Storage {
         ).optional().map_err(Into::into)
     }
 
-    pub fn list_agent_sessions(&self, limit: usize) -> Result<Vec<AgentSessionRecord>, StorageError> {
+    pub fn list_agent_sessions(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<AgentSessionRecord>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT id, project_id, run_id, workspace_root, session_file, model_provider, model_id, created_at, updated_at\n             FROM agent_sessions ORDER BY updated_at DESC LIMIT ?1",
@@ -111,7 +117,10 @@ impl Storage {
         Ok(mapped.collect::<Result<Vec<_>, _>>()?)
     }
 
-    pub fn latest_plan_revision(&self, run_id: &str) -> Result<Option<(i64, String)>, StorageError> {
+    pub fn latest_plan_revision(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<(i64, String)>, StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
             "SELECT revision, proposal_json FROM plan_revisions WHERE run_id=?1 ORDER BY revision DESC LIMIT 1",
@@ -121,7 +130,6 @@ impl Storage {
         .optional()
         .map_err(Into::into)
     }
-
 
     pub fn next_plan_revision(&self, run_id: &str) -> Result<i64, StorageError> {
         let conn = self.conn.lock().unwrap();
@@ -161,8 +169,8 @@ impl Storage {
     pub fn insert_edit_intent(&self, rec: &EditJournalRecord) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO edit_journal(id, run_id, session_id, tool, path, before_hash, after_hash, status, created_at, updated_at)\n             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-            params![rec.id, rec.run_id, rec.session_id, rec.tool, rec.path, rec.before_hash, rec.after_hash, rec.status, rec.created_at, rec.updated_at],
+            "INSERT INTO edit_journal(id, run_id, session_id, tool, path, workspace_root, before_hash, after_hash, status, created_at, updated_at)\n             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+            params![rec.id, rec.run_id, rec.session_id, rec.tool, rec.path, rec.workspace_root, rec.before_hash, rec.after_hash, rec.status, rec.created_at, rec.updated_at],
         )?;
         Ok(())
     }
@@ -176,7 +184,25 @@ impl Storage {
         Ok(())
     }
 
-    pub fn list_edit_journal(&self, status: Option<&str>) -> Result<Vec<EditJournalRecord>, StorageError> {
+    /// Update only while the row is still an unresolved intent; returns false
+    /// when another reconciler already classified it.
+    pub fn update_edit_status_if_intent(
+        &self,
+        id: &str,
+        status: &str,
+    ) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let changed = conn.execute(
+            "UPDATE edit_journal SET status=?2, updated_at=?3 WHERE id=?1 AND status='intent'",
+            params![id, status, now_millis()],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn list_edit_journal(
+        &self,
+        status: Option<&str>,
+    ) -> Result<Vec<EditJournalRecord>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut rows = Vec::new();
         let mapper = |row: &rusqlite::Row<'_>| {
@@ -186,19 +212,60 @@ impl Storage {
                 session_id: row.get(2)?,
                 tool: row.get(3)?,
                 path: row.get(4)?,
-                before_hash: row.get(5)?,
-                after_hash: row.get(6)?,
-                status: row.get(7)?,
-                created_at: row.get(8)?,
-                updated_at: row.get(9)?,
+                workspace_root: row.get(5)?,
+                before_hash: row.get(6)?,
+                after_hash: row.get(7)?,
+                status: row.get(8)?,
+                created_at: row.get(9)?,
+                updated_at: row.get(10)?,
             })
         };
         if let Some(status) = status {
-            let mut stmt = conn.prepare("SELECT id, run_id, session_id, tool, path, before_hash, after_hash, status, created_at, updated_at FROM edit_journal WHERE status=?1 ORDER BY created_at")?;
-            for r in stmt.query_map(params![status], mapper)? { rows.push(r?); }
+            let mut stmt = conn.prepare("SELECT id, run_id, session_id, tool, path, workspace_root, before_hash, after_hash, status, created_at, updated_at FROM edit_journal WHERE status=?1 ORDER BY created_at")?;
+            for r in stmt.query_map(params![status], mapper)? {
+                rows.push(r?);
+            }
         } else {
-            let mut stmt = conn.prepare("SELECT id, run_id, session_id, tool, path, before_hash, after_hash, status, created_at, updated_at FROM edit_journal ORDER BY created_at")?;
-            for r in stmt.query_map([], mapper)? { rows.push(r?); }
+            let mut stmt = conn.prepare("SELECT id, run_id, session_id, tool, path, workspace_root, before_hash, after_hash, status, created_at, updated_at FROM edit_journal ORDER BY created_at")?;
+            for r in stmt.query_map([], mapper)? {
+                rows.push(r?);
+            }
+        }
+        Ok(rows)
+    }
+
+    pub fn list_edit_journal_for_run(
+        &self,
+        run_id: &str,
+        status: Option<&str>,
+    ) -> Result<Vec<EditJournalRecord>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut rows = Vec::new();
+        let mapper = |row: &rusqlite::Row<'_>| {
+            Ok(EditJournalRecord {
+                id: row.get(0)?,
+                run_id: row.get(1)?,
+                session_id: row.get(2)?,
+                tool: row.get(3)?,
+                path: row.get(4)?,
+                workspace_root: row.get(5)?,
+                before_hash: row.get(6)?,
+                after_hash: row.get(7)?,
+                status: row.get(8)?,
+                created_at: row.get(9)?,
+                updated_at: row.get(10)?,
+            })
+        };
+        if let Some(status) = status {
+            let mut stmt = conn.prepare("SELECT id, run_id, session_id, tool, path, workspace_root, before_hash, after_hash, status, created_at, updated_at FROM edit_journal WHERE run_id=?1 AND status=?2 ORDER BY created_at")?;
+            for r in stmt.query_map(params![run_id, status], mapper)? {
+                rows.push(r?);
+            }
+        } else {
+            let mut stmt = conn.prepare("SELECT id, run_id, session_id, tool, path, workspace_root, before_hash, after_hash, status, created_at, updated_at FROM edit_journal WHERE run_id=?1 ORDER BY created_at")?;
+            for r in stmt.query_map(params![run_id], mapper)? {
+                rows.push(r?);
+            }
         }
         Ok(rows)
     }
@@ -234,17 +301,25 @@ impl Storage {
         ).optional().map_err(Into::into)
     }
 
-    pub fn list_missions(&self, project_id: Option<&str>, limit: usize) -> Result<Vec<MissionRecord>, StorageError> {
+    pub fn list_missions(
+        &self,
+        project_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<MissionRecord>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut out = Vec::new();
         if let Some(pid) = project_id {
             let mut stmt = conn.prepare("SELECT id, project_id, objective, status, milestones_json, decisions_json, unresolved_json, created_at, updated_at FROM legacy_missions WHERE project_id=?1 ORDER BY updated_at DESC LIMIT ?2")?;
             let mapped = stmt.query_map(params![pid, limit as i64], map_mission)?;
-            for r in mapped { out.push(r?); }
+            for r in mapped {
+                out.push(r?);
+            }
         } else {
             let mut stmt = conn.prepare("SELECT id, project_id, objective, status, milestones_json, decisions_json, unresolved_json, created_at, updated_at FROM legacy_missions ORDER BY updated_at DESC LIMIT ?1")?;
             let mapped = stmt.query_map(params![limit as i64], map_mission)?;
-            for r in mapped { out.push(r?); }
+            for r in mapped {
+                out.push(r?);
+            }
         }
         Ok(out)
     }
@@ -307,16 +382,22 @@ impl Storage {
         Ok(mapped.collect::<Result<Vec<_>, _>>()?)
     }
 
-
     pub fn count_evaluation_runs_before(&self, cutoff_ms: i64) -> Result<usize, StorageError> {
         let conn = self.conn.lock().unwrap();
-        let n: i64 = conn.query_row("SELECT COUNT(*) FROM evaluation_runs WHERE created_at < ?1", params![cutoff_ms], |r| r.get(0))?;
+        let n: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM evaluation_runs WHERE created_at < ?1",
+            params![cutoff_ms],
+            |r| r.get(0),
+        )?;
         Ok(n as usize)
     }
 
     pub fn delete_evaluation_runs_before(&self, cutoff_ms: i64) -> Result<usize, StorageError> {
         let conn = self.conn.lock().unwrap();
-        Ok(conn.execute("DELETE FROM evaluation_runs WHERE created_at < ?1", params![cutoff_ms])?)
+        Ok(conn.execute(
+            "DELETE FROM evaluation_runs WHERE created_at < ?1",
+            params![cutoff_ms],
+        )?)
     }
 
     pub fn list_tool_calls(&self, run_id: &str) -> Result<Vec<ToolCallRecord>, StorageError> {
@@ -343,12 +424,17 @@ impl Storage {
         Ok(mapped.collect::<Result<Vec<_>, _>>()?)
     }
 
-    pub fn list_verification_results(&self, run_id: &str) -> Result<Vec<(String, String, String)>, StorageError> {
+    pub fn list_verification_results(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<(String, String, String)>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT outcome, executed_level, result_json FROM verification_results WHERE run_id=?1 ORDER BY created_at",
         )?;
-        let mapped = stmt.query_map(params![run_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        let mapped = stmt.query_map(params![run_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
         Ok(mapped.collect::<Result<Vec<_>, _>>()?)
     }
 }

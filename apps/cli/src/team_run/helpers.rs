@@ -17,7 +17,9 @@ pub(crate) fn normalize_isolation(raw: &str) -> Result<String, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "" | "layerfs" | "layer-fs" | "worktree" => Ok("layerfs".into()),
         "shared" => Ok("shared".into()),
-        other => Err(format!("unsupported isolation '{other}' (expected layerfs or shared)")),
+        other => Err(format!(
+            "unsupported isolation '{other}' (expected layerfs or shared)"
+        )),
     }
 }
 
@@ -31,11 +33,16 @@ pub(crate) async fn shift_left_verify(
     project_id: &str,
     run_id: &str,
 ) -> Result<Option<String>, String> {
-    let plan = engine.plan(workspace, level, changed).map_err(|e| e.to_string())?;
+    let plan = engine
+        .plan(workspace, level, changed)
+        .map_err(|e| e.to_string())?;
     if plan.checks.is_empty() {
         return Ok(None);
     }
-    match engine.execute(workspace, &plan, Some(project_id), Some(run_id)).await {
+    match engine
+        .execute(workspace, &plan, Some(project_id), Some(run_id))
+        .await
+    {
         Ok(res) if res.outcome == VerificationOutcome::Passed => Ok(None),
         Ok(res) => {
             let feedback = res
@@ -43,7 +50,10 @@ pub(crate) async fn shift_left_verify(
                 .as_ref()
                 .map(|f| f.format_for_prompt())
                 .unwrap_or_else(|| res.outcome.as_str().to_string());
-            Ok(Some(format!("shift-left verification {} failed: {feedback}", level.as_str())))
+            Ok(Some(format!(
+                "shift-left verification {} failed: {feedback}",
+                level.as_str()
+            )))
         }
         Err(err) => Err(err.to_string()),
     }
@@ -91,20 +101,35 @@ pub(crate) fn plan_performance_lint(graph: &TaskGraph, plan: &PlanFile) -> Vec<S
     }
     for task in graph.tasks.values() {
         if task.kind == TaskKind::Implement && task.scope.write.is_empty() {
-            warnings.push(format!("task {} is an implement task without a write scope", task.id));
+            warnings.push(format!(
+                "task {} is an implement task without a write scope",
+                task.id
+            ));
         }
     }
     let _ = plan;
     warnings
 }
 
-pub(crate) fn record_model_usage(storage: &Arc<forge_store::Storage>, run_id: &str, task_id: Option<&str>, params: &Value) {
-    let Some(timing) = params.get("timing") else { return };
+pub(crate) fn record_model_usage(
+    storage: &Arc<forge_store::Storage>,
+    run_id: &str,
+    task_id: Option<&str>,
+    params: &Value,
+) {
+    let Some(timing) = params.get("timing") else {
+        return;
+    };
     let total_ms = timing.get("totalMs").and_then(|v| v.as_u64()).unwrap_or(0);
     let started_at_ms = timing
         .get("startedAt")
         .and_then(|v| v.as_u64())
-        .or_else(|| timing.get("startedAt").and_then(|v| v.as_i64()).map(|v| v.max(0) as u64))
+        .or_else(|| {
+            timing
+                .get("startedAt")
+                .and_then(|v| v.as_i64())
+                .map(|v| v.max(0) as u64)
+        })
         .unwrap_or_else(|| (now_millis() as u64).saturating_sub(total_ms));
     let mut attrs = timing.clone();
     attrs["sessionId"] = json!(event_field_value(params, "sessionId"));
@@ -112,7 +137,14 @@ pub(crate) fn record_model_usage(storage: &Arc<forge_store::Storage>, run_id: &s
     if let Some(usage) = params.get("usage") {
         attrs["usage"] = usage.clone();
     }
-    forge_observability::record_model_span(storage, run_id, task_id, started_at_ms, total_ms, attrs);
+    forge_observability::record_model_span(
+        storage,
+        run_id,
+        task_id,
+        started_at_ms,
+        total_ms,
+        attrs,
+    );
 }
 
 pub(crate) fn event_field_value<'a>(params: &'a Value, key: &str) -> &'a str {
@@ -133,7 +165,9 @@ pub(crate) fn looks_like_uuid(value: &str) -> bool {
 /// queries"). Only treat it as the analytics subcommand when the arguments after the
 /// subcommand are the expected run-id UUID(s) plus known flags.
 pub(crate) fn is_run_analytics_invocation(rest: &[String]) -> bool {
-    let Some(sub) = rest.first().map(|s| s.as_str()) else { return false };
+    let Some(sub) = rest.first().map(|s| s.as_str()) else {
+        return false;
+    };
     let required = match sub {
         "profile" | "critical-path" | "waste" | "tools" | "timeline" => 1,
         "compare" => 2,
@@ -190,26 +224,52 @@ pub(crate) fn build_model_router(
     router
 }
 
-pub(crate) fn record_model_observation(router: &Arc<std::sync::Mutex<forge_intelligence::ModelRouter>>, candidate: Option<&forge_intelligence::ModelCandidate>, params: &Value) {
+pub(crate) fn record_model_observation(
+    router: &Arc<std::sync::Mutex<forge_intelligence::ModelRouter>>,
+    candidate: Option<&forge_intelligence::ModelCandidate>,
+    params: &Value,
+) {
     let Some(candidate) = candidate else { return };
-    let Some(timing) = params.get("timing") else { return };
-    let stop_reason = timing.get("stopReason").and_then(|v| v.as_str()).unwrap_or("");
+    let Some(timing) = params.get("timing") else {
+        return;
+    };
+    let stop_reason = timing
+        .get("stopReason")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let observation = forge_intelligence::ModelObservation {
         success: !matches!(stop_reason, "error" | "aborted"),
         latency_ms: timing.get("totalMs").and_then(|v| v.as_u64()).unwrap_or(0),
-        input_tokens: timing.get("inputTokens").and_then(|v| v.as_u64()).unwrap_or(0),
-        output_tokens: timing.get("outputTokens").and_then(|v| v.as_u64()).unwrap_or(0),
-        cache_read_tokens: timing.get("cacheReadTokens").and_then(|v| v.as_u64()).unwrap_or(0),
-        cache_write_tokens: timing.get("cacheWriteTokens").and_then(|v| v.as_u64()).unwrap_or(0),
+        input_tokens: timing
+            .get("inputTokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
+        output_tokens: timing
+            .get("outputTokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
+        cache_read_tokens: timing
+            .get("cacheReadTokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
+        cache_write_tokens: timing
+            .get("cacheWriteTokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0),
         retry: stop_reason == "error",
-        error: timing.get("stopReason").and_then(|v| v.as_str()).map(|s| s.to_string()),
+        error: timing
+            .get("stopReason")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
     };
     if let Ok(mut guard) = router.lock() {
         guard.record(candidate, &observation);
     }
 }
 
-pub(crate) fn progress_policy(config: &forge_environment::ProgressConfig) -> forge_intelligence::ProgressPolicy {
+pub(crate) fn progress_policy(
+    config: &forge_environment::ProgressConfig,
+) -> forge_intelligence::ProgressPolicy {
     forge_intelligence::ProgressPolicy {
         max_identical_probes: config.max_identical_probes,
         max_repeated_failures: config.max_repeated_failures,
@@ -218,7 +278,9 @@ pub(crate) fn progress_policy(config: &forge_environment::ProgressConfig) -> for
     }
 }
 
-pub(crate) fn worker_pool_policy(config: &forge_environment::ExecutionConfig) -> forge_intelligence::ReusePolicy {
+pub(crate) fn worker_pool_policy(
+    config: &forge_environment::ExecutionConfig,
+) -> forge_intelligence::ReusePolicy {
     let env_enabled = std::env::var("FORGE_REUSE_WORKERS")
         .map(|v| !matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "off"))
         .ok();
@@ -286,11 +348,18 @@ pub(crate) fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
             "--data-dir" => data_dir = PathBuf::from(next("--data-dir")?),
             "--plan" => plan_path = Some(PathBuf::from(next("--plan")?)),
             "--resume-run" => resume_run = Some(next("--resume-run")?),
-            "--max-agents" => max_agents = next("--max-agents")?.parse().map_err(|_| "invalid --max-agents".to_string())?,
+            "--max-agents" => {
+                max_agents = next("--max-agents")?
+                    .parse()
+                    .map_err(|_| "invalid --max-agents".to_string())?
+            }
             "--resource" => {
                 let value = next("--resource")?;
                 let (key, cap) = value.split_once('=').ok_or("--resource expects KEY=CAP")?;
-                resources.insert(key.to_string(), cap.parse().map_err(|_| "invalid resource capacity")?);
+                resources.insert(
+                    key.to_string(),
+                    cap.parse().map_err(|_| "invalid resource capacity")?,
+                );
             }
             "--provider" => provider = Some(next("--provider")?),
             "--model" => model = Some(next("--model")?),
@@ -302,11 +371,15 @@ pub(crate) fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
             "--team-instance" => team_instance = Some(next("--team-instance")?),
             "--verify-nodes" => {
                 let value = next("--verify-nodes")?;
-                verify_nodes = Some(VerificationLevel::parse(&value).ok_or(format!("invalid level: {value}"))?);
+                verify_nodes = Some(
+                    VerificationLevel::parse(&value).ok_or(format!("invalid level: {value}"))?,
+                );
             }
             "--verify" => {
                 let value = next("--verify")?;
-                verify = Some(VerificationLevel::parse(&value).ok_or(format!("invalid level: {value}"))?);
+                verify = Some(
+                    VerificationLevel::parse(&value).ok_or(format!("invalid level: {value}"))?,
+                );
             }
             other => return Err(format!("unknown team option: {other}")),
         }
@@ -365,7 +438,10 @@ impl TeamResumePayload {
 
 /// Keep persisted terminal task states when rebuilding a resumed team graph;
 /// interrupted/failed tasks are reset to Pending so only incomplete work runs.
-pub(crate) fn apply_persisted_task_statuses(graph: &mut TaskGraph, persisted: &HashMap<String, String>) {
+pub(crate) fn apply_persisted_task_statuses(
+    graph: &mut TaskGraph,
+    persisted: &HashMap<String, String>,
+) {
     for task in graph.tasks.values_mut() {
         if let Some(status) = persisted.get(task.id.as_str()) {
             task.status = match status.as_str() {
@@ -385,20 +461,45 @@ pub(crate) struct TaskPersistence {
 }
 
 impl TaskPersistence {
-    pub(crate) fn start(storage: Arc<forge_store::Storage>, task: &Task) -> Self {
+    pub(crate) fn start(storage: Arc<forge_store::Storage>, task: &Task) -> Result<Self, String> {
         let mut current = task.clone();
         current.status = TaskStatus::Running;
         current.revision = current.revision.saturating_add(1);
-        let _ = storage.save_task(&current);
-        Self { storage, task: current, persisted: false }
+        storage
+            .save_task(&current)
+            .map_err(|err| format!("save running task {} (stage=running): {err}", task.id))?;
+        Ok(Self {
+            storage,
+            task: current,
+            persisted: false,
+        })
     }
 
-    pub(crate) fn finish(&mut self, status: TaskStatus) {
+    pub(crate) fn finish(&mut self, status: TaskStatus) -> Result<(), String> {
         let mut current = self.task.clone();
         current.status = status;
         current.revision = current.revision.saturating_add(1);
-        let _ = self.storage.save_task(&current);
+        let saved = self
+            .storage
+            .save_task_if_revision(&current, self.task.revision)
+            .map_err(|err| {
+                format!(
+                    "save terminal task {} (stage=terminal, status={}): {err}",
+                    current.id,
+                    status.as_str()
+                )
+            })?;
+        if !saved {
+            return Err(format!(
+                "save terminal task {} (stage=terminal, status={}): revision changed from {}",
+                current.id,
+                status.as_str(),
+                self.task.revision
+            ));
+        }
+        self.task = current;
         self.persisted = true;
+        Ok(())
     }
 }
 
@@ -408,7 +509,33 @@ impl Drop for TaskPersistence {
             let mut current = self.task.clone();
             current.status = TaskStatus::Failed;
             current.revision = current.revision.saturating_add(1);
-            let _ = self.storage.save_task(&current);
+            match self
+                .storage
+                .save_task_if_revision(&current, self.task.revision)
+            {
+                Ok(true) => {}
+                Ok(false) => eprintln!(
+                    "[team][{}] drop fallback skipped: task revision changed from {}",
+                    current.id, self.task.revision
+                ),
+                Err(err) => eprintln!(
+                    "[team][{}] drop fallback failed to persist failed state: {err}",
+                    current.id
+                ),
+            }
+        }
+    }
+}
+
+pub(crate) fn finish_task_status(
+    persistence: &mut TaskPersistence,
+    status: TaskStatus,
+) -> TaskStatus {
+    match persistence.finish(status) {
+        Ok(()) => status,
+        Err(err) => {
+            eprintln!("[team] {err}");
+            TaskStatus::Failed
         }
     }
 }
@@ -444,12 +571,18 @@ pub(crate) struct AgentRunContext {
     pub(crate) skills: Vec<String>,
 }
 
-pub(crate) fn agent_run_context(revision: &AgentRevision, instance_id: Option<String>) -> AgentRunContext {
+pub(crate) fn agent_run_context(
+    revision: &AgentRevision,
+    instance_id: Option<String>,
+) -> AgentRunContext {
     let resolution = forge_application::resolve_agent_tools(revision, TOOL_NAMES);
     for warning in &resolution.warnings {
         eprintln!("[team] agent {} tool warning: {warning}", revision.agent_id);
     }
-    let (model_provider, model_model) = match (&revision.model_policy.provider, &revision.model_policy.model) {
+    let (model_provider, model_model) = match (
+        &revision.model_policy.provider,
+        &revision.model_policy.model,
+    ) {
         (Some(provider), Some(model)) => (Some(provider.clone()), Some(model.clone())),
         _ => (None, None),
     };
@@ -463,7 +596,11 @@ pub(crate) fn agent_run_context(revision: &AgentRevision, instance_id: Option<St
         model_provider,
         model_model,
         tools: resolution.tools,
-        capabilities: revision.capabilities.iter().map(|c| c.capability.clone()).collect(),
+        capabilities: revision
+            .capabilities
+            .iter()
+            .map(|c| c.capability.clone())
+            .collect(),
         skills: revision.skills.all(),
     }
 }
@@ -474,7 +611,9 @@ pub(crate) fn load_team_member_contexts(
     contexts: &mut HashMap<String, AgentRunContext>,
     order: &mut Vec<String>,
 ) -> Result<(), String> {
-    let pairs = service.member_revisions(instance_id).map_err(|e| e.to_string())?;
+    let pairs = service
+        .member_revisions(instance_id)
+        .map_err(|e| e.to_string())?;
     for (member, revision) in pairs {
         let ctx = agent_run_context(&revision, Some(member.instance_id.to_string()));
         let key = member.agent_id.to_string();
@@ -514,17 +653,21 @@ pub(crate) fn choose_member_for_task(
     };
     let mut best: Option<(i64, AgentRunContext)> = None;
     for key in order {
-        let Some(ctx) = contexts.get(key) else { continue };
+        let Some(ctx) = contexts.get(key) else {
+            continue;
+        };
         let mut score: i64 = 0;
         for token in &tokens {
-            if ctx.capabilities.iter().any(|c| c.to_ascii_lowercase().contains(token.as_str())) {
+            if ctx
+                .capabilities
+                .iter()
+                .any(|c| c.to_ascii_lowercase().contains(token.as_str()))
+            {
                 score += 3;
             }
-            if ctx
-                .skills
-                .iter()
-                .any(|s| s.to_ascii_lowercase() == *token || s.to_ascii_lowercase().contains(token.as_str()))
-            {
+            if ctx.skills.iter().any(|s| {
+                s.to_ascii_lowercase() == *token || s.to_ascii_lowercase().contains(token.as_str())
+            }) {
                 score += 2;
             }
         }
@@ -538,10 +681,13 @@ pub(crate) fn choose_member_for_task(
         }
         let load = loads.get(key).copied().unwrap_or(0) as i64;
         score -= load * 2;
-        if best.as_ref().map(|(best_score, _)| score > *best_score).unwrap_or(true) {
+        if best
+            .as_ref()
+            .map(|(best_score, _)| score > *best_score)
+            .unwrap_or(true)
+        {
             best = Some((score, ctx.clone()));
         }
     }
     best.map(|(_, ctx)| ctx)
 }
-

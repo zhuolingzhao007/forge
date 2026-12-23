@@ -15,6 +15,11 @@ function inboxSummary(item: MissionInboxItem): string {
   const payload = (item.payload || {}) as Record<string, unknown>;
   const proposal = payload.proposal as Record<string, unknown> | undefined;
   const reason = (typeof payload.reason === "string" && payload.reason) || (proposal && typeof proposal.reason === "string" ? proposal.reason : "");
+  if (typeof payload.tool === "string") {
+    const path = typeof payload.path === "string" && payload.path ? ` ${payload.path}` : "";
+    const summary = typeof payload.summary === "string" && payload.summary ? ` — ${payload.summary}` : "";
+    return `${inboxKindLabel(item.kind)}：${payload.tool}${path}${summary}`;
+  }
   const rawName = typeof payload.name === "string" ? payload.name : "";
   const gateName = rawName ? gateNameLabel(rawName) : (typeof payload.gateId === "string" ? payload.gateId : "");
   const detail = reason || gateName;
@@ -264,7 +269,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail }
               <Each of={m().inbox} key={(i) => i.id}>
                 {(i) => {
                   const p = () => (i().payload || {}) as Record<string, unknown>;
-                  const actionable = () => i().status === "open" && !!(p().gateId || p().proposalId);
+                  const actionable = () => i().status === "open" && !!(p().gateId || p().proposalId || i().kind === "tool_approval");
                   return (
                     <View class="flex-col">
                       <If when={actionable()}>

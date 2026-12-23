@@ -10,12 +10,16 @@ pub(crate) fn scoped_gateway(
     policy: WritePolicy,
     write_scope: Option<Vec<String>>,
     sandbox: SandboxTier,
+    write_guard: Option<Arc<dyn forge_tools::WriteGuard>>,
 ) -> Result<Arc<ToolGateway>, String> {
     let mut gateway = ToolGateway::new(workspace, policy)
         .map_err(|e| e.to_string())?
         .with_sandbox_tier(sandbox);
     if let Some(scope) = write_scope {
         gateway = gateway.with_write_scope(scope);
+    }
+    if let Some(guard) = write_guard {
+        gateway = gateway.with_write_guard(guard);
     }
     Ok(Arc::new(gateway))
 }
