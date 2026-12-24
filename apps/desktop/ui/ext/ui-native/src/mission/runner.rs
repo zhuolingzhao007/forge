@@ -226,6 +226,7 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
     };
     let gateway = crate::services::gateway::scoped_gateway_with_storage(
         &workspace,
+        &forge.data_dir,
         write_policy,
         Some(task.card.write_scope.clone()),
         forge_tools::SandboxTier::parse(&profile.sandbox_tier),
@@ -247,6 +248,21 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         let context = context_for(&workspace, &state);
         let convo = recent_messages(&state);
         let convo_block = if convo.is_empty() { String::new() } else { format!("\n\n[User conversation / follow-up instructions]\n{convo}") };
+        let mcp_hint = forge_tools::configured_servers(&workspace, Some(&forge.data_dir))
+            .ok()
+            .map(|list| {
+                list.iter()
+                    .filter_map(|s| s.get("name").and_then(|n| n.as_str()).map(str::to_string))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|names| !names.is_empty())
+            .map(|names| {
+                format!(
+                    "\n- Configured external MCP servers: {}. Discover their schemas with mcp_list_tools (optionally filter by server) and call them with mcp_call / read resources with mcp_list_resources + mcp_read_resource.",
+                    names.join(", ")
+                )
+            })
+            .unwrap_or_default();
         let system_prompt = format!(
             "You are a Forge Mission worker executing task {}.\nObjective: {}\nTask card: {}\nRules:\n- Only modify files matching the write scope: {}.\n- Read files before editing; use write_file/edit_file to make changes.\n- Task verifyLevel is L{}: before merging, Forge automatically runs VerificationEngine at L{} on the project. If it fails, your attempt is rejected and retried. Ensure the code compiles and passes tests.\n- When finished, reply with a concise summary of the changes. Do not ask questions.{}{}\n",
             task.id,
@@ -256,7 +272,7 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
             super::verification::clamp_level(task.card.verify_level),
             super::verification::clamp_level(task.card.verify_level),
             context,
-            convo_block
+            format!("{convo_block}{mcp_hint}")
         );
         let prior_failures = super::verification::prior_failure_prompt(&state, &task.id, &attempt_id);
         let user_prompt = format!(
@@ -655,6 +671,7 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String, is
     let profile = resolve_execution(&settings, Some(&state.policy), None, None);
     let gateway = crate::services::gateway::scoped_gateway(
         &workspace,
+        &forge.data_dir,
         WritePolicy::Deny,
         None,
         forge_tools::SandboxTier::parse(&profile.sandbox_tier),

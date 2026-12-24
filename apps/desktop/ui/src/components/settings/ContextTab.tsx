@@ -20,8 +20,8 @@ export function ContextTab(props: { s: AppState }) {
 
   return (
     <SettingsPage
-      title="上下文与记忆"
-      description="Context Mode、当前项目的本地索引与相关记忆入口。"
+      title="上下文与索引"
+      description="Context Mode、当前项目的本地索引与相关配置入口。"
       saving={s.settingsSaving()}
       error={s.settingsSaveError()}
       onDismissError={s.clearSettingsSaveError}
@@ -108,19 +108,19 @@ export function ContextTab(props: { s: AppState }) {
       </If>
 
       <GroupSection title="相关配置入口" icon="book-open">
-        <SettingRow label="记忆与经验" description="仓库规则注入、项目知识、自动经验与 Playbook 在「记忆」页统一管理。">
+        <SettingRow label="记忆与经验" description="仓库规则注入、项目知识、自动经验与 Playbook 在「项目记忆」分区统一管理。">
           <Btn
             variant="pill"
-            onPress={() => { s.settingsOpen.set(false); s.selectNav("knowledge"); }}
+            onPress={() => s.settingsSection.set("memory")}
             testID="context-goto-knowledge"
           >
-            <Text class="text-[12px] text-foreground">记忆</Text>
+            <Text class="text-[12px] text-foreground">项目记忆</Text>
           </Btn>
         </SettingRow>
-        <SettingRow label="技能（Skills）" description="内置与自定义技能的触发阶段、工具需求与手动 / 命令在「技能」页编辑。" divided>
+        <SettingRow label="技能（Skills）" description="内置与自定义技能的触发阶段、工具需求与手动 / 命令在「技能」分区编辑。" divided>
           <Btn
             variant="pill"
-            onPress={() => { s.settingsOpen.set(false); s.selectNav("skills"); }}
+            onPress={() => s.settingsSection.set("skills")}
             testID="context-goto-skills"
           >
             <Text class="text-[12px] text-foreground">技能</Text>
@@ -129,7 +129,7 @@ export function ContextTab(props: { s: AppState }) {
         <SettingRow label="上下文预算与自动精简" description="全局上下文预算（context_policy）由「进化中心」评审晋升后生效，避免绕过治理直改。" divided>
           <Btn
             variant="pill"
-            onPress={() => { s.settingsOpen.set(false); s.selectNav("evolution"); }}
+            onPress={() => s.settingsSection.set("evolution")}
             testID="context-goto-evolution"
           >
             <Text class="text-[12px] text-foreground">进化中心</Text>

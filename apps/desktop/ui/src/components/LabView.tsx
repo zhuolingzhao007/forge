@@ -1,9 +1,9 @@
-import { effect, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import { relativeTime } from "../ui/format";
-import { PageHeader, PageScroll, PageView } from "../ui/page";
 import { Btn, Chip } from "../ui/primitives";
+import { InlineNotice, SettingsPage } from "./settings/parts";
 
 const STATUS_LABELS: Record<string, string> = {
   created: "已建候选",
@@ -44,24 +44,24 @@ const nextStep = (candidate: { id: string; status: string }) => {
 
 export function LabView(props: { state: AppState }) {
   const s = props.state;
-  effect(() => {
-    if (s.nav() === "lab") void s.loadLab();
-  });
   const activeRevision = (targetId: string) =>
     s.labActive().find((ptr) => ptr.target_id === targetId)?.active_revision;
   return (
-    <PageView>
-      <PageHeader title="实验室" sub={`${s.labCandidates().length} 个候选 · ${s.labBundles().length} 个运行时包`}>
-        <View style={{ flex: 1 }} />
-        <Btn variant="primary" disabled={s.labBusy()} onPress={() => void s.createLabCandidate()} testID="lab-create">
-          <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>从最新快照建候选</Text>
-        </Btn>
-        <Btn variant="pill" disabled={s.labBusy()} onPress={() => void s.loadLab()} testID="lab-refresh">
-          <Icon name="refresh-cw" size={13} />
-          <Text class="text-[12px]">刷新</Text>
-        </Btn>
-      </PageHeader>
-      <PageScroll maxWidth={920} gap={14}>
+    <SettingsPage
+      title="实验发布"
+      description={`${s.labCandidates().length} 个候选 · ${s.labBundles().length} 个运行时包`}
+    >
+      <InlineNotice message={() => s.notice()} />
+      <View class="flex-col gap-3.5">
+        <View class="flex-row items-center gap-2 flex-wrap">
+          <Btn variant="primary" disabled={s.labBusy()} onPress={() => void s.createLabCandidate()} testID="lab-create">
+            <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>从最新快照建候选</Text>
+          </Btn>
+          <Btn variant="pill" disabled={s.labBusy()} onPress={() => void s.loadLab()} testID="lab-refresh">
+            <Icon name="refresh-cw" size={13} />
+            <Text class="text-[12px]">刷新</Text>
+          </Btn>
+        </View>
         <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 18 }}>
           实验室进化的是 Forge 自身的产物：快照 → 隔离候选 → 构建 → 运行时包 → 发布。
           配置与知识（Agent / 团队 / 经验 / Skill）的进化在进化中心。
@@ -165,7 +165,7 @@ export function LabView(props: { state: AppState }) {
             )}
           </Each>
         </View>
-      </PageScroll>
-    </PageView>
+      </View>
+    </SettingsPage>
   );
 }

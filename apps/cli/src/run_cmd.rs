@@ -451,6 +451,7 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
         ToolGateway::new(&workspace_root, policy_from_flags(args.read_only, args.ask))
             .map_err(|e| e.to_string())?
             .with_storage(forge.storage.clone(), Some(run.id.clone()))
+            .with_mcp_dir(args.data_dir.clone())
             .with_context_mode(args.context_mode)
             .with_context_scope(project_root.to_string_lossy().into_owned())
             .with_environment(

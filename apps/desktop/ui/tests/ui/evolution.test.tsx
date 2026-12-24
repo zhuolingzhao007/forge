@@ -21,8 +21,10 @@ async function openEvolution(routes: Record<string, any>) {
   const mock = createForgeMock({ routes });
   const app = await openForge(mock);
   await waitText(app, "今天想让 Forge 做什么？");
-  await app.press("id:nav-evolution");
-  await waitText(app, "进化中心");
+  await app.press("id:settings-open");
+  await app.waitFor("id:settings-tab-evolution");
+  await app.press("id:settings-tab-evolution");
+  await waitText(app, "扫描机会");
   return { mock, app };
 }
 
@@ -305,7 +307,9 @@ describe("Evolution Center", () => {
     });
     const app = await openForge(mock);
     await waitText(app, "今天想让 Forge 做什么？");
-    await app.press("id:nav-evolution");
+    await app.press("id:settings-open");
+    await app.waitFor("id:settings-tab-evolution");
+    await app.press("id:settings-tab-evolution");
     await waitText(app, "复用已验证的交付路径");
     await waitText(app, "送入实验室");
     expect(app.shows("id:to-lab-prop-skill-1")).toBe(true);

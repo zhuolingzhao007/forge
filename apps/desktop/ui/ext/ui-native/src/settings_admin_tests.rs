@@ -4,7 +4,10 @@ fn temp_base(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "forge-settings-admin-{tag}-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
     ));
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -75,8 +78,16 @@ fn mcp_routes_enforce_scope_and_manage_servers() {
     assert!(!list.to_string().contains("secret-should-not-leak"));
 
     // Invalid scope and unopened project workspace are refused.
-    assert!(mcp_save_route(&data_dir, &json!({"name": "x", "scope": "bogus", "command": "x"})).is_err());
-    assert!(mcp_save_route(&data_dir, &json!({"name": "x", "scope": "project", "command": "x"})).is_err());
+    assert!(mcp_save_route(
+        &data_dir,
+        &json!({"name": "x", "scope": "bogus", "command": "x"})
+    )
+    .is_err());
+    assert!(mcp_save_route(
+        &data_dir,
+        &json!({"name": "x", "scope": "project", "command": "x"})
+    )
+    .is_err());
     assert!(mcp_save_route(
         &data_dir,
         &json!({"name": "x", "scope": "project", "workspace": other.to_string_lossy(), "command": "python3"}),
@@ -88,6 +99,43 @@ fn mcp_routes_enforce_scope_and_manage_servers() {
         &json!({"name": "x", "scope": "project", "workspace": root.to_string_lossy(), "command": ""}),
     )
     .is_err());
+
+    // JSON import: project scope refuses unopened workspace; valid import preserves secrets server-side only.
+    assert!(mcp_import_route(
+        &data_dir,
+        &json!({"scope": "project", "workspace": other.to_string_lossy(), "config": {"mcpServers": {"bad": {"command": "x"}}}}),
+    )
+    .is_err());
+    assert!(
+        mcp_import_route(&data_dir, &json!({"scope": "global", "config": "not-json"})).is_err()
+    );
+    let imp: Value = parse(
+        &mcp_import_route(
+            &data_dir,
+            &json!({
+                "scope": "global",
+                "config": "{\"mcpServers\":{\"impsrv\":{\"command\":\"python3\",\"env\":{\"IMP_TOKEN\":\"imp-secret\"}}}}"
+            }),
+        )
+        .unwrap(),
+    );
+    assert_eq!(imp["imported"], json!(["impsrv"]));
+    let imp2: Value = parse(
+        &mcp_import_route(
+            &data_dir,
+            &json!({
+                "scope": "global",
+                "config": {"mcpServers": {"impsrv": {"command": "changed"}, "impsrv2": {"command": "python3"}}}
+            }),
+        )
+        .unwrap(),
+    );
+    assert_eq!(imp2["imported"], json!(["impsrv2"]));
+    assert_eq!(imp2["skipped"], json!(["impsrv"]));
+    let listed = mcp_servers_route(&data_dir, &json!({})).unwrap();
+    assert!(!listed.contains("imp-secret"));
+    mcp_delete_route(&data_dir, &json!({"name": "impsrv", "scope": "global"})).unwrap();
+    mcp_delete_route(&data_dir, &json!({"name": "impsrv2", "scope": "global"})).unwrap();
 
     // Project scope with opened workspace writes <root>/.mcp.json.
     mcp_save_route(
@@ -117,11 +165,23 @@ fn mcp_routes_enforce_scope_and_manage_servers() {
     assert_eq!(arr[1]["name"], "psrv");
 
     // Toggling global gsrv doesn't beat project's enabled:false override.
-    mcp_toggle_route(&data_dir, &json!({"name": "gsrv", "scope": "global", "enabled": false})).unwrap();
-    assert!(mcp_toggle_route(&data_dir, &json!({"name": "gsrv", "scope": "global", "enabled": true})).is_ok());
+    mcp_toggle_route(
+        &data_dir,
+        &json!({"name": "gsrv", "scope": "global", "enabled": false}),
+    )
+    .unwrap();
+    assert!(mcp_toggle_route(
+        &data_dir,
+        &json!({"name": "gsrv", "scope": "global", "enabled": true})
+    )
+    .is_ok());
     let list: Value = parse(&mcp_servers_route(&data_dir, &json!({})).unwrap());
     assert_eq!(list["servers"][0]["enabled"], false);
-    assert!(mcp_toggle_route(&data_dir, &json!({"name": "missing", "scope": "global", "enabled": true})).is_err());
+    assert!(mcp_toggle_route(
+        &data_dir,
+        &json!({"name": "missing", "scope": "global", "enabled": true})
+    )
+    .is_err());
 
     // Probe ad-hoc command and saved server entry.
     let fake_script = root.join("fake_probe.py");
@@ -154,21 +214,34 @@ fn mcp_routes_enforce_scope_and_manage_servers() {
     assert_eq!(probed_saved["tools"], json!(["ping_tool"]));
 
     assert!(mcp_test_route(&data_dir, &json!({"name": "missing", "scope": "global"})).is_err());
-    assert!(mcp_test_route(&data_dir, &json!({"command": "/nonexistent/mcp-binary-abc", "workspace": root.to_string_lossy()})).is_err());
+    assert!(mcp_test_route(
+        &data_dir,
+        &json!({"command": "/nonexistent/mcp-binary-abc", "workspace": root.to_string_lossy()})
+    )
+    .is_err());
 
     // Delete from project scope then global.
     let del: Value = parse(
-        &mcp_delete_route(&data_dir, &json!({"name": "gsrv", "scope": "project", "workspace": root.to_string_lossy()}))
-            .unwrap(),
+        &mcp_delete_route(
+            &data_dir,
+            &json!({"name": "gsrv", "scope": "project", "workspace": root.to_string_lossy()}),
+        )
+        .unwrap(),
     );
     assert_eq!(del["deleted"], true);
-    let del: Value = parse(&mcp_delete_route(&data_dir, &json!({"name": "gsrv", "scope": "global"})).unwrap());
+    let del: Value =
+        parse(&mcp_delete_route(&data_dir, &json!({"name": "gsrv", "scope": "global"})).unwrap());
     assert_eq!(del["deleted"], true);
-    let del: Value = parse(&mcp_delete_route(&data_dir, &json!({"name": "gsrv", "scope": "global"})).unwrap());
+    let del: Value =
+        parse(&mcp_delete_route(&data_dir, &json!({"name": "gsrv", "scope": "global"})).unwrap());
     assert_eq!(del["deleted"], false);
 
     let list: Value = parse(&mcp_servers_route(&data_dir, &json!({})).unwrap());
-    assert!(list["servers"].as_array().unwrap().iter().all(|s| s["name"] != "gsrv"));
+    assert!(list["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|s| s["name"] != "gsrv"));
 
     let _ = fs::remove_dir_all(&base);
 }
@@ -203,15 +276,36 @@ fn context_index_stats_canonical_scope_and_purge() {
     // Two sources in this project's canonical scope, one in an unrelated scope.
     forge
         .storage
-        .insert_context_source(&scope, "cmd-1", "command", 1200, 300, &[(1, "hello world".to_string()), (4, "chunk two".to_string())])
+        .insert_context_source(
+            &scope,
+            "cmd-1",
+            "command",
+            1200,
+            300,
+            &[(1, "hello world".to_string()), (4, "chunk two".to_string())],
+        )
         .unwrap();
     forge
         .storage
-        .insert_context_source(&scope, "cmd-2", "command", 600, 150, &[(1, "third chunk".to_string())])
+        .insert_context_source(
+            &scope,
+            "cmd-2",
+            "command",
+            600,
+            150,
+            &[(1, "third chunk".to_string())],
+        )
         .unwrap();
     forge
         .storage
-        .insert_context_source("/unrelated/scope", "other", "command", 999, 10, &[(1, "other".to_string())])
+        .insert_context_source(
+            "/unrelated/scope",
+            "other",
+            "command",
+            999,
+            10,
+            &[(1, "other".to_string())],
+        )
         .unwrap();
 
     // Default project comes from ui-settings project_id (no projectId param).
@@ -226,12 +320,25 @@ fn context_index_stats_canonical_scope_and_purge() {
     assert_eq!(stats["purgedSources"], 0);
 
     // Purge only clears this project's canonical scope.
-    let purged: Value = parse(&context_index_stats_route(&data_dir, &json!({"projectId": project.id.to_string(), "purge": true})).unwrap());
+    let purged: Value = parse(
+        &context_index_stats_route(
+            &data_dir,
+            &json!({"projectId": project.id.to_string(), "purge": true}),
+        )
+        .unwrap(),
+    );
     assert_eq!(purged["purgedSources"], 2);
     assert_eq!(purged["sourceCount"], 0);
     assert_eq!(purged["chunkCount"], 0);
     assert_eq!(purged["indexedBytes"], 0);
-    assert_eq!(forge.storage.context_stats("/unrelated/scope").unwrap().source_count, 1);
+    assert_eq!(
+        forge
+            .storage
+            .context_stats("/unrelated/scope")
+            .unwrap()
+            .source_count,
+        1
+    );
 
     let _ = fs::remove_dir_all(&base);
 }
@@ -243,20 +350,37 @@ fn system_info_reports_sizes_and_runtime_fields() {
     fs::create_dir_all(data_dir.join("sessions").join("nested")).unwrap();
     fs::create_dir_all(data_dir.join("attachments")).unwrap();
     fs::write(data_dir.join("sessions").join("a.json"), vec![b'a'; 100]).unwrap();
-    fs::write(data_dir.join("sessions").join("nested").join("b.json"), vec![b'b'; 50]).unwrap();
+    fs::write(
+        data_dir.join("sessions").join("nested").join("b.json"),
+        vec![b'b'; 50],
+    )
+    .unwrap();
     fs::write(data_dir.join("attachments").join("c.bin"), vec![b'c'; 25]).unwrap();
     fs::write(base.join("outside-secret-big.bin"), vec![b'd'; 5000]).unwrap();
     // Symlink to outside file must not be followed.
     #[cfg(unix)]
-    std::os::unix::fs::symlink(base.join("outside-secret-big.bin"), data_dir.join("sessions").join("link.json")).unwrap();
+    std::os::unix::fs::symlink(
+        base.join("outside-secret-big.bin"),
+        data_dir.join("sessions").join("link.json"),
+    )
+    .unwrap();
 
     let _forge = forge_for(&data_dir).unwrap();
 
     let info: Value = parse(&system_info_route(&data_dir, &json!({})).unwrap());
     assert_eq!(info["dataDir"], data_dir.to_string_lossy().as_ref());
-    assert_eq!(info["piDir"], forge_pi_dir(&data_dir).to_string_lossy().as_ref());
-    assert_eq!(info["uiSettingsPath"], data_dir.join("ui-settings.json").to_string_lossy().as_ref());
-    assert_eq!(info["mcpGlobalPath"], data_dir.join("mcp.json").to_string_lossy().as_ref());
+    assert_eq!(
+        info["piDir"],
+        forge_pi_dir(&data_dir).to_string_lossy().as_ref()
+    );
+    assert_eq!(
+        info["uiSettingsPath"],
+        data_dir.join("ui-settings.json").to_string_lossy().as_ref()
+    );
+    assert_eq!(
+        info["mcpGlobalPath"],
+        data_dir.join("mcp.json").to_string_lossy().as_ref()
+    );
     assert_eq!(info["dirSizes"]["sessions"], 150);
     assert_eq!(info["dirSizes"]["attachments"], 25);
     assert_eq!(info["dirSizes"]["checkpoints"], 0);
@@ -264,7 +388,10 @@ fn system_info_reports_sizes_and_runtime_fields() {
     assert_eq!(info["dirSizes"]["exports"], 0);
     assert!(info["dbBytes"].as_u64().unwrap() > 0);
     assert!(info["runtimeDir"].is_string());
-    assert!(info["piRuntimePath"].as_str().unwrap().ends_with("runtime/pi/dist/main.js"));
+    assert!(info["piRuntimePath"]
+        .as_str()
+        .unwrap()
+        .ends_with("runtime/pi/dist/main.js"));
     assert!(info["piRuntimeOk"].is_boolean());
     assert!(info["nodeOk"].is_boolean());
     assert!(info["nodeDetail"].is_string());

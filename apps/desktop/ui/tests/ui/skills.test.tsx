@@ -38,7 +38,9 @@ async function openSkills() {
   });
   const app = await openForge(mock);
   await waitText(app, "今天想让 Forge 做什么？");
-  await app.press("id:nav-skills");
+  await app.press("id:settings-open");
+  await app.waitFor("id:settings-tab-skills");
+  await app.press("id:settings-tab-skills");
   await waitText(app, "2 个技能 · 内置 + 数据目录覆盖");
   return { mock, app };
 }
@@ -60,6 +62,12 @@ describe("Skills page", () => {
     // Built-in skills cannot be deleted; overlays can.
     expect(app.shows("id:skill-delete-review-changes")).toBe(false);
     expect(app.shows("id:skill-delete-my-overlay")).toBe(true);
+
+    // Inline preview expands the clicked skill without a right panel.
+    await app.press("id:skill-select-my-overlay");
+    await app.waitFor("id:skill-detail-my-overlay");
+    expect(app.texts()).toContain("依赖工具：无");
+    expect(app.texts()).toContain("上下文上限：600 tokens");
   });
 
   test("edits an existing skill and posts the normalized input", async () => {

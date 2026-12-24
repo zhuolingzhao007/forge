@@ -24,7 +24,15 @@ Format (stdio transport only; `command` is executed directly, never through a sh
 }
 ```
 
-Server configs are loaded lazily on first MCP tool call for each run. Settings → MCP 服务器 lists merged global/project stdio servers (including `enabled` state and source file), supports add/edit/delete (`/mcp/save`, `/mcp/delete`), enable/disable toggle (`/mcp/toggle`, `enabled` field in `mcp.json`, project overrides global), and a connection test (`/mcp/test` runs `initialize` + `tools/list` and reports tool names). Env values are never returned to the UI (`envKeys` only). An entry with `"enabled": false` overrides and disables a same-name server from the other file and may omit `command`; enabled entries still require `command`.
+Both files are loaded for every runtime gateway: desktop chat, Mission workers/planners/reviewers, tool retry, `forge run` and `forge team` (`with_mcp_dir` points at `<FORGE_DATA_DIR>`). Configs are reloaded when either file's contents change (cached server processes are restarted on change), and failed server spawns are retried on the next call instead of caching the failure forever.
+
+Settings → MCP 服务器 (also reachable from the sidebar bottom `MCP` button) lists merged global/project stdio servers (including `enabled` state and source file) and supports:
+
+- Add/edit/delete (`/mcp/save`, `/mcp/delete`) and enable/disable toggle (`/mcp/toggle`, `enabled` field in `mcp.json`, project overrides global).
+- Connection test (`/mcp/test` runs `initialize` + `tools/list` and reports tool names), both for saved servers and directly inside the add/edit form before saving (form test reuses saved `env` when the env box is left blank on edit).
+- JSON import (`/mcp/import`, `import_mcp_servers`): paste Claude Desktop / Cursor style `{"mcpServers": {...}}` or a bare `{name: spec}` map, choose global or project scope and whether to overwrite existing names (default off — same-name servers are skipped). All entries are validated and written atomically in a single file write; HTTP/SSE `url`-only servers are rejected with an explicit stdio-only message. Non-server top-level keys in the target file are preserved.
+
+Env values are never returned to the UI (`envKeys` only). An entry with `"enabled": false` overrides and disables a same-name server from the other file and may omit `command`; enabled entries still require `command`.
 
 ## Agent tools
 
@@ -34,3 +42,5 @@ Server configs are loaded lazily on first MCP tool call for each run. Settings �
 - `mcp_read_resource { server, uri }` — read a resource (text returned; binary blobs summarized).
 
 Outputs are capped at 16k characters with `truncated: true` in metadata. Child processes are killed when the run gateway is dropped.
+
+Agent presets whose manifest lists explicit `tools` still receive read-only `mcp_list_tools` / `mcp_list_resources` / `mcp_read_resource` (like `memory_search` / `memory_get`); `mcp_call` is also kept when the resolved toolset includes write/exec tools (`edit_file`, `write_file`, `run_command`, `replace_symbol_body`). Calling `mcp_call` still enforces `ToolGateway` policy (`ask` approval, `readonly` denial).

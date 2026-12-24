@@ -33,7 +33,7 @@ describe("Settings navigation and keyboard", () => {
     await app.waitUntil(() => !app.shows("id:settings-close"));
   });
 
-  test("jumps from context links to the owning page and closes settings", async () => {
+  test("jumps from context links to sibling settings sections without closing the dialog", async () => {
     const mock = createForgeMock({
       bootstrap: { projects: [PROJECT], settings: baseSettings() },
       routes: {
@@ -49,8 +49,15 @@ describe("Settings navigation and keyboard", () => {
     await app.press("id:settings-tab-context");
     await waitText(app, "相关配置入口");
     await app.press("id:context-goto-skills");
-    await app.waitUntil(() => !app.shows("id:settings-close"));
-    expect(mock.count("/skills")).toBeGreaterThanOrEqual(1);
+    await app.waitFor("id:skill-save");
+    expect(app.shows("id:settings-close")).toBe(true);
+    await app.waitUntil(() => mock.count("/skills") >= 1);
+
+    await app.press("id:settings-tab-context");
+    await waitText(app, "相关配置入口");
+    await app.press("id:context-goto-knowledge");
+    await app.waitFor("id:knowledge-add");
+    expect(app.shows("id:settings-close")).toBe(true);
   });
 });
 
@@ -175,6 +182,72 @@ describe("Settings MCP and context sections", () => {
     expect(saved.name).toBe("browser");
     expect(saved.args).toEqual(["-y", "browser-mcp"]);
     await app.waitUntil(() => textIncludes(app, "browser") && app.shows("id:mcp-add"));
+  });
+
+  test("imports MCP JSON and tests an unsaved draft before saving", async () => {
+    const servers: Record<string, unknown>[] = [];
+    const importedBodies: Record<string, unknown>[] = [];
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], settings: baseSettings() },
+      routes: {
+        "/mcp/servers": () => ({ servers }),
+        "/mcp/test": (body: Record<string, unknown>) => {
+          if (body.command) return { ok: true, toolCount: 2, tools: ["search", "read_page"] };
+          return { ok: true, toolCount: 1, tools: ["echo"] };
+        },
+        "/mcp/save": (body: Record<string, unknown>) => {
+          servers.push({ ...body, envKeys: [], source: body.scope });
+          return { ok: true };
+        },
+        "/mcp/import": (body: Record<string, unknown>) => {
+          importedBodies.push(body);
+          servers.push({ name: "srv-a", command: "uvx", args: ["srv-a"], envKeys: [], enabled: true, source: "global", file: "/tmp/mcp.json" });
+          return { ok: true, imported: ["srv-a"], skipped: ["fs"] };
+        },
+      },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+
+    // Sidebar MCP shortcut jumps straight into Settings -> MCP.
+    await app.press("id:sidebar-mcp");
+    await app.waitFor("id:mcp-import-open");
+    await app.waitFor("id:settings-tab-mcp");
+
+    // Import flow: invalid url-only remote config is rejected client-side without calling the backend.
+    await app.press("id:mcp-import-open");
+    await app.waitFor("id:mcp-import-json");
+    await app.type("id:mcp-import-json", '{"mcpServers":{"remote":{"url":"https://mcp.example.com"}}}');
+    await app.press("id:mcp-import-submit");
+    await waitText(app, "当前仅支持 stdio");
+    expect(importedBodies.length).toBe(0);
+
+    await app.clear("id:mcp-import-json");
+    await app.type(
+      "id:mcp-import-json",
+      '{"mcpServers":{"srv-a":{"command":"uvx","args":["srv-a"]},"fs":{"command":"npx"}}}',
+    );
+    await waitText(app, "解析到 2 个服务器");
+    await app.press("id:mcp-import-submit");
+    await app.waitUntil(() => importedBodies.length === 1);
+    expect(importedBodies[0].scope).toBe("global");
+    expect(importedBodies[0].overwrite).toBe(false);
+    await waitText(app, "已导入 1 个服务器");
+    await app.waitFor("id:mcp-import-open");
+
+    // Draft test in the add form calls /mcp/test with command args and never saves implicitly.
+    await app.press("id:mcp-add");
+    await app.waitFor("id:mcp-form-test");
+    await app.type("id:mcp-name", "draft-srv");
+    await app.type("id:mcp-command", "npx");
+    await app.press("id:mcp-form-test");
+    await app.waitFor("id:mcp-draft-test-result");
+    await waitText(app, "连接成功 · 2 个工具");
+    expect(textIncludes(app, "read_page")).toBe(true);
+    expect(mock.count("/mcp/save")).toBe(0);
+
+    await app.press("id:mcp-form-save");
+    await app.waitUntil(() => mock.count("/mcp/save") === 1);
   });
 
   test("shows Context Mode stats and purges the current project index with confirmation", async () => {

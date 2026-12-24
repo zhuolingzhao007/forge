@@ -1142,6 +1142,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 let invocation_id = format!("inv-{}", task_id);
                 let gateway = match ToolGateway::new(&task_root, policy.clone()).map(|g| {
                     g.with_storage(storage.clone(), Some(run_id.clone()))
+                        .with_mcp_dir(data_dir.clone())
                         .with_write_scope(task.scope.write.clone())
                         .with_context_mode(context_mode)
                         .with_context_scope(root.to_string_lossy().into_owned())

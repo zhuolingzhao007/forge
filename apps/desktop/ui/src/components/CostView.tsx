@@ -1,10 +1,10 @@
-import { Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import type { ObservabilityRun } from "../types";
 import { formatCost, formatDuration, formatTokens, relativeTime } from "../ui/format";
-import { NoticeBar, PageHeader, PageScroll, PageView } from "../ui/page";
-import { Btn, Chip, IconBtn, StatusDot } from "../ui/primitives";
+import { Btn, Chip, StatusDot } from "../ui/primitives";
+import { InlineNotice, SettingsPage } from "./settings/parts";
 
 function MetricCard(props: { value: () => string; label: string; hint?: () => string }) {
   return (
@@ -22,38 +22,48 @@ function pct(rate: number): string {
   return `${(Math.max(0, rate) * 100).toFixed(1)}%`;
 }
 
-/** Cost & observability page: aggregate token/cache/cost/waste metrics and selected-run request spans. */
+/** Cost & usage settings section: aggregate metrics plus inline per-run request details. */
 export function CostView(props: { state: AppState }) {
   const s = props.state;
+  // undefined = follow server-selected run (e.g. TaskCockpit cost jump); null = user collapsed; string = explicit run.
+  const selection = signal<string | null | undefined>(undefined);
   const obs = () => s.observability();
   const summary = () => obs()!.summary;
   const runs = () => (obs() ? obs()!.runs : []);
-  const selectedRun = (): ObservabilityRun | null => {
-    const o = obs();
-    if (!o) return null;
-    return o.runs.find((r) => r.runId === o.selectedRunId) || null;
+  const expandedRunId = () => {
+    const v = selection();
+    return v === undefined ? (obs()?.selectedRunId ?? null) : v;
+  };
+  const expandedRun = (): ObservabilityRun | null => {
+    const id = expandedRunId();
+    if (!id) return null;
+    return runs().find((r) => r.runId === id) || null;
   };
 
   return (
-    <PageView>
-      <PageHeader title="成本与可观测" sub="Token · 缓存 · 耗时 · 浪费指标 · 按请求明细">
-        <View class="flex-1" />
-        <Btn variant="pill" disabled={s.observabilityBusy()} onPress={() => void s.loadObservability(selectedRun()?.runId)} testID="observability-refresh">
-          <Icon name="refresh-cw" size={12} />
-          <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>刷新</Text>
-        </Btn>
-        <IconBtn
-          name="panel-right"
-          label="收起/展开运行明细"
-          size={15}
-          onPress={() => s.toggleRightPanel("cost")}
-          testID="toggle-right-panel-cost"
-        />
-      </PageHeader>
-      <NoticeBar message={() => s.notice()} />
-      <PageScroll maxWidth={980} gap={14}>
+    <SettingsPage
+      title="用量与成本"
+      description="Token · 缓存 · 耗时 · 浪费指标 · 按请求明细"
+    >
+      <InlineNotice message={() => s.notice()} />
+      <View class="flex-col gap-3.5">
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class="text-[11.5px] text-muted-foreground">
+            {s.observabilityBusy() ? "正在刷新…" : "数据来自本地运行观测记录"}
+          </Text>
+          <Btn
+            variant="pill"
+            disabled={s.observabilityBusy()}
+            onPress={() => void s.refreshObservability()}
+            testID="observability-refresh"
+          >
+            <Icon name="refresh-cw" size={12} />
+            <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>刷新</Text>
+          </Btn>
+        </View>
+
         <If when={!obs()}>
-          <View class="flex-col items-center gap-2 pt-10">
+          <View class="flex-col items-center gap-2 py-8">
             <View class="text-faint"><Icon name="cpu" size={28} /></View>
             <Text class="text-[12.5px] text-muted-foreground">
               {s.observabilityBusy() ? "正在汇总运行数据…" : "还没有可观测数据。"}
@@ -62,7 +72,7 @@ export function CostView(props: { state: AppState }) {
         </If>
         <If when={!!obs()}>
           <View class="flex-col gap-2">
-            <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>总览 · 最近 {summary().runs} 次运行</Text>
+            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 650 }}>总览 · 最近 {summary().runs} 次运行</Text>
             <View class="flex-row gap-2">
               <MetricCard value={() => formatCost(summary().costUsd)} label="总费用" />
               <MetricCard
@@ -98,60 +108,139 @@ export function CostView(props: { state: AppState }) {
           </View>
 
           <View class="flex-col gap-2">
-            <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>最近运行（点击查看按请求明细）</Text>
+            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 650 }}>最近运行（点击展开按请求明细）</Text>
             <If when={runs().length === 0}>
               <Text class="text-[12.5px] text-muted-foreground">还没有运行记录。</Text>
             </If>
             <Each of={runs()} key={(run) => run.runId}>
               {(run) => (
-                <View
-                  class={
-                    "flex-col gap-1 rounded-[9px] border px-3 py-2.5 transition duration-150 " +
-                    (obs()?.selectedRunId === run().runId ? "border-primary bg-accent-weak" : "border-border bg-surface hover:bg-surface-2")
-                  }
-                  role="button"
-                  accessibilityLabel={`查看请求明细 ${run().request}`}
-                  onPress={() => void s.loadObservability(run().runId)}
-                  testID={"obs-run-" + run().runId}
-                >
-                  <View class="flex-row items-center gap-2">
-                    <StatusDot status={run().status} />
-                    <Text class="text-[12.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>
-                      {run().request}
+                <View class="flex-col gap-2">
+                  <View
+                    class={
+                      "flex-col gap-1 rounded-[9px] border px-3 py-2.5 transition duration-150 " +
+                      (expandedRunId() === run().runId ? "border-primary bg-accent-weak" : "border-border bg-surface hover:bg-surface-2")
+                    }
+                    role="button"
+                    accessibilityLabel={`查看请求明细 ${run().request}`}
+                    onPress={() => {
+                      selection.set(run().runId);
+                      void s.loadObservability(run().runId);
+                    }}
+                    testID={"obs-run-" + run().runId}
+                  >
+                    <View class="flex-row items-center gap-2">
+                      <StatusDot status={run().status} />
+                      <Text class="text-[12.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>
+                        {run().request}
+                      </Text>
+                      <Text class="font-mono text-[11.5px] text-foreground" style={{ flexShrink: 0 }}>{formatCost(run().costUsd)}</Text>
+                    </View>
+                    <View class="flex-row items-center gap-1.5 flex-wrap">
+                      <Chip label={run().project} />
+                      <Chip label={`${formatTokens(run().inputTokens + run().outputTokens)} tok`} />
+                      <Chip label={`缓存 ${pct(run().cacheHitRate)}`} tone={run().cacheHitRate >= 0.5 ? "success" : "default"} />
+                      <Chip label={`${run().modelRequests} 请求`} />
+                      <Chip label={`耗时 ${formatDuration(run().wallMs)}`} />
+                      <If when={run().duplicateFileReads > 0}>
+                        <Chip label={`重复读 ${run().duplicateFileReads}`} tone="warning" />
+                      </If>
+                      <If when={run().duplicateCommands > 0}>
+                        <Chip label={`重复命令 ${run().duplicateCommands}`} tone="warning" />
+                      </If>
+                      <If when={run().failedToolCalls > 0}>
+                        <Chip label={`失败工具 ${run().failedToolCalls}`} tone="danger" />
+                      </If>
+                      <If when={run().editConflicts > 0}>
+                        <Chip label={`冲突 ${run().editConflicts}`} tone="danger" />
+                      </If>
+                      <View class="flex-1" />
+                      <Text class="text-[10.5px] text-faint">{relativeTime(run().updatedAt)}</Text>
+                    </View>
+                    <Text class="text-[11px] text-faint truncate">
+                      {run().model || "未知模型"}{run().agentId ? " · " + run().agentId : ""}
                     </Text>
-                    <Text class="font-mono text-[11.5px] text-foreground" style={{ flexShrink: 0 }}>{formatCost(run().costUsd)}</Text>
                   </View>
-                  <View class="flex-row items-center gap-1.5 flex-wrap">
-                    <Chip label={run().project} />
-                    <Chip label={`${formatTokens(run().inputTokens + run().outputTokens)} tok`} />
-                    <Chip label={`缓存 ${pct(run().cacheHitRate)}`} tone={run().cacheHitRate >= 0.5 ? "success" : "default"} />
-                    <Chip label={`${run().modelRequests} 请求`} />
-                    <Chip label={`耗时 ${formatDuration(run().wallMs)}`} />
-                    <If when={run().duplicateFileReads > 0}>
-                      <Chip label={`重复读 ${run().duplicateFileReads}`} tone="warning" />
-                    </If>
-                    <If when={run().duplicateCommands > 0}>
-                      <Chip label={`重复命令 ${run().duplicateCommands}`} tone="warning" />
-                    </If>
-                    <If when={run().failedToolCalls > 0}>
-                      <Chip label={`失败工具 ${run().failedToolCalls}`} tone="danger" />
-                    </If>
-                    <If when={run().editConflicts > 0}>
-                      <Chip label={`冲突 ${run().editConflicts}`} tone="danger" />
-                    </If>
-                    <View class="flex-1" />
-                    <Text class="text-[10.5px] text-faint">{relativeTime(run().updatedAt)}</Text>
-                  </View>
-                  <Text class="text-[11px] text-faint truncate">
-                    {run().model || "未知模型"}{run().agentId ? " · " + run().agentId : ""}
-                  </Text>
+
+                  <If when={expandedRunId() === run().runId}>
+                    <View class="flex-col gap-2.5 rounded-[9px] border border-border bg-surface px-3 py-2.5" testID="cost-inline-detail">
+                      <View class="flex-row items-center gap-2">
+                        <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>运行明细</Text>
+                        <View class="flex-1" />
+                        <Btn variant="pill" style={{ height: 24 }} onPress={() => selection.set(null)} testID="cost-detail-close">
+                          <Text class="text-[11px] text-muted-foreground">收起</Text>
+                        </Btn>
+                      </View>
+                      <If when={expandedRun() === null}>
+                        <Text class="text-[12px] text-muted-foreground">正在读取运行明细…</Text>
+                      </If>
+                      <If when={expandedRun() !== null}>
+                        <View class="flex-col gap-1.5">
+                          <Text class="text-[11px] text-faint truncate">
+                            {expandedRun()!.model || "未知模型"}{expandedRun()!.agentId ? " · " + expandedRun()!.agentId : ""}
+                          </Text>
+                          <View class="flex-row items-center gap-1.5 flex-wrap">
+                            <Text class="text-[11px] text-faint">输出构成</Text>
+                            <Chip label={`工具 ${formatTokens(expandedRun()!.outputBreakdown.toolCallTokens)}`} />
+                            <Chip label={`代码 ${formatTokens(expandedRun()!.outputBreakdown.codeTokens)}`} />
+                            <Chip label={`说明 ${formatTokens(expandedRun()!.outputBreakdown.explanationTokens)}`} />
+                            <Chip label={`其他 ${formatTokens(expandedRun()!.outputBreakdown.otherTokens)}`} />
+                            <Chip label={`输出 ${formatTokens(expandedRun()!.outputTokens)}`} />
+                            <Chip label={`推理耗时 ${formatDuration(expandedRun()!.modelInferenceWallMs)}`} />
+                          </View>
+                        </View>
+                        <View class="flex-col gap-1.5 border-t border-border pt-2">
+                          <Text class="text-[11.5px] text-muted-foreground" style={{ fontWeight: 600 }}>
+                            按请求明细 · {(obs()?.requests || []).length}
+                          </Text>
+                          <If when={(obs()?.requests || []).length === 0}>
+                            <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
+                              {s.observabilityBusy() ? "正在加载请求明细…" : "这条运行还没有按请求记录（旧运行，或模型没有返回 usage）。"}
+                            </Text>
+                          </If>
+                          <Each of={obs()?.requests || []} key="index">
+                            {(req) => (
+                              <View class="flex-col gap-1 rounded-[8px] border border-border bg-surface-2 px-2.5 py-2 mb-1.5">
+                                <View class="flex-row items-center gap-2">
+                                  <Text class="font-mono text-[11px] text-faint truncate" style={{ maxWidth: 110 }}>
+                                    {req().requestId || "-"}
+                                  </Text>
+                                  <Text class="text-[11.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>
+                                    {req().model || "unknown model"}
+                                  </Text>
+                                  <Text class="font-mono text-[11.5px] text-foreground">{formatDuration(req().totalMs)}</Text>
+                                </View>
+                                <View class="flex-row items-center gap-1.5 flex-wrap">
+                                  <Chip label={`入 ${formatTokens(req().inputTokens || 0)}`} />
+                                  <Chip label={`出 ${formatTokens(req().outputTokens || 0)}`} />
+                                  <Chip
+                                    label={`缓存读 ${formatTokens(req().cacheReadTokens || 0)}`}
+                                    tone={(req().cacheReadTokens || 0) > 0 ? "success" : "default"}
+                                  />
+                                  <Chip label={`缓存写 ${formatTokens(req().cacheWriteTokens || 0)}`} />
+                                  <If when={(req().reasoningTokens || 0) > 0}>
+                                    <Chip label={`思考 ${formatTokens(req().reasoningTokens || 0)}`} />
+                                  </If>
+                                  <If when={req().firstTokenMs !== null}>
+                                    <Chip label={`首字 ${formatDuration(req().firstTokenMs || 0)}`} />
+                                  </If>
+                                  <Chip label={`工具 ${req().toolCallCount ?? 0}`} />
+                                  <If when={!!req().stopReason}>
+                                    <Chip label={req().stopReason || ""} />
+                                  </If>
+                                </View>
+                              </View>
+                            )}
+                          </Each>
+                        </View>
+                      </If>
+                    </View>
+                  </If>
                 </View>
               )}
             </Each>
           </View>
-
         </If>
-      </PageScroll>
-    </PageView>
+      </View>
+    </SettingsPage>
   );
 }

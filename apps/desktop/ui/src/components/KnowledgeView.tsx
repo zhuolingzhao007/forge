@@ -1,10 +1,10 @@
-import { effect, signal, Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import type { KnowledgeItem } from "../types";
-import { NoticeBar, PageHeader, PageScroll, PageView } from "../ui/page";
 import { Btn, FormSelect, inputClass } from "../ui/primitives";
+import { InlineNotice, SettingsPage } from "./settings/parts";
 import {
   ExperienceCard,
   InstructionsCard,
@@ -25,7 +25,7 @@ const SCOPE_ITEMS = [
   { value: "global", title: "全局（所有项目）" },
 ];
 
-/** Memory Center: repo rules (read-only), project knowledge (manual, editable), auto experiences. */
+/** Memory Center settings section: repo rules (read-only), project knowledge, auto experiences. */
 export function KnowledgeView(props: { state: AppState }) {
   const s = props.state;
   const editingId = signal<string | null>(null);
@@ -33,14 +33,6 @@ export function KnowledgeView(props: { state: AppState }) {
   const content = signal("");
   const kind = signal("fact");
   const scope = signal<"project" | "global">("project");
-
-  effect(() => {
-    if (s.nav() === "knowledge") {
-      const pid = s.project() ? s.project()!.id : "";
-      pid;
-      void s.loadKnowledge();
-    }
-  });
 
   const effectiveScope = () => (s.project() === null ? "global" : scope());
   const resetForm = () => {
@@ -69,13 +61,12 @@ export function KnowledgeView(props: { state: AppState }) {
     ).length;
 
   return (
-    <PageView>
-      <PageHeader
-        title="项目记忆"
-        sub={`${s.knowledgeItems().length} 条项目知识 · ${activeExperiences()} 条启用经验 · ${s.knowledgeInstructions().length} 份仓库规则`}
-      />
-      <NoticeBar message={() => s.notice()} />
-      <PageScroll maxWidth={920} gap={14}>
+    <SettingsPage
+      title="项目记忆"
+      description={`${s.knowledgeItems().length} 条项目知识 · ${activeExperiences()} 条启用经验 · ${s.knowledgeInstructions().length} 份仓库规则`}
+    >
+      <InlineNotice message={() => s.notice()} />
+      <View class="flex-col gap-3.5">
         <PlaybookCard state={s} />
         <ManifestCard state={s} />
         <InstructionsCard state={s} />
@@ -176,7 +167,7 @@ export function KnowledgeView(props: { state: AppState }) {
             {(exp) => <ExperienceCard state={s} item={() => exp()} />}
           </Each>
         </View>
-      </PageScroll>
-    </PageView>
+      </View>
+    </SettingsPage>
   );
 }

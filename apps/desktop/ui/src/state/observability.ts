@@ -8,9 +8,11 @@ export function createObservability(core: StoreCore) {
   const observability = signal<ObservabilityResponse | null>(null);
   const observabilityBusy = signal(false);
   let seq = 0;
+  let requestedRunId: string | undefined;
 
   const loadObservability = async (runId?: string): Promise<void> => {
     const my = ++seq;
+    requestedRunId = runId;
     observabilityBusy.set(true);
     try {
       const res = (await api("/observability", runId ? { run_id: runId } : {})) as ObservabilityResponse;
@@ -24,7 +26,9 @@ export function createObservability(core: StoreCore) {
     }
   };
 
-  return { observability, observabilityBusy, loadObservability };
+  const refreshObservability = () => loadObservability(requestedRunId);
+
+  return { observability, observabilityBusy, loadObservability, refreshObservability };
 }
 
 export type ObservabilityState = ReturnType<typeof createObservability>;

@@ -1,42 +1,38 @@
-import { effect, signal, Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import { relativeTime } from "../ui/format";
-import { PageHeader, PageScroll, PageView } from "../ui/page";
 import { Btn, Chip, inputClass } from "../ui/primitives";
+import { InlineNotice, SettingsPage } from "./settings/parts";
 
 export function FabricView(props: { state: AppState }) {
   const s = props.state;
   const layerPath = signal("src/notes.md");
   const layerContent = signal("");
-  effect(() => {
-    if (s.nav() === "fabric") {
-      const pid = s.project() ? s.project()!.id : "";
-      pid;
-      void s.loadFabric();
-    }
-  });
   const diff = () => s.layerDiff();
   const selected = () => s.selectedLayerId();
   return (
-    <PageView>
-      <PageHeader title="工作区" sub={`${s.layers().length} 个层 · ${s.snapshots().length} 个快照`}>
-        <View style={{ flex: 1 }} />
-        <Btn
-          variant="primary"
-          disabled={s.fabricBusy() || s.snapshots().length === 0}
-          onPress={() => void s.forkLayer(s.snapshots()[0].id)}
-          testID="fabric-fork"
-        >
-          <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>新建工作层</Text>
-        </Btn>
-        <Btn variant="pill" onPress={() => void s.loadFabric()} testID="fabric-refresh">
-          <Icon name="refresh-cw" size={13} />
-          <Text class="text-[12px]">刷新</Text>
-        </Btn>
-      </PageHeader>
-      <PageScroll maxWidth={900} gap={14}>
+    <SettingsPage
+      title="虚拟工作层"
+      description={`${s.layers().length} 个层 · ${s.snapshots().length} 个快照 · Fabric 逻辑层与物化，非项目目录设置`}
+    >
+      <InlineNotice message={() => s.notice()} />
+      <View class="flex-col gap-3.5">
+        <View class="flex-row items-center gap-2 flex-wrap">
+          <Btn
+            variant="primary"
+            disabled={s.fabricBusy() || s.snapshots().length === 0}
+            onPress={() => void s.forkLayer(s.snapshots()[0].id)}
+            testID="fabric-fork"
+          >
+            <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>新建工作层</Text>
+          </Btn>
+          <Btn variant="pill" onPress={() => void s.loadFabric()} testID="fabric-refresh">
+            <Icon name="refresh-cw" size={13} />
+            <Text class="text-[12px]">刷新</Text>
+          </Btn>
+        </View>
         <View class="flex-col gap-2">
           <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>逻辑工作层 (Layers)</Text>
           <If when={s.layers().length === 0}>
@@ -158,7 +154,7 @@ export function FabricView(props: { state: AppState }) {
             )}
           </Each>
         </View>
-      </PageScroll>
-    </PageView>
+      </View>
+    </SettingsPage>
   );
 }

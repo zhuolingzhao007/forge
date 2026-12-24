@@ -10,17 +10,11 @@ import { DeleteTaskDialog } from "./src/components/DeleteTaskDialog";
 import { RunsView } from "./src/components/RunsView";
 import { MissionView } from "./src/components/mission/MissionView";
 import { VerifyView } from "./src/components/VerifyView";
-import { KnowledgeView } from "./src/components/KnowledgeView";
-import { FabricView } from "./src/components/FabricView";
 import { GitView } from "./src/components/GitView";
-import { SkillsView } from "./src/components/SkillsView";
-import { CostView } from "./src/components/CostView";
 import { ExportDialog } from "./src/components/ExportDialog";
 import { OnboardingDialog } from "./src/components/OnboardingDialog";
 import { GraphView } from "./src/components/GraphView";
-import { EvolutionView } from "./src/components/EvolutionView";
 import { RightPanelHost } from "./src/components/rightpanel/RightPanelHost";
-import { LabView } from "./src/components/LabView";
 
 function App() {
   const state = createAppState();
@@ -33,14 +27,8 @@ function App() {
         <If when={state.nav() === "runs"}><RunsView state={state} /></If>
         <If when={state.nav() === "team"}><MissionView state={state} /></If>
         <If when={state.nav() === "verify"}><VerifyView state={state} /></If>
-        <If when={state.nav() === "knowledge"}><KnowledgeView state={state} /></If>
-        <If when={state.nav() === "fabric"}><FabricView state={state} /></If>
         <If when={state.nav() === "git"}><GitView state={state} /></If>
-        <If when={state.nav() === "skills"}><SkillsView state={state} /></If>
-        <If when={state.nav() === "cost"}><CostView state={state} /></If>
         <If when={state.nav() === "graph"}><GraphView state={state} /></If>
-        <If when={state.nav() === "evolution"}><EvolutionView state={state} /></If>
-        <If when={state.nav() === "lab"}><LabView state={state} /></If>
         <RightPanelHost state={state} />
       </View>
       <SettingsDialog state={state} />

@@ -33,7 +33,11 @@ impl McpClient {
         Self::spawn_with_timeout(config, root, INIT_TIMEOUT)
     }
 
-    fn spawn_with_timeout(config: &McpServerConfig, root: &Path, init_timeout: Duration) -> Result<Self, String> {
+    fn spawn_with_timeout(
+        config: &McpServerConfig,
+        root: &Path,
+        init_timeout: Duration,
+    ) -> Result<Self, String> {
         let mut cmd = Command::new(&config.command);
         cmd.args(&config.args).current_dir(root);
         for (key, value) in &config.env {
@@ -61,7 +65,12 @@ impl McpClient {
                 }
             }
         });
-        let mut client = Self { child, stdin, lines: rx, next_id: 1 };
+        let mut client = Self {
+            child,
+            stdin,
+            lines: rx,
+            next_id: 1,
+        };
         let _ = client.request(
             "initialize",
             json!({
@@ -79,7 +88,9 @@ impl McpClient {
         let message = json!({"jsonrpc": "2.0", "method": method, "params": params});
         let line = serde_json::to_string(&message).map_err(|e| e.to_string())?;
         writeln!(self.stdin, "{line}").map_err(|e| format!("MCP write failed: {e}"))?;
-        self.stdin.flush().map_err(|e| format!("MCP flush failed: {e}"))
+        self.stdin
+            .flush()
+            .map_err(|e| format!("MCP flush failed: {e}"))
     }
 
     fn request(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
@@ -88,7 +99,9 @@ impl McpClient {
         let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         let line = serde_json::to_string(&message).map_err(|e| e.to_string())?;
         writeln!(self.stdin, "{line}").map_err(|e| format!("MCP write failed: {e}"))?;
-        self.stdin.flush().map_err(|e| format!("MCP flush failed: {e}"))?;
+        self.stdin
+            .flush()
+            .map_err(|e| format!("MCP flush failed: {e}"))?;
         let deadline = Instant::now() + timeout;
         loop {
             let now = Instant::now();
@@ -107,7 +120,10 @@ impl McpClient {
             }
             if let Some(error) = value.get("error") {
                 let code = error.get("code").and_then(|v| v.as_i64()).unwrap_or(0);
-                let text = error.get("message").and_then(|v| v.as_str()).unwrap_or("MCP error");
+                let text = error
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("MCP error");
                 return Err(format!("MCP error {code}: {text}"));
             }
             return Ok(value.get("result").cloned().unwrap_or(Value::Null));
@@ -122,25 +138,29 @@ impl Drop for McpClient {
     }
 }
 
-enum Slot {
-    Ready(McpClient),
-    Failed(String),
-}
-
 #[derive(Default)]
 pub(crate) struct McpRuntime {
-    loaded: bool,
+    config_fingerprint: Option<String>,
     configs: Vec<McpServerConfig>,
     load_error: Option<String>,
-    clients: HashMap<String, Slot>,
+    clients: HashMap<String, McpClient>,
 }
 
 impl McpRuntime {
     fn load(&mut self, root: &Path, data_dir: Option<&Path>) {
-        if self.loaded {
+        let mut fingerprint = String::new();
+        if let Some(dir) = data_dir {
+            fingerprint.push_str(&file_fingerprint_part(&dir.join("mcp.json")));
+        }
+        fingerprint.push_str("\n---\n");
+        fingerprint.push_str(&file_fingerprint_part(&root.join(".mcp.json")));
+        if self.config_fingerprint.as_deref() == Some(fingerprint.as_str()) {
             return;
         }
-        self.loaded = true;
+        // Config changed on disk: drop cached clients (killing child processes) and
+        // reload so toggles/edits made in Settings apply to live gateways.
+        self.clients.clear();
+        self.load_error = None;
         let mut by_name: BTreeMap<String, McpServerConfig> = BTreeMap::new();
         let mut sources: Vec<PathBuf> = Vec::new();
         if let Some(dir) = data_dir {
@@ -162,6 +182,7 @@ impl McpRuntime {
         }
         by_name.retain(|_, c| c.enabled);
         self.configs = by_name.into_values().collect();
+        self.config_fingerprint = Some(fingerprint);
     }
 
     fn ensure_client(
@@ -178,24 +199,32 @@ impl McpRuntime {
             let known: Vec<&str> = self.configs.iter().map(|c| c.name.as_str()).collect();
             return Err(format!(
                 "unknown MCP server: {name} (configured: {})",
-                if known.is_empty() { "none".to_string() } else { known.join(", ") }
+                if known.is_empty() {
+                    "none".to_string()
+                } else {
+                    known.join(", ")
+                }
             ));
         }
         if !self.clients.contains_key(name) {
-            let config = self.configs.iter().find(|c| c.name == name).unwrap().clone();
-            let slot = match McpClient::spawn(&config, root) {
-                Ok(client) => Slot::Ready(client),
-                Err(error) => Slot::Failed(error),
-            };
-            self.clients.insert(name.to_string(), slot);
+            let config = self
+                .configs
+                .iter()
+                .find(|c| c.name == name)
+                .unwrap()
+                .clone();
+            let client = McpClient::spawn(&config, root)?;
+            self.clients.insert(name.to_string(), client);
         }
-        match self.clients.get_mut(name).unwrap() {
-            Slot::Ready(client) => Ok(client),
-            Slot::Failed(error) => Err(error.clone()),
-        }
+        Ok(self.clients.get_mut(name).unwrap())
     }
 
-    fn server_names(&mut self, root: &Path, data_dir: Option<&Path>, filter: Option<&str>) -> Result<Vec<String>, String> {
+    fn server_names(
+        &mut self,
+        root: &Path,
+        data_dir: Option<&Path>,
+        filter: Option<&str>,
+    ) -> Result<Vec<String>, String> {
         self.load(root, data_dir);
         if let Some(error) = &self.load_error {
             return Err(error.clone());
@@ -210,13 +239,22 @@ impl McpRuntime {
     }
 }
 
+fn file_fingerprint_part(path: &Path) -> String {
+    match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => format!("ERR:{e}"),
+    }
+}
+
 fn load_config_file(path: &Path) -> Result<Vec<McpServerConfig>, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(format!("无法读取 {}: {e}", path.display())),
     };
-    let value: Value = serde_json::from_str(&text).map_err(|e| format!("{} 不是有效 JSON: {e}", path.display()))?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("{} 不是有效 JSON: {e}", path.display()))?;
     let servers = value
         .get("mcpServers")
         .and_then(|v| v.as_object())
@@ -237,7 +275,10 @@ fn load_config_file(path: &Path) -> Result<Vec<McpServerConfig>, String> {
             Some(cmd) => cmd,
             None if !enabled => String::new(),
             None => {
-                return Err(format!("{}: MCP server {name} 缺少 command（目前仅支持 stdio）", path.display()));
+                return Err(format!(
+                    "{}: MCP server {name} 缺少 command（目前仅支持 stdio）",
+                    path.display()
+                ));
             }
         };
         let args = raw
@@ -257,7 +298,13 @@ fn load_config_file(path: &Path) -> Result<Vec<McpServerConfig>, String> {
                 }
             }
         }
-        configs.push(McpServerConfig { name: name.clone(), command, args, env, enabled });
+        configs.push(McpServerConfig {
+            name: name.clone(),
+            command,
+            args,
+            env,
+            enabled,
+        });
     }
     Ok(configs)
 }
@@ -265,7 +312,9 @@ fn load_config_file(path: &Path) -> Result<Vec<McpServerConfig>, String> {
 fn validate_server_name(name: &str) -> Result<(), String> {
     if name.is_empty()
         || name.chars().count() > 64
-        || name.chars().any(|c| c.is_whitespace() || c == '/' || c == '\\')
+        || name
+            .chars()
+            .any(|c| c.is_whitespace() || c == '/' || c == '\\')
     {
         return Err(format!("无效的 MCP server 名称: {name}"));
     }
@@ -278,7 +327,8 @@ fn read_mcp_root(file: &Path) -> Result<Option<serde_json::Map<String, Value>>, 
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("无法读取 {}: {e}", file.display())),
     };
-    let value: Value = serde_json::from_str(&text).map_err(|e| format!("{} 不是有效 JSON: {e}", file.display()))?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("{} 不是有效 JSON: {e}", file.display()))?;
     value
         .as_object()
         .cloned()
@@ -286,7 +336,10 @@ fn read_mcp_root(file: &Path) -> Result<Option<serde_json::Map<String, Value>>, 
         .ok_or_else(|| format!("{} 根节点必须是 JSON 对象", file.display()))
 }
 
-fn mcp_servers_map<'a>(root: &'a Value, file: &Path) -> Result<Option<&'a serde_json::Map<String, Value>>, String> {
+fn mcp_servers_map<'a>(
+    root: &'a Value,
+    file: &Path,
+) -> Result<Option<&'a serde_json::Map<String, Value>>, String> {
     match root.get("mcpServers") {
         None => Ok(None),
         Some(v) if v.is_object() => Ok(v.as_object()),
@@ -296,7 +349,8 @@ fn mcp_servers_map<'a>(root: &'a Value, file: &Path) -> Result<Option<&'a serde_
 
 fn write_mcp_root_atomic(file: &Path, root: &Value) -> Result<(), String> {
     if let Some(parent) = file.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|e| format!("无法创建目录 {}: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("无法创建目录 {}: {e}", parent.display()))?;
     }
     let text = serde_json::to_string_pretty(root).map_err(|e| e.to_string())? + "\n";
     let tmp = file.with_extension("json.tmp");
@@ -312,7 +366,10 @@ fn json_args(value: Option<&Value>) -> Result<Vec<String>, String> {
             if list.iter().any(|item| !item.is_string()) {
                 return Err("args 必须是字符串数组".into());
             }
-            Ok(list.iter().filter_map(|item| item.as_str().map(str::to_string)).collect())
+            Ok(list
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect())
         }
     }
 }
@@ -348,16 +405,24 @@ pub fn list_servers_with_meta(root: &Path, data_dir: Option<&Path>) -> Result<Ve
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(format!("无法读取 {}: {e}", path.display())),
         };
-        let value: Value = serde_json::from_str(&text).map_err(|e| format!("{} 不是有效 JSON: {e}", path.display()))?;
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|e| format!("{} 不是有效 JSON: {e}", path.display()))?;
         if value.get("mcpServers").is_none() {
             return Err(format!("{}: 缺少 mcpServers 对象", path.display()));
         }
         let Some(servers) = mcp_servers_map(&value, &path)? else {
             continue;
         };
-        let abs_file = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()).to_string_lossy().into_owned();
+        let abs_file = std::fs::canonicalize(&path)
+            .unwrap_or_else(|_| path.clone())
+            .to_string_lossy()
+            .into_owned();
         for (name, raw) in servers {
-            let command = raw.get("command").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let command = raw
+                .get("command")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             let args = json_args(raw.get("args")).unwrap_or_default();
             let env_keys: Vec<String> = raw
                 .get("env")
@@ -393,8 +458,14 @@ pub fn upsert_mcp_server(file: &Path, name: &str, spec: &Value) -> Result<(), St
         .ok_or("MCP server command 不能为空")?
         .to_string();
     let args = json_args(spec.get("args"))?;
-    let enabled = spec.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
-    let preserve_env = spec.get("preserveEnv").and_then(|v| v.as_bool()).unwrap_or(false);
+    let enabled = spec
+        .get("enabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let preserve_env = spec
+        .get("preserveEnv")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let incoming_env = match spec.get("env") {
         Some(Value::Null) | None => None,
         Some(v) => Some(json_env_map(Some(v))?),
@@ -416,10 +487,17 @@ pub fn upsert_mcp_server(file: &Path, name: &str, spec: &Value) -> Result<(), St
         .as_object_mut()
         .ok_or("mcpServers 必须是对象")?;
 
-    let mut entry = servers.get(name).and_then(|v| v.as_object()).cloned().unwrap_or_default();
+    let mut entry = servers
+        .get(name)
+        .and_then(|v| v.as_object())
+        .cloned()
+        .unwrap_or_default();
     let existing_env = entry.get("env").cloned();
     entry.insert("command".into(), Value::String(command));
-    entry.insert("args".into(), Value::Array(args.into_iter().map(Value::String).collect()));
+    entry.insert(
+        "args".into(),
+        Value::Array(args.into_iter().map(Value::String).collect()),
+    );
     entry.insert("enabled".into(), Value::Bool(enabled));
     if !(preserve_env && existing_env.is_some()) {
         let env = incoming_env.unwrap_or_default();
@@ -479,6 +557,92 @@ pub fn set_mcp_server_enabled(file: &Path, name: &str, enabled: bool) -> Result<
     write_mcp_root_atomic(file, &root)
 }
 
+/// Imports multiple MCP servers from a standard `{"mcpServers": {...}}` payload or
+/// a bare `{name: spec}` map. Validates every entry before touching disk so a bad
+/// entry never leaves a half-imported config file.
+pub fn import_mcp_servers(file: &Path, config: &Value, overwrite: bool) -> Result<Value, String> {
+    let root_in = config.as_object().ok_or("MCP 配置 JSON 必须是对象")?;
+    let map = match root_in.get("mcpServers") {
+        Some(v) => v.as_object().ok_or("mcpServers 必须是对象")?,
+        None => root_in,
+    };
+    if map.is_empty() {
+        return Err("JSON 中没有可导入的 MCP 服务器".into());
+    }
+
+    let mut prepared: Vec<(String, Value)> = Vec::new();
+    for (name, raw) in map {
+        validate_server_name(name)?;
+        let obj = raw
+            .as_object()
+            .ok_or_else(|| format!("MCP 服务器 {name} 的配置必须是对象"))?;
+        let command = obj
+            .get("command")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                if obj.get("url").is_some() {
+                    format!("MCP 服务器 {name} 使用 url（HTTP/SSE），当前仅支持 stdio（command/args/env）")
+                } else {
+                    format!("MCP 服务器 {name} 缺少 command（当前仅支持 stdio）")
+                }
+            })?;
+        let args = json_args(obj.get("args")).map_err(|e| format!("MCP 服务器 {name}: {e}"))?;
+        let env = json_env_map(obj.get("env")).map_err(|e| format!("MCP 服务器 {name}: {e}"))?;
+        let enabled = obj.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+        let mut entry = serde_json::Map::new();
+        entry.insert("command".into(), Value::String(command.to_string()));
+        entry.insert(
+            "args".into(),
+            Value::Array(args.into_iter().map(Value::String).collect()),
+        );
+        entry.insert("enabled".into(), Value::Bool(enabled));
+        if !env.is_empty() {
+            entry.insert(
+                "env".into(),
+                Value::Object(
+                    env.into_iter()
+                        .map(|(k, v)| (k, Value::String(v)))
+                        .collect(),
+                ),
+            );
+        }
+        prepared.push((name.clone(), Value::Object(entry)));
+    }
+
+    let mut root = match read_mcp_root(file)? {
+        Some(obj) => Value::Object(obj),
+        None => json!({}),
+    };
+    let obj = root.as_object_mut().ok_or("配置根节点必须是对象")?;
+    if let Some(existing_servers) = obj.get("mcpServers") {
+        if !existing_servers.is_object() {
+            return Err(format!("{}: mcpServers 必须是对象", file.display()));
+        }
+    }
+    let servers = obj
+        .entry("mcpServers".to_string())
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .ok_or("mcpServers 必须是对象")?;
+
+    let mut imported = Vec::new();
+    let mut skipped = Vec::new();
+    for (name, entry) in prepared {
+        if servers.contains_key(&name) && !overwrite {
+            skipped.push(name);
+            continue;
+        }
+        servers.insert(name.clone(), entry);
+        imported.push(name);
+    }
+    if !imported.is_empty() {
+        write_mcp_root_atomic(file, &root)?;
+    }
+    Ok(json!({"ok": true, "imported": imported, "skipped": skipped}))
+}
+
 /// Starts an MCP stdio server briefly to verify connectivity and list tool names.
 pub fn probe_mcp_server(
     command: &str,
@@ -508,7 +672,11 @@ pub fn probe_mcp_server(
         .and_then(|v| v.as_array())
         .map(|list| {
             list.iter()
-                .filter_map(|tool| tool.get("name").and_then(|n| n.as_str()).map(str::to_string))
+                .filter_map(|tool| {
+                    tool.get("name")
+                        .and_then(|n| n.as_str())
+                        .map(str::to_string)
+                })
                 .take(100)
                 .collect()
         })
@@ -554,8 +722,15 @@ fn render_tool_content(content: &[Value]) -> Vec<String> {
                 }
             }
             Some("image") => {
-                let mime = item.get("mimeType").and_then(|v| v.as_str()).unwrap_or("image");
-                let size = item.get("data").and_then(|v| v.as_str()).map(str::len).unwrap_or(0);
+                let mime = item
+                    .get("mimeType")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("image");
+                let size = item
+                    .get("data")
+                    .and_then(|v| v.as_str())
+                    .map(str::len)
+                    .unwrap_or(0);
                 parts.push(format!("[image {mime}, {size} base64 chars]"));
             }
             Some("resource") => {
@@ -564,7 +739,10 @@ fn render_tool_content(content: &[Value]) -> Vec<String> {
                     if let Some(text) = resource.get("text").and_then(|v| v.as_str()) {
                         parts.push(format!("[resource {uri}]\n{text}"));
                     } else {
-                        let mime = resource.get("mimeType").and_then(|v| v.as_str()).unwrap_or("binary");
+                        let mime = resource
+                            .get("mimeType")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("binary");
                         parts.push(format!("[resource {uri} ({mime})]"));
                     }
                 }
@@ -581,8 +759,15 @@ impl ToolGateway {
     }
 
     pub(crate) fn mcp_list_tools(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
-        let filter = args.get("server").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
-        let mut runtime = self.mcp.lock().map_err(|_| ToolFailure::new("MCP_ERROR", "MCP state lock poisoned"))?;
+        let filter = args
+            .get("server")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let mut runtime = self
+            .mcp
+            .lock()
+            .map_err(|_| ToolFailure::new("MCP_ERROR", "MCP state lock poisoned"))?;
         let names = runtime
             .server_names(&self.root, self.mcp_data_dir(), filter)
             .map_err(|e| ToolFailure::new("MCP_ERROR", e))?;
@@ -615,7 +800,10 @@ impl ToolGateway {
                     let mut tool_values = Vec::new();
                     for tool in tools {
                         let tool_name = tool.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                        let description = tool.get("description").and_then(|v| v.as_str()).unwrap_or("");
+                        let description = tool
+                            .get("description")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
                         let schema = tool.get("inputSchema").cloned().unwrap_or(Value::Null);
                         let mut short = description.chars().take(240).collect::<String>();
                         if description.chars().count() > 240 {
@@ -661,13 +849,30 @@ impl ToolGateway {
             .ok_or_else(|| ToolFailure::new("INVALID_ARGS", "mcp_call requires tool"))?;
         let arguments = args.get("arguments").cloned().unwrap_or_else(|| json!({}));
         if !arguments.is_object() {
-            return Err(ToolFailure::new("INVALID_ARGS", "mcp_call arguments must be an object"));
+            return Err(ToolFailure::new(
+                "INVALID_ARGS",
+                "mcp_call arguments must be an object",
+            ));
         }
-        let summary = format!("MCP {server}/{tool} {}", truncate_chars(&arguments.to_string(), 200));
-        self.approve_write("mcp_call", &format!("{server}/{tool}"), &summary, Some(serde_json::to_string_pretty(&arguments).unwrap_or_else(|_| arguments.to_string()))).await?;
+        let summary = format!(
+            "MCP {server}/{tool} {}",
+            truncate_chars(&arguments.to_string(), 200)
+        );
+        self.approve_write(
+            "mcp_call",
+            &format!("{server}/{tool}"),
+            &summary,
+            Some(
+                serde_json::to_string_pretty(&arguments).unwrap_or_else(|_| arguments.to_string()),
+            ),
+        )
+        .await?;
 
         let output = {
-            let mut runtime = self.mcp.lock().map_err(|_| ToolFailure::new("MCP_ERROR", "MCP state lock poisoned"))?;
+            let mut runtime = self
+                .mcp
+                .lock()
+                .map_err(|_| ToolFailure::new("MCP_ERROR", "MCP state lock poisoned"))?;
             let client = runtime
                 .ensure_client(server, &self.root, self.mcp_data_dir())
                 .map_err(|e| ToolFailure::new("MCP_ERROR", e))?;
@@ -678,14 +883,21 @@ impl ToolGateway {
                     REQUEST_TIMEOUT,
                 )
                 .map_err(|e| ToolFailure::new("MCP_ERROR", e))?;
-            let is_error = result.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
+            let is_error = result
+                .get("isError")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             let content = result
                 .get("content")
                 .and_then(|v| v.as_array())
                 .cloned()
                 .unwrap_or_default();
             let parts = render_tool_content(&content);
-            let raw = if parts.is_empty() { "(no content)".to_string() } else { parts.join("\n") };
+            let raw = if parts.is_empty() {
+                "(no content)".to_string()
+            } else {
+                parts.join("\n")
+            };
             let (text, truncated) = cap_text(&raw);
             McpOutput {
                 text,
@@ -706,8 +918,15 @@ impl ToolGateway {
     }
 
     pub(crate) fn mcp_list_resources(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
-        let filter = args.get("server").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
-        let mut runtime = self.mcp.lock().map_err(|_| ToolFailure::new("MCP_ERROR", "MCP state lock poisoned"))?;
+        let filter = args
+            .get("server")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let mut runtime = self
+            .mcp
+            .lock()
+            .map_err(|_| ToolFailure::new("MCP_ERROR", "MCP state lock poisoned"))?;
         let names = runtime
             .server_names(&self.root, self.mcp_data_dir(), filter)
             .map_err(|e| ToolFailure::new("MCP_ERROR", e))?;
@@ -724,13 +943,27 @@ impl ToolGateway {
             };
             match client.request("resources/list", json!({}), REQUEST_TIMEOUT) {
                 Ok(result) => {
-                    let resources = result.get("resources").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+                    let resources = result
+                        .get("resources")
+                        .and_then(|v| v.as_array())
+                        .cloned()
+                        .unwrap_or_default();
                     for resource in resources {
                         let uri = resource.get("uri").and_then(|v| v.as_str()).unwrap_or("");
                         let res_name = resource.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                        let description = resource.get("description").and_then(|v| v.as_str()).unwrap_or("");
-                        let mime = resource.get("mimeType").and_then(|v| v.as_str()).unwrap_or("");
-                        text_lines.push(format!("- {name} {uri} {res_name} {description} {mime}").trim().to_string());
+                        let description = resource
+                            .get("description")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let mime = resource
+                            .get("mimeType")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        text_lines.push(
+                            format!("- {name} {uri} {res_name} {description} {mime}")
+                                .trim()
+                                .to_string(),
+                        );
                         resources_out.push(json!({
                             "server": name, "uri": uri, "name": res_name,
                             "description": description, "mimeType": mime,
@@ -739,7 +972,9 @@ impl ToolGateway {
                 }
                 Err(error) => {
                     // Servers without resource support return JSON-RPC method-not-found.
-                    if !error.contains("-32601") && !error.to_lowercase().contains("method not found") {
+                    if !error.contains("-32601")
+                        && !error.to_lowercase().contains("method not found")
+                    {
                         errors.push(json!({"server": name, "error": error.clone()}));
                     }
                 }
@@ -773,24 +1008,41 @@ impl ToolGateway {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .ok_or_else(|| ToolFailure::new("INVALID_ARGS", "mcp_read_resource requires uri"))?;
-        let mut runtime = self.mcp.lock().map_err(|_| ToolFailure::new("MCP_ERROR", "MCP state lock poisoned"))?;
+        let mut runtime = self
+            .mcp
+            .lock()
+            .map_err(|_| ToolFailure::new("MCP_ERROR", "MCP state lock poisoned"))?;
         let client = runtime
             .ensure_client(server, &self.root, self.mcp_data_dir())
             .map_err(|e| ToolFailure::new("MCP_ERROR", e))?;
         let result = client
             .request("resources/read", json!({"uri": uri}), REQUEST_TIMEOUT)
             .map_err(|e| ToolFailure::new("MCP_ERROR", e))?;
-        let contents = result.get("contents").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let contents = result
+            .get("contents")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
         let mut parts = Vec::new();
         for item in &contents {
             if let Some(text) = item.get("text").and_then(|v| v.as_str()) {
                 parts.push(text.to_string());
             } else if let Some(blob) = item.get("blob").and_then(|v| v.as_str()) {
-                let mime = item.get("mimeType").and_then(|v| v.as_str()).unwrap_or("binary");
-                parts.push(format!("[binary resource {mime}, {} base64 chars]", blob.len()));
+                let mime = item
+                    .get("mimeType")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("binary");
+                parts.push(format!(
+                    "[binary resource {mime}, {} base64 chars]",
+                    blob.len()
+                ));
             }
         }
-        let raw = if parts.is_empty() { "(empty resource)".to_string() } else { parts.join("\n") };
+        let raw = if parts.is_empty() {
+            "(empty resource)".to_string()
+        } else {
+            parts.join("\n")
+        };
         let (text, truncated) = cap_text(&raw);
         Ok(ToolExecuteResult::text(
             text,

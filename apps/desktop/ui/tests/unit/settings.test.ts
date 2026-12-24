@@ -12,30 +12,32 @@ import {
   isSettingsSectionId,
   parseArgsLines,
   parseEnvLines,
+  validateMcpImportJson,
   validateMcpServerInput,
 } from "../../src/lib/settings";
 
 describe("settings section metadata and search", () => {
-  test("has seven unique sections across the three ordered groups", () => {
-    expect(SETTINGS_SECTIONS.length).toBe(7);
+  test("has thirteen unique sections across the four ordered groups", () => {
+    expect(SETTINGS_SECTIONS.length).toBe(13);
     const ids = SETTINGS_SECTIONS.map((s) => s.id);
-    expect(new Set(ids).size).toBe(7);
+    expect(new Set(ids).size).toBe(13);
     const groups = groupSettingsSections(SETTINGS_SECTIONS);
     expect(groups.map((g) => g.group)).toEqual(SETTINGS_GROUP_ORDER);
     expect(groups.every((g) => g.items.length > 0)).toBe(true);
   });
 
   test("filterSettingsSections matches Chinese labels and English keywords case-insensitively", () => {
-    expect(filterSettingsSections("").length).toBe(7);
-    expect(filterSettingsSections("   ").length).toBe(7);
+    expect(filterSettingsSections("").length).toBe(13);
+    expect(filterSettingsSections("   ").length).toBe(13);
     const mcp = filterSettingsSections("MCP");
     expect(mcp.length).toBeGreaterThanOrEqual(1);
     expect(mcp.some((s) => s.id === "mcp")).toBe(true);
     expect(filterSettingsSections("sandbox")[0].id).toBe("permissions");
     expect(filterSettingsSections("沙箱")[0].id).toBe("permissions");
     expect(filterSettingsSections("跟随系统").some((s) => s.id === "general")).toBe(true);
+    expect(filterSettingsSections("skills").some((s) => s.id === "skills")).toBe(true);
     expect(filterSettingsSections("不存在的设置词xyz")).toEqual([]);
-    expect(groupSettingsSections(filterSettingsSections("沙箱")).map((g) => g.group)).toEqual(["运行与连接"]);
+    expect(groupSettingsSections(filterSettingsSections("沙箱")).map((g) => g.group)).toEqual(["基础"]);
     expect(isSettingsSectionId("mcp")).toBe(true);
     expect(isSettingsSectionId("bogus")).toBe(false);
   });
@@ -82,6 +84,31 @@ describe("settings formatters and validators", () => {
     expect(validateMcpServerInput({ ...base, name: " " })).not.toBeNull();
     expect(validateMcpServerInput({ ...base, name: "a/b" })).not.toBeNull();
     expect(validateMcpServerInput({ ...base, command: "  " })).not.toBeNull();
+  });
+
+  test("validateMcpImportJson accepts mcpServers and bare maps, rejects url-only and bad entries", () => {
+    const wrapped = validateMcpImportJson('{"mcpServers":{"a":{"command":"npx","args":["-y","pkg"]},"b":{"command":"uvx"}}}');
+    expect(wrapped.ok).toBe(true);
+    if (wrapped.ok) expect(wrapped.names).toEqual(["a", "b"]);
+
+    const bare = validateMcpImportJson('{"srv":{"command":"node"}}');
+    expect(bare.ok).toBe(true);
+
+    // macOS smart quotes from multiline NSTextView or rich-text docs are tolerated.
+    const curly = validateMcpImportJson('{“mcpServers”:{“a”:{“command”:“npx”}}}');
+    expect(curly.ok).toBe(true);
+    if (curly.ok) expect(curly.names).toEqual(["a"]);
+
+    expect(validateMcpImportJson("").ok).toBe(false);
+    expect(validateMcpImportJson("{bad json").ok).toBe(false);
+    expect(validateMcpImportJson("[]").ok).toBe(false);
+    expect(validateMcpImportJson("{}").ok).toBe(false);
+    expect(validateMcpImportJson('{"mcpServers":{"ok":{"command":"x"},"remote":{"url":"https://x"}}}').ok).toBe(false);
+    const urlErr = validateMcpImportJson('{"remote":{"url":"https://x"}}');
+    expect(urlErr.ok).toBe(false);
+    if (!urlErr.ok) expect(urlErr.error).toContain("stdio");
+    expect(validateMcpImportJson('{"a/b":{"command":"x"}}').ok).toBe(false);
+    expect(validateMcpImportJson('{"mcpServers":[]}').ok).toBe(false);
   });
 
   test("choice option values match backend enums", () => {

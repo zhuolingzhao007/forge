@@ -127,6 +127,20 @@ export function InlineAlert(props: {
   );
 }
 
+/** Neutral inline strip for store-level action notices inside Settings sections. */
+export function InlineNotice(props: { message: () => string }) {
+  return (
+    <If when={props.message() !== ""}>
+      <View class="flex-row items-center gap-2 rounded-[8px] border border-border bg-surface-2 px-3 py-2">
+        <View class="text-muted-foreground" style={{ flexShrink: 0 }}>
+          <Icon name="circle-alert" size={12} />
+        </View>
+        <Text class="text-[12px] text-muted-foreground flex-1" style={{ lineHeight: 17 }}>{props.message()}</Text>
+      </View>
+    </If>
+  );
+}
+
 export function InlineConfirm(props: {
   prompt: string;
   confirmLabel?: string;

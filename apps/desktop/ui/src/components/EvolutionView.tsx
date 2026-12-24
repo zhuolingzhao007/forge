@@ -1,9 +1,9 @@
-import { computed, effect, Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import { relativeTime } from "../ui/format";
-import { NoticeBar, PageHeader, PageScroll, PageView } from "../ui/page";
-import { Btn, Chip, IconBtn } from "../ui/primitives";
+import { Btn, Chip } from "../ui/primitives";
+import { InlineNotice, SettingsPage } from "./settings/parts";
 import { EffectivenessList } from "./evolution/EffectivenessList";
 import { ProposalList } from "./evolution/ProposalList";
 import {
@@ -39,9 +39,6 @@ function KpiCard(props: { label: string; value: () => string; hint?: () => strin
 
 export function EvolutionView(props: { state: AppState }) {
   const s = props.state;
-  effect(() => {
-    if (s.nav() === "evolution") void s.loadEvolution();
-  });
 
   const kindGroups = computed<KindGroup[]>(() => {
     const groups = new Map<string, KindGroup>();
@@ -91,12 +88,13 @@ export function EvolutionView(props: { state: AppState }) {
     s.effectiveness().find((r) => r.target_kind === kind && r.target_id === id)?.title || id.slice(0, 8);
 
   return (
-    <PageView>
-      <PageHeader
-        title="进化中心"
-        sub={`${openOpportunities()} 条待处理机会 · ${pendingProposals()} 个待验证候选 · ${s.activeRevisions().length} 个激活指针`}
-      >
-        <View style={{ flex: 1 }} />
+    <SettingsPage
+      title="进化中心"
+      description={`${openOpportunities()} 条待处理机会 · ${pendingProposals()} 个待验证候选 · ${s.activeRevisions().length} 个激活指针`}
+    >
+      <InlineNotice message={() => s.notice()} />
+      <View class="flex-col gap-3.5">
+      <View class="flex-row items-center gap-2 flex-wrap">
         <Btn
           variant="pill"
           active={s.evolutionUseModel()}
@@ -125,16 +123,7 @@ export function EvolutionView(props: { state: AppState }) {
             {s.evolutionBusy() ? "处理中…" : "自动进化"}
           </Text>
         </Btn>
-        <IconBtn
-          name="panel-right"
-          label="收起/展开候选详情"
-          size={15}
-          onPress={() => s.toggleRightPanel("evolution")}
-          testID="toggle-right-panel-evolution"
-        />
-      </PageHeader>
-      <NoticeBar message={() => s.notice()} />
-      <PageScroll maxWidth={920} gap={14}>
+      </View>
         <View class="flex-row gap-2">
           <KpiCard
             label="待处理机会"
@@ -257,7 +246,7 @@ export function EvolutionView(props: { state: AppState }) {
             )}
           </Each>
         </View>
-      </PageScroll>
-    </PageView>
+      </View>
+    </SettingsPage>
   );
 }

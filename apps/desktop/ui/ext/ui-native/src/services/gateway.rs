@@ -7,6 +7,7 @@ use forge_tools::{SandboxTier, ToolGateway, WritePolicy};
 /// Workers get the write scope from their task card; planners are read-only.
 pub(crate) fn scoped_gateway_with_storage(
     workspace: &Path,
+    data_dir: &Path,
     policy: WritePolicy,
     write_scope: Option<Vec<String>>,
     sandbox: SandboxTier,
@@ -15,7 +16,8 @@ pub(crate) fn scoped_gateway_with_storage(
 ) -> Result<Arc<ToolGateway>, String> {
     let mut gateway = ToolGateway::new(workspace, policy)
         .map_err(|e| e.to_string())?
-        .with_sandbox_tier(sandbox);
+        .with_sandbox_tier(sandbox)
+        .with_mcp_dir(data_dir.to_path_buf());
     if let Some(scope) = write_scope {
         gateway = gateway.with_write_scope(scope);
     }
@@ -30,6 +32,7 @@ pub(crate) fn scoped_gateway_with_storage(
 
 pub(crate) fn scoped_gateway(
     workspace: &Path,
+    data_dir: &Path,
     policy: WritePolicy,
     write_scope: Option<Vec<String>>,
     sandbox: SandboxTier,
@@ -37,7 +40,8 @@ pub(crate) fn scoped_gateway(
 ) -> Result<Arc<ToolGateway>, String> {
     let mut gateway = ToolGateway::new(workspace, policy)
         .map_err(|e| e.to_string())?
-        .with_sandbox_tier(sandbox);
+        .with_sandbox_tier(sandbox)
+        .with_mcp_dir(data_dir.to_path_buf());
     if let Some(scope) = write_scope {
         gateway = gateway.with_write_scope(scope);
     }

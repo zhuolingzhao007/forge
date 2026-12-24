@@ -353,6 +353,54 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
     }
   };
 
+  const testMcpDraft = async (input: {
+    command: string;
+    args: string[];
+    env?: Record<string, string>;
+    useSavedEnvFor?: string;
+    scope: McpScope;
+  }): Promise<{ ok: boolean; tools: string[]; error?: string }> => {
+    try {
+      const body: Record<string, unknown> = {
+        command: input.command.trim(),
+        args: input.args,
+        scope: input.scope,
+        ...mcpScopeWorkspace(input.scope),
+      };
+      if (input.env !== undefined) body.env = input.env;
+      if (input.useSavedEnvFor) body.useSavedEnvFor = input.useSavedEnvFor;
+      const res = await api("/mcp/test", body);
+      if (res.ok === false) {
+        return { ok: false, tools: [], error: typeof res.error === "string" ? res.error : "连接失败" };
+      }
+      const tools = Array.isArray(res.tools) ? res.tools.filter((t: unknown): t is string => typeof t === "string") : [];
+      return { ok: true, tools };
+    } catch (err) {
+      return { ok: false, tools: [], error: String(err) };
+    }
+  };
+
+  const importMcpServers = async (input: {
+    scope: McpScope;
+    config: Record<string, unknown>;
+    overwrite: boolean;
+  }): Promise<{ ok: boolean; imported?: string[]; skipped?: string[]; error?: string }> => {
+    try {
+      const res = await api("/mcp/import", {
+        scope: input.scope,
+        config: input.config,
+        overwrite: input.overwrite,
+        ...mcpScopeWorkspace(input.scope),
+      });
+      await loadMcpServers();
+      const listOfStrings = (v: unknown) =>
+        Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+      return { ok: true, imported: listOfStrings(res.imported), skipped: listOfStrings(res.skipped) };
+    } catch (err) {
+      return { ok: false, error: String(err) };
+    }
+  };
+
   const loadApprovalOverview = async (): Promise<void> => {
     try {
       const res = await api("/approvals/overview", {});
@@ -552,7 +600,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
     refreshBootstrap, refreshRunLists, saveSettings, setModel, setThinkingLevel, selectProject, openProject, openPath, openProjectFile,
     refreshModels, saveProvider, deleteProvider, importLegacyProviders, toggleTheme, openSettings, clearSettingsSaveError,
     settingsSaving, settingsSaveError,
-    mcpServers, mcpError, mcpBusy, loadMcpServers, saveMcpServer, deleteMcpServer, toggleMcpServer, testMcpServer,
+    mcpServers, mcpError, mcpBusy, loadMcpServers, saveMcpServer, deleteMcpServer, toggleMcpServer, testMcpServer, testMcpDraft, importMcpServers,
     approvalOverview, approvalOverviewBusy, approvalOverviewError, loadApprovalOverview, mutateApprovalOverview,
     contextIndexStats, contextIndexBusy, contextIndexError, loadContextIndexStats, purgeContextIndex,
     systemInfo, systemInfoBusy, systemInfoError, loadSystemInfo,

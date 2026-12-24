@@ -5,21 +5,27 @@ export type SettingsSectionId =
   | "general"
   | "models"
   | "permissions"
-  | "context"
-  | "mcp"
   | "team"
+  | "mcp"
+  | "skills"
+  | "memory"
+  | "context"
+  | "evolution"
+  | "lab"
+  | "fabric"
+  | "cost"
   | "data";
 
 export type SettingsSectionMeta = {
   id: SettingsSectionId;
-  group: "基础" | "运行与连接" | "系统";
+  group: "基础" | "扩展与记忆" | "高级" | "系统";
   label: string;
   icon: string;
   description: string;
   keywords: string;
 };
 
-export const SETTINGS_GROUP_ORDER: SettingsSectionMeta["group"][] = ["基础", "运行与连接", "系统"];
+export const SETTINGS_GROUP_ORDER: SettingsSectionMeta["group"][] = ["基础", "扩展与记忆", "高级", "系统"];
 
 export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   {
@@ -40,35 +46,83 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   },
   {
     id: "permissions",
-    group: "运行与连接",
+    group: "基础",
     label: "权限与安全",
     icon: "shield-check",
     description: "新对话的审批策略、命令沙箱边界，以及已记住的审批规则。",
     keywords: "审批 权限 安全 沙箱 sandbox allow ask readonly 白名单 总是允许 命令",
   },
   {
-    id: "context",
-    group: "运行与连接",
-    label: "上下文与记忆",
-    icon: "layers",
-    description: "Context Mode、当前项目的本地索引与相关记忆入口。",
-    keywords: "上下文 context mode 记忆 索引 压缩 token 预算 memory ctx",
-  },
-  {
-    id: "mcp",
-    group: "运行与连接",
-    label: "MCP 服务器",
-    icon: "terminal",
-    description: "外部工具服务器的接入、启停与连接状态。",
-    keywords: "mcp 服务器 插件 工具 stdio mcp.json server",
-  },
-  {
     id: "team",
-    group: "运行与连接",
+    group: "基础",
     label: "团队",
     icon: "users",
     description: "新建团队任务（Mission）的默认确认模式与并发上限。",
     keywords: "团队 mission 并发 并行 agent 确认模式 maxAgents team",
+  },
+  {
+    id: "mcp",
+    group: "扩展与记忆",
+    label: "MCP 服务器",
+    icon: "terminal",
+    description: "外部工具服务器的接入、JSON 导入、启停与连接测试。",
+    keywords: "mcp 服务器 插件 工具 stdio mcp.json server 导入 import json",
+  },
+  {
+    id: "skills",
+    group: "扩展与记忆",
+    label: "技能",
+    icon: "sparkles",
+    description: "内置与自定义技能（Skills）的查看、编辑与触发方式。",
+    keywords: "技能 skills skill 提示词 触发 phases manual slash",
+  },
+  {
+    id: "memory",
+    group: "扩展与记忆",
+    label: "项目记忆",
+    icon: "book-open",
+    description: "仓库规则、项目知识、自动经验与 Playbook 记忆中心。",
+    keywords: "记忆 知识 knowledge memory playbook 经验 experience 规则 claude.md agents.md",
+  },
+  {
+    id: "context",
+    group: "扩展与记忆",
+    label: "上下文与索引",
+    icon: "layers",
+    description: "Context Mode 开关与当前项目的本地检索索引缓存。",
+    keywords: "上下文 context mode 索引 压缩 token 预算 ctx context index",
+  },
+  {
+    id: "evolution",
+    group: "高级",
+    label: "进化中心",
+    icon: "refresh-cw",
+    description: "观测浪费机会、进化候选提案、实验验证与晋升/回滚治理。",
+    keywords: "进化 evolution 机会 opportunity 提案 proposal 实验 experiment 晋升 promote 回滚 rollback 上下文预算 context_policy",
+  },
+  {
+    id: "lab",
+    group: "高级",
+    label: "实验发布",
+    icon: "shield-check",
+    description: "Forge 自身产物的候选构建、运行时包发布与版本回滚。",
+    keywords: "实验室 lab 实验发布 候选 candidate 构建 build bundle 发布",
+  },
+  {
+    id: "fabric",
+    group: "高级",
+    label: "虚拟工作层",
+    icon: "folder",
+    description: "Fabric 逻辑快照与虚拟层管理（非项目目录设置）。",
+    keywords: "工作区 fabric 虚拟层 工作层 layer 快照 snapshot 物化 materialize 逻辑层",
+  },
+  {
+    id: "cost",
+    group: "系统",
+    label: "用量与成本",
+    icon: "cpu",
+    description: "Token 用量、费用、缓存命中率与按请求推理明细。",
+    keywords: "成本 cost 费用 token 用量 usage 缓存 cache 耗时 可观测 observability 浪费",
   },
   {
     id: "data",
@@ -157,6 +211,61 @@ export function validateMcpServerInput(input: {
   if (input.scope !== "global" && input.scope !== "project") return "请选择写入位置";
   if (input.scope === "project" && !input.hasProject) return "当前没有打开的项目，请选择写入全局 mcp.json";
   return null;
+}
+
+export type McpImportValidation =
+  | { ok: true; config: Record<string, unknown>; names: string[] }
+  | { ok: false; error: string };
+
+/** Validates pasted MCP JSON (`{"mcpServers": {...}}` or bare `{name: spec}` map) for stdio servers. */
+export function validateMcpImportJson(text: string): McpImportValidation {
+  if (!text.trim()) return { ok: false, error: "请粘贴 MCP 配置 JSON" };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    try {
+      // macOS multiline inputs and rich-text docs substitute curly quotes for ".
+      parsed = JSON.parse(text.replace(/[“”]/g, '"'));
+    } catch {
+      return { ok: false, error: "JSON 格式无效，请检查括号与引号" };
+    }
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { ok: false, error: "JSON 根节点必须是对象" };
+  }
+  const root = parsed as Record<string, unknown>;
+  let map: Record<string, unknown>;
+  if ("mcpServers" in root) {
+    const ms = root.mcpServers;
+    if (typeof ms !== "object" || ms === null || Array.isArray(ms)) {
+      return { ok: false, error: "mcpServers 必须是对象" };
+    }
+    map = ms as Record<string, unknown>;
+  } else {
+    map = root;
+  }
+  const names = Object.keys(map);
+  if (names.length === 0) return { ok: false, error: "JSON 中没有可导入的 MCP 服务器" };
+  for (const name of names) {
+    if (!name || name.length > 64 || /[\s/\\]/.test(name)) {
+      return { ok: false, error: `服务器名称「${name}」无效（1–64 个字符，不能包含空白或路径分隔符）` };
+    }
+    const spec = map[name];
+    if (typeof spec !== "object" || spec === null || Array.isArray(spec)) {
+      return { ok: false, error: `服务器 ${name} 的配置必须是对象` };
+    }
+    const cmd = (spec as Record<string, unknown>).command;
+    if (typeof cmd !== "string" || !cmd.trim()) {
+      return {
+        ok: false,
+        error: "url" in spec
+          ? `MCP 服务器 ${name} 使用 url（HTTP/SSE），当前仅支持 stdio（command/args/env）`
+          : `MCP 服务器 ${name} 缺少 command（当前仅支持 stdio）`,
+      };
+    }
+  }
+  return { ok: true, config: root, names };
 }
 
 export const THEME_OPTIONS = [

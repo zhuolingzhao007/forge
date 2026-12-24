@@ -222,22 +222,16 @@ export function createAppState() {
     } else {
       mission.syncSideApprovalPanel();
     }
-    if (id === "knowledge") void knowledge.loadKnowledge();
     if (id === "graph") void engineering.loadGraphSymbols();
-    if (id === "fabric") void engineering.loadFabric();
     if (id === "git") void git.loadGitStatus();
-    if (id === "skills") void skills.loadSkills();
-    if (id === "cost") void observability.loadObservability();
     if (id === "team") {
       void mission.refreshMissions();
       if (core.selectedMissionId()) void mission.refreshActiveMission();
     }
-    if (id === "evolution") void engineering.loadEvolution();
-    if (id === "lab") void engineering.loadLab();
   };
 
   const openCostRun = (runId?: string | null) => {
-    core.nav.set("cost");
+    settings.openSettings("cost");
     void observability.loadObservability(runId || undefined);
   };
 
@@ -383,6 +377,7 @@ export function createAppState() {
     mcpServers: settings.mcpServers, mcpError: settings.mcpError, mcpBusy: settings.mcpBusy, loadMcpServers: settings.loadMcpServers,
     saveMcpServer: settings.saveMcpServer, deleteMcpServer: settings.deleteMcpServer,
     toggleMcpServer: settings.toggleMcpServer, testMcpServer: settings.testMcpServer,
+    testMcpDraft: settings.testMcpDraft, importMcpServers: settings.importMcpServers,
     approvalOverview: settings.approvalOverview, approvalOverviewBusy: settings.approvalOverviewBusy,
     approvalOverviewError: settings.approvalOverviewError, loadApprovalOverview: settings.loadApprovalOverview,
     mutateApprovalOverview: settings.mutateApprovalOverview,
@@ -438,7 +433,7 @@ export function createAppState() {
     mentionResults: mentions.mentionResults, searchMentions: mentions.searchMentions,
     clearMentions: mentions.clearMentions,
     observability: observability.observability, observabilityBusy: observability.observabilityBusy,
-    loadObservability: observability.loadObservability,
+    loadObservability: observability.loadObservability, refreshObservability: observability.refreshObservability,
     exportOpen: exportSlice.exportOpen, exportData: exportSlice.exportData, exportBusy: exportSlice.exportBusy,
     openExport: exportSlice.openExport, setExportFormat: exportSlice.setExportFormat,
     saveExport: exportSlice.saveExport, closeExport: exportSlice.closeExport,

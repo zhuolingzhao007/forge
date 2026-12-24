@@ -71,7 +71,7 @@ const REQUEST = {
   outputBreakdown: { toolCallTokens: 50, codeTokens: 70, explanationTokens: 20, otherTokens: 10 },
 };
 
-describe("Cost & observability page", () => {
+describe("Cost & observability settings section", () => {
   test("shows aggregate metrics and switches to per-run request details", async () => {
     const mock = createForgeMock({
       routes: {
@@ -88,7 +88,9 @@ describe("Cost & observability page", () => {
     });
     const app = await openForge(mock);
     await waitText(app, "今天想让 Forge 做什么？");
-    await app.press("id:nav-cost");
+    await app.press("id:settings-open");
+    await app.waitFor("id:settings-tab-cost");
+    await app.press("id:settings-tab-cost");
     await waitText(app, "总览 · 最近 1 次运行");
     expect(app.texts()).toContain("总费用");
     expect(app.texts()).toContain("$0.01");
@@ -98,11 +100,11 @@ describe("Cost & observability page", () => {
     await waitText(app, "修复登录页样式");
     expect(app.texts()).toContain("重复读 2");
     expect(app.texts()).toContain("失败工具 1");
-    await waitText(app, "在左侧选择一条运行，查看输出构成与按请求明细");
-    expect(textIncludes(app, "运行明细")).toBe(true);
+    expect(app.shows("id:cost-inline-detail")).toBe(false);
     expect(mock.last("/observability")!.body).toEqual({});
 
     await app.press("id:obs-run-run-1");
+    await app.waitFor("id:cost-inline-detail");
     await app.waitUntil(() => mock.count("/observability") >= 2);
     expect(mock.last("/observability")!.body).toEqual({ run_id: "run-1" });
     await waitText(app, "req-1");
@@ -110,5 +112,9 @@ describe("Cost & observability page", () => {
     expect(app.texts()).toContain("输出构成");
     expect(app.texts()).toContain("代码 150");
     expect(app.texts()).toContain("入 600");
+    expect(app.shows("id:right-panel-cost")).toBe(false);
+
+    await app.press("id:cost-detail-close");
+    await app.waitUntil(() => !app.shows("id:cost-inline-detail"));
   });
 });

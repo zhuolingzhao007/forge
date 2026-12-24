@@ -152,6 +152,17 @@ const OBSERVABILITY_EMPTY = {
   requests: [],
 };
 
+const COST_RUN = {
+  runId: "run-1", projectId: "proj-1", project: "Forge", request: "修复登录页", status: "completed",
+  createdAt: 1_700_000_000_000, updatedAt: 1_700_000_500_000, model: "magpie/flash",
+  modelRef: { provider: "magpie", id: "flash" }, agentId: null, wallMs: 5000, modelRequests: 2,
+  modelInferenceWallMs: 2400, inputTokens: 1200, outputTokens: 300, cacheReadTokens: 800,
+  cacheWriteTokens: 100, reasoningTokens: 50, cacheHitRate: 0.64, costUsd: 0.0123, toolCalls: 5,
+  failedToolCalls: 1, duplicateFileReads: 2, duplicateCommands: 1, editConflicts: 0,
+  filesChanged: 3, resourceWaitMs: 400, verificationOutcomes: ["passed"],
+  outputBreakdown: { toolCallTokens: 100, codeTokens: 150, explanationTokens: 40, otherTokens: 10 },
+};
+
 describe("page-scoped right panels", () => {
   test("pages without a dedicated panel render full width", async () => {
     const mock = createForgeMock({
@@ -167,11 +178,15 @@ describe("page-scoped right panels", () => {
     // Empty chat without a project has no right panel at all.
     expect(app.shows("id:right-panel-task")).toBe(false);
     expect(app.shows("id:right-panel-close")).toBe(false);
-    for (const nav of ["runs", "verify", "knowledge", "fabric", "graph", "lab"]) {
+    for (const nav of ["verify", "graph", "team"]) {
       await app.press("id:nav-" + nav);
       await app.wait(60);
       expect(app.shows("id:right-panel-close")).toBe(false);
     }
+    // Note: team with no approval detail has no right panel.
+    await app.press("id:runs-open-all");
+    await app.wait(60);
+    expect(app.shows("id:right-panel-close")).toBe(false);
   });
 
   test("chat with a project defaults to the project tree and can switch tabs and close/reopen", async () => {
@@ -213,7 +228,7 @@ describe("page-scoped right panels", () => {
         "/events": (body: any) => (body && body.run_id === "run-1" ? runDetail() : { run: null, events: [], toolCalls: [], files: [], verification: [], plan: null, attachments: [], transcript: "" }),
         "/observability": (body: any) => ({
           ...OBSERVABILITY_EMPTY,
-          runs: [],
+          runs: [COST_RUN],
           selectedRunId: body && body.run_id ? body.run_id : null,
         }),
       },
@@ -241,12 +256,16 @@ describe("page-scoped right panels", () => {
     expect(textIncludes(app, "启用的 Skill / Codegraph")).toBe(false);
 
     await app.press("id:cockpit-open-cost");
-    await waitText(app, "成本与可观测");
+    await app.waitFor("id:settings-modal");
+    await waitText(app, "用量与成本");
     await app.waitUntil(() => mock.count("/observability") >= 1);
     expect(mock.last("/observability")!.body).toEqual({ run_id: "run-1" });
-    await waitText(app, "运行明细");
-    expect(app.shows("id:right-panel-cost")).toBe(true);
-    expect(app.shows("id:right-panel-task")).toBe(false);
+    await app.waitFor("id:cost-inline-detail");
+    expect(app.shows("id:right-panel-cost")).toBe(false);
+
+    await app.press("id:settings-close");
+    await app.waitUntil(() => !app.shows("id:settings-close"));
+    expect(app.shows("id:right-panel-task")).toBe(true);
   });
 
   test("task cockpit attention reports failed verification and failed tools", async () => {
@@ -287,63 +306,55 @@ describe("page-scoped right panels", () => {
     expect(textIncludes(app, "验证 失败")).toBe(true);
   });
 
-  test("evolution right panel shows the selected proposal detail and closes/reopens independently", async () => {
+  test("evolution settings section expands one proposal detail inline at a time", async () => {
     const mock = createForgeMock({ routes: evolutionRoutes() });
     const app = await openForge(mock);
     await waitText(app, "今天想让 Forge 做什么？");
-    await app.press("id:nav-evolution");
+    await app.press("id:settings-open");
+    await app.waitFor("id:settings-tab-evolution");
+    await app.press("id:settings-tab-evolution");
     await waitText(app, "复用重复命令的结果");
-    await waitText(app, "候选详情");
-    expect(app.shows("id:right-panel-evolution")).toBe(true);
-    // Default selection is the first proposal: the knowledge rule and its metadata.
-    await waitText(app, "提案内容");
-    expect(textIncludes(app, "observes repeated_command")).toBe(true);
-    expect(textIncludes(app, "元数据")).toBe(true);
+    expect(app.shows("id:evolution-inline-detail")).toBe(false);
 
     await app.press("id:select-proposal-prop-skill-1");
+    await app.waitFor("id:evolution-inline-detail");
     await waitText(app, "observes successful_strategy");
     expect(textIncludes(app, "技能 evolved-successful-strategy")).toBe(true);
     expect(textIncludes(app, "还没有实验")).toBe(true);
+    expect(textIncludes(app, "元数据")).toBe(true);
 
     await app.press("id:select-proposal-prop-config-1");
     await waitText(app, "observes repeated_file_read");
     await waitText(app, "实验证据");
     expect(textIncludes(app, "f1 · baseline · 通过 · 1000 ms")).toBe(true);
     expect(textIncludes(app, "改善")).toBe(true);
+    expect(textIncludes(app, "observes successful_strategy")).toBe(false);
 
-    // Closing hides the panel; navigating elsewhere keeps other panels open;
-    // reopening via the evolution header toggle restores it.
-    await app.press("id:right-panel-close");
-    await app.waitUntil(() => !app.shows("id:right-panel-evolution"));
-    await app.press("id:toggle-right-panel-evolution");
-    await app.waitUntil(() => app.shows("id:right-panel-evolution"));
-    await app.press("id:nav-skills");
-    await waitText(app, "新建技能");
-    // Skills panel defaults open even though evolution was closed and reopened.
-    expect(app.shows("id:right-panel-skills")).toBe(true);
+    await app.press("id:evolution-detail-close");
+    await app.waitUntil(() => !app.shows("id:evolution-inline-detail"));
+    expect(app.shows("id:right-panel-evolution")).toBe(false);
   });
 
-  test("skills right panel previews the selected skill and follows selection", async () => {
+  test("skills settings section previews selected skill inline", async () => {
     const mock = createForgeMock({ routes: { "/skills": { skills: SKILLS } } });
     const app = await openForge(mock);
     await waitText(app, "今天想让 Forge 做什么？");
-    await app.press("id:nav-skills");
+    await app.press("id:settings-open");
+    await app.waitFor("id:settings-tab-skills");
+    await app.press("id:settings-tab-skills");
     await waitText(app, "技能内容");
-    expect(app.shows("id:right-panel-skills")).toBe(true);
     expect(textIncludes(app, "阶段：review")).toBe(true);
     expect(textIncludes(app, "依赖工具：read_file")).toBe(true);
     expect(textIncludes(app, "上下文上限：500 tokens")).toBe(true);
     expect(textIncludes(app, "完整内容")).toBe(true);
+    expect(app.shows("id:right-panel-skills")).toBe(false);
 
     await app.press("id:skill-select-my-overlay");
+    await app.waitFor("id:skill-detail-my-overlay");
     await waitText(app, "阶段：所有阶段");
     expect(textIncludes(app, "依赖工具：无")).toBe(true);
     expect(textIncludes(app, "上下文上限：600 tokens")).toBe(true);
-
-    await app.press("id:right-panel-close");
-    await app.waitUntil(() => !app.shows("id:right-panel-skills"));
-    await app.press("id:toggle-right-panel-skills");
-    await app.waitUntil(() => app.shows("id:right-panel-skills"));
+    expect(textIncludes(app, "上下文上限：500 tokens")).toBe(false);
   });
 
   test("git right panel hosts the commit composer and staged file summary", async () => {
@@ -373,7 +384,7 @@ describe("page-scoped right panels", () => {
     expect(app.shows("id:git-commit-message")).toBe(true);
   });
 
-  test("cost right panel starts empty and fills with the selected run", async () => {
+  test("cost settings section fills inline run detail when a run is clicked", async () => {
     const mock = createForgeMock({
       routes: {
         "/observability": (body: any) => ({
@@ -407,13 +418,16 @@ describe("page-scoped right panels", () => {
     });
     const app = await openForge(mock);
     await waitText(app, "今天想让 Forge 做什么？");
-    await app.press("id:nav-cost");
-    await waitText(app, "运行明细");
-    expect(app.shows("id:right-panel-cost")).toBe(true);
-    await waitText(app, "在左侧选择一条运行，查看输出构成与按请求明细");
+    await app.press("id:settings-open");
+    await app.waitFor("id:settings-tab-cost");
+    await app.press("id:settings-tab-cost");
+    await app.waitFor("id:obs-run-run-1");
+    expect(app.shows("id:cost-inline-detail")).toBe(false);
     await app.press("id:obs-run-run-1");
     await waitText(app, "req-1");
     expect(textIncludes(app, "输出构成")).toBe(true);
     expect(textIncludes(app, "代码 150")).toBe(true);
+    expect(app.shows("id:cost-inline-detail")).toBe(true);
+    expect(app.shows("id:right-panel-cost")).toBe(false);
   });
 });

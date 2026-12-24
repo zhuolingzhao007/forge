@@ -1,4 +1,4 @@
-import { computed, Text, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { AppState } from "../../store";
 import type { EvolutionProposal } from "../../types";
@@ -11,6 +11,7 @@ import {
   truncateText,
 } from "./labels";
 import { generatedLabel, proposalBody, proposalTitle } from "./model";
+import { ProposalDetailContent } from "./ProposalDetail";
 
 const FILTERS: { id: "all" | "pending" | "promoted" | "closed"; label: string }[] = [
   { id: "all", label: "全部" },
@@ -29,6 +30,7 @@ function canAct(status: string): boolean {
 /** Proposals with evidence: draft preview, experiment samples, validated/override promotion. */
 export function ProposalList(props: { state: AppState }) {
   const s = props.state;
+  const openDetailId = signal<string | null>(null);
 
   const filtered = computed(() => {
     const filter = s.evolutionFilter();
@@ -232,10 +234,15 @@ export function ProposalList(props: { state: AppState }) {
             <View class="flex-row items-center gap-2">
               <Btn
                 variant="pill"
-                onPress={() => s.selectEvolutionProposal(proposal().id)}
+                active={openDetailId() === proposal().id}
+                onPress={() => {
+                  const next = openDetailId() === proposal().id ? null : proposal().id;
+                  openDetailId.set(next);
+                  s.selectEvolutionProposal(next);
+                }}
                 testID={"select-proposal-" + proposal().id}
               >
-                <Text class="text-[11.5px]">详情</Text>
+                <Text class="text-[11.5px]">{openDetailId() === proposal().id ? "收起详情" : "详情"}</Text>
               </Btn>
               <If when={!!proposal().proposed_change?.lab_candidate_id}>
                 <Chip
@@ -285,6 +292,15 @@ export function ProposalList(props: { state: AppState }) {
                 </Btn>
               </If>
             </View>
+            <If when={openDetailId() === proposal().id}>
+              <ProposalDetailContent
+                state={s}
+                onClose={() => {
+                  openDetailId.set(null);
+                  s.selectEvolutionProposal(null);
+                }}
+              />
+            </If>
             <If when={s.evolutionOverrideTarget() === proposal().id}>
               <View class="flex-row items-center gap-2">
                 <Input

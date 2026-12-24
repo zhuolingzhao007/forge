@@ -4,6 +4,11 @@ import { Icon } from "ui-native";
 import { filterSettingsSections, groupSettingsSections } from "../lib/settings";
 import type { AppState } from "../store";
 import { Btn, IconBtn, inputClass } from "../ui/primitives";
+import { CostView } from "./CostView";
+import { EvolutionView } from "./EvolutionView";
+import { FabricView } from "./FabricView";
+import { KnowledgeView } from "./KnowledgeView";
+import { LabView } from "./LabView";
 import { ContextTab } from "./settings/ContextTab";
 import { DataTab } from "./settings/DataTab";
 import { GeneralTab } from "./settings/GeneralTab";
@@ -11,6 +16,7 @@ import { McpTab } from "./settings/McpTab";
 import { ModelsTab } from "./settings/ModelsTab";
 import { PermissionsTab } from "./settings/PermissionsTab";
 import { TeamTab } from "./settings/TeamTab";
+import { SkillsView } from "./SkillsView";
 
 export function SettingsDialog(props: { state: AppState }) {
   const s = props.state;
@@ -40,6 +46,12 @@ export function SettingsDialog(props: { state: AppState }) {
       else if (sec === "permissions") void s.loadApprovalOverview();
       else if (sec === "context") void s.loadContextIndexStats();
       else if (sec === "data") void s.loadSystemInfo();
+      else if (sec === "skills") void s.loadSkills();
+      else if (sec === "memory") void s.loadKnowledge();
+      else if (sec === "cost") void s.refreshObservability();
+      else if (sec === "evolution") void s.loadEvolution();
+      else if (sec === "lab") void s.loadLab();
+      else if (sec === "fabric") void s.loadFabric();
     }, 0);
   });
 
@@ -65,10 +77,10 @@ export function SettingsDialog(props: { state: AppState }) {
           class="flex-col overflow-hidden rounded-[14px] border border-border bg-surface"
           testID="settings-modal"
           style={{
-            width: 880,
-            maxWidth: "96%",
-            height: 624,
-            maxHeight: "88%",
+            width: 960,
+            maxWidth: "95%",
+            height: 680,
+            maxHeight: "90%",
             boxShadow: "0 8px 24px rgba(16,24,40,0.16), 0 2px 6px rgba(16,24,40,0.08)",
           }}
         >
@@ -144,6 +156,12 @@ export function SettingsDialog(props: { state: AppState }) {
               <If when={s.settingsSection() === "mcp"}><McpTab s={s} /></If>
               <If when={s.settingsSection() === "team"}><TeamTab s={s} /></If>
               <If when={s.settingsSection() === "data"}><DataTab s={s} /></If>
+              <If when={s.settingsSection() === "skills"}><SkillsView state={s} /></If>
+              <If when={s.settingsSection() === "memory"}><KnowledgeView state={s} /></If>
+              <If when={s.settingsSection() === "cost"}><CostView state={s} /></If>
+              <If when={s.settingsSection() === "evolution"}><EvolutionView state={s} /></If>
+              <If when={s.settingsSection() === "lab"}><LabView state={s} /></If>
+              <If when={s.settingsSection() === "fabric"}><FabricView state={s} /></If>
             </View>
           </View>
         </View>

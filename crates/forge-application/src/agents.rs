@@ -82,6 +82,30 @@ pub fn resolve_agent_tools(revision: &AgentRevision, available: &[&str]) -> Tool
                 tools.push(name.to_string());
             }
         }
+        // MCP servers are configured by the user, not the agent manifest. Keep
+        // read-only discovery/resource tools available; mcp_call is kept for
+        // agents that can write/run and still enforces ToolGateway policy.
+        let can_invoke_mcp = tools.iter().any(|t| {
+            matches!(
+                t.as_str(),
+                "run_command" | "edit_file" | "write_file" | "replace_symbol_body"
+            )
+        });
+        let mcp_tools: &[&str] = if can_invoke_mcp {
+            &[
+                "mcp_list_tools",
+                "mcp_call",
+                "mcp_list_resources",
+                "mcp_read_resource",
+            ]
+        } else {
+            &["mcp_list_tools", "mcp_list_resources", "mcp_read_resource"]
+        };
+        for name in mcp_tools {
+            if available.iter().any(|a| a == name) && !tools.iter().any(|t| t == name) {
+                tools.push((*name).to_string());
+            }
+        }
     }
     if tools.is_empty() && !revision.tools.is_empty() {
         warnings.push(
@@ -120,17 +144,20 @@ fn validate_agent_id(id: &str) -> Result<(), ForgeError> {
 fn read_instruction_source(base_dir: &Path, source: &str) -> Result<String, ForgeError> {
     let rel = Path::new(source);
     if rel.is_absolute()
-        || rel
-            .components()
-            .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
     {
         return Err(ForgeError::InvalidInput(format!(
             "instructions source must be a relative path inside the manifest directory: {source}"
         )));
     }
-    let base_canonical = base_dir
-        .canonicalize()
-        .map_err(|e| ForgeError::InvalidInput(format!("manifest directory {}: {e}", base_dir.display())))?;
+    let base_canonical = base_dir.canonicalize().map_err(|e| {
+        ForgeError::InvalidInput(format!("manifest directory {}: {e}", base_dir.display()))
+    })?;
     let path = base_canonical.join(rel);
     let canonical = path.canonicalize().map_err(|e| {
         ForgeError::InvalidInput(format!("instructions file {}: {e}", path.display()))
@@ -295,8 +322,16 @@ fn build_revision(
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "1.0.0".into()),
         description: description.clone(),
-        role: raw.agent.role.map(|r| r.trim().to_string()).filter(|r| !r.is_empty()),
-        avatar: raw.agent.avatar.map(|r| r.trim().to_string()).filter(|r| !r.is_empty()),
+        role: raw
+            .agent
+            .role
+            .map(|r| r.trim().to_string())
+            .filter(|r| !r.is_empty()),
+        avatar: raw
+            .agent
+            .avatar
+            .map(|r| r.trim().to_string())
+            .filter(|r| !r.is_empty()),
     };
     let mut instructions = raw.instructions.text.unwrap_or_default();
     if let Some(source_path) = raw
@@ -360,12 +395,36 @@ fn build_revision(
         model,
     };
     let skills = SkillBinding {
-        required: raw.skills.required.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
-        optional: raw.skills.optional.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+        required: raw
+            .skills
+            .required
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        optional: raw
+            .skills
+            .optional
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
     };
     let tools = ToolRequirement {
-        required: raw.tools.required.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
-        optional: raw.tools.optional.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+        required: raw
+            .tools
+            .required
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+        optional: raw
+            .tools
+            .optional
+            .into_iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
     };
     let knowledge = KnowledgeRequirement {
         sources: raw
@@ -416,10 +475,7 @@ fn build_revision(
     Ok(revision)
 }
 
-fn parse_manifest_text(
-    manifest_text: &str,
-    _base_dir: &Path,
-) -> Result<RawManifest, ForgeError> {
+fn parse_manifest_text(manifest_text: &str, _base_dir: &Path) -> Result<RawManifest, ForgeError> {
     toml::from_str::<RawManifest>(manifest_text)
         .map_err(|e| ForgeError::InvalidInput(format!("invalid agent manifest: {e}")))
 }
@@ -444,7 +500,11 @@ impl AgentRegistry {
         let now = now_millis();
         let mut inserted = 0usize;
         for (definition, revision) in builtin_agents(now) {
-            if self.storage.get_agent_definition(definition.id.as_str())?.is_some() {
+            if self
+                .storage
+                .get_agent_definition(definition.id.as_str())?
+                .is_some()
+            {
                 continue;
             }
             let manifest_json = serde_json::to_string(&revision)?;
@@ -455,7 +515,11 @@ impl AgentRegistry {
                 Ok(()) => inserted += 1,
                 Err(err) => {
                     // Another process may have seeded the same builtin concurrently.
-                    if self.storage.get_agent_definition(definition.id.as_str())?.is_some() {
+                    if self
+                        .storage
+                        .get_agent_definition(definition.id.as_str())?
+                        .is_some()
+                    {
                         continue;
                     }
                     return Err(err.into());
@@ -524,7 +588,10 @@ impl AgentRegistry {
         source: &str,
     ) -> Result<(AgentDefinition, AgentRevision, Vec<String>), ForgeError> {
         let (manifest_file, base_dir) = if manifest_path.is_dir() {
-            (manifest_path.join("agent.toml"), manifest_path.to_path_buf())
+            (
+                manifest_path.join("agent.toml"),
+                manifest_path.to_path_buf(),
+            )
         } else {
             let file = manifest_path.to_path_buf();
             let base = file
@@ -535,7 +602,10 @@ impl AgentRegistry {
             (file, base)
         };
         let text = std::fs::read_to_string(&manifest_file).map_err(|e| {
-            ForgeError::InvalidInput(format!("cannot read manifest {}: {e}", manifest_file.display()))
+            ForgeError::InvalidInput(format!(
+                "cannot read manifest {}: {e}",
+                manifest_file.display()
+            ))
         })?;
         self.create_from_toml(&text, &base_dir, None, source)
     }
@@ -552,7 +622,9 @@ impl AgentRegistry {
             .map(|s| s.trim().to_string())
             .or_else(|| raw.agent.id.clone().map(|s| s.trim().to_string()))
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| ForgeError::InvalidInput("[agent].id is required (or pass --id)".into()))?;
+            .ok_or_else(|| {
+                ForgeError::InvalidInput("[agent].id is required (or pass --id)".into())
+            })?;
         validate_agent_id(&agent_id)?;
         if self.storage.get_agent_definition(&agent_id)?.is_some() {
             return Err(ForgeError::InvalidInput(format!(
@@ -583,7 +655,10 @@ impl AgentRegistry {
         manifest_path: &Path,
     ) -> Result<(AgentRevision, Vec<String>), ForgeError> {
         let (manifest_file, base_dir) = if manifest_path.is_dir() {
-            (manifest_path.join("agent.toml"), manifest_path.to_path_buf())
+            (
+                manifest_path.join("agent.toml"),
+                manifest_path.to_path_buf(),
+            )
         } else {
             let file = manifest_path.to_path_buf();
             let base = file
@@ -594,7 +669,10 @@ impl AgentRegistry {
             (file, base)
         };
         let text = std::fs::read_to_string(&manifest_file).map_err(|e| {
-            ForgeError::InvalidInput(format!("cannot read manifest {}: {e}", manifest_file.display()))
+            ForgeError::InvalidInput(format!(
+                "cannot read manifest {}: {e}",
+                manifest_file.display()
+            ))
         })?;
         self.update_from_toml(agent_id, &text, &base_dir)
     }
@@ -607,7 +685,13 @@ impl AgentRegistry {
     ) -> Result<(AgentRevision, Vec<String>), ForgeError> {
         let def = self.get_exact(agent_id)?;
         let raw = parse_manifest_text(manifest_text, base_dir)?;
-        if let Some(manifest_id) = raw.agent.id.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        if let Some(manifest_id) = raw
+            .agent
+            .id
+            .as_deref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+        {
             if manifest_id != def.id.as_str() {
                 return Err(ForgeError::InvalidInput(format!(
                     "manifest id '{manifest_id}' does not match target agent '{}'",
@@ -647,7 +731,9 @@ impl AgentRegistry {
         validate_agent_id(new_id)?;
         let source_def = self.get(agent_id)?;
         if self.storage.get_agent_definition(new_id)?.is_some() {
-            return Err(ForgeError::InvalidInput(format!("agent already exists: {new_id}")));
+            return Err(ForgeError::InvalidInput(format!(
+                "agent already exists: {new_id}"
+            )));
         }
         let mut revision = self.active_revision(source_def.id.as_str())?;
         let now = now_millis();
@@ -677,27 +763,38 @@ impl AgentRegistry {
         Ok(definition)
     }
 
-    pub fn activate_revision(&self, agent_id: &str, revision: u64) -> Result<AgentDefinition, ForgeError> {
+    pub fn activate_revision(
+        &self,
+        agent_id: &str,
+        revision: u64,
+    ) -> Result<AgentDefinition, ForgeError> {
         let def = self.get_exact(agent_id)?;
-        if self.storage.get_agent_revision(def.id.as_str(), revision)?.is_none() {
+        if self
+            .storage
+            .get_agent_revision(def.id.as_str(), revision)?
+            .is_none()
+        {
             return Err(ForgeError::InvalidInput(format!(
                 "agent revision not found: {}@{revision}",
                 def.id
             )));
         }
         let now = now_millis();
-        self.storage.set_agent_active_revision(def.id.as_str(), revision, now)?;
+        self.storage
+            .set_agent_active_revision(def.id.as_str(), revision, now)?;
         self.get_exact(agent_id)
     }
 
     pub fn archive(&self, agent_id: &str) -> Result<(), ForgeError> {
         let def = self.get_exact(agent_id)?;
         let now = now_millis();
-        let changed = self
-            .storage
-            .set_agent_status(def.id.as_str(), AgentDefinitionStatus::Archived, now)?;
+        let changed =
+            self.storage
+                .set_agent_status(def.id.as_str(), AgentDefinitionStatus::Archived, now)?;
         if !changed {
-            return Err(ForgeError::InvalidInput(format!("agent not found: {agent_id}")));
+            return Err(ForgeError::InvalidInput(format!(
+                "agent not found: {agent_id}"
+            )));
         }
         Ok(())
     }
@@ -706,7 +803,8 @@ impl AgentRegistry {
 fn manifest_warnings(revision: &AgentRevision) -> Vec<String> {
     let mut warnings = Vec::new();
     if revision.instructions.trim().is_empty() {
-        warnings.push("agent has no instructions; only the system safety prompt will be used".into());
+        warnings
+            .push("agent has no instructions; only the system safety prompt will be used".into());
     }
     if revision.capabilities.is_empty() {
         warnings.push("agent declares no capabilities".into());

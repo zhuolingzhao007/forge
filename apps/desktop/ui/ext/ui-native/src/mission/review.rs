@@ -209,6 +209,7 @@ async fn run_readonly_session_text(
 ) -> Result<String, String> {
     let gateway = scoped_gateway(
         workspace,
+        &forge.data_dir,
         WritePolicy::Deny,
         None,
         forge_tools::SandboxTier::parse(sandbox_tier),

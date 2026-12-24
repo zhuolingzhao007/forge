@@ -1,4 +1,4 @@
-import { Scroll, signal, Text, View } from "nsh";
+import { keymap, Scroll, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState, NavPage } from "../store";
@@ -10,31 +10,26 @@ const NAV_GROUPS: { label?: string; items: NavItem[] }[] = [
   {
     items: [
       { id: "chat", label: "对话", icon: "message-square" },
-      { id: "runs", label: "任务", icon: "play" },
-      { id: "team", label: "团队", icon: "git-branch" },
-      { id: "verify", label: "验证", icon: "circle-check" },
-      { id: "knowledge", label: "记忆", icon: "book-open" },
+      { id: "team", label: "团队", icon: "users" },
     ],
   },
   {
     label: "工程",
     items: [
-      { id: "skills", label: "技能", icon: "sparkles" },
-      { id: "cost", label: "成本", icon: "cpu" },
       { id: "git", label: "Git", icon: "git-branch" },
-      { id: "fabric", label: "工作区", icon: "folder-open" },
+      { id: "verify", label: "验证", icon: "circle-check" },
       { id: "graph", label: "代码图", icon: "search" },
     ],
   },
-  {
-    label: "进化",
-    items: [{ id: "evolution", label: "进化中心", icon: "refresh-cw" }],
-  },
-  {
-    label: "实验室",
-    items: [{ id: "lab", label: "实验发布", icon: "shield-check" }],
-  },
 ];
+
+function settingsShortcutLabel(): string {
+  try {
+    return keymap.label("mod+,") || "⌘,";
+  } catch {
+    return "⌘,";
+  }
+}
 
 export function Sidebar(props: { state: AppState }) {
   const s = props.state;
@@ -59,6 +54,11 @@ export function Sidebar(props: { state: AppState }) {
         gap: 8,
       }}
     >
+      <Btn variant="primary" class="w-full" onPress={() => s.newTask()} testID="new-task">
+        <Icon name="plus" size={14} />
+        <Text class="text-[13px] text-primary-foreground" style={{ fontWeight: 550 }}>新任务</Text>
+      </Btn>
+
       <View class="flex-col gap-[1px]">
         <Each of={NAV_GROUPS} key={(group) => group.label || "primary"}>
           {(group) => (
@@ -89,9 +89,21 @@ export function Sidebar(props: { state: AppState }) {
         </Each>
       </View>
 
-      <View class="flex-row items-center justify-between px-[9px] pt-1.5 pb-0.5">
-        <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 600 }}>最近任务</Text>
-        <Text class="text-faint" style={{ fontSize: 11, fontWeight: 600 }}>{String(visibleTasks().length)}</Text>
+      <View class="flex-row items-center justify-between px-[9px] pt-1.5 pb-0.5 gap-2">
+        <View class="flex-row items-center gap-1.5 flex-1" style={{ minWidth: 0 }}>
+          <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 600 }}>最近任务</Text>
+          <Text class="text-faint" style={{ fontSize: 11, fontWeight: 600 }}>{String(visibleTasks().length)}</Text>
+        </View>
+        <Btn
+          variant="pill"
+          active={s.nav() === "runs"}
+          style={{ height: 22, paddingLeft: 8, paddingRight: 8 }}
+          onPress={() => s.selectNav("runs")}
+          accessibilityLabel="查看全部任务记录"
+          testID="runs-open-all"
+        >
+          <Text class="text-[11px] text-muted-foreground">全部</Text>
+        </Btn>
       </View>
 
       <View class="px-1.5 pb-1">
@@ -193,10 +205,15 @@ export function Sidebar(props: { state: AppState }) {
         </View>
       </Scroll>
 
-      <View class="border-t border-border pt-2">
-        <Btn variant="nav" class="w-full justify-start" onPress={() => s.newTask()} testID="new-task">
-          <Icon name="plus" size={15} />
-          <Text class="text-[13px]">新任务</Text>
+      <View class="border-t border-border pt-2 flex-row items-center gap-1.5">
+        <Btn variant="nav" class="flex-1 justify-start" onPress={() => s.openSettings()} testID="sidebar-settings" accessibilityLabel="打开设置">
+          <Icon name="settings" size={15} />
+          <Text class="text-[13px] flex-1">设置</Text>
+          <Text class="text-[11px] text-faint">{settingsShortcutLabel()}</Text>
+        </Btn>
+        <Btn variant="pill" onPress={() => s.openSettings("mcp")} testID="sidebar-mcp" accessibilityLabel="MCP 服务器配置" style={{ height: 30 }}>
+          <Icon name="terminal" size={13} />
+          <Text class="text-[12px] text-foreground">MCP</Text>
         </Btn>
       </View>
     </View>

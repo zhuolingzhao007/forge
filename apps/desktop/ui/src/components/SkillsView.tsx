@@ -3,15 +3,15 @@ import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import type { SkillInfo } from "../types";
-import { NoticeBar, PageHeader, PageScroll, PageView } from "../ui/page";
-import { Btn, Chip, FormSelect, IconBtn, inputClass } from "../ui/primitives";
+import { Btn, Chip, FormSelect, inputClass } from "../ui/primitives";
+import { InlineNotice, SettingsPage } from "./settings/parts";
 
 function preview(text: string): string {
   const trimmed = text.trim();
   return trimmed.length > 420 ? trimmed.slice(0, 420) + "…" : trimmed;
 }
 
-/** Skills page: list effective skills, create/edit overlay skills in the data dir, delete overlays. */
+/** Skills settings section: list effective skills, create/edit overlay skills in the data dir, delete overlays. */
 export function SkillsView(props: { state: AppState }) {
   const s = props.state;
   const editingId = signal<string | null>(null);
@@ -54,19 +54,12 @@ export function SkillsView(props: { state: AppState }) {
   };
 
   return (
-    <PageView>
-      <PageHeader title="技能" sub={`${s.skills().length} 个技能 · 内置 + 数据目录覆盖`}>
-        <View class="flex-1" />
-        <IconBtn
-          name="panel-right"
-          label="收起/展开技能内容"
-          size={15}
-          onPress={() => s.toggleRightPanel("skills")}
-          testID="toggle-right-panel-skills"
-        />
-      </PageHeader>
-      <NoticeBar message={() => s.notice()} />
-      <PageScroll maxWidth={880} gap={14}>
+    <SettingsPage
+      title="技能"
+      description={`${s.skills().length} 个技能 · 内置 + 数据目录覆盖`}
+    >
+      <InlineNotice message={() => s.notice()} />
+      <View class="flex-col gap-3.5">
         <View class="flex-col gap-2.5 rounded-[10px] border border-border bg-surface px-3.5 py-3">
           <View class="flex-row items-center gap-2">
             <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>
@@ -183,10 +176,13 @@ export function SkillsView(props: { state: AppState }) {
                 <View class="flex-1" />
                 <Btn
                   variant="pill"
-                  onPress={() => s.selectSkill(skill().id)}
+                  active={s.skillsSelectedId() === skill().id}
+                  onPress={() => s.selectSkill(s.skillsSelectedId() === skill().id ? null : skill().id)}
                   testID={"skill-select-" + skill().id}
                 >
-                  <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>预览</Text>
+                  <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>
+                    {s.skillsSelectedId() === skill().id ? "收起" : "预览"}
+                  </Text>
                 </Btn>
                 <Btn variant="pill" onPress={() => editSkill(skill())} testID={"skill-edit-" + skill().id}>
                   <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>编辑</Text>
@@ -215,15 +211,38 @@ export function SkillsView(props: { state: AppState }) {
                   </Each>
                 </View>
               </If>
-              <View class="rounded-[7px] border border-border bg-surface-2 px-2.5 py-2">
-                <Text class="font-mono text-[11px] text-muted-foreground" style={{ lineHeight: 17 }}>
-                  {preview(skill().content)}
-                </Text>
-              </View>
+              <If
+                when={s.skillsSelectedId() === skill().id}
+                else={
+                  <View class="rounded-[7px] border border-border bg-surface-2 px-2.5 py-2">
+                    <Text class="font-mono text-[11px] text-muted-foreground" style={{ lineHeight: 17 }}>
+                      {preview(skill().content)}
+                    </Text>
+                  </View>
+                }
+              >
+                <View class="flex-col gap-1.5 border-t border-border pt-2" testID={"skill-detail-" + skill().id}>
+                  <Text class="text-[11.5px] text-muted-foreground">
+                    阶段：{(skill().phases || []).length > 0 ? skill().phases.join(", ") : "所有阶段"}
+                  </Text>
+                  <Text class="text-[11.5px] text-muted-foreground">
+                    依赖工具：{(skill().requiresTools || []).length > 0 ? skill().requiresTools.join(", ") : "无"}
+                  </Text>
+                  <Text class="text-[11.5px] text-muted-foreground">
+                    上下文上限：{skill().maxContextTokens} tokens
+                  </Text>
+                  <Text class="text-[11px] text-faint pt-0.5">技能内容 · 完整内容</Text>
+                  <View class="rounded-[7px] border border-border bg-surface-2 px-2.5 py-2">
+                    <Text class="font-mono text-[11.5px] text-foreground" style={{ lineHeight: 17 }}>
+                      {skill().content}
+                    </Text>
+                  </View>
+                </View>
+              </If>
             </View>
           )}
         </Each>
-      </PageScroll>
-    </PageView>
+      </View>
+    </SettingsPage>
   );
 }

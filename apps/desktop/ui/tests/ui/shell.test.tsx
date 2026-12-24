@@ -66,33 +66,65 @@ describe("App shell and navigation", () => {
     expect(textIncludes(app, "工作台")).toBe(true);
     expect(textIncludes(app, "今天想让 Forge 做什么？")).toBe(true);
     expect(textIncludes(app, "还没有对话任务，发送一个任务开始使用。")).toBe(true);
-    for (const label of ["对话", "任务", "团队", "验证", "记忆", "工程", "技能", "成本", "Git", "工作区", "代码图", "进化", "进化中心", "实验室", "实验发布"]) {
+    for (const label of ["新任务", "对话", "团队", "工程", "Git", "验证", "代码图", "最近任务", "设置", "MCP"]) {
       expect(textIncludes(app, label)).toBe(true);
+    }
+    // Config, memory, metrics and governance destinations moved into Settings.
+    for (const removed of ["runs", "knowledge", "skills", "cost", "fabric", "evolution", "lab"]) {
+      expect(app.shows("id:nav-" + removed)).toBe(false);
     }
     expect(textIncludes(app, "后端未连接")).toBe(false);
     expect(mock.count("/bootstrap")).toBe(1);
   });
 
-  test("every sidebar page renders its empty state", async () => {
+  test("sidebar footer opens Settings and MCP directly", async () => {
+    const { app } = await openShell();
+    await app.press("id:sidebar-settings");
+    await app.waitFor("id:settings-close");
+    expect(app.shows("id:settings-tab-general")).toBe(true);
+    await app.press("id:settings-close");
+    await app.waitUntil(() => !app.shows("id:settings-close"));
+
+    await app.press("id:sidebar-mcp");
+    await app.waitFor("id:mcp-add");
+    expect(app.shows("id:mcp-import-open")).toBe(true);
+    await app.press("id:settings-close");
+    await app.waitUntil(() => !app.shows("id:settings-close"));
+  });
+
+  test("every remaining workbench page and migrated Settings section renders its empty state", async () => {
     const { app } = await openShell();
     const steps: [string, string][] = [
-      ["runs", "还没有任务记录"],
       ["team", "还没有团队任务"],
       ["verify", "在顶部选择项目后即可运行验证"],
-      ["knowledge", "还没有知识条目"],
-      ["skills", "0 个技能 · 内置 + 数据目录覆盖"],
-      ["cost", "总览 · 最近 0 次运行"],
       ["git", "先在对话页选择项目，再查看该项目的 Git 状态"],
-      ["fabric", "还没有虚拟层"],
       ["graph", "符号搜索"],
-      ["evolution", "还没有改进机会"],
-      ["lab", "还没有候选"],
       ["chat", "今天想让 Forge 做什么？"],
     ];
     for (const [nav, marker] of steps) {
       await app.press("id:nav-" + nav);
       await waitText(app, marker);
     }
+    // Task history stays reachable from "最近任务 → 全部" without a top-level tab.
+    await app.press("id:runs-open-all");
+    await waitText(app, "还没有任务记录");
+
+    await app.press("id:sidebar-settings");
+    await app.waitFor("id:settings-close");
+    const sections: [string, string][] = [
+      ["memory", "还没有知识条目"],
+      ["skills", "0 个技能 · 内置 + 数据目录覆盖"],
+      ["cost", "总览 · 最近 0 次运行"],
+      ["fabric", "还没有虚拟层"],
+      ["evolution", "还没有改进机会"],
+      ["lab", "还没有候选"],
+    ];
+    for (const [sec, marker] of sections) {
+      await app.press("id:settings-tab-" + sec);
+      await waitText(app, marker);
+    }
+    await app.press("id:settings-close");
+    await app.waitUntil(() => !app.shows("id:settings-close"));
   });
 });
 

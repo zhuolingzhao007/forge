@@ -646,6 +646,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         "/mentions" => mentions::mentions_route(&data_dir, &params),
         "/mcp/servers" => settings_admin::mcp_servers_route(&data_dir, &params),
         "/mcp/save" => settings_admin::mcp_save_route(&data_dir, &params),
+        "/mcp/import" => settings_admin::mcp_import_route(&data_dir, &params),
         "/mcp/delete" => settings_admin::mcp_delete_route(&data_dir, &params),
         "/mcp/toggle" => settings_admin::mcp_toggle_route(&data_dir, &params),
         "/mcp/test" => settings_admin::mcp_test_route(&data_dir, &params),

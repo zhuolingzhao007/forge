@@ -133,7 +133,9 @@ async function openMemory(bootstrap: Record<string, any> = { projects: [PROJECT]
   const mock = createForgeMock({ bootstrap, routes: memoryRoutes(routes) });
   const app = await openForge(mock);
   await waitText(app, "今天想让 Forge 做什么？");
-  await app.press("id:nav-knowledge");
+  await app.press("id:settings-open");
+  await app.waitFor("id:settings-tab-memory");
+  await app.press("id:settings-tab-memory");
   await waitText(app, "项目记忆");
   return { mock, app };
 }
@@ -283,7 +285,9 @@ describe("Memory Center", () => {
     });
     const app = await openForge(mock);
     await waitText(app, "今天想让 Forge 做什么？");
-    await app.press("id:nav-knowledge");
+    await app.press("id:settings-open");
+    await app.waitFor("id:settings-tab-memory");
+    await app.press("id:settings-tab-memory");
     await waitText(app, "项目记忆");
     await waitText(app, "还没有知识条目");
     expect(textIncludes(app, "先在对话页选择项目")).toBe(true);
