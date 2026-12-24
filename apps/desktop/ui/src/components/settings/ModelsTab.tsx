@@ -509,7 +509,7 @@ export function ModelsTab(props: { s: AppState }) {
                         <View class="flex-row items-center justify-between">
                           <Text class="text-[11.5px] text-muted-foreground">
                             {modelQuery().trim() !== ""
-                              ? `匹配 ${filteredModels().length + (showAutoRow() ? 1 : 0)} / ${providerModels().length} 个模型`
+                              ? `匹配 ${filteredModels().length} / ${providerModels().length} 个模型`
                               : `模型（${providerModels().length}）· 点击即可设为默认`}
                           </Text>
                           <If when={modelQuery() !== ""}>
@@ -527,13 +527,18 @@ export function ModelsTab(props: { s: AppState }) {
                           class={inputClass + " text-[12px]"}
                           style={{ height: 30 }}
                         />
+                        <If when={providerModels().length === 0}>
+                          <Text class="text-[11.5px] text-muted-foreground" testID="provider-models-empty-hint">
+                            该供应商暂无模型，点击上方「编辑」添加。
+                          </Text>
+                        </If>
                       </View>
                       <If
-                        when={visibleRowCount() > 0}
+                        when={visibleRowCount() > 0 || providerModels().length === 0}
                         else={
                           <View class="border-t border-border flex-col items-center gap-2 px-3 py-4">
                             <Text class="text-[11.5px] text-muted-foreground text-center">
-                              {providerModels().length === 0 ? "该供应商暂无模型，点击「编辑」添加。" : `没有匹配「${modelQuery().trim()}」的模型`}
+                              {`没有匹配「${modelQuery().trim()}」的模型`}
                             </Text>
                             <If when={modelQuery() !== ""}>
                               <Btn variant="pill" onPress={() => setModelQuery("")} testID="provider-model-filter-reset">

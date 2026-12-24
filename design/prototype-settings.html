@@ -641,8 +641,7 @@ function modelCountHtml(p) {
   if (!p) return "";
   const q = state.modelQuery || "";
   if (!q.trim()) return `模型（${p.models.length}）· 点击即可设为默认`;
-  const n = p.models.filter(id => matchModelTokens(id, undefined, q)).length + (matchModelTokens("auto", "Auto 自动选择", q) ? 1 : 0);
-  return `匹配 ${n} / ${p.models.length} 个模型`;
+  return `匹配 ${p.models.filter(id => matchModelTokens(id, undefined, q)).length} / ${p.models.length} 个模型`;
 }
 
 function renderModelFilterResults() {

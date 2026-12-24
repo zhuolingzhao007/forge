@@ -342,4 +342,29 @@ describe("Settings model search and filtering", () => {
     await app.waitUntil(() => !app.shows("id:settings-default-model-search"));
     expect(app.shows("id:settings-close")).toBe(true);
   });
+
+  test("auto query counts only provider models and zero-model provider shows hint", async () => {
+    const providersWithEmpty = [...PROVIDERS, { id: "empty-prov", name: "EmptyProv", baseUrl: "https://e.example.com", configured: true, modelCount: 0 }];
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], settings: baseSettings({ model: "auto" }), models: MODELS, providers: providersWithEmpty },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:settings-open");
+    await app.press("id:settings-tab-models");
+    await app.waitFor("id:provider-model-filter");
+
+    await app.type("id:provider-model-filter", "auto");
+    await app.waitFor("id:provider-model-use-auto");
+    expect(textIncludes(app, "匹配 0 / 4 个模型")).toBe(true);
+    expect(app.shows("id:provider-model-use-mistral/deepseek-v4-flash")).toBe(false);
+    expect(textIncludes(app, "没有匹配")).toBe(false);
+
+    // Switch to zero-model provider via provider filter: hint shows and model filter doesn't collide.
+    await app.press("id:provider-model-filter-clear");
+    await app.type("id:provider-filter", "emptyprov");
+    await app.waitFor("id:provider-models-empty-hint");
+    expect(textIncludes(app, "该供应商暂无模型，点击上方「编辑」添加。")).toBe(true);
+    expect(app.shows("id:provider-model-filter-reset")).toBe(false);
+  });
 });
