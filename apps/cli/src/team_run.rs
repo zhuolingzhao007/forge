@@ -214,6 +214,11 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
     let effective_max_agents = team_max_active
         .map(|limit| args.max_agents.max(1).min(limit as usize))
         .unwrap_or(args.max_agents.max(1));
+    let effective_max_agents = forge
+        .evolution()
+        .max_concurrency_cap()
+        .map(|cap| effective_max_agents.min(cap).max(1))
+        .unwrap_or(effective_max_agents);
     let mut task_assignments: HashMap<String, AgentRunContext> = HashMap::new();
     let mut member_loads: HashMap<String, usize> =
         member_order.iter().map(|k| (k.clone(), 0)).collect();

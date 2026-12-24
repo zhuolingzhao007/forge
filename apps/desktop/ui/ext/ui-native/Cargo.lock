@@ -441,6 +441,7 @@ dependencies = [
  "forge-workspace",
  "serde",
  "serde_json",
+ "similar",
  "thiserror",
  "tokio",
  "toml",

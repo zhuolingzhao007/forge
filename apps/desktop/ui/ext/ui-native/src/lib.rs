@@ -29,6 +29,7 @@ mod compact;
 mod engineering;
 mod evolution_ai;
 mod evolution_auto;
+mod evolution_eval;
 mod export;
 mod files;
 mod git;
@@ -800,6 +801,34 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                         "strict" => 0,
                         _ => 1,
                     });
+                }
+                let requested_pipe = params
+                    .get("pipeline")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if requested_pipe.is_none() {
+                    let project_id = params
+                        .get("projectId")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_string);
+                    let wf = forge
+                        .evolution()
+                        .workflow_policy_for_project(project_id.as_deref());
+                    if let Some(pipe) = wf.pipeline {
+                        params["pipeline"] = json!(pipe);
+                    }
+                }
+                if let Some(cap) = forge.evolution().max_concurrency_cap() {
+                    if !params.get("policy").map(|p| p.is_object()).unwrap_or(false) {
+                        params["policy"] = json!({});
+                    }
+                    let current_max = params["policy"]
+                        .get("maxAgents")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(3)
+                        .clamp(1, 16) as usize;
+                    params["policy"]["maxAgents"] = json!(current_max.min(cap));
                 }
             }
             let result = mission::api::dispatch(&forge, route, &params);

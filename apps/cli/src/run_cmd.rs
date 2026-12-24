@@ -447,6 +447,7 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             .map_err(|e| e.to_string())?;
     }
 
+    let (evo_max_read_chars, evo_default_timeout) = forge.evolution().tool_runtime_limits();
     let gateway = Arc::new(
         ToolGateway::new(&workspace_root, policy_from_flags(args.read_only, args.ask))
             .map_err(|e| e.to_string())?
@@ -454,6 +455,7 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             .with_mcp_dir(args.data_dir.clone())
             .with_context_mode(args.context_mode)
             .with_context_scope(project_root.to_string_lossy().into_owned())
+            .with_runtime_tool_limits(evo_max_read_chars, evo_default_timeout)
             .with_environment(
                 environment.config,
                 environment.references,

@@ -27,6 +27,11 @@ pub(crate) fn scoped_gateway_with_storage(
     if let Some(store) = storage {
         gateway = gateway.with_storage(store, None);
     }
+    if let Ok(store) = forge_store::Storage::open(data_dir) {
+        let evo = forge_application::EvolutionService::new(Arc::new(store), data_dir);
+        let (chars, timeout) = evo.tool_runtime_limits();
+        gateway = gateway.with_runtime_tool_limits(chars, timeout);
+    }
     Ok(Arc::new(gateway))
 }
 
@@ -47,6 +52,11 @@ pub(crate) fn scoped_gateway(
     }
     if let Some(guard) = write_guard {
         gateway = gateway.with_write_guard(guard);
+    }
+    if let Ok(store) = forge_store::Storage::open(data_dir) {
+        let evo = forge_application::EvolutionService::new(Arc::new(store), data_dir);
+        let (chars, timeout) = evo.tool_runtime_limits();
+        gateway = gateway.with_runtime_tool_limits(chars, timeout);
     }
     Ok(Arc::new(gateway))
 }

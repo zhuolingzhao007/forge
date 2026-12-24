@@ -280,7 +280,8 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
     trace(&forge, &mission_id, &attempt_id, "status", None, &format!("开始执行任务：{}", task.card.objective));
     let session_id = format!("mission-{}-{}", mission_id, attempt_id);
     let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
-    let profile = resolve_execution(&settings, Some(&state.policy), None, None);
+    let mut profile = resolve_execution(&settings, Some(&state.policy), None, None);
+    crate::services::profile::apply_evolved_model_preference(&forge.data_dir, Some(&state.policy), &mut profile);
     let write_policy = match profile.approval_policy.as_str() {
         "readonly" => WritePolicy::Deny,
         "ask" => WritePolicy::Ask(Arc::new(MissionApprovalGate::new(
@@ -472,7 +473,11 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
 
         // Pre-merge VerificationEngine gate at the task's verifyLevel (shift-left; runs outside mission lock).
         if super::verification::auto_verify_enabled(&state) && (!changed.is_empty() || verification_only) {
-            let lvl = super::verification::clamp_level(task.card.verify_level);
+            let effective_level = forge
+                .evolution()
+                .workflow_policy_for_project(Some(state.project_id.as_str()))
+                .effective_verify_level(task.card.verify_level);
+            let lvl = super::verification::clamp_level(effective_level);
             trace(
                 &forge,
                 &mission_id,
@@ -485,7 +490,7 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
                 &forge,
                 &workspace,
                 project.id.as_str(),
-                task.card.verify_level,
+                effective_level,
                 &changed,
             )
             .await

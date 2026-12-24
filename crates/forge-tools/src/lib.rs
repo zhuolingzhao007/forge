@@ -385,6 +385,10 @@ pub struct ToolGateway {
     team_channel: Option<String>,
     /// Sender id (task local id) used by team_publish.
     team_sender: Option<String>,
+    /// Non-security output budget for `read_file` (chars, clamped 2k..=32k).
+    max_read_chars: usize,
+    /// Non-security default command timeout when tool args omit `timeout_seconds` (10..=300s).
+    default_command_timeout_secs: u64,
 }
 
 struct ToolFailure {
@@ -594,6 +598,8 @@ impl ToolGateway {
             write_guard: None,
             team_channel: None,
             team_sender: None,
+            max_read_chars: MAX_READ_CHARS,
+            default_command_timeout_secs: 60,
         })
     }
 
@@ -652,6 +658,18 @@ impl ToolGateway {
     /// Select the command sandbox tier (off / workspace / strict).
     pub fn with_sandbox_tier(mut self, tier: SandboxTier) -> Self {
         self.sandbox_tier = tier;
+        self
+    }
+
+    /// Apply non-security runtime tool preferences (output char budget, default timeout).
+    /// Never touches `policy`, `sandbox_tier`, allowlists or approval gates.
+    pub fn with_runtime_tool_limits(
+        mut self,
+        max_read_chars: usize,
+        default_timeout_secs: u64,
+    ) -> Self {
+        self.max_read_chars = max_read_chars.clamp(2_000, 32_000);
+        self.default_command_timeout_secs = default_timeout_secs.clamp(10, 300);
         self
     }
 

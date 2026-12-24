@@ -151,8 +151,16 @@ impl ToolGateway {
                         .join(" "),
                     cwd.display()
                 );
-                self.approve_write(tool, approval_path, &format!("执行命令 {}", &full_cmd[2..full_cmd.find('\n').unwrap_or(full_cmd.len())]), Some(full_cmd))
-                    .await?;
+                self.approve_write(
+                    tool,
+                    approval_path,
+                    &format!(
+                        "执行命令 {}",
+                        &full_cmd[2..full_cmd.find('\n').unwrap_or(full_cmd.len())]
+                    ),
+                    Some(full_cmd),
+                )
+                .await?;
             }
         }
         let lease = if let Some(coordinator) = &self.resources {
@@ -251,7 +259,10 @@ impl ToolGateway {
             .to_string_lossy()
             .into_owned();
         let cmd_label = format!("{} {}", args.program, args.args.join(" "));
-        let timeout_secs = args.timeout_seconds.unwrap_or(60).clamp(1, 600);
+        let timeout_secs = args
+            .timeout_seconds
+            .unwrap_or(self.default_command_timeout_secs)
+            .clamp(1, 600);
         let summary = format!("run {cmd_label}");
         let outcome = self
             .run_checked_command(

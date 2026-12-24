@@ -20,9 +20,15 @@ mod effectiveness;
 mod lab_bridge;
 mod lifecycle;
 mod release;
+mod replay;
+mod runtime_policy;
 
 pub use auto::REPROPOSE_COOLDOWN_MS;
 pub use lifecycle::KnowledgeScopeOverride;
+pub use replay::{
+    replay_promotion_decision, variant_spec_for_proposal, workflow_policy_from_config,
+    ExperimentVariantSpec, WorkflowPolicy,
+};
 
 #[derive(Clone)]
 pub struct EvolutionService {
@@ -117,6 +123,35 @@ fn apply_agent_mutation(revision: &mut AgentRevision, mutation: &Value) -> Resul
                     ForgeError::InvalidInput("set_instructions requires `instructions`".into())
                 })?;
             revision.instructions = text.to_string();
+        }
+        "set_tools" => {
+            if let Some(arr) = mutation.get("required").and_then(|v| v.as_array()) {
+                revision.tools.required = arr
+                    .iter()
+                    .filter_map(|v| {
+                        v.as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                    })
+                    .collect();
+            }
+            if let Some(arr) = mutation.get("optional").and_then(|v| v.as_array()) {
+                revision.tools.optional = arr
+                    .iter()
+                    .filter_map(|v| {
+                        v.as_str()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                    })
+                    .collect();
+            }
+            if mutation.get("required").is_none() && mutation.get("optional").is_none() {
+                return Err(ForgeError::InvalidInput(
+                    "set_tools requires `required` and/or `optional` tool name arrays".into(),
+                ));
+            }
         }
         other => {
             return Err(ForgeError::InvalidInput(format!(
@@ -875,8 +910,21 @@ impl EvolutionService {
             })
             .collect();
         let comparison = compare_evaluations(baseline_variant, candidate_variant, &samples, policy);
+        self.persist_experiment_decision(experiment_id, comparison.decision.clone())?;
+        Ok(comparison)
+    }
+
+    /// Persists an experiment's comparison decision to experiment status and
+    /// proposal status using the standard status mapping (shared by manual
+    /// `compare_experiment` and replay-driven evaluations).
+    pub fn persist_experiment_decision(
+        &self,
+        experiment_id: &str,
+        decision: PromotionDecision,
+    ) -> Result<(), ForgeError> {
+        let experiment = self.get_experiment(experiment_id)?;
         let now = now_millis();
-        let experiment_status = match comparison.decision {
+        let experiment_status = match decision {
             PromotionDecision::RequireMoreSamples => "running",
             _ => "evaluated",
         };
@@ -891,7 +939,7 @@ impl EvolutionService {
             },
             now,
         )?;
-        let proposal_status = match comparison.decision {
+        let proposal_status = match decision {
             PromotionDecision::Promote | PromotionDecision::PromoteLimitedScope => "eligible",
             PromotionDecision::RequireHumanReview => "awaiting_approval",
             PromotionDecision::RequireMoreSamples => "experimenting",
@@ -903,7 +951,7 @@ impl EvolutionService {
             proposal_status,
             now,
         )?;
-        Ok(comparison)
+        Ok(())
     }
 
     pub fn list_active_revisions(&self) -> Result<Vec<ActiveRevisionPointer>, ForgeError> {

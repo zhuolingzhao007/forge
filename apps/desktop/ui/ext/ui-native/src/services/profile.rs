@@ -12,7 +12,10 @@ pub(crate) fn parse_model_ref(raw: &str) -> Option<ModelRef> {
     if provider.is_empty() || id.is_empty() {
         return None;
     }
-    Some(ModelRef { provider: provider.to_string(), id: id.to_string() })
+    Some(ModelRef {
+        provider: provider.to_string(),
+        id: id.to_string(),
+    })
 }
 
 /// Resolves the model for a task: mission policy override first, then UI settings.
@@ -22,8 +25,52 @@ pub(crate) fn resolve_model(forge: &Forge, policy: Option<&Value>) -> Option<Mod
             return Some(model);
         }
     }
+    if let Some(preferred) = forge.evolution().preferred_default_model() {
+        if let Some(allowed) = configured_model_ref(&forge.data_dir, &preferred) {
+            return Some(allowed);
+        }
+    }
     let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
     settings.model.as_deref().and_then(parse_model_ref)
+}
+
+/// Verify a promoted model preference refers to an already-configured model.
+pub(crate) fn configured_model_ref(data_dir: &std::path::Path, raw: &str) -> Option<ModelRef> {
+    let parsed = parse_model_ref(raw)?;
+    let (models, _) = crate::load_models(data_dir);
+    if models
+        .iter()
+        .any(|m| m.provider == parsed.provider && m.id == parsed.id)
+    {
+        Some(parsed)
+    } else {
+        None
+    }
+}
+
+/// Apply promoted `provider` preferred model only when the policy did not explicitly set a model.
+pub(crate) fn apply_evolved_model_preference(
+    data_dir: &std::path::Path,
+    policy: Option<&Value>,
+    profile: &mut ExecutionProfile,
+) {
+    let explicit_policy_model = policy
+        .and_then(|p| p.get("model"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "auto")
+        .is_some();
+    if explicit_policy_model {
+        return;
+    }
+    if let Ok(storage) = forge_store::Storage::open(data_dir) {
+        let evo = forge_application::EvolutionService::new(std::sync::Arc::new(storage), data_dir);
+        if let Some(raw) = evo.preferred_default_model() {
+            if let Some(m) = configured_model_ref(data_dir, &raw) {
+                profile.model = Some(m);
+            }
+        }
+    }
 }
 
 /// Resolves the thinking level: mission policy override first, then default.
@@ -36,7 +83,6 @@ pub(crate) fn resolve_thinking(policy: Option<&Value>, default: &str) -> String 
         .to_string()
 }
 
-
 /// Fully resolved execution profile for one agent session (chat, planner or worker).
 #[derive(Debug, Clone)]
 pub(crate) struct ExecutionProfile {
@@ -46,7 +92,10 @@ pub(crate) struct ExecutionProfile {
     pub sandbox_tier: String,
 }
 
-fn resolve_model_with_settings(settings: &crate::ui_settings::UiSettings, policy: Option<&Value>) -> Option<ModelRef> {
+fn resolve_model_with_settings(
+    settings: &crate::ui_settings::UiSettings,
+    policy: Option<&Value>,
+) -> Option<ModelRef> {
     if let Some(raw) = policy.and_then(|p| p.get("model")).and_then(|v| v.as_str()) {
         if let Some(model) = parse_model_ref(raw) {
             return Some(model);
@@ -150,7 +199,10 @@ mod tests {
         assert_eq!(fallback.approval_policy, "ask");
 
         let no_policy = resolve_execution(&settings, None, None, None);
-        assert_eq!(no_policy.model.as_ref().unwrap().provider, "default-provider");
+        assert_eq!(
+            no_policy.model.as_ref().unwrap().provider,
+            "default-provider"
+        );
         assert_eq!(no_policy.thinking_level, "low");
         assert_eq!(no_policy.approval_policy, "allow");
     }

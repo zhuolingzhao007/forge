@@ -415,6 +415,33 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                 .map_err(|e| e.to_string())?;
             Ok(json!({"proposal": proposal}).to_string())
         }
+        "/evolution/propose_config" => {
+            let target_kind = str_param(params, "target_kind")
+                .or_else(|| str_param(params, "targetKind"))
+                .ok_or("missing target_kind")?;
+            let target_id = str_param(params, "target_id")
+                .or_else(|| str_param(params, "targetId"))
+                .unwrap_or("global");
+            let config = params
+                .get("config")
+                .cloned()
+                .ok_or("missing config object")?;
+            let hypothesis = str_param(params, "hypothesis").unwrap_or("手动提出的运行时配置改进");
+            let opportunity_id = str_param(params, "opportunity_id");
+            let risk = str_param(params, "risk");
+            let proposal = forge
+                .evolution()
+                .create_config_candidate(
+                    opportunity_id,
+                    target_kind,
+                    target_id,
+                    config,
+                    hypothesis,
+                    risk,
+                )
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"proposal": proposal, "proposalId": proposal.id.as_str()}).to_string())
+        }
         "/evolution/promote" => {
             let proposal_id = str_param(params, "proposal_id").ok_or("missing proposal_id")?;
             let approved_by = str_param(params, "approved_by");
@@ -528,6 +555,43 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                 .compare_experiment(experiment_id, baseline, candidate, &policy)
                 .map_err(|e| e.to_string())?;
             Ok(json!({"comparison": comparison}).to_string())
+        }
+        "/evolution/experiment/replay" => {
+            let proposal_id = str_param(params, "proposal_id")
+                .or_else(|| str_param(params, "proposalId"))
+                .ok_or("missing proposal_id")?
+                .to_string();
+            let fixture_dir = str_param(params, "fixtureDir").map(str::to_string);
+            let reps = params
+                .get("repetitions")
+                .and_then(|v| v.as_u64())
+                .map(|n| n as usize);
+            let model_ref = str_param(params, "modelRef").and_then(|raw| {
+                raw.split_once("::")
+                    .map(|(provider, id)| forge_protocol::runtime::ModelRef {
+                        provider: provider.to_string(),
+                        id: id.to_string(),
+                    })
+            });
+            let res = crate::evolution_eval::start_replay_job(
+                forge.data_dir.clone(),
+                proposal_id,
+                fixture_dir,
+                reps,
+                model_ref,
+            )?;
+            Ok(res.to_string())
+        }
+        "/evolution/job/status" => {
+            let job_id = str_param(params, "jobId")
+                .or_else(|| str_param(params, "job_id"))
+                .ok_or("missing jobId")?;
+            let res = crate::evolution_eval::job_status_json(job_id)?;
+            Ok(res.to_string())
+        }
+        "/evolution/fixtures/default" => {
+            let dir = crate::evolution_eval::default_fixture_display_dir(&forge.data_dir);
+            Ok(json!({ "defaultFixtureDir": dir }).to_string())
         }
         "/evolution/reject" => {
             let proposal_id = str_param(params, "proposal_id").ok_or("missing proposal_id")?;

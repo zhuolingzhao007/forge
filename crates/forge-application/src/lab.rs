@@ -5,7 +5,7 @@ use forge_artifacts::ObjectStore;
 use forge_domain::*;
 use forge_environment::{ProcessSpec, ProcessSupervisor};
 use forge_store::Storage;
-use forge_workspace::{Materializer, MaterializedWorkspace, VirtualWorkspace, WorkspaceWrite};
+use forge_workspace::{MaterializedWorkspace, Materializer, VirtualWorkspace, WorkspaceWrite};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -73,7 +73,9 @@ fn safe_rel(rel: &str) -> Result<&str, ForgeError> {
         || trimmed.starts_with('/')
         || trimmed.split('/').any(|part| part == ".." || part == "")
     {
-        return Err(ForgeError::InvalidInput(format!("invalid relative path: {rel}")));
+        return Err(ForgeError::InvalidInput(format!(
+            "invalid relative path: {rel}"
+        )));
     }
     Ok(trimmed)
 }
@@ -95,7 +97,10 @@ fn artifact_metadata(slot: &Path, rel: &str) -> Result<Option<Value>, ForgeError
 
 impl LabService {
     pub fn new(storage: Arc<Storage>, data_dir: impl Into<PathBuf>) -> Self {
-        Self { storage, data_dir: data_dir.into() }
+        Self {
+            storage,
+            data_dir: data_dir.into(),
+        }
     }
 
     pub fn storage(&self) -> &Arc<Storage> {
@@ -118,7 +123,12 @@ impl LabService {
     ) -> Result<LabCandidate, ForgeError> {
         // Validate base snapshot exists before forking.
         self.objects().get_snapshot(base_snapshot_id)?;
-        let workspace = VirtualWorkspace::fork(self.storage.clone(), &self.data_dir, base_snapshot_id, Some("forge-lab"))?;
+        let workspace = VirtualWorkspace::fork(
+            self.storage.clone(),
+            &self.data_dir,
+            base_snapshot_id,
+            Some("forge-lab"),
+        )?;
         let id = LabCandidateId::new();
         let slot = slot_path
             .map(|p| p.to_path_buf())
@@ -162,7 +172,12 @@ impl LabService {
         VirtualWorkspace::open(self.storage.clone(), &self.data_dir, &layer_id)
     }
 
-    pub fn write_candidate_file(&self, id: &str, path: &str, content: &[u8]) -> Result<WorkspaceWrite, ForgeError> {
+    pub fn write_candidate_file(
+        &self,
+        id: &str,
+        path: &str,
+        content: &[u8],
+    ) -> Result<WorkspaceWrite, ForgeError> {
         let mut candidate = self.get_candidate(id)?;
         if matches!(candidate.status.as_str(), "promoted" | "rejected") {
             return Err(ForgeError::InvalidInput(format!(
@@ -202,9 +217,16 @@ impl LabService {
         Ok(materialized)
     }
 
-    pub async fn build_candidate(&self, id: &str, spec: BuildSpec) -> Result<LabCandidate, ForgeError> {
+    pub async fn build_candidate(
+        &self,
+        id: &str,
+        spec: BuildSpec,
+    ) -> Result<LabCandidate, ForgeError> {
         let mut candidate = self.get_candidate(id)?;
-        if candidate.status != "materialized" && candidate.status != "built" && candidate.status != "failed" {
+        if candidate.status != "materialized"
+            && candidate.status != "built"
+            && candidate.status != "failed"
+        {
             return Err(ForgeError::InvalidInput(format!(
                 "lab candidate {} must be materialized before build (status={})",
                 candidate.id, candidate.status
@@ -241,6 +263,82 @@ impl LabService {
             .env
             .entry("TMPDIR".to_string())
             .or_insert_with(|| tmp_dir.to_string_lossy().into_owned());
+        // Cargo builds inside Seatbelt need a *writable* CARGO_HOME for `.package-cache`
+        // locks while keeping the user's registry/git caches read-only (via symlinks),
+        // and a slot-local CARGO_TARGET_DIR so the built binary stays inside the slot.
+        // Disable external rustc wrappers (sccache remote sockets) for deterministic offline builds.
+        if Path::new(&spec.program)
+            .file_name()
+            .map(|n| n == "cargo")
+            .unwrap_or(false)
+        {
+            let user_cargo_home = std::env::var_os("CARGO_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")));
+            let isolated_home = slot.join(".forge-cargo-home");
+            std::fs::create_dir_all(&isolated_home)?;
+            if let Some(user_home) = &user_cargo_home {
+                for sub in ["registry", "git", "bin"] {
+                    let src = user_home.join(sub);
+                    let dst = isolated_home.join(sub);
+                    if src.exists() && !dst.exists() {
+                        #[cfg(unix)]
+                        let _ = std::os::unix::fs::symlink(&src, &dst);
+                    }
+                }
+                let cfg = user_home.join("config.toml");
+                if cfg.is_file() {
+                    let text = std::fs::read_to_string(&cfg).unwrap_or_default();
+                    // Drop `target-dir`/`rustc-wrapper` lines so slot-local env always wins.
+                    let filtered: String = text
+                        .lines()
+                        .filter(|l| {
+                            let t = l.trim();
+                            !t.starts_with("target-dir")
+                                && !t.starts_with("rustc-wrapper")
+                                && !t.starts_with("[env]")
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let _ = std::fs::write(isolated_home.join("config.toml"), filtered);
+                }
+                let toolchain_bin = if let Ok(sysroot) =
+                    std::process::Command::new(user_home.join("bin/rustc"))
+                        .arg("--print")
+                        .arg("sysroot")
+                        .output()
+                {
+                    PathBuf::from(String::from_utf8_lossy(&sysroot.stdout).trim().to_string())
+                        .join("bin")
+                } else {
+                    PathBuf::new()
+                };
+                let mut path_entries: Vec<PathBuf> = Vec::new();
+                if toolchain_bin.is_dir() {
+                    path_entries.push(toolchain_bin);
+                }
+                path_entries.push(user_home.join("bin"));
+                for p in ["/usr/bin", "/bin", "/usr/sbin", "/sbin"] {
+                    path_entries.push(PathBuf::from(p));
+                }
+                let path_str = std::env::join_paths(path_entries)
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| "/usr/bin:/bin".into());
+                process.env.insert("PATH".into(), path_str);
+            }
+            process.env.insert(
+                "CARGO_HOME".into(),
+                isolated_home.to_string_lossy().into_owned(),
+            );
+            process.env.insert(
+                "CARGO_TARGET_DIR".into(),
+                slot.join("target").to_string_lossy().into_owned(),
+            );
+            process
+                .env
+                .insert("CARGO_NET_OFFLINE".into(), "true".into());
+            process.env.insert("RUSTC_WRAPPER".into(), String::new());
+        }
         let supervisor = ProcessSupervisor::new(Some(self.data_dir.clone()));
         let started = std::time::Instant::now();
         let outcome = supervisor.run(process).await;
@@ -253,13 +351,31 @@ impl LabService {
                 output.duration_ms,
                 None,
             ),
-            Err(err) => (false, None, String::new(), String::new(), started.elapsed().as_millis() as u64, Some(err.to_string())),
+            Err(err) => (
+                false,
+                None,
+                String::new(),
+                String::new(),
+                started.elapsed().as_millis() as u64,
+                Some(err.to_string()),
+            ),
         };
-        let full_log = format!("$ {} {}\n--- stdout ---\n{}\n--- stderr ---\n{}\n{}", spec.program, spec.args.join(" "), stdout, stderr, error_text.clone().unwrap_or_default());
+        let full_log = format!(
+            "$ {} {}\n--- stdout ---\n{}\n--- stderr ---\n{}\n{}",
+            spec.program,
+            spec.args.join(" "),
+            stdout,
+            stderr,
+            error_text.clone().unwrap_or_default()
+        );
         let log_blob = self.objects().put_blob_bytes(full_log.as_bytes())?;
         candidate.build_log_blob = Some(log_blob.to_hex());
         candidate.updated_at = now_millis();
-        candidate.status = if success { "built".into() } else { "failed".into() };
+        candidate.status = if success {
+            "built".into()
+        } else {
+            "failed".into()
+        };
         let mut manifests = Vec::new();
         if success {
             if let Some(rel) = &spec.binary_rel {
@@ -330,11 +446,16 @@ impl LabService {
                 binary_abs.display()
             )));
         }
-        let binary_meta = artifact_metadata(&slot, &binary_rel)?
-            .ok_or_else(|| ForgeError::InvalidInput(format!("candidate binary not found in slot: {binary_rel}")))?;
+        let binary_meta = artifact_metadata(&slot, &binary_rel)?.ok_or_else(|| {
+            ForgeError::InvalidInput(format!("candidate binary not found in slot: {binary_rel}"))
+        })?;
         let recorded_hash = candidate.manifest["build"]["artifacts"]
             .as_array()
-            .and_then(|artifacts| artifacts.iter().find(|a| a.get("path").and_then(|p| p.as_str()) == Some(binary_rel.as_str())))
+            .and_then(|artifacts| {
+                artifacts
+                    .iter()
+                    .find(|a| a.get("path").and_then(|p| p.as_str()) == Some(binary_rel.as_str()))
+            })
             .and_then(|a| a.get("blake3"))
             .and_then(|h| h.as_str());
         if recorded_hash != binary_meta.get("blake3").and_then(|h| h.as_str()) {
@@ -357,9 +478,8 @@ impl LabService {
                     dir = current.parent().map(PathBuf::from);
                 }
             }
-            candidates.push(
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/pi/dist/main.js"),
-            );
+            candidates
+                .push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/pi/dist/main.js"));
             if let Some(host_dist) = candidates.into_iter().find(|path| path.is_file()) {
                 let dist_dir = host_dist.parent().unwrap_or(Path::new("."));
                 let target_dir = slot.join("runtime/pi/dist");
@@ -401,7 +521,9 @@ impl LabService {
             "build": candidate.manifest.get("build").cloned().unwrap_or(Value::Null),
             "created_at": now,
         });
-        let manifest_hash = blake3::hash(serde_json::to_string(&manifest)?.as_bytes()).to_hex().to_string();
+        let manifest_hash = blake3::hash(serde_json::to_string(&manifest)?.as_bytes())
+            .to_hex()
+            .to_string();
         let revision = self.storage.max_runtime_bundle_revision(target_id)? + 1;
         let bundle = RuntimeBundle {
             id: RuntimeBundleId::new(),
@@ -426,7 +548,11 @@ impl LabService {
             .ok_or_else(|| ForgeError::InvalidInput(format!("runtime bundle not found: {id}")))
     }
 
-    pub fn list_bundles(&self, target_id: Option<&str>, limit: usize) -> Result<Vec<RuntimeBundle>, ForgeError> {
+    pub fn list_bundles(
+        &self,
+        target_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<RuntimeBundle>, ForgeError> {
         Ok(self.storage.list_runtime_bundles(target_id, limit)?)
     }
 
@@ -441,10 +567,13 @@ impl LabService {
             target_id,
             scope_kind,
             scope_id,
-        )? else {
+        )?
+        else {
             return Ok(None);
         };
-        Ok(self.storage.get_runtime_bundle_by_revision(target_id, pointer.active_revision)?)
+        Ok(self
+            .storage
+            .get_runtime_bundle_by_revision(target_id, pointer.active_revision)?)
     }
 
     /// Explicit-approval promotion of a candidate bundle to the active pointer.
@@ -458,10 +587,16 @@ impl LabService {
         let approver = approved_by
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| ForgeError::InvalidInput("runtime bundle promotion requires --approved-by NAME".into()))?;
+            .ok_or_else(|| {
+                ForgeError::InvalidInput(
+                    "runtime bundle promotion requires --approved-by NAME".into(),
+                )
+            })?;
         let mut bundle = self.get_bundle(bundle_id)?;
         if bundle.status == "active" {
-            return Err(ForgeError::InvalidInput("runtime bundle is already active".into()));
+            return Err(ForgeError::InvalidInput(
+                "runtime bundle is already active".into(),
+            ));
         }
         let previous_pointer = self.storage.get_active_revision(
             RUNTIME_BUNDLE_TARGET_KIND,
@@ -475,13 +610,17 @@ impl LabService {
                 .get_runtime_bundle_by_revision(&bundle.target_id, pointer.active_revision)?
             {
                 if previous_bundle.id != bundle.id {
-                    self.storage
-                        .update_runtime_bundle_status(previous_bundle.id.as_str(), "retired", now_millis())?;
+                    self.storage.update_runtime_bundle_status(
+                        previous_bundle.id.as_str(),
+                        "retired",
+                        now_millis(),
+                    )?;
                 }
             }
         }
         let now = now_millis();
-        self.storage.update_runtime_bundle_status(bundle.id.as_str(), "active", now)?;
+        self.storage
+            .update_runtime_bundle_status(bundle.id.as_str(), "active", now)?;
         bundle.status = "active".into();
         bundle.updated_at = now;
         if let Some(candidate_id) = &bundle.candidate_id {
@@ -530,20 +669,35 @@ impl LabService {
         let pointer = self
             .storage
             .get_active_revision(RUNTIME_BUNDLE_TARGET_KIND, target_id, scope_kind, scope_id)?
-            .ok_or_else(|| ForgeError::InvalidInput("no active runtime bundle for target".into()))?;
-        let previous_revision = pointer
-            .previous_revision
-            .ok_or_else(|| ForgeError::InvalidInput("active runtime bundle has no previous revision".into()))?;
+            .ok_or_else(|| {
+                ForgeError::InvalidInput("no active runtime bundle for target".into())
+            })?;
+        let previous_revision = pointer.previous_revision.ok_or_else(|| {
+            ForgeError::InvalidInput("active runtime bundle has no previous revision".into())
+        })?;
         let previous_bundle = self
             .storage
             .get_runtime_bundle_by_revision(target_id, previous_revision)?
-            .ok_or_else(|| ForgeError::InvalidInput(format!("previous runtime bundle revision {previous_revision} not found")))?;
+            .ok_or_else(|| {
+                ForgeError::InvalidInput(format!(
+                    "previous runtime bundle revision {previous_revision} not found"
+                ))
+            })?;
         let now = now_millis();
-        if let Some(current) = self.storage.get_runtime_bundle_by_revision(target_id, pointer.active_revision)? {
-            self.storage.update_runtime_bundle_status(current.id.as_str(), "retired", now)?;
+        if let Some(current) = self
+            .storage
+            .get_runtime_bundle_by_revision(target_id, pointer.active_revision)?
+        {
+            self.storage
+                .update_runtime_bundle_status(current.id.as_str(), "retired", now)?;
         }
-        self.storage.update_runtime_bundle_status(previous_bundle.id.as_str(), "active", now)?;
-        self.storage.mark_latest_promotion_rolled_back(RUNTIME_BUNDLE_TARGET_KIND, target_id, now)?;
+        self.storage
+            .update_runtime_bundle_status(previous_bundle.id.as_str(), "active", now)?;
+        self.storage.mark_latest_promotion_rolled_back(
+            RUNTIME_BUNDLE_TARGET_KIND,
+            target_id,
+            now,
+        )?;
         let new_pointer = ActiveRevisionPointer {
             target_kind: RUNTIME_BUNDLE_TARGET_KIND.to_string(),
             target_id: target_id.to_string(),

@@ -119,6 +119,13 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
                 }
             }
         }
+        if model.is_none() {
+            if let Some(raw) = forge.evolution().preferred_default_model() {
+                if let Some(allowed) = crate::services::profile::configured_model_ref(&forge.data_dir, &raw) {
+                    model = Some((allowed.provider, allowed.id));
+                }
+            }
+        }
     }
     let mut session_lease = if let Some(thread_id) = &requested_thread {
         Some(crate::services::agent_session::acquire_session_lease(
