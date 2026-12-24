@@ -49,6 +49,7 @@ export function createMission(core: StoreCore) {
     rightPanelClosed,
     inspectorTab,
     inspectorTabChosen,
+    taskAlerts,
   } = core;
 
   let lastDetailSeq = 0;
@@ -373,10 +374,6 @@ export function createMission(core: StoreCore) {
   };
 
   const askDeleteMission = (m: { id: string; title?: string; objective?: string; status?: string }) => {
-    if (m.status === "running") {
-      setNotice("团队任务正在执行，请先点击「停止」后再删除");
-      return;
-    }
     deleteError.set("");
     const summary: MissionSummary = {
       id: m.id,
@@ -410,6 +407,12 @@ export function createMission(core: StoreCore) {
     try {
       await api("/mission/delete", { id: target.id });
       missions.update((list) => list.filter((x) => x.id !== target.id));
+      taskAlerts.update((map) => {
+        if (!(target.id in map)) return map;
+        const next = { ...map };
+        delete next[target.id];
+        return next;
+      });
       if (selectedMissionId() === target.id || missionDetail()?.id === target.id) {
         newMission();
       }

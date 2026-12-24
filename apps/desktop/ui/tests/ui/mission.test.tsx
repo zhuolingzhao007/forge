@@ -616,15 +616,24 @@ describe("Mission deletion", () => {
     expect(mock.last("/mission/delete")!.body).toEqual({ id: "done-m1" });
   });
 
-  test("blocks deleting a running mission and shows a notice instead", async () => {
+  test("deletes a running mission from sidebar with confirmation dialog and backend call", async () => {
     const mock = createForgeMock({
       bootstrap: { projects: [PROJECT], missions: [summary({ id: "m-run", status: "running" })], settings: { projectId: "proj-1" } },
-      routes: { "/mission/list": { missions: [summary({ id: "m-run", status: "running" })] } },
+      routes: {
+        "/mission/list": { missions: [summary({ id: "m-run", status: "running" })] },
+        "/mission/delete": { ok: true, deleted: true },
+      },
     });
     const app = await openForge(mock);
     await waitText(app, "今天想让 Forge 做什么？");
     await app.press("id:nav-team");
     await app.waitUntil(() => textIncludes(app, "给退款服务加对账"));
-    expect(app.shows("id:mission-delete-m-run")).toBe(false);
+    await app.waitUntil(() => app.shows("id:mission-delete-m-run"));
+    await app.press("id:mission-delete-m-run");
+    await app.waitUntil(() => app.shows("id:delete-confirm"));
+    await app.press("id:delete-confirm");
+    await app.waitUntil(() => mock.count("/mission/delete") >= 1);
+    expect(mock.last("/mission/delete")!.body).toEqual({ id: "m-run" });
+    await app.waitUntil(() => !app.shows("id:mission-delete-m-run"));
   });
 });

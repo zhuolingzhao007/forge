@@ -695,32 +695,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             let tasks = tasks::unified_tasks_json(&forge, project_id)?;
             Ok(json!({"tasks": tasks}).to_string())
         }
-        "/mission/delete" => {
-            let forge = forge_for(&data_dir)?;
-            let id = params
-                .get("id")
-                .and_then(|v| v.as_str())
-                .filter(|s| !s.is_empty())
-                .ok_or_else(|| "id is required".to_string())?;
-            let svc = mission::service::MissionService::new(&forge);
-            let st = svc.load_state(id)?;
-            if st.status == "running" {
-                return Err("任务正在执行，请先点击「停止」后再删除".into());
-            }
-            mission::approval::release_for_mission(id);
-            let session_prefix = format!("mission-{id}-");
-            let sessions_dir = data_dir.join("sessions");
-            if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name().to_string_lossy().into_owned();
-                    if name == format!("session-{id}") || name.starts_with(&session_prefix) {
-                        let _ = std::fs::remove_dir_all(entry.path());
-                    }
-                }
-            }
-            let deleted = forge.storage.mission_delete(id).map_err(|e| e.to_string())?;
-            Ok(json!({ "ok": true, "deleted": deleted }).to_string())
-        }
+        "/mission/delete" => delete_mission_route(&data_dir, &params),
         "/mission/attempt/tools" => {
             let forge = forge_for(&data_dir)?;
             let id = params

@@ -134,18 +134,16 @@ export function Sidebar(props: { state: AppState }) {
                       {u().mission ? pipelineLabel(u().mission!.pipeline) : "团队"} · {statusLabel(u().status)} · {relativeTime(u().updatedAt)}
                     </Text>
                   </View>
-                  <If when={u().status !== "running"}>
-                    <View style={{ paddingTop: 6, paddingRight: 4, flexShrink: 0 }}>
-                      <IconBtn
-                        variant="icon-danger"
-                        name="trash-2"
-                        label={`删除团队任务 ${u().title}`}
-                        size={13}
-                        onPress={() => s.askDeleteMission(u().mission ? { id: u().id, title: u().title, status: u().status, objective: u().mission?.objective || u().title } : { id: u().id, title: u().title, status: u().status })}
-                        testID={"mission-delete-" + u().id}
-                      />
-                    </View>
-                  </If>
+                  <View style={{ paddingTop: 6, paddingRight: 4, flexShrink: 0 }}>
+                    <IconBtn
+                      variant="icon-danger"
+                      name="trash-2"
+                      label={`删除团队任务 ${u().title}`}
+                      size={13}
+                      onPress={() => s.askDeleteMission(u().mission ? { id: u().id, title: u().title, status: u().status, objective: u().mission?.objective || u().title } : { id: u().id, title: u().title, status: u().status })}
+                      testID={"mission-delete-" + u().id}
+                    />
+                  </View>
                 </View>
               </If>
               <If when={u().kind === "chat"}>

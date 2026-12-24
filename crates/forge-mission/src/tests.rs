@@ -32,6 +32,49 @@ fn create(svc: &MissionService, autonomy: u8, idem: Option<&str>) -> String {
 }
 
 #[test]
+fn deleted_running_mission_cannot_be_resurrected_by_late_commit() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = create(&svc, 1, None);
+    let running = svc.execute(&id, Command::Start, "user", None).unwrap();
+    assert_eq!(running.status, STATUS_RUNNING);
+    let row = forge.storage.mission_get(&id).unwrap().unwrap();
+
+    assert!(forge.storage.mission_delete(&id).unwrap());
+    assert!(svc.load_state(&id).is_err());
+    assert!(svc
+        .execute(&id, Command::Pause { reason: None }, "user", None)
+        .is_err());
+
+    // Late in-flight commit, snapshot or trace writes must not recreate the deleted mission.
+    assert!(forge
+        .storage
+        .mission_commit_existing(&row, &[], &super::service::projections_from_state(&running))
+        .is_err());
+    forge
+        .storage
+        .mission_save_snapshot(&id, running.last_seq, "{}")
+        .unwrap();
+    forge
+        .storage
+        .mission_trace_append(&id, "attempt-x", 1, "status", None, "late")
+        .unwrap();
+
+    assert!(forge.storage.mission_get(&id).unwrap().is_none());
+    assert!(forge
+        .storage
+        .mission_load_events(&id, 0)
+        .unwrap()
+        .is_empty());
+    assert!(forge
+        .storage
+        .mission_trace_list(&id, 0, 10)
+        .unwrap()
+        .is_empty());
+    assert!(svc.state(&id).is_err());
+}
+
+#[test]
 fn lifecycle_create_start_pause_resume_cancel() {
     let forge = test_forge();
     let svc = MissionService::new(&forge);
@@ -3252,7 +3295,11 @@ fn confirm_modes_control_human_gates_without_deadlocks() {
         .unwrap();
         let st = svc.execute(&id, Command::Start, "user", None).unwrap();
         let plan_gate = st.gates.iter().find(|g| g.name == "plan_approval").unwrap();
-        assert_eq!(plan_gate.status == "waiting_human", first_approval_waits, "mode={mode}");
+        assert_eq!(
+            plan_gate.status == "waiting_human",
+            first_approval_waits,
+            "mode={mode}"
+        );
         if first_approval_waits {
             pass_gate(&svc, &id, "plan_approval");
         }
@@ -3315,7 +3362,10 @@ fn follow_up_after_completion_adds_delta_tasks_without_resetting_merged_work() {
         )
         .unwrap();
     assert_eq!(reopened.status, STATUS_RUNNING);
-    assert_eq!(reopened.tasks.iter().find(|t| t.id == "T1").unwrap().status, "merged");
+    assert_eq!(
+        reopened.tasks.iter().find(|t| t.id == "T1").unwrap().status,
+        "merged"
+    );
     assert!(reopened.pending_followup.is_some());
     assert_eq!(super::scheduler::reconcile_events(&reopened).len(), 0);
 
@@ -3323,7 +3373,12 @@ fn follow_up_after_completion_adds_delta_tasks_without_resetting_merged_work() {
         &id,
         Command::AddTasks {
             plan_version: reopened.plan_version,
-            tasks: vec![task_card("T1", &[], &["todo.py", "test_todo.py"], est(1000, 0.1))],
+            tasks: vec![task_card(
+                "T1",
+                &[],
+                &["todo.py", "test_todo.py"],
+                est(1000, 0.1),
+            )],
         },
         "planner",
         None,
@@ -3331,9 +3386,23 @@ fn follow_up_after_completion_adds_delta_tasks_without_resetting_merged_work() {
     .unwrap();
     let after = svc.state(&id).unwrap();
     assert!(after.pending_followup.is_none());
-    assert_eq!(after.tasks.iter().find(|t| t.id == "T1").unwrap().status, "merged");
-    let new_task = after.tasks.iter().find(|t| t.id != "T1" && t.status == "running");
-    assert!(new_task.is_some(), "expected a new delta task dispatched: {:?}", after.tasks.iter().map(|t| (&t.id, &t.status)).collect::<Vec<_>>());
+    assert_eq!(
+        after.tasks.iter().find(|t| t.id == "T1").unwrap().status,
+        "merged"
+    );
+    let new_task = after
+        .tasks
+        .iter()
+        .find(|t| t.id != "T1" && t.status == "running");
+    assert!(
+        new_task.is_some(),
+        "expected a new delta task dispatched: {:?}",
+        after
+            .tasks
+            .iter()
+            .map(|t| (&t.id, &t.status))
+            .collect::<Vec<_>>()
+    );
     assert_ne!(new_task.unwrap().id, "T1");
 }
 
@@ -3411,7 +3480,12 @@ fn key_mode_keeps_replanning_review_until_user_approves_once() {
     )
     .unwrap();
     let st1 = svc.execute(&id, Command::Start, "user", None).unwrap();
-    let g1 = st1.gates.iter().find(|g| g.name == "plan_approval" && g.status == "waiting_human").unwrap().clone();
+    let g1 = st1
+        .gates
+        .iter()
+        .find(|g| g.name == "plan_approval" && g.status == "waiting_human")
+        .unwrap()
+        .clone();
 
     // Reject with feedback: must NOT fail the mission; plan stage reopens at iteration 1.
     let after_reject = svc
@@ -3429,7 +3503,10 @@ fn key_mode_keeps_replanning_review_until_user_approves_once() {
         .unwrap();
     assert_eq!(after_reject.status, STATUS_RUNNING);
     assert!(after_reject.tasks.iter().all(|t| t.status == "stale"));
-    assert!(after_reject.messages.iter().any(|m| m.text.contains("不要 README")));
+    assert!(after_reject
+        .messages
+        .iter()
+        .any(|m| m.text.contains("不要 README")));
 
     // Planner adds revised plan -> plan_approval must ask AGAIN because user hasn't approved yet.
     svc.execute(
@@ -3443,8 +3520,15 @@ fn key_mode_keeps_replanning_review_until_user_approves_once() {
     )
     .unwrap();
     let st2 = svc.state(&id).unwrap();
-    let g2 = st2.gates.iter().find(|g| g.name == "plan_approval" && g.status == "waiting_human");
-    assert!(g2.is_some(), "revised plan must still require approval before first user sign-off: {:?}", st2.gates);
+    let g2 = st2
+        .gates
+        .iter()
+        .find(|g| g.name == "plan_approval" && g.status == "waiting_human");
+    assert!(
+        g2.is_some(),
+        "revised plan must still require approval before first user sign-off: {:?}",
+        st2.gates
+    );
 
     // User approves this time (decided_by="user" via actor "user" in runner/API).
     svc.execute(
@@ -3496,6 +3580,17 @@ fn key_mode_keeps_replanning_review_until_user_approves_once() {
     )
     .unwrap();
     let st3 = svc.state(&id).unwrap();
-    let g3 = st3.gates.iter().find(|g| g.name == "plan_approval" && g.id.contains(":i2:"));
-    assert!(g3.map(|g| g.status.as_str() != "waiting_human").unwrap_or(false), "after first user approval key mode must not ask again: {:?}", st3.gates.iter().map(|g| (&g.id, &g.status)).collect::<Vec<_>>());
+    let g3 = st3
+        .gates
+        .iter()
+        .find(|g| g.name == "plan_approval" && g.id.contains(":i2:"));
+    assert!(
+        g3.map(|g| g.status.as_str() != "waiting_human")
+            .unwrap_or(false),
+        "after first user approval key mode must not ask again: {:?}",
+        st3.gates
+            .iter()
+            .map(|g| (&g.id, &g.status))
+            .collect::<Vec<_>>()
+    );
 }

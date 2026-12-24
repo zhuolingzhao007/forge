@@ -344,11 +344,9 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
                   <Btn variant="pill" onPress={() => void s.forkMission()} testID="mission-fork">
                     <Text class="text-[11.5px] text-foreground">分叉对比</Text>
                   </Btn>
-                  <If when={status() !== "running"}>
-                    <Btn variant="pill" onPress={() => void s.askDeleteMission(m())} testID="mission-delete-drawer">
-                      <Text class="text-[11.5px] text-danger">删除任务</Text>
-                    </Btn>
-                  </If>
+                  <Btn variant="pill" onPress={() => void s.askDeleteMission(m())} testID="mission-delete-drawer">
+                    <Text class="text-[11.5px] text-danger">删除任务</Text>
+                  </Btn>
                   <If when={status() === "completed" || status() === "failed" || status() === "cancelled"}>
                     <Btn variant="pill" onPress={() => void s.archiveMission()} testID="mission-archive">
                       <Text class="text-[11.5px] text-foreground">归档任务</Text>

@@ -63,6 +63,13 @@ impl MissionService {
 
     pub fn load_state(&self, id: &str) -> Result<MissionState, String> {
         let storage = self.storage();
+        if storage
+            .mission_get(id)
+            .map_err(|e| e.to_string())?
+            .is_none()
+        {
+            return Err(format!("mission not found: {id}"));
+        }
         let (mut state, after) = match storage
             .mission_latest_snapshot(id)
             .map_err(|e| e.to_string())?
@@ -288,7 +295,7 @@ impl MissionService {
             .collect();
         let stored = self
             .storage()
-            .mission_commit(
+            .mission_commit_existing(
                 &row_from_state(&post, None),
                 &new_events,
                 &projections_from_state(&post),
@@ -405,7 +412,7 @@ impl MissionService {
                 .collect();
             let stored = self
                 .storage()
-                .mission_commit(
+                .mission_commit_existing(
                     &row_from_state(&post, None),
                     &new_events,
                     &projections_from_state(&post),

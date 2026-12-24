@@ -5,17 +5,26 @@ use super::*;
 
 /// Resolves the conversation thread from a persisted agent transcript payload.
 pub(crate) fn transcript_thread_id(payload: &Value) -> Option<String> {
-    if let Some(tid) = payload.get("threadId").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+    if let Some(tid) = payload
+        .get("threadId")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+    {
         return Some(tid.to_string());
     }
     let session = payload.get("sessionId").and_then(|v| v.as_str())?;
-    session.strip_prefix("session-").filter(|s| !s.is_empty()).map(str::to_string)
+    session
+        .strip_prefix("session-")
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
 }
 
 pub(crate) fn is_safe_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
         && id != "."
         && id != ".."
 }
@@ -49,7 +58,9 @@ fn remove_data_entry(dir: &Path, name: &str) {
         return;
     }
     let target = dir.join(name);
-    let Ok(meta) = std::fs::symlink_metadata(&target) else { return };
+    let Ok(meta) = std::fs::symlink_metadata(&target) else {
+        return;
+    };
     if meta.is_dir() {
         let _ = std::fs::remove_dir_all(&target);
     } else {
@@ -85,13 +96,52 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
         return Err("任务不存在或已删除".into());
     }
 
-    // Guard against deleting a live run (stale DB statuses from a previous process are deletable).
+    // Cancel live runs first and give their loops a brief window to close Pi sessions cleanly.
+    let mut cancel_requested = Vec::new();
     if let Ok(map) = live_map().lock() {
-        if ids.iter().any(|id| map.get(id).map(|l| l.running).unwrap_or(false)) {
-            return Err("任务正在执行，请先停止后再删除".into());
+        for id in &ids {
+            if map.get(id).map(|l| l.running).unwrap_or(false) {
+                cancel_requested.push(id.clone());
+            }
+        }
+    }
+    if !cancel_requested.is_empty() {
+        if let Ok(mut set) = cancel_set().lock() {
+            for id in &cancel_requested {
+                set.insert(id.clone());
+            }
+        }
+        for id in &ids {
+            release_approvals_for_run(id);
+            release_questions_for_run(id);
+            release_plans_for_run(id);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            let any_running = live_map()
+                .lock()
+                .map(|map| {
+                    cancel_requested
+                        .iter()
+                        .any(|id| map.get(id).map(|l| l.running).unwrap_or(false))
+                })
+                .unwrap_or(false);
+            if !any_running {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
 
+    let still_running: std::collections::HashSet<String> = live_map()
+        .lock()
+        .map(|map| {
+            ids.iter()
+                .filter(|id| map.get(id.as_str()).map(|l| l.running).unwrap_or(false))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
     let deleted = forge.storage.delete_runs(&ids).map_err(|e| e.to_string())?;
     if let Ok(mut map) = live_map().lock() {
         for id in &ids {
@@ -100,11 +150,17 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
     }
     if let Ok(mut set) = cancel_set().lock() {
         for id in &ids {
-            set.remove(id);
+            // Runs that outlived the grace window keep their cancel flag until their
+            // background loop observes it and cleans it up on exit.
+            if !still_running.contains(id) {
+                set.remove(id);
+            }
         }
     }
     for id in &ids {
         release_approvals_for_run(id);
+        release_questions_for_run(id);
+        release_plans_for_run(id);
     }
 
     // Best-effort cleanup of persisted Pi sessions, staged attachments, per-conversation policy and undo backups.
@@ -126,8 +182,62 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
     Ok(json!({"ok": true, "deleted": deleted, "taskId": task_id}).to_string())
 }
 
+/// Deletes a team mission even while it is running: cancels execution, releases gates, removes data.
+pub(crate) fn delete_mission_route(data_dir: &Path, params: &Value) -> Result<String, String> {
+    let id = params
+        .get("id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "id is required".to_string())?;
+    let forge = forge_for(data_dir)?;
+    let svc = mission::service::MissionService::new(&forge);
+    // Mark cancelled first so in-flight workers/planners/reviewers abort on their next tick.
+    if let Ok(st) = svc.load_state(id) {
+        if !matches!(st.status.as_str(), "completed" | "failed" | "cancelled") {
+            let _ = svc.execute(
+                id,
+                mission::decide::Command::Cancel {
+                    reason: Some("deleted by user".into()),
+                },
+                "user",
+                None,
+            );
+        }
+    }
+    mission::approval::release_for_mission(id);
+    if mission::runner::active_worker_count(id) > 0 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline && mission::runner::active_worker_count(id) > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    mission::approval::release_for_mission(id);
+    let deleted = forge
+        .storage
+        .mission_delete(id)
+        .map_err(|e| e.to_string())?;
+    if !deleted {
+        return Err("团队任务不存在或已删除".into());
+    }
+    let session_prefix = format!("mission-{id}-");
+    let sessions_dir = data_dir.join("sessions");
+    if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == format!("session-{id}") || name.starts_with(&session_prefix) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    Ok(json!({ "ok": true, "deleted": deleted }).to_string())
+}
+
 /// Resolves the project root and checkpoint directory for a finished run.
-pub(crate) fn resolve_run_checkpoint(data_dir: &Path, run_id: &str) -> Result<(PathBuf, PathBuf), String> {
+pub(crate) fn resolve_run_checkpoint(
+    data_dir: &Path,
+    run_id: &str,
+) -> Result<(PathBuf, PathBuf), String> {
     let forge = forge_for(data_dir)?;
     let run = forge
         .storage
@@ -146,7 +256,8 @@ pub(crate) fn resolve_run_checkpoint(data_dir: &Path, run_id: &str) -> Result<(P
         .into_iter()
         .find(|p| p.id.as_str() == run.project_id.as_str())
         .ok_or("找不到运行对应的项目")?;
-    let root = std::fs::canonicalize(&project.root).map_err(|e| format!("无法打开项目目录: {e}"))?;
+    let root =
+        std::fs::canonicalize(&project.root).map_err(|e| format!("无法打开项目目录: {e}"))?;
     let run_dir = data_dir.join("checkpoints").join(run_id);
     Ok((root, run_dir))
 }
@@ -171,7 +282,9 @@ pub(crate) fn undo_run_route(data_dir: &Path, params: &Value) -> Result<String, 
                 let rel = item.as_str().ok_or("invalid paths")?;
                 if rel.is_empty()
                     || Path::new(rel).is_absolute()
-                    || rel.split('/').any(|c| c.is_empty() || c == "." || c == "..")
+                    || rel
+                        .split('/')
+                        .any(|c| c.is_empty() || c == "." || c == "..")
                 {
                     return Err("invalid paths".into());
                 }
@@ -185,28 +298,39 @@ pub(crate) fn undo_run_route(data_dir: &Path, params: &Value) -> Result<String, 
         Some(_) => return Err("invalid paths".into()),
     };
     let (root, run_dir) = resolve_run_checkpoint(data_dir, run_id)?;
-    let manifest_text = std::fs::read_to_string(run_dir.join("manifest.json")).map_err(|_| "这轮修改没有可撤销的备份")?;
-    let entries: Vec<Value> = serde_json::from_str(&manifest_text).map_err(|e| format!("撤销清单损坏: {e}"))?;
+    let manifest_text = std::fs::read_to_string(run_dir.join("manifest.json"))
+        .map_err(|_| "这轮修改没有可撤销的备份")?;
+    let entries: Vec<Value> =
+        serde_json::from_str(&manifest_text).map_err(|e| format!("撤销清单损坏: {e}"))?;
     let mut restored = 0usize;
     let mut removed = 0usize;
     let mut matched = 0usize;
     let mut remaining: Vec<Value> = Vec::new();
     for entry in &entries {
-        let Some(rel) = entry.get("path").and_then(|v| v.as_str()) else { continue };
+        let Some(rel) = entry.get("path").and_then(|v| v.as_str()) else {
+            continue;
+        };
         if let Some(wanted) = &wanted {
             if !wanted.contains(rel) {
                 remaining.push(entry.clone());
                 continue;
             }
         }
-        if rel.is_empty() || Path::new(rel).is_absolute() || rel.split('/').any(|c| c.is_empty() || c == "..") {
+        if rel.is_empty()
+            || Path::new(rel).is_absolute()
+            || rel.split('/').any(|c| c.is_empty() || c == "..")
+        {
             continue;
         }
         let target = root.join(rel);
         if !target.starts_with(&root) {
             continue;
         }
-        if entry.get("existed").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if entry
+            .get("existed")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
             let Ok(bytes) = std::fs::read(run_dir.join("files").join(rel)) else {
                 if wanted.is_some() {
                     remaining.push(entry.clone());
@@ -242,20 +366,26 @@ pub(crate) fn undo_run_route(data_dir: &Path, params: &Value) -> Result<String, 
         let _ = std::fs::remove_dir_all(&run_dir);
         0
     };
-    Ok(json!({"ok": true, "restored": restored, "removed": removed, "remaining": remaining_count}).to_string())
+    Ok(
+        json!({"ok": true, "restored": restored, "removed": removed, "remaining": remaining_count})
+            .to_string(),
+    )
 }
 
 #[cfg(test)]
 #[path = "tasks_tests.rs"]
 mod tests;
 
-
 /// Unified task view across ordinary chat runs and Mission team tasks.
 /// Chat runs are grouped by conversation thread; missions are one task each.
-pub(crate) fn unified_tasks_json(forge: &std::sync::Arc<Forge>, project_id: Option<&str>) -> Result<Vec<Value>, String> {
+pub(crate) fn unified_tasks_json(
+    forge: &std::sync::Arc<Forge>,
+    project_id: Option<&str>,
+) -> Result<Vec<Value>, String> {
     let mut out: Vec<Value> = Vec::new();
     let runs = list_runs_json(forge)?;
-    let mut groups: std::collections::BTreeMap<String, Vec<Value>> = std::collections::BTreeMap::new();
+    let mut groups: std::collections::BTreeMap<String, Vec<Value>> =
+        std::collections::BTreeMap::new();
     for r in runs {
         if let Some(pid) = project_id {
             if r.get("projectId").and_then(|v| v.as_str()) != Some(pid) {

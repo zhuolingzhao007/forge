@@ -57,16 +57,14 @@ export function MissionView(props: { state: AppState }) {
               <Text class="text-[12px] text-danger">停止</Text>
             </Btn>
           </If>
-          <If when={detail()!.status !== "running"}>
-            <Btn
-              variant="icon"
-              accessibilityLabel="删除团队任务"
-              testID="mission-delete-header"
-              onPress={() => void s.askDeleteMission(detail()!)}
-            >
-              <Text class="text-[13px] text-danger">删除</Text>
-            </Btn>
-          </If>
+          <Btn
+            variant="icon"
+            accessibilityLabel="删除团队任务"
+            testID="mission-delete-header"
+            onPress={() => void s.askDeleteMission(detail()!)}
+          >
+            <Text class="text-[13px] text-danger">删除</Text>
+          </Btn>
           <Btn
             variant="icon"
             accessibilityLabel="详情与诊断"

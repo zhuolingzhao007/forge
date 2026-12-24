@@ -21,6 +21,34 @@ static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(H
 static PLANNERS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 static REVIEWERS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 static ENABLED: AtomicBool = AtomicBool::new(false);
+static MISSION_WORKERS: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+struct WorkerGuard(String);
+
+impl WorkerGuard {
+    fn enter(mission_id: &str) -> Self {
+        *MISSION_WORKERS.lock().unwrap().entry(mission_id.to_string()).or_insert(0) += 1;
+        Self(mission_id.to_string())
+    }
+}
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = MISSION_WORKERS.lock() {
+            if let Some(count) = map.get_mut(&self.0) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    map.remove(&self.0);
+                }
+            }
+        }
+    }
+}
+
+/// In-flight attempt/planner/reviewer tasks currently running for a mission.
+pub(crate) fn active_worker_count(mission_id: &str) -> usize {
+    MISSION_WORKERS.lock().ok().and_then(|m| m.get(mission_id).copied()).unwrap_or(0)
+}
 
 /// Enable automatic Pi worker spawning (called once when the desktop app boots).
 pub fn enable() {
@@ -71,6 +99,7 @@ pub fn schedule(forge: &Arc<Forge>, state: &MissionState) {
         let mission_id = state.id.clone();
         let attempt_id = attempt.id.clone();
         tokio_rt().spawn(async move {
+            let _worker_guard = WorkerGuard::enter(&mission_id);
             let svc = MissionService::new(&forge_c);
             if let Err(err) = run_attempt(forge_c.clone(), mission_id.clone(), attempt_id.clone()).await {
                 let _ = svc.execute(
@@ -291,18 +320,20 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
                 LoopControl::Continue
             },
             |_| {
-                if let Ok(st) = svc.state(&mission_id) {
-                    if st.status != "running" {
-                        approval::release_for_mission(&mission_id);
-                        return Some(LoopControl::Fail(format!("mission {}", st.status)));
-                    }
-                    let active = st.attempts.iter().any(|a| {
-                        a.id == attempt_id && matches!(a.status.as_str(), "running" | "takeover")
-                    });
-                    if !active {
-                        approval::release_for_attempt(&mission_id, &attempt_id);
-                        return Some(LoopControl::Fail("attempt no longer active".into()));
-                    }
+                let Ok(st) = svc.state(&mission_id) else {
+                    approval::release_for_mission(&mission_id);
+                    return Some(LoopControl::Fail("mission deleted".into()));
+                };
+                if st.status != "running" {
+                    approval::release_for_mission(&mission_id);
+                    return Some(LoopControl::Fail(format!("mission {}", st.status)));
+                }
+                let active = st.attempts.iter().any(|a| {
+                    a.id == attempt_id && matches!(a.status.as_str(), "running" | "takeover")
+                });
+                if !active {
+                    approval::release_for_attempt(&mission_id, &attempt_id);
+                    return Some(LoopControl::Fail("attempt no longer active".into()));
                 }
                 None
             },
@@ -413,6 +444,7 @@ fn spawn_planner_with_key(
 ) {
     let forge_c = forge.clone();
     tokio_rt().spawn(async move {
+        let _worker_guard = WorkerGuard::enter(&mission_id);
         let svc = MissionService::new(&forge_c);
         if let Err(err) = run_planner(forge_c.clone(), mission_id.clone(), stage_id.clone(), is_delta).await {
             if is_delta {
@@ -459,6 +491,7 @@ fn maybe_review(forge: &Arc<Forge>, state: &MissionState) {
         let mid = state.id.clone();
         let gid = gate.id.clone();
         tokio_rt().spawn(async move {
+            let _worker_guard = WorkerGuard::enter(&mid);
             let svc = MissionService::new(&forge_c);
             if let Err(err) = run_review(&forge_c, &mid, &gid).await {
                 trace(&forge_c, &mid, &gid, "status", None, &format!("自动评审完成（{err}）"));
@@ -523,7 +556,10 @@ async fn run_review(forge: &Arc<Forge>, mission_id: &str, gate_id: &str) -> Resu
         Vec::new(),
         Duration::from_secs(45),
         |_, _, _| LoopControl::Continue,
-        |_| None,
+        |_| match svc.state(mission_id) {
+            Ok(st) if st.status == "running" => None,
+            _ => Some(LoopControl::Fail("mission not running".into())),
+        },
     )
     .await?;
     let review = forge_mission::judge::ReviewInput {
@@ -648,10 +684,11 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String, is
                 LoopControl::Continue
             },
             |_| {
-                if let Ok(st) = svc.state(&mission_id) {
-                    if st.status != "running" {
-                        return Some(LoopControl::Fail(format!("mission {}", st.status)));
-                    }
+                let Ok(st) = svc.state(&mission_id) else {
+                    return Some(LoopControl::Fail("mission deleted".into()));
+                };
+                if st.status != "running" {
+                    return Some(LoopControl::Fail(format!("mission {}", st.status)));
                 }
                 None
             },

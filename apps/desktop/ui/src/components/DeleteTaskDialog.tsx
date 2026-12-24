@@ -8,6 +8,10 @@ export function DeleteTaskDialog(props: { state: AppState }) {
   const s = props.state;
   const task = () => s.pendingDelete();
   const mtask = () => s.pendingDeleteMission();
+  const isRunning = () => {
+    const st = task() ? task()!.status : mtask()?.status || "";
+    return st === "running" || st === "executing" || st === "planning" || st === "exploring" || st === "verifying";
+  };
   return (
     <Dialog
       open={task() !== null || mtask() !== null}
@@ -38,8 +42,8 @@ export function DeleteTaskDialog(props: { state: AppState }) {
             <Text class="text-[13.5px] text-foreground" style={{ fontWeight: 600 }}>删除任务</Text>
             <Text class="text-[12.5px] text-muted-foreground" style={{ lineHeight: 19 }}>
               {task() !== null
-                ? `将删除「${task()!.title}」的全部对话记录、运行记录与会话文件，无法恢复。`
-                : `将删除团队任务「${(mtask()?.title || "").slice(0, 60)}」的全部执行记录、事件与会话文件（不删除工作目录里已生成的文件），无法恢复。`}
+                ? `将删除「${task()!.title}」的全部对话记录、运行记录与会话文件${isRunning() ? "（正在执行的任务会先自动停止）" : ""}，无法恢复。`
+                : `将删除团队任务「${(mtask()?.title || "").slice(0, 60)}」的全部执行记录、事件与会话文件（不删除工作目录里已生成的文件）${isRunning() ? "；正在执行的任务会先自动停止" : ""}，无法恢复。`}
             </Text>
             <If when={s.deleteError() !== ""}>
               <View class="mt-1 rounded-[8px] border border-danger bg-danger-weak px-2.5 py-2">

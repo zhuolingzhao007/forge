@@ -167,17 +167,54 @@ impl Storage {
         events: &[NewMissionEvent],
         projections: &MissionProjections,
     ) -> Result<Vec<StoredMissionEvent>, StorageError> {
+        self.mission_commit_inner(mission, events, projections, true)
+    }
+
+    /// Commits to an existing mission only; fails without writing if the mission was deleted.
+    pub fn mission_commit_existing(
+        &self,
+        mission: &MissionRow,
+        events: &[NewMissionEvent],
+        projections: &MissionProjections,
+    ) -> Result<Vec<StoredMissionEvent>, StorageError> {
+        self.mission_commit_inner(mission, events, projections, false)
+    }
+
+    fn mission_commit_inner(
+        &self,
+        mission: &MissionRow,
+        events: &[NewMissionEvent],
+        projections: &MissionProjections,
+        insert_if_missing: bool,
+    ) -> Result<Vec<StoredMissionEvent>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
-        tx.execute(
-            "INSERT INTO missions (id, project_id, parent_id, fork_seq, title, objective, pipeline, autonomy, status, pause_reason, priority, policy_json, budget_json, playbook_id, trigger_id, created_at, updated_at, finished_at, archived_at)\n             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)\n             ON CONFLICT(id) DO UPDATE SET title=excluded.title, objective=excluded.objective, pipeline=excluded.pipeline, autonomy=excluded.autonomy, status=excluded.status, pause_reason=excluded.pause_reason, priority=excluded.priority, policy_json=excluded.policy_json, budget_json=excluded.budget_json, updated_at=excluded.updated_at, finished_at=excluded.finished_at, archived_at=excluded.archived_at",
-            params![
-                mission.id, mission.project_id, mission.parent_id, mission.fork_seq, mission.title,
-                mission.objective, mission.pipeline, mission.autonomy, mission.status, mission.pause_reason,
-                mission.priority, mission.policy_json, mission.budget_json, mission.playbook_id, mission.trigger_id,
-                mission.created_at, mission.updated_at, mission.finished_at, mission.archived_at,
-            ],
-        )?;
+        if insert_if_missing {
+            tx.execute(
+                "INSERT INTO missions (id, project_id, parent_id, fork_seq, title, objective, pipeline, autonomy, status, pause_reason, priority, policy_json, budget_json, playbook_id, trigger_id, created_at, updated_at, finished_at, archived_at)\n                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)\n                 ON CONFLICT(id) DO UPDATE SET title=excluded.title, objective=excluded.objective, pipeline=excluded.pipeline, autonomy=excluded.autonomy, status=excluded.status, pause_reason=excluded.pause_reason, priority=excluded.priority, policy_json=excluded.policy_json, budget_json=excluded.budget_json, updated_at=excluded.updated_at, finished_at=excluded.finished_at, archived_at=excluded.archived_at",
+                params![
+                    mission.id, mission.project_id, mission.parent_id, mission.fork_seq, mission.title,
+                    mission.objective, mission.pipeline, mission.autonomy, mission.status, mission.pause_reason,
+                    mission.priority, mission.policy_json, mission.budget_json, mission.playbook_id, mission.trigger_id,
+                    mission.created_at, mission.updated_at, mission.finished_at, mission.archived_at,
+                ],
+            )?;
+        } else {
+            let updated = tx.execute(
+                "UPDATE missions SET title=?2, objective=?3, pipeline=?4, autonomy=?5, status=?6, pause_reason=?7, priority=?8, policy_json=?9, budget_json=?10, updated_at=?11, finished_at=?12, archived_at=?13 WHERE id=?1",
+                params![
+                    mission.id, mission.title, mission.objective, mission.pipeline, mission.autonomy,
+                    mission.status, mission.pause_reason, mission.priority, mission.policy_json,
+                    mission.budget_json, mission.updated_at, mission.finished_at, mission.archived_at,
+                ],
+            )?;
+            if updated == 0 {
+                return Err(StorageError::InvalidValue(format!(
+                    "mission not found: {}",
+                    mission.id
+                )));
+            }
+        }
         let mut stored = Vec::with_capacity(events.len());
         for e in events {
             tx.execute(
@@ -206,35 +243,50 @@ impl Storage {
                 idem_key: e.idem_key.clone(),
             });
         }
-        tx.execute("DELETE FROM p_stages WHERE mission_id=?1", params![mission.id])?;
+        tx.execute(
+            "DELETE FROM p_stages WHERE mission_id=?1",
+            params![mission.id],
+        )?;
         for s in &projections.stages {
             tx.execute(
                 "INSERT INTO p_stages (id, mission_id, kind, seq, status, iteration, checkpoint) VALUES (?1,?2,?3,?4,?5,?6,?7)",
                 params![s.id, s.mission_id, s.kind, s.seq, s.status, s.iteration, s.checkpoint],
             )?;
         }
-        tx.execute("DELETE FROM p_tasks WHERE mission_id=?1", params![mission.id])?;
+        tx.execute(
+            "DELETE FROM p_tasks WHERE mission_id=?1",
+            params![mission.id],
+        )?;
         for t in &projections.tasks {
             tx.execute(
                 "INSERT INTO p_tasks (id, mission_id, plan_version, card, status, risk, verify_level, attempts, branch, est) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
                 params![t.id, t.mission_id, t.plan_version, t.card, t.status, t.risk, t.verify_level, t.attempts, t.branch, t.est],
             )?;
         }
-        tx.execute("DELETE FROM p_attempts WHERE mission_id=?1", params![mission.id])?;
+        tx.execute(
+            "DELETE FROM p_attempts WHERE mission_id=?1",
+            params![mission.id],
+        )?;
         for a in &projections.attempts {
             tx.execute(
                 "INSERT INTO p_attempts (id, mission_id, task_id, stage_id, role, profile, model, variant, status, run_id, snap_start, snap_end, tokens, cost, started_at, ended_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
                 params![a.id, a.mission_id, a.task_id, a.stage_id, a.role, a.profile, a.model, a.variant, a.status, a.run_id, a.snap_start, a.snap_end, a.tokens, a.cost, a.started_at, a.ended_at],
             )?;
         }
-        tx.execute("DELETE FROM p_gates WHERE mission_id=?1", params![mission.id])?;
+        tx.execute(
+            "DELETE FROM p_gates WHERE mission_id=?1",
+            params![mission.id],
+        )?;
         for g in &projections.gates {
             tx.execute(
                 "INSERT INTO p_gates (id, mission_id, stage_id, seq, kind, name, status, attempt, result, decided_by) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
                 params![g.id, g.mission_id, g.stage_id, g.seq, g.kind, g.name, g.status, g.attempt, g.result, g.decided_by],
             )?;
         }
-        tx.execute("DELETE FROM p_inbox WHERE mission_id=?1", params![mission.id])?;
+        tx.execute(
+            "DELETE FROM p_inbox WHERE mission_id=?1",
+            params![mission.id],
+        )?;
         for i in &projections.inbox {
             tx.execute(
                 "INSERT INTO p_inbox (id, mission_id, kind, blocking, payload, status, answer, created_at, answered_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
@@ -256,7 +308,11 @@ impl Storage {
         .map_err(Into::into)
     }
 
-    pub fn mission_list(&self, project_id: Option<&str>, limit: usize) -> Result<Vec<MissionRow>, StorageError> {
+    pub fn mission_list(
+        &self,
+        project_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<MissionRow>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut out = Vec::new();
         if let Some(pid) = project_id {
@@ -279,7 +335,11 @@ impl Storage {
         Ok(out)
     }
 
-    pub fn mission_load_events(&self, mission_id: &str, after_seq: i64) -> Result<Vec<StoredMissionEvent>, StorageError> {
+    pub fn mission_load_events(
+        &self,
+        mission_id: &str,
+        after_seq: i64,
+    ) -> Result<Vec<StoredMissionEvent>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT seq, mission_id, ts, actor, type, payload, causation, correlation, idem_key FROM mission_events WHERE mission_id=?1 AND seq>?2 ORDER BY seq",
@@ -318,7 +378,10 @@ impl Storage {
         Ok(seq.unwrap_or(0))
     }
 
-    pub fn mission_event_by_idem(&self, idem_key: &str) -> Result<Option<StoredMissionEvent>, StorageError> {
+    pub fn mission_event_by_idem(
+        &self,
+        idem_key: &str,
+    ) -> Result<Option<StoredMissionEvent>, StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
             "SELECT seq, mission_id, ts, actor, type, payload, causation, correlation, idem_key FROM mission_events WHERE idem_key=?1",
@@ -342,7 +405,10 @@ impl Storage {
         .map_err(Into::into)
     }
 
-    pub fn mission_latest_snapshot(&self, mission_id: &str) -> Result<Option<(i64, String)>, StorageError> {
+    pub fn mission_latest_snapshot(
+        &self,
+        mission_id: &str,
+    ) -> Result<Option<(i64, String)>, StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
             "SELECT seq, state FROM mission_snapshots WHERE mission_id=?1 ORDER BY seq DESC LIMIT 1",
@@ -353,10 +419,15 @@ impl Storage {
         .map_err(Into::into)
     }
 
-    pub fn mission_save_snapshot(&self, mission_id: &str, seq: i64, state_json: &str) -> Result<(), StorageError> {
+    pub fn mission_save_snapshot(
+        &self,
+        mission_id: &str,
+        seq: i64,
+        state_json: &str,
+    ) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO mission_snapshots (mission_id, seq, state) VALUES (?1,?2,?3) ON CONFLICT(mission_id, seq) DO UPDATE SET state=excluded.state",
+            "INSERT INTO mission_snapshots (mission_id, seq, state) SELECT ?1,?2,?3 WHERE EXISTS (SELECT 1 FROM missions WHERE id=?1) ON CONFLICT(mission_id, seq) DO UPDATE SET state=excluded.state",
             params![mission_id, seq, state_json],
         )?;
         Ok(())
@@ -375,7 +446,10 @@ impl Storage {
             "p_gates",
             "p_inbox",
         ] {
-            tx.execute(&format!("DELETE FROM {table} WHERE mission_id=?1"), params![mission_id])?;
+            tx.execute(
+                &format!("DELETE FROM {table} WHERE mission_id=?1"),
+                params![mission_id],
+            )?;
         }
         let changed = tx.execute("DELETE FROM missions WHERE id=?1", params![mission_id])?;
         tx.commit()?;
@@ -404,13 +478,18 @@ impl Storage {
     ) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO mission_attempt_trace(mission_id, attempt_id, ts, kind, tool, text) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO mission_attempt_trace(mission_id, attempt_id, ts, kind, tool, text) SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM missions WHERE id=?1)",
             params![mission_id, attempt_id, ts, kind, tool, text],
         )?;
         Ok(())
     }
 
-    pub fn mission_trace_list(&self, mission_id: &str, since: i64, limit: usize) -> Result<Vec<serde_json::Value>, StorageError> {
+    pub fn mission_trace_list(
+        &self,
+        mission_id: &str,
+        since: i64,
+        limit: usize,
+    ) -> Result<Vec<serde_json::Value>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT id, attempt_id, ts, kind, tool, text FROM mission_attempt_trace WHERE mission_id = ?1 AND id > ?2 ORDER BY id ASC LIMIT ?3",

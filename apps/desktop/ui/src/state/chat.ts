@@ -666,11 +666,28 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     deleteError.set("");
     try {
       await api("/task/delete", { taskId: task.id });
-      const ids = new Set(runs().filter((r) => (r.threadId || r.id) === task.id).map((r) => r.id));
+      const ids = new Set([
+        ...(task.runIds || []),
+        ...runs().filter((r) => (r.threadId || r.id) === task.id).map((r) => r.id),
+      ]);
       const sel = selectedRun();
       const wasSelected = (sel !== null && ids.has(sel)) || threadId() === task.id;
       runs.update((list) => list.filter((r) => !ids.has(r.id)));
-      for (const id of ids) removeActiveRun(id);
+      for (const id of ids) {
+        removeActiveRun(id);
+        finishingRuns.delete(id);
+      }
+      liveRuns.update((prev) => {
+        const next = { ...prev };
+        for (const id of ids) delete next[id];
+        return next;
+      });
+      taskAlerts.update((map) => {
+        if (!(task.id in map)) return map;
+        const next = { ...map };
+        delete next[task.id];
+        return next;
+      });
       followUpQueues.delete(task.id);
       threadConfigs.delete(task.id);
       if (wasSelected) {
