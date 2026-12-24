@@ -229,3 +229,117 @@ describe("Settings team defaults", () => {
     await app.waitUntil(() => patches.some((p) => p.defaultMaxAgents === 4));
   });
 });
+
+describe("Settings model search and filtering", () => {
+  const MODELS = [
+    { provider: "magpie", id: "mistral/deepseek-v4-flash", name: "DeepSeek V4 Flash" },
+    { provider: "magpie", id: "mistral/deepseek-v4-pro", name: "DeepSeek V4 Pro" },
+    { provider: "magpie", id: "mistral/other-model", name: "Other Model" },
+    { provider: "magpie", id: "kimi-k3", name: "Kimi K3" },
+    { provider: "arena", id: "arena-gpt", name: "Arena GPT" },
+    { provider: "arena", id: "arena-claude", name: "Arena Claude" },
+  ];
+  const PROVIDERS = [
+    { id: "magpie", name: "magpie", baseUrl: "http://127.0.0.1:3425/v1", configured: true, modelCount: 4 },
+    { id: "arena", name: "Arena", baseUrl: "https://arena.example.com/v1", configured: true, modelCount: 2 },
+  ];
+
+  function makeModelMock(initialModel = "magpie::mistral/other-model", failSaves = false) {
+    const state: { model: string; failSaves: boolean } = { model: initialModel, failSaves };
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], settings: baseSettings({ model: initialModel }), models: MODELS, providers: PROVIDERS },
+      routes: {
+        "/settings": (body: Record<string, unknown>) => {
+          if (state.failSaves) throw new Error("disk full");
+          const next = { ...baseSettings(state.model ? { model: state.model } : {}), ...body };
+          state.model = String(next.model);
+          return { settings: baseSettings({ model: state.model }), models: MODELS, providers: PROVIDERS };
+        },
+      },
+    });
+    return { mock, state };
+  }
+
+  test("filters current provider models by multi-token, sets default in place, rolls back on error and resets on provider switch", async () => {
+    const { mock, state } = makeModelMock();
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:settings-open");
+    await app.press("id:settings-tab-models");
+    await app.waitFor("id:provider-model-filter");
+    await app.waitFor("id:provider-model-use-mistral/deepseek-v4-flash");
+
+    // Multi-token filter narrows the 4 models down to 1 and hides non-matching Auto row.
+    await app.type("id:provider-model-filter", "DeepSeek v4 flash");
+    await app.waitUntil(() => !app.shows("id:provider-model-use-mistral/deepseek-v4-pro"));
+    expect(app.shows("id:provider-model-use-mistral/deepseek-v4-flash")).toBe(true);
+    expect(app.shows("id:provider-model-use-mistral/other-model")).toBe(false);
+    expect(app.shows("id:provider-model-use-auto")).toBe(false);
+    expect(textIncludes(app, "匹配 1 / 4 个模型")).toBe(true);
+
+    // Clicking the model row sets it as default model immediately without closing dialog.
+    await app.press("id:provider-model-use-mistral/deepseek-v4-flash");
+    await app.waitUntil(() => state.model === "magpie::mistral/deepseek-v4-flash");
+    await waitText(app, "已设为默认模型：magpie/mistral/deepseek-v4-flash");
+    expect(app.shows("id:settings-close")).toBe(true);
+
+    // Empty filter result shows reset action.
+    await app.type("id:provider-model-filter", "zzzz-none");
+    await app.waitFor("id:provider-model-filter-reset");
+    expect(textIncludes(app, "没有匹配「DeepSeek v4 flashzzzz-none」的模型")).toBe(true);
+    await app.press("id:provider-model-filter-reset");
+    await app.waitFor("id:provider-model-use-mistral/other-model");
+
+    // Rollback on failure keeps previous default model selected.
+    state.failSaves = true;
+    await app.press("id:provider-model-use-kimi-k3");
+    await app.waitFor("id:settings-save-error");
+    expect(state.model).toBe("magpie::mistral/deepseek-v4-flash");
+    expect(textIncludes(app, "已设为默认模型：magpie/kimi-k3")).toBe(false);
+    state.failSaves = false;
+
+    // Switching provider clears the model filter; provider filter narrows left list and updates detail.
+    await app.type("id:provider-model-filter", "no-such-model-xyz");
+    await app.waitFor("id:provider-model-filter-reset");
+    await app.type("id:provider-filter", "arena");
+    await app.waitUntil(() => !app.shows("id:provider-row-magpie"));
+    expect(app.shows("id:provider-row-arena")).toBe(true);
+    await app.waitFor("id:provider-model-use-arena-gpt");
+    expect(app.shows("id:provider-model-use-mistral/other-model")).toBe(false);
+
+    // Typing unmatched provider query shows provider empty state with reset.
+    await app.type("id:provider-filter", "qqq-none");
+    await app.waitFor("id:provider-filter-reset");
+    expect(textIncludes(app, "没有匹配的供应商")).toBe(true);
+    await app.press("id:provider-filter-reset");
+    await app.waitFor("id:provider-row-magpie");
+  });
+
+  test("default model dropdown offers native search and provider groups", async () => {
+    const { mock, state } = makeModelMock("auto");
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:settings-open");
+    await app.press("id:settings-tab-models");
+    await app.press("id:settings-default-model");
+    await app.waitFor("id:settings-default-model-search");
+    await app.waitFor("text:magpie/mistral/deepseek-v4-flash");
+
+    // Typing in search filters down to arena/arena-gpt only.
+    await app.type("id:settings-default-model-search", "arena-gpt");
+    await app.waitUntil(() => !textIncludes(app, "magpie/mistral/deepseek-v4-flash"));
+    expect(textIncludes(app, "arena/arena-gpt")).toBe(true);
+    await app.press("text:arena/arena-gpt");
+    await app.waitUntil(() => state.model === "arena::arena-gpt");
+    expect(app.shows("id:settings-close")).toBe(true);
+
+    // Reopening and typing a non-matching query shows the empty message, Esc closes popup without closing dialog.
+    await app.press("id:settings-default-model");
+    await app.waitFor("id:settings-default-model-search");
+    await app.type("id:settings-default-model-search", "zzzz-does-not-exist");
+    await waitText(app, "没有匹配的选项");
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows("id:settings-default-model-search"));
+    expect(app.shows("id:settings-close")).toBe(true);
+  });
+});

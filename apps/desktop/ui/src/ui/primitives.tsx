@@ -155,10 +155,13 @@ export function StatusDot(props: { status: string }) {
 
 export function FormSelect(props: {
   value: string;
-  items: { value: string; title: string }[];
+  items: { value: string; title: string; group?: string | null }[];
   onChange: (value: string) => void;
   accessibilityLabel: string;
   testID?: string;
+  searchable?: boolean;
+  searchPlaceholder?: string;
+  searchTestID?: string;
 }) {
   const display = () => {
     const item = props.items.find((i) => i.value === props.value);
@@ -173,9 +176,25 @@ export function FormSelect(props: {
       testID={props.testID}
       placement="bottom"
       align="start"
-      cover={true}
+      cover={props.searchable ? false : true}
+      searchable={props.searchable}
+      searchPlaceholder={props.searchPlaceholder}
+      searchAccessibilityLabel={props.searchable ? `${props.accessibilityLabel}搜索` : undefined}
+      searchTestID={props.searchTestID}
+      searchClass={inputClass + " text-[12.5px]"}
+      searchStyle={{ height: 32, marginBottom: 6 }}
+      groupClass="px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground"
+      listStyle={{ maxHeight: 280 }}
+      popupStyle={props.searchable ? { minWidth: 320 } : undefined}
+      empty={
+        props.searchable ? (
+          <View class="px-3 py-3">
+            <Text class="text-[12px] text-muted-foreground">没有匹配的选项</Text>
+          </View>
+        ) : undefined
+      }
       popupClass="bg-surface border border-border rounded-[10px] p-1.5"
-      itemClass="rounded-[7px] px-2 py-1.5 text-[13px] text-foreground"
+      itemClass="rounded-[7px] px-2.5 py-1.5 text-[12.5px] text-foreground focus:bg-surface-2 selected:bg-accent-weak selected:text-accent"
       style={{ width: "100%" }}
       trigger={
         <View class="flex-row items-center justify-between gap-2 rounded-[8px] border border-border-strong bg-surface px-2.5 py-2">

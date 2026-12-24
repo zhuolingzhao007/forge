@@ -1,7 +1,14 @@
-import { signal, Text, token, View } from "nsh";
+import { signal, Scroll, Text, token, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
-import { modelValue } from "../../lib/models";
+import {
+  buildDefaultModelSelectItems,
+  filterModelsByQuery,
+  filterProvidersByQuery,
+  matchesModelQuery,
+  modelValue,
+  parseModelValue,
+} from "../../lib/models";
 import { THINKING_LEVEL_OPTIONS } from "../../lib/options";
 import type { AppState } from "../../store";
 import { Btn, Chip, Field, FormSelect, inputClass, ListRow } from "../../ui/primitives";
@@ -39,9 +46,19 @@ export function ModelsTab(props: { s: AppState }) {
   const refreshing = signal(false);
   const confirmDelete = signal(false);
   const modelHint = signal("");
+  const providerQuery = signal("");
+  const modelFilter = signal<{ provider: string; text: string }>({ provider: "", text: "" });
+
+  const filteredProviders = () =>
+    filterProvidersByQuery(s.providers(), providerQuery(), (p) =>
+      s.models().filter((m) => m.provider === p.id),
+    );
   const resolvedSelectedId = () => {
-    const list = s.providers();
-    if (list.some((p) => p.id === selectedId())) return selectedId();
+    const list = filteredProviders();
+    const cur = selectedId();
+    if (cur && list.some((p) => p.id === cur)) return cur;
+    const defaultProvider = parseModelValue(s.settings().model)?.provider || "";
+    if (!cur && defaultProvider && list.some((p) => p.id === defaultProvider)) return defaultProvider;
     return list.length > 0 ? list[0].id : "";
   };
   const providerInfo = () => s.providers().find((p) => p.id === resolvedSelectedId());
@@ -49,11 +66,16 @@ export function ModelsTab(props: { s: AppState }) {
     const id = resolvedSelectedId();
     return s.models().filter((m) => m.provider === id);
   };
+  const filteredModels = () => filterModelsByQuery(providerModels(), modelQuery());
+  const modelQuery = () => {
+    const f = modelFilter();
+    return f.provider === resolvedSelectedId() ? f.text : "";
+  };
+  const showAutoRow = () => matchesModelQuery("auto", "Auto 自动选择", modelQuery());
+  const visibleRowCount = () => filteredModels().length + (showAutoRow() ? 1 : 0);
+  const modelListHeight = () => Math.min(212, Math.max(36, visibleRowCount() * 34 + 12));
 
-  const modelItems = () => [
-    { value: "auto", title: "Auto（首个可用）" },
-    ...s.models().map((m) => ({ value: modelValue(m), title: `${m.provider}/${m.id}` })),
-  ];
+  const modelItems = () => buildDefaultModelSelectItems(s.providers(), s.models());
 
   const selectProvider = (id: string) => {
     selectedId.set(id);
@@ -61,9 +83,21 @@ export function ModelsTab(props: { s: AppState }) {
     confirmDelete.set(false);
     formError.set("");
     detailError.set("");
+    modelFilter.set({ provider: id, text: "" });
+  };
+
+  const setModelQuery = (text: string) => {
+    modelFilter.set({ provider: resolvedSelectedId(), text });
+  };
+
+  const setDefaultModel = async (value: string, label: string) => {
+    modelHint.set("");
+    const ok = await s.saveSettings({ model: value });
+    if (ok) modelHint.set(`已设为默认模型：${label}`);
   };
 
   const openAdd = () => {
+    providerQuery.set("");
     confirmDelete.set(false);
     formError.set("");
     formApiKey.set("");
@@ -190,7 +224,7 @@ export function ModelsTab(props: { s: AppState }) {
       onDismissError={s.clearSettingsSaveError}
     >
       <GroupSection title="新对话默认值" icon="sparkles">
-        <SettingRow label="默认模型" description="作为新对话默认模型；当前对话可在输入框底部单独切换。">
+        <SettingRow label="默认模型" description="作为新对话默认模型；下拉内可按模型名或供应商搜索，当前对话可在输入框底部单独切换。">
           <View style={{ width: 272 }}>
             <FormSelect
               value={s.settings().model || "auto"}
@@ -198,6 +232,9 @@ export function ModelsTab(props: { s: AppState }) {
               onChange={(v) => void s.saveSettings({ model: v })}
               accessibilityLabel="默认模型"
               testID="settings-default-model"
+              searchable
+              searchPlaceholder="搜索模型 ID 或供应商…"
+              searchTestID="settings-default-model-search"
             />
           </View>
         </SettingRow>
@@ -259,12 +296,40 @@ export function ModelsTab(props: { s: AppState }) {
               class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden"
               style={{ width: 176, flexShrink: 0 }}
             >
+              <If when={s.providers().length > 0}>
+                <View class="border-b border-border p-1.5 flex-row items-center gap-1">
+                  <View class="flex-1" style={{ minWidth: 0 }}>
+                    <Input
+                      value={providerQuery()}
+                      onChange={(e) => providerQuery.set(e.value)}
+                      placeholder="筛选供应商 / 模型"
+                      accessibilityLabel="筛选供应商"
+                      testID="provider-filter"
+                      class={inputClass + " text-[11.5px]"}
+                      style={{ height: 28 }}
+                    />
+                  </View>
+                  <If when={providerQuery() !== ""}>
+                    <Btn variant="icon-sm" onPress={() => providerQuery.set("")} accessibilityLabel="清空供应商筛选" testID="provider-filter-clear">
+                      <Icon name="x" size={12} />
+                    </Btn>
+                  </If>
+                </View>
+              </If>
               <If when={s.providers().length === 0}>
                 <View class="p-3">
                   <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 17 }}>还没有供应商。点击上方「新增供应商」添加，或从旧 Pi 配置导入。</Text>
                 </View>
               </If>
-              <Each of={s.providers()} key={(p) => p.id}>
+              <If when={s.providers().length > 0 && filteredProviders().length === 0}>
+                <View class="flex-col items-center gap-2 p-3">
+                  <Text class="text-[11.5px] text-muted-foreground text-center">没有匹配的供应商</Text>
+                  <Btn variant="pill" onPress={() => providerQuery.set("")} testID="provider-filter-reset">
+                    <Text class="text-[11px]">清空筛选</Text>
+                  </Btn>
+                </View>
+              </If>
+              <Each of={filteredProviders()} key={(p) => p.id}>
                 {(p, i) => (
                   <ListRow
                     active={resolvedSelectedId() === p().id}
@@ -439,17 +504,104 @@ export function ModelsTab(props: { s: AppState }) {
                         <Text class="font-mono text-[11.5px] text-foreground flex-1 text-right truncate">{providerInfo()!.api || "openai-completions"}</Text>
                       </View>
                     </View>
-                    <View class="flex-col gap-2 px-3 py-2.5 border-t border-border">
-                      <Text class="text-[11.5px] text-muted-foreground">模型（{String(providerModels().length)}）</Text>
-                      <View class="flex-row flex-wrap gap-1.5">
-                        <Each of={providerModels()} key={(m) => m.id}>
-                          {(m) => (
-                            <View class="rounded-[6px] border border-border bg-surface-2 px-1.5 py-[2px]">
-                              <Text class="font-mono text-[11px] text-foreground">{m().id}</Text>
-                            </View>
-                          )}
-                        </Each>
+                    <View class="flex-col border-t border-border">
+                      <View class="flex-col gap-1.5 px-3 pt-2.5 pb-2">
+                        <View class="flex-row items-center justify-between">
+                          <Text class="text-[11.5px] text-muted-foreground">
+                            {modelQuery().trim() !== ""
+                              ? `匹配 ${filteredModels().length + (showAutoRow() ? 1 : 0)} / ${providerModels().length} 个模型`
+                              : `模型（${providerModels().length}）· 点击即可设为默认`}
+                          </Text>
+                          <If when={modelQuery() !== ""}>
+                            <Btn variant="icon-sm" onPress={() => setModelQuery("")} accessibilityLabel="清空模型筛选" testID="provider-model-filter-clear">
+                              <Icon name="x" size={12} />
+                            </Btn>
+                          </If>
+                        </View>
+                        <Input
+                          value={modelQuery()}
+                          onChange={(e) => setModelQuery(e.value)}
+                          placeholder="筛选模型：支持空格分隔多个关键词，如 deepseek v4"
+                          accessibilityLabel="筛选当前供应商模型"
+                          testID="provider-model-filter"
+                          class={inputClass + " text-[12px]"}
+                          style={{ height: 30 }}
+                        />
                       </View>
+                      <If
+                        when={visibleRowCount() > 0}
+                        else={
+                          <View class="border-t border-border flex-col items-center gap-2 px-3 py-4">
+                            <Text class="text-[11.5px] text-muted-foreground text-center">
+                              {providerModels().length === 0 ? "该供应商暂无模型，点击「编辑」添加。" : `没有匹配「${modelQuery().trim()}」的模型`}
+                            </Text>
+                            <If when={modelQuery() !== ""}>
+                              <Btn variant="pill" onPress={() => setModelQuery("")} testID="provider-model-filter-reset">
+                                <Text class="text-[11.5px]">清除筛选</Text>
+                              </Btn>
+                            </If>
+                          </View>
+                        }
+                      >
+                        <View class="border-t border-border px-1.5 py-1">
+                          <Scroll
+                            testID="provider-model-list-scroll"
+                            style={{ height: modelListHeight() }}
+                            fadingEdgeLength={{ end: visibleRowCount() * 34 + 12 > 212 ? 10 : 0 }}
+                          >
+                            <View class="flex-col gap-[2px]">
+                              <If when={showAutoRow()}>
+                                <Btn
+                                  variant="item"
+                                  style={{ height: 32 }}
+                                  active={s.settings().model === "auto" || s.settings().model === ""}
+                                  onPress={() => void setDefaultModel("auto", "Auto")}
+                                  accessibilityLabel="设为默认模型 Auto"
+                                  testID="provider-model-use-auto"
+                                >
+                                  <Text class="font-mono text-[12px] flex-1 truncate text-foreground">auto</Text>
+                                  <Text class="text-[11px] text-muted-foreground" style={{ flexShrink: 0 }}>按路由自动选择</Text>
+                                  <If
+                                    when={s.settings().model === "auto" || s.settings().model === ""}
+                                    else={
+                                      <Text class="text-[11px] text-muted-foreground" style={{ flexShrink: 0 }}>设为默认</Text>
+                                    }
+                                  >
+                                    <Chip label="当前默认" tone="accent" />
+                                  </If>
+                                </Btn>
+                              </If>
+                              <Each of={filteredModels()} key={(m) => m.id}>
+                                {(m) => (
+                                  <Btn
+                                    variant="item"
+                                    style={{ height: 32 }}
+                                    active={s.settings().model === modelValue(m())}
+                                    onPress={() => void setDefaultModel(modelValue(m()), `${m().provider}/${m().id}`)}
+                                    accessibilityLabel={"设为默认模型 " + m().id}
+                                    testID={"provider-model-use-" + m().id}
+                                  >
+                                    <Text class={"font-mono text-[12px] truncate " + (s.settings().model === modelValue(m()) ? "text-accent flex-1" : "text-foreground flex-1")} style={{ minWidth: 0 }}>
+                                      {m().id}
+                                    </Text>
+                                    <If when={!!m().name && m().name !== m().id}>
+                                      <Text class="text-[11px] text-muted-foreground truncate" style={{ maxWidth: 170, flexShrink: 1 }}>{m().name}</Text>
+                                    </If>
+                                    <If
+                                      when={s.settings().model === modelValue(m())}
+                                      else={
+                                        <Text class="text-[11px] text-muted-foreground" style={{ flexShrink: 0 }}>设为默认</Text>
+                                      }
+                                    >
+                                      <Chip label="当前默认" tone="accent" />
+                                    </If>
+                                  </Btn>
+                                )}
+                              </Each>
+                            </View>
+                          </Scroll>
+                        </View>
+                      </If>
                     </View>
                     <If when={confirmDelete()}>
                       <View class="border-t border-border px-3 py-2.5">
