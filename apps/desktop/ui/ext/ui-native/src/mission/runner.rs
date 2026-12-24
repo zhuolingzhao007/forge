@@ -432,7 +432,7 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
                                 &mission_id,
                                 Command::Pause {
                                     reason: Some(format!(
-                                        "任务 {} 自动验证多次未通过（最后失败：{}），已暂停。可回滚到计划/执行阶段调整或补充指令后继续",
+                                        "任务 {} 自动验证多次未通过（最后失败：{}），已暂停。可在下方输入调整要求发送重试、点「继续」直接重试，或回滚到计划阶段重新规划",
                                         task.id, vout.summary
                                     )),
                                 },

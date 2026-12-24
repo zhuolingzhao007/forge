@@ -152,6 +152,32 @@ pub enum Command {
     },
 }
 
+/// Requeues `failed` tasks that have no active attempt when a user explicitly resumes
+/// or sends follow-up instructions on a paused/cancelled mission. `scheduler::reconcile_events`
+/// then dispatches fresh attempts in the same transaction (each human trigger yields at most
+/// one retry round; subsequent verification failures hit triage pause again instead of looping).
+fn requeue_failed_tasks_events(s: &MissionState) -> Vec<MissionEvent> {
+    let mut out = Vec::new();
+    for t in &s.tasks {
+        if t.status != "failed" {
+            continue;
+        }
+        let has_active = s.attempts.iter().any(|a| {
+            a.task_id.as_deref() == Some(t.id.as_str())
+                && matches!(
+                    a.status.as_str(),
+                    "queued" | "running" | "takeover" | "submitted"
+                )
+        });
+        if !has_active {
+            out.push(MissionEvent::TaskReady {
+                task_id: t.id.clone(),
+            });
+        }
+    }
+    out
+}
+
 fn non_null(v: Value) -> Value {
     if v.is_null() {
         json!({})
@@ -272,7 +298,9 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
             if s.status != STATUS_PAUSED && s.status != STATUS_CANCELLED {
                 return Err(format!("cannot resume mission in status {}", s.status));
             }
-            Ok(vec![MissionEvent::MissionResumed])
+            let mut events = vec![MissionEvent::MissionResumed];
+            events.extend(requeue_failed_tasks_events(s));
+            Ok(events)
         }
         Command::Cancel { reason } => {
             let s = state.ok_or_else(|| "mission not found".to_string())?;
@@ -340,7 +368,10 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                         });
                     }
                 }
-                "paused" | "cancelled" => events.push(MissionEvent::MissionResumed),
+                "paused" | "cancelled" => {
+                    events.push(MissionEvent::MissionResumed);
+                    events.extend(requeue_failed_tasks_events(s));
+                }
                 "running"
                     if s.stages.iter().any(|st| {
                         st.kind == "plan" && (st.status == "gating" || st.status == "running")

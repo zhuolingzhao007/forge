@@ -151,6 +151,18 @@ fn start_and_schedule(forge: &Arc<Forge>, mid: &str) {
     super::runner::schedule(forge, &st);
 }
 
+fn approve_plan_gate(forge: &Arc<Forge>, mid: &str) {
+    let st = wait_for(forge, mid, Duration::from_secs(20), "plan_approval waiting", |st| {
+        st.gates.iter().any(|g| g.name == "plan_approval" && g.status == "waiting_human")
+    });
+    let svc = MissionService::new(forge);
+    let plan_gate = st.gates.iter().find(|g| g.name == "plan_approval").unwrap().id.clone();
+    let next = svc
+        .execute(mid, Command::DecideGate { gate_id: plan_gate, decision: "pass".into(), result: None, decided_by: "user".into() }, "user", None)
+        .unwrap();
+    super::runner::schedule(forge, &next);
+}
+
 fn trace_texts(forge: &Arc<Forge>, mid: &str) -> String {
     let rows = forge.storage.mission_trace_list(mid, 0, 1000).unwrap_or_default();
     rows.iter()
@@ -256,16 +268,7 @@ fn fake_pi_mission_verification_and_review_gates_end_to_end() {
             .id;
         add_single_task(&forge, &m1, "low", 1);
         start_and_schedule(&forge, &m1);
-        // Approve initial plan_approval in key mode.
-        wait_for(&forge, &m1, Duration::from_secs(20), "plan_approval waiting", |st| {
-            st.gates.iter().any(|g| g.name == "plan_approval" && g.status == "waiting_human")
-        });
-        let st_p = MissionService::new(&forge).state(&m1).unwrap();
-        let plan_gate = st_p.gates.iter().find(|g| g.name == "plan_approval").unwrap().id.clone();
-        let st_next = svc1
-            .execute(&m1, Command::DecideGate { gate_id: plan_gate, decision: "pass".into(), result: None, decided_by: "user".into() }, "user", None)
-            .unwrap();
-        super::runner::schedule(&forge, &st_next);
+        approve_plan_gate(&forge, &m1);
 
         let done1 = wait_for(&forge, &m1, Duration::from_secs(120), "phase1 mission completed", |st| st.status == "completed");
         assert_eq!(done1.status, "completed");
@@ -483,6 +486,61 @@ fn fake_pi_mission_verification_and_review_gates_end_to_end() {
         });
         assert!(after_resume4b.gates.iter().any(|g| g.name == "plan_approval" && g.status == "waiting_human"), "strict mode must then stop at human plan_approval");
         eprintln!("[fake-pi e2e] Phase 4 OK: strict architect review runs, blockers fail honestly, invalid outputs pause without fake approval, Resume retries and passes");
+
+        // ---------------- Phase 5: exhausted verification retries pause; user follow-up requeues failed task with new instruction ----------------
+        let ws5 = base.join("ws5");
+        write_cargo_project(&ws5, "mfix_p5");
+        let p5 = forge.projects.open_project(&ws5).unwrap();
+        write_scenario(
+            &scenario_path,
+            json!([
+                {
+                    "contains": "FIX_AFTER_PAUSE",
+                    "writes": [{"path": "src/lib.rs", "content": "pub fn add(a: i32, b: i32) -> i32 { a + b }\n"}],
+                    "text": "applied user instruction after pause"
+                },
+                {
+                    "contains": "Execute task",
+                    "writes": [{"path": "src/lib.rs", "content": "pub fn add(a: i32, b: i32) -> i32 { a + \"still_broken\" }\n"}],
+                    "text": "kept writing broken code during auto retries"
+                }
+            ]),
+        );
+        let svc5 = MissionService::new(&forge);
+        let m5 = svc5
+            .create(
+                p5.id.as_str().into(),
+                "".into(),
+                "验证三次失败暂停后由用户指令恢复".into(),
+                Some("standard".into()),
+                Some(1),
+                json!({"confirmMode": "key", "maxAgents": 1}),
+                json!({}),
+                "test",
+                None,
+            )
+            .unwrap()
+            .id;
+        add_single_task(&forge, &m5, "low", 1);
+        start_and_schedule(&forge, &m5);
+        approve_plan_gate(&forge, &m5);
+        let paused5 = wait_for(&forge, &m5, Duration::from_secs(120), "phase5 3 verification failures -> auto pause", |st| {
+            st.status == "paused" && st.pause_reason.as_deref().unwrap_or("").contains("自动验证多次未通过")
+        });
+        assert_eq!(paused5.tasks.iter().find(|t| t.id == "T1").map(|t| t.status.as_str()), Some("failed"));
+        assert!(paused5.attempts.len() >= 3, "expected 3 automatic attempts before pause");
+        // Confirm failed task cannot merge broken code into delivery.
+        assert!(!std::fs::read_to_string(ws5.join("src/lib.rs")).unwrap().contains("a + b"), "broken code must not be merged");
+
+        // User sends adjustment instruction on paused mission -> requeues failed task -> fixed & completes.
+        super::api::dispatch(&forge, "/mission/message", &json!({"id": m5, "text": "请按 FIX_AFTER_PAUSE 修复类型错误"})).unwrap();
+        if let Ok(st_now) = MissionService::new(&forge).state(&m5) {
+            super::runner::schedule(&forge, &st_now);
+        }
+        let done5 = wait_for(&forge, &m5, Duration::from_secs(90), "phase5 follow-up recovers mission to completed", |st| st.status == "completed");
+        assert_eq!(done5.status, "completed");
+        assert!(std::fs::read_to_string(ws5.join("src/lib.rs")).unwrap().contains("a + b"));
+        eprintln!("[fake-pi e2e] Phase 5 OK: exhausted verification retries paused cleanly, and user follow-up requeued failed task with new instruction to completion");
 
     });
 

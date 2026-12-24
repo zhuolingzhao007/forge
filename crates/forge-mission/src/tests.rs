@@ -3641,3 +3641,154 @@ fn key_mode_keeps_replanning_review_until_user_approves_once() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn resume_and_followup_requeue_failed_tasks_without_looping() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = svc
+        .create(
+            "p1".into(),
+            "".into(),
+            "重试恢复语义".into(),
+            Some("quick".into()),
+            Some(1),
+            json!({"confirmMode": "auto"}),
+            json!({}),
+            "user",
+            None,
+        )
+        .unwrap()
+        .id;
+    let card = serde_json::from_value(json!({
+        "id": "T1", "objective": "实现 add", "writeScope": ["src/lib.rs"], "verifyLevel": 1, "risk": "low"
+    }))
+    .unwrap();
+    svc.execute(
+        &id,
+        Command::AddTasks {
+            plan_version: 1,
+            tasks: vec![card],
+        },
+        "test",
+        None,
+    )
+    .unwrap();
+    let mut st = svc.execute(&id, Command::Start, "user", None).unwrap();
+
+    // Burn 3 automatic attempts via triage until task is failed and no queued attempts remain.
+    for _ in 0..3 {
+        let aid = st
+            .attempts
+            .iter()
+            .find(|a| a.status == "queued")
+            .unwrap()
+            .id
+            .clone();
+        svc.execute(
+            &id,
+            Command::StartAttempt {
+                attempt_id: aid.clone(),
+                run_id: None,
+                snap_start: None,
+            },
+            "test",
+            None,
+        )
+        .unwrap();
+        st = svc
+            .execute(
+                &id,
+                Command::FailAttempt {
+                    attempt_id: aid,
+                    reason: "verification failed L1: error[E0308]".into(),
+                },
+                "test",
+                None,
+            )
+            .unwrap();
+    }
+    assert_eq!(st.tasks[0].status, "failed");
+    assert!(!st.attempts.iter().any(|a| a.status == "queued"));
+    svc.execute(
+        &id,
+        Command::Pause {
+            reason: Some("auto verify exhausted".into()),
+        },
+        "test",
+        None,
+    )
+    .unwrap();
+
+    // Explicit Resume requeues the failed task into a new queued/running attempt once.
+    st = svc.execute(&id, Command::Resume, "user", None).unwrap();
+    assert_eq!(st.status, STATUS_RUNNING);
+    let retry_attempt = st
+        .attempts
+        .iter()
+        .find(|a| matches!(a.status.as_str(), "queued" | "running"))
+        .expect("Resume must dispatch a fresh attempt for failed task")
+        .id
+        .clone();
+    // Fail that single human-triggered attempt again -> task failed again (no infinite auto loop).
+    svc.execute(
+        &id,
+        Command::StartAttempt {
+            attempt_id: retry_attempt.clone(),
+            run_id: None,
+            snap_start: None,
+        },
+        "test",
+        None,
+    )
+    .ok();
+    st = svc
+        .execute(
+            &id,
+            Command::FailAttempt {
+                attempt_id: retry_attempt,
+                reason: "verification failed L1: still broken".into(),
+            },
+            "test",
+            None,
+        )
+        .unwrap();
+    assert_eq!(st.tasks[0].status, "failed");
+    assert!(!st.attempts.iter().any(|a| a.status == "queued"));
+
+    // Follow-up message on paused mission requeues failed task and records user message.
+    svc.execute(
+        &id,
+        Command::Pause {
+            reason: Some("still failing".into()),
+        },
+        "test",
+        None,
+    )
+    .unwrap();
+    st = svc
+        .execute(
+            &id,
+            Command::SendMessage {
+                text: "FIX_AFTER_PAUSE 改用 i64 实现".into(),
+                model: None,
+                thinking_level: None,
+                approval_policy: None,
+            },
+            "user",
+            None,
+        )
+        .unwrap();
+    assert_eq!(st.status, STATUS_RUNNING);
+    assert!(st
+        .messages
+        .iter()
+        .any(|m| m.text.contains("FIX_AFTER_PAUSE")));
+    assert!(
+        st.attempts
+            .iter()
+            .any(|a| matches!(a.status.as_str(), "queued" | "running")),
+        "SendMessage on paused mission must requeue failed task: {:?}",
+        st.attempts
+    );
+}

@@ -133,7 +133,7 @@ export function autonomyShortLabel(level: number): string {
 
 /** Short note shown under task-card verifyLevel chips. */
 export const TASK_VERIFY_NOTE_SHORT =
-  "验证要求 L1–L5 是该任务的合并前自动验证级别：worker 完成后、合并前，系统会调用验证引擎（VerificationEngine）按该等级并叠加项目 .agent/project.toml 路径规则执行真实检查；未通过会拒绝合并并携带编译/测试诊断自动重试（最多自动尝试 3 次，仍不通过则暂停任务等人处理）。代码只有通过检查才能合并。也可在「验证」页手动运行任意 L1–L5。";
+  "验证要求 L1–L5 是该任务的合并前自动验证级别：worker 完成后、合并前，系统会调用验证引擎（VerificationEngine）按该等级并叠加项目 .agent/project.toml 路径规则执行真实检查；未通过会拒绝合并并携带编译/测试诊断自动重试（最多自动尝试 3 次，仍不通过则暂停任务等人处理；你补充调整要求发送或点「继续」会再次重试失败任务）。代码只有通过检查才能合并。也可在「验证」页手动运行任意 L1–L5。";
 
 export const GATE_FLOW_NOTE =
   "计划阶段：计划检查（校验任务格式/范围/依赖）→ 架构评审（有 medium/high 风险任务时触发，模型用只读工具审阅任务清单与契约范围）→ 计划审批。代码任务在进入验证阶段前，合并时已逐个通过各自 verifyLevel 的 VerificationEngine 自动检查。验证阶段门禁依次为：任务完成校验（确认任务均已通过检查并合并）→ 红队评审（条件触发）→ 验收确认（在「关键节点确认」和「全自动执行」模式下自动通过）。";
