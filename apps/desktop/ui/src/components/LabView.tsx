@@ -151,11 +151,12 @@ export function LabView(props: { state: AppState }) {
               <View class="flex-row items-center gap-2 rounded-[10px] border border-accent bg-accent-weak px-3.5 py-2.5">
                 <Chip label="激活中" tone="success" />
                 <Text class="text-[12.5px] text-foreground flex-1 truncate">
-                  {ptr().target_id} · rev {ptr().active_revision} · 可回滚到 {ptr().previous_revision ?? "-"}
+                  {ptr().target_id} · rev {ptr().active_revision} · 可回滚到{" "}
+                  {ptr().previous_revision ?? "原版 Forge"}
                 </Text>
                 <Btn
                   variant="pill"
-                  disabled={s.labBusy() || ptr().previous_revision === null || ptr().previous_revision === undefined}
+                  disabled={s.labBusy() || ptr().active_revision === 0}
                   onPress={() => void s.rollbackBundle(ptr().target_id)}
                   testID={"lab-rollback-" + ptr().target_id}
                 >

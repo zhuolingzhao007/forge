@@ -658,7 +658,8 @@ impl LabService {
         Ok((promotion, pointer))
     }
 
-    /// Switch the active pointer back to the previous bundle revision.
+    /// Switch the active pointer back to the previous bundle revision, or to the
+    /// original (baseline) Forge when this is the first promoted bundle.
     pub fn rollback_bundle(
         &self,
         target_id: &str,
@@ -672,18 +673,21 @@ impl LabService {
             .ok_or_else(|| {
                 ForgeError::InvalidInput("no active runtime bundle for target".into())
             })?;
-        let previous_revision = pointer.previous_revision.ok_or_else(|| {
-            ForgeError::InvalidInput("active runtime bundle has no previous revision".into())
-        })?;
-        let previous_bundle = self
-            .storage
-            .get_runtime_bundle_by_revision(target_id, previous_revision)?
-            .ok_or_else(|| {
-                ForgeError::InvalidInput(format!(
-                    "previous runtime bundle revision {previous_revision} not found"
-                ))
-            })?;
         let now = now_millis();
+        let previous_revision = pointer.previous_revision.unwrap_or(0);
+        let previous_bundle = if previous_revision > 0 {
+            Some(
+                self.storage
+                    .get_runtime_bundle_by_revision(target_id, previous_revision)?
+                    .ok_or_else(|| {
+                        ForgeError::InvalidInput(format!(
+                            "previous runtime bundle revision {previous_revision} not found"
+                        ))
+                    })?,
+            )
+        } else {
+            None
+        };
         if let Some(current) = self
             .storage
             .get_runtime_bundle_by_revision(target_id, pointer.active_revision)?
@@ -691,8 +695,13 @@ impl LabService {
             self.storage
                 .update_runtime_bundle_status(current.id.as_str(), "retired", now)?;
         }
-        self.storage
-            .update_runtime_bundle_status(previous_bundle.id.as_str(), "active", now)?;
+        if let Some(previous_bundle) = &previous_bundle {
+            self.storage.update_runtime_bundle_status(
+                previous_bundle.id.as_str(),
+                "active",
+                now,
+            )?;
+        }
         self.storage.mark_latest_promotion_rolled_back(
             RUNTIME_BUNDLE_TARGET_KIND,
             target_id,

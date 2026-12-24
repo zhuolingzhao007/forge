@@ -213,7 +213,7 @@ pub fn find_forge_repo_root(
         candidates.push(p.to_path_buf());
     }
     // Active projects in storage whose root is Forge itself.
-    if let Ok(storage) = forge_store::Storage::open(data_dir) {
+    if let Ok(storage) = forge_store::Storage::open(data_dir.join("forge.db")) {
         if let Ok(projects) = storage.list_projects() {
             for proj in projects {
                 if Path::new(&proj.root)

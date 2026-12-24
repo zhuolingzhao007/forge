@@ -311,6 +311,37 @@ describe("Evolution Center", () => {
     await waitText(app, "已回滚 context_policy:global");
   });
 
+  test("rolls back a runtime_bundle active revision through the Lab rollback route", async () => {
+    const { mock, app } = await openEvolution(
+      evolutionRoutes({
+        "/evolution/active": {
+          active: [
+            {
+              target_kind: "runtime_bundle",
+              target_id: "forge",
+              scope_kind: "global",
+              scope_id: "*",
+              active_revision: 1,
+              previous_revision: null,
+              generation: 1,
+              updated_at: 1_700_000_000_000,
+            },
+          ],
+        },
+        "/lab/rollback": () => ({
+          promotion: { id: "promo-rb-2", decision: "rolled_back" },
+          active: { target_kind: "runtime_bundle", target_id: "forge", active_revision: 0 },
+        }),
+      }),
+    );
+    await waitText(app, "运行时包");
+    expect(app.enabled("id:rollback-forge")).toBe(true);
+    await app.press("id:rollback-forge");
+    await app.waitUntil(() => mock.count("/lab/rollback") >= 1);
+    expect(mock.last("/lab/rollback")!.body).toEqual({ target: "forge", approved_by: "本地用户" });
+    await waitText(app, "已回滚发布 forge");
+  });
+
   test("sends a proposal to the Lab using the selected project workspace", async () => {
     const project = {
       id: "proj-1",

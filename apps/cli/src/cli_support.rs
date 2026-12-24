@@ -242,7 +242,7 @@ pub(crate) fn default_runtime_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(forge_application::default_data_dir);
     if data_dir.join("forge.db").is_file() {
-        if let Ok(storage) = forge_store::Storage::open(&data_dir) {
+        if let Ok(storage) = forge_store::Storage::open(data_dir.join("forge.db")) {
             let lab = forge_application::LabService::new(std::sync::Arc::new(storage), &data_dir);
             if let Ok(Some(bundle)) = lab.active_bundle("forge", "global", "*") {
                 if let Some(p) = bundle

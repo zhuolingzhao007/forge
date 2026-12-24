@@ -235,10 +235,17 @@ export function EvolutionView(props: { state: AppState }) {
                   variant="pill"
                   disabled={
                     s.evolutionBusy() ||
-                    (ptr().target_kind !== "knowledge" &&
+                    ptr().active_revision === 0 ||
+                    ((ptr().target_kind === "agent" || ptr().target_kind === "team") &&
                       (ptr().previous_revision === null || ptr().previous_revision === undefined))
                   }
-                  onPress={() => void s.rollbackTarget(ptr().target_kind, ptr().target_id)}
+                  onPress={() => {
+                    if (ptr().target_kind === "runtime_bundle") {
+                      void s.rollbackBundle(ptr().target_id);
+                    } else {
+                      void s.rollbackTarget(ptr().target_kind, ptr().target_id);
+                    }
+                  }}
                   testID={"rollback-" + ptr().target_id}
                 >
                   <Text class="text-[12px]">回滚</Text>

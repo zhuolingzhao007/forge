@@ -74,7 +74,7 @@ fn data_dir_from_args(args: &[String]) -> PathBuf {
 }
 
 pub(crate) fn active_bundle_binary(data_dir: &Path) -> Option<PathBuf> {
-    let storage = Arc::new(Storage::open(data_dir).ok()?);
+    let storage = Arc::new(Storage::open(data_dir.join("forge.db")).ok()?);
     let lab = LabService::new(storage, data_dir);
     let bundle = lab.active_bundle("forge", "global", "*").ok().flatten()?;
     let bin_path = bundle
@@ -119,6 +119,54 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("forge-selfboot-test-{nanos}"));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(active_bundle_binary(&dir).is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reads_active_bundle_from_data_dir_database() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("forge-selfboot-active-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("forge-candidate");
+        std::fs::write(&bin, b"#!/bin/sh\necho candidate\n").unwrap();
+        let hash = blake3::hash(&std::fs::read(&bin).unwrap())
+            .to_hex()
+            .to_string();
+        let storage = Storage::open(dir.join("forge.db")).unwrap();
+        let now = 1_700_000_000_000i64;
+        storage
+            .insert_runtime_bundle(&forge_domain::RuntimeBundle {
+                id: forge_domain::RuntimeBundleId::new(),
+                candidate_id: None,
+                target_id: "forge".into(),
+                revision: 1,
+                label: "test".into(),
+                version: "test".into(),
+                manifest: serde_json::json!({
+                    "binary": { "path": bin.to_string_lossy(), "blake3": hash }
+                }),
+                manifest_hash: "hash".into(),
+                status: "active".into(),
+                created_at: now,
+                updated_at: now,
+            })
+            .unwrap();
+        storage
+            .set_active_revision(&forge_domain::ActiveRevisionPointer {
+                target_kind: "runtime_bundle".into(),
+                target_id: "forge".into(),
+                scope_kind: "global".into(),
+                scope_id: "*".into(),
+                active_revision: 1,
+                previous_revision: None,
+                generation: 1,
+                updated_at: now,
+            })
+            .unwrap();
+        assert_eq!(active_bundle_binary(&dir).unwrap(), bin);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
