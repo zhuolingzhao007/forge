@@ -10,6 +10,8 @@ import {
 } from "../../src/lib/teamConcepts";
 import { MISSION_CONFIRM_MODE_OPTIONS } from "../../src/lib/settings";
 import { autonomyForMode } from "../../src/lib/timeline";
+import { gateNameLabel } from "../../src/ui/format";
+import { GATE_FLOW_NOTE, REDTEAM_GATE_NOTE, TASK_VERIFY_NOTE_SHORT } from "../../src/lib/teamConcepts";
 
 describe("team concept guides match kernel semantics", () => {
   test("five pipeline templates match forge-mission stage sequences", () => {
@@ -38,6 +40,17 @@ describe("team concept guides match kernel semantics", () => {
     expect(autonomyShortLabel(1)).toBe("自治 L1");
     expect(autonomyShortLabel(3)).toBe("自治 L3");
     expect(autonomyGuide(3).title).toContain("L3");
+    expect(autonomyGuide(2).summary).toContain("最严格");
+    expect(autonomyGuide(2).summary).not.toContain("默认映射为「全自动」");
+    expect(CONFIRM_MODE_GUIDE.find((c) => c.value === "auto")!.desc).toContain("自动通过所有人工门禁");
+  });
+
+  test("verification notes state accurately that team stages do not run VerificationEngine", () => {
+    expect(TASK_VERIFY_NOTE_SHORT).toContain("不会自动跑测试");
+    expect(TASK_VERIFY_NOTE_SHORT).not.toContain("统一把关");
+    expect(GATE_FLOW_NOTE).toContain("不会自动调用 L1–L5 验证引擎");
+    expect(REDTEAM_GATE_NOTE).toContain("停在「等待评审」");
+    expect(gateNameLabel("redteam")).toBe("红队评审");
   });
 
   test("verify levels describe engine capabilities accurately", () => {

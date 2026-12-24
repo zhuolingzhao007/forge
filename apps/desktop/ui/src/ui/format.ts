@@ -259,7 +259,7 @@ export function gateNameLabel(name: string): string {
     case "plan_approval": return "计划审批";
     case "spec_approval": return "需求确认";
     case "tasks_merged": return "任务完成校验";
-    case "redteam": return "红队测试";
+    case "redteam": return "红队评审";
     case "acceptance": return "验收确认";
     default: return name;
   }

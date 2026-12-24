@@ -63,6 +63,8 @@ describe("Team concept descriptions and glossary", () => {
     await waitText(app, "关于任务卡上的「验证要求 L1–L5」（verifyLevel）：");
     await app.press("id:concepts-tab-pipeline");
     await waitText(app, "门禁如何工作：");
+    expect(textIncludes(app, "不会自动调用 L1–L5 验证引擎")).toBe(true);
+    expect(textIncludes(app, "停在「等待评审」")).toBe(true);
     await app.press("id:concepts-tab-verify");
     await app.waitFor("id:concepts-go-verify");
     await app.press("id:concepts-go-verify");

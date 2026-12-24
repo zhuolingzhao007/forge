@@ -7,6 +7,7 @@ import {
   CONFIRM_MODE_GUIDE,
   GATE_FLOW_NOTE,
   PIPELINE_GUIDE,
+  REDTEAM_GATE_NOTE,
   TASK_VERIFY_NOTE_SHORT,
   VERIFY_RULES_NOTE,
 } from "../../lib/teamConcepts";
@@ -109,9 +110,10 @@ export function TeamConceptsPopover(props: {
                       </View>
                     )}
                   </Each>
-                  <View class="rounded-[8px] bg-surface-2 px-2.5 py-2 mt-2">
+                  <View class="rounded-[8px] bg-surface-2 px-2.5 py-2 mt-2 flex-col gap-1.5">
                     <Text class="text-[11px] text-foreground" style={{ fontWeight: 600, lineHeight: 16 }}>门禁如何工作：</Text>
                     <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{GATE_FLOW_NOTE}</Text>
+                    <Text class="text-[11px] text-warning" style={{ lineHeight: 16 }}>{REDTEAM_GATE_NOTE}</Text>
                   </View>
                 </View>
               </If>
