@@ -12,6 +12,7 @@ use forge_domain::VerificationLevel;
 use serde_json::Value;
 
 use super::state::MissionState;
+use forge_mission::events::{AttemptVerification, AttemptVerificationCheck};
 
 static VERIFY_ENGINE_LOCK: LazyLock<tokio::sync::Mutex<()>> =
     LazyLock::new(|| tokio::sync::Mutex::new(()));
@@ -25,6 +26,7 @@ pub(crate) struct PreMergeVerification {
     pub summary: String,
     /// Detailed failure reason (passed to FailAttempt so triage auto-retries and the next worker sees diagnostics).
     pub failure_reason: String,
+    pub record: AttemptVerification,
 }
 
 /// `policy.autoVerify` defaults to true; `false` opts out of pre-merge engine checks.
@@ -56,10 +58,20 @@ pub(crate) async fn verify_changes(
         .map_err(|e| format!("生成 {} 验证计划失败: {e}", level.as_str()))?;
 
     if plan.checks.is_empty() {
+        let summary = format!("{} 未匹配到可执行的验证命令（项目未配置对应命令），跳过引擎检查", plan.level.as_str());
         return Ok(PreMergeVerification {
             ran_checks: false,
             passed: true,
-            summary: format!("{} 未匹配到可执行的验证命令（项目未配置对应命令），跳过引擎检查", plan.level.as_str()),
+            record: AttemptVerification {
+                level: plan.level.as_str().to_string(),
+                passed: true,
+                skipped: true,
+                outcome: "skipped".into(),
+                duration_ms: 0,
+                summary: summary.clone(),
+                checks: vec![],
+            },
+            summary,
             failure_reason: String::new(),
         });
     }
@@ -76,20 +88,50 @@ pub(crate) async fn verify_changes(
     let passed = result.outcome.as_str() == "passed";
     let actual_level = result.executed_level.as_str().to_string();
     let total = result.checks.len();
+    let check_records: Vec<AttemptVerificationCheck> = result
+        .checks
+        .iter()
+        .map(|c| {
+            let command = plan
+                .checks
+                .iter()
+                .find(|p| p.id == c.check_id)
+                .map(|p| format!("{} {}", p.program, p.args.join(" ")))
+                .unwrap_or_else(|| c.check_id.clone());
+            AttemptVerificationCheck {
+                id: c.check_id.clone(),
+                command: command.trim().chars().take(80).collect(),
+                kind: c.kind.clone(),
+                outcome: c.outcome.as_str().to_string(),
+                exit_code: c.exit_code,
+                duration_ms: c.duration_ms,
+            }
+        })
+        .collect();
     if passed {
         let passed_count = result.checks.iter().filter(|c| c.outcome.as_str() == "passed").count();
+        let summary = format!(
+            "{} 合并前自动验证通过（{}/{} 项检查通过，耗时 {}ms{}）",
+            actual_level,
+            passed_count,
+            total,
+            result.duration_ms,
+            if result.cached { "，命中缓存" } else { "" }
+        );
         return Ok(PreMergeVerification {
             ran_checks: true,
             passed: true,
-            summary: format!(
-                "{} 合并前自动验证通过（{}/{} 项检查通过，耗时 {}ms{}）",
-                actual_level,
-                passed_count,
-                total,
-                result.duration_ms,
-                if result.cached { "，命中缓存" } else { "" }
-            ),
+            summary: summary.clone(),
             failure_reason: String::new(),
+            record: AttemptVerification {
+                level: actual_level.clone(),
+                passed: true,
+                skipped: false,
+                outcome: result.outcome.as_str().to_string(),
+                duration_ms: result.duration_ms,
+                summary,
+                checks: check_records,
+            },
         });
     }
 
@@ -140,8 +182,17 @@ pub(crate) async fn verify_changes(
     Ok(PreMergeVerification {
         ran_checks: true,
         passed: false,
-        summary,
+        summary: summary.clone(),
         failure_reason: reason,
+        record: AttemptVerification {
+            level: actual_level,
+            passed: false,
+            skipped: false,
+            outcome: result.outcome.as_str().to_string(),
+            duration_ms: result.duration_ms,
+            summary,
+            checks: check_records,
+        },
     })
 }
 

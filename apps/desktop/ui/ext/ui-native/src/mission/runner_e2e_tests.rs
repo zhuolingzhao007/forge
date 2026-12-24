@@ -281,6 +281,15 @@ fn fake_pi_mission_verification_and_review_gates_end_to_end() {
             done1.attempts.iter().map(|a| (&a.status, &a.reason)).collect::<Vec<_>>()
         );
         assert!(done1.attempts.len() >= 2, "retry attempt must run");
+        assert!(
+            done1.attempts.iter().any(|a| a.verification.as_ref().map(|v| v.passed && !v.skipped && !v.checks.is_empty()).unwrap_or(false)),
+            "merged attempt must carry structured verification record: {:?}",
+            done1.attempts.iter().map(|a| &a.verification).collect::<Vec<_>>()
+        );
+        assert!(
+            done1.attempts.iter().any(|a| a.verification.as_ref().map(|v| !v.passed).unwrap_or(false)),
+            "rejected attempt should also keep its failed verification record"
+        );
         let tr1 = trace_texts(&forge, &m1);
         assert!(tr1.contains("合并前自动验证未通过"), "missing failure trace: {tr1}");
         assert!(tr1.contains("合并前自动验证通过"), "missing pass trace: {tr1}");
@@ -544,5 +553,119 @@ fn fake_pi_mission_verification_and_review_gates_end_to_end() {
 
     });
 
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn fake_pi_redteam_breach_pauses_and_followup_drives_delta_repair_to_completion() {
+    let _serial = E2E_LOCK.lock().unwrap();
+    let id = UNIQUE.fetch_add(1, Ordering::SeqCst);
+    let stamp = crate::now_ms();
+    let base = std::env::temp_dir().join(format!("forge-redteam-repair-{stamp}-{id}"));
+    let data_dir = base.join("data");
+    let rt_dir = base.join("fake-runtime");
+    std::fs::create_dir_all(rt_dir.join("dist")).unwrap();
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::write(rt_dir.join("dist/main.js"), FAKE_PI_JS).unwrap();
+    let scenario_path = rt_dir.join("scenario.json");
+
+    let buggy_slug = "pub fn slugify(s: &str) -> String {\n    let mut out = String::new();\n    let mut sep = false;\n    for c in s.chars() {\n        if c.is_alphanumeric() { if sep && !out.is_empty() { out.push('-'); } sep = false; for lc in c.to_lowercase() { out.push(lc); } } else { sep = true; }\n    }\n    out\n}\n";
+    let fixed_slug = "pub fn slugify(s: &str) -> String {\n    let lower = s.to_lowercase();\n    let mut out = String::new();\n    let mut sep = false;\n    for c in lower.chars() {\n        if c.is_alphanumeric() { if sep && !out.is_empty() { out.push('-'); } sep = false; out.push(c); } else { sep = true; }\n    }\n    out\n}\n";
+    let planner_json = "{\"tasks\":[{\"id\":\"T1\",\"objective\":\"修复 slugify 的 Unicode 展开问题\",\"dependsOn\":[],\"writeScope\":[\"src/lib.rs\"],\"risk\":\"low\",\"verifyLevel\":1}]}";
+    write_scenario(
+        &scenario_path,
+        json!([
+            { "contains": "NEW user request", "text": planner_json },
+            { "contains": "FIX_UNICODE_BUG", "writes": [{"path": "src/lib.rs", "content": fixed_slug}], "text": "fixed unicode" },
+            { "contains": "- T2 [risk=", "text": "{\"attacks\":[{\"id\":\"A2\",\"kind\":\"boundary\",\"outcome\":\"held\",\"message\":\"expansion handled\"}]}" },
+            { "contains": "Run red-team checks now", "text": "{\"attacks\":[{\"id\":\"A1\",\"kind\":\"boundary\",\"outcome\":\"breached\",\"message\":\"combining dot leaked\"}]}" },
+            { "contains": "Execute task", "writes": [{"path": "src/lib.rs", "content": buggy_slug}], "text": "initial slugify" }
+        ]),
+    );
+    std::fs::write(
+        data_dir.join("ui-settings.json"),
+        json!({"model":"fake/model","thinkingLevel":"low","sandboxTier":"workspace","contextMode":false,"onboardingDone":true}).to_string(),
+    )
+    .unwrap();
+
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
+    rt.block_on(async {
+        let _cleanup = crate::install_test_runtime(&data_dir, &rt_dir).await.unwrap();
+        let forge = Arc::new(Forge::open(&data_dir).unwrap());
+        let ws = base.join("ws");
+        write_cargo_project(&ws, "slug_repair_fixture");
+        let project = forge.projects.open_project(&ws).unwrap();
+
+        let svc = MissionService::new(&forge);
+        let m = svc
+            .create(
+                project.id.as_str().into(),
+                "".into(),
+                "实现 slugify".into(),
+                Some("standard".into()),
+                Some(3),
+                json!({"confirmMode": "auto", "maxAgents": 1, "redteam": true}),
+                json!({}),
+                "test",
+                None,
+            )
+            .unwrap()
+            .id;
+        add_single_task(&forge, &m, "low", 1);
+        let st0 = svc.execute(&m, Command::Start, "test", None).unwrap();
+        super::runner::schedule(&forge, &st0);
+
+        // Drive until redteam breach pauses mission (poll + idempotent schedule).
+        let mut paused_ok = false;
+        for _ in 0..300 {
+            let st = svc.state(&m).unwrap();
+            if st.status == "paused" {
+                paused_ok = st.pause_reason.as_deref().unwrap_or("").contains("红队") && !st.findings.is_empty();
+                break;
+            }
+            super::runner::schedule(&forge, &st);
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        assert!(paused_ok, "expected redteam breach pause with findings: {:?}", svc.state(&m).map(|s| (s.status, s.pause_reason)));
+        assert!(!std::fs::read_to_string(ws.join("src/lib.rs")).unwrap().contains("FIXED_UNICODE"), "buggy code ran");
+
+        // User sends fix instruction -> delta planner -> fix worker -> real verify -> redteam pass -> completed.
+        let st_p = svc.state(&m).unwrap();
+        let st_msg = svc
+            .execute(
+                &m,
+                Command::SendMessage {
+                    text: "FIX_UNICODE_BUG 修复组合字符泄漏".into(),
+                    model: None,
+                    thinking_level: None,
+                    approval_policy: None,
+                },
+                "user",
+                None,
+            )
+            .unwrap();
+        assert_eq!(st_p.status, "paused");
+        assert_eq!(st_msg.status, "running");
+        assert!(st_msg.pending_followup.as_deref().unwrap_or("").contains("FIX_UNICODE_BUG"));
+        super::runner::schedule(&forge, &st_msg);
+
+        let mut completed = false;
+        for _ in 0..400 {
+            let st = svc.state(&m).unwrap();
+            if st.status == "completed" {
+                completed = true;
+                break;
+            }
+            if st.status == "paused" || st.status == "failed" {
+                break;
+            }
+            super::runner::schedule(&forge, &st);
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let final_st = svc.state(&m).unwrap();
+        assert!(completed, "expected completed after delta repair, got {} pause={:?} trace={}", final_st.status, final_st.pause_reason, trace_texts(&forge, &m));
+        assert!(std::fs::read_to_string(ws.join("src/lib.rs")).unwrap().contains("let lower = s.to_lowercase()"));
+        assert!(final_st.tasks.iter().any(|t| t.id == "T2" && t.status == "merged"), "delta task T2 must merge: {:?}", final_st.tasks.iter().map(|t| (&t.id, &t.status)).collect::<Vec<_>>());
+    });
     let _ = std::fs::remove_dir_all(&base);
 }

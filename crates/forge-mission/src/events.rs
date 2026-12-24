@@ -25,7 +25,6 @@ pub struct InboxSeed {
     pub payload: Value,
 }
 
-
 fn default_kind() -> String {
     "feature".to_string()
 }
@@ -152,6 +151,33 @@ pub struct AttackReport {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct AttemptVerificationCheck {
+    pub id: String,
+    /// Human-readable command label, e.g. "cargo check".
+    pub command: String,
+    pub kind: String,
+    pub outcome: String,
+    pub exit_code: Option<i32>,
+    pub duration_ms: u64,
+}
+
+/// Structured result of the pre-merge VerificationEngine run recorded on an attempt.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AttemptVerification {
+    pub level: String,
+    pub passed: bool,
+    /// True when no verification commands matched the project and checks were skipped.
+    pub skipped: bool,
+    pub outcome: String,
+    pub duration_ms: u64,
+    pub summary: String,
+    #[serde(default)]
+    pub checks: Vec<AttemptVerificationCheck>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct RedteamReport {
     #[serde(default)]
     pub attacks: Vec<AttackReport>,
@@ -250,16 +276,24 @@ pub enum MissionEvent {
         mode: String,
         variants: Vec<TournamentVariant>,
     },
-    TournamentJudging { tournament_id: String },
+    TournamentJudging {
+        tournament_id: String,
+    },
     TournamentJudged {
         tournament_id: String,
         ranking: Vec<String>,
         winner_attempt_id: String,
         rationale: Option<String>,
     },
-    AttemptSuperseded { attempt_id: String },
-    FindingOpened { finding: FindingSeed },
-    RegressionTestAdded { test: RegressionTestSeed },
+    AttemptSuperseded {
+        attempt_id: String,
+    },
+    FindingOpened {
+        finding: FindingSeed,
+    },
+    RegressionTestAdded {
+        test: RegressionTestSeed,
+    },
     MissionForked {
         parent_id: String,
         fork_seq: i64,
@@ -268,7 +302,10 @@ pub enum MissionEvent {
         at_stage_id: Option<String>,
         budget: Value,
     },
-    ForkAdopted { child_id: String, snapshot: Value },
+    ForkAdopted {
+        child_id: String,
+        snapshot: Value,
+    },
     TaskAdded {
         plan_version: i64,
         task: TaskCard,
@@ -317,6 +354,10 @@ pub enum MissionEvent {
     AttemptAborted {
         attempt_id: String,
         reason: String,
+    },
+    AttemptVerificationRecorded {
+        attempt_id: String,
+        verification: AttemptVerification,
     },
     BudgetReserved {
         attempt_id: String,
@@ -454,6 +495,7 @@ impl MissionEvent {
             MissionEvent::AttemptAccepted { .. } => "attempt.accepted",
             MissionEvent::AttemptRejected { .. } => "attempt.rejected",
             MissionEvent::AttemptAborted { .. } => "attempt.aborted",
+            MissionEvent::AttemptVerificationRecorded { .. } => "attempt.verification",
             MissionEvent::BudgetReserved { .. } => "budget.reserved",
             MissionEvent::BudgetSpent { .. } => "budget.spent",
             MissionEvent::BudgetReleased { .. } => "budget.released",

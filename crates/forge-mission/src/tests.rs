@@ -3792,3 +3792,247 @@ fn resume_and_followup_requeue_failed_tasks_without_looping() {
         st.attempts
     );
 }
+
+#[test]
+fn attempt_verification_record_persists_across_replay() {
+    use super::events::{AttemptVerification, AttemptVerificationCheck};
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = svc
+        .create(
+            "p1".into(),
+            "".into(),
+            "记录验证结果".into(),
+            Some("quick".into()),
+            Some(1),
+            json!({"confirmMode": "auto"}),
+            json!({}),
+            "user",
+            None,
+        )
+        .unwrap()
+        .id;
+    let card = serde_json::from_value(json!({
+        "id": "T1", "objective": "实现 add", "writeScope": ["src/lib.rs"], "verifyLevel": 2, "risk": "low"
+    }))
+    .unwrap();
+    svc.execute(
+        &id,
+        Command::AddTasks {
+            plan_version: 1,
+            tasks: vec![card],
+        },
+        "test",
+        None,
+    )
+    .unwrap();
+    let st = svc.execute(&id, Command::Start, "user", None).unwrap();
+    let aid = st
+        .attempts
+        .iter()
+        .find(|a| a.status == "queued")
+        .unwrap()
+        .id
+        .clone();
+    svc.execute(
+        &id,
+        Command::StartAttempt {
+            attempt_id: aid.clone(),
+            run_id: None,
+            snap_start: None,
+        },
+        "test",
+        None,
+    )
+    .unwrap();
+
+    let rec = AttemptVerification {
+        level: "L2".into(),
+        passed: true,
+        skipped: false,
+        outcome: "passed".into(),
+        duration_ms: 1234,
+        summary: "L2 合并前自动验证通过".into(),
+        checks: vec![AttemptVerificationCheck {
+            id: "cargo-test".into(),
+            command: "cargo test".into(),
+            kind: "test".into(),
+            outcome: "passed".into(),
+            exit_code: Some(0),
+            duration_ms: 1000,
+        }],
+    };
+    let updated = svc
+        .execute(
+            &id,
+            Command::RecordAttemptVerification {
+                attempt_id: aid.clone(),
+                verification: rec.clone(),
+            },
+            "runner",
+            None,
+        )
+        .unwrap();
+    let att = updated.attempts.iter().find(|a| a.id == aid).unwrap();
+    assert_eq!(att.verification.as_ref(), Some(&rec));
+    assert_eq!(att.status, "running");
+    assert_eq!(updated.attempts.len(), 1);
+
+    let reloaded = svc.load_state(&id).unwrap();
+    assert_eq!(
+        reloaded
+            .attempts
+            .iter()
+            .find(|a| a.id == aid)
+            .unwrap()
+            .verification,
+        Some(rec)
+    );
+}
+
+#[test]
+fn failed_redteam_gate_followup_reopens_implement_for_delta_fix() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = svc
+        .create(
+            "proj-1".into(),
+            "".into(),
+            "高风险任务红队闭环".into(),
+            Some("standard".into()),
+            Some(1),
+            json!({"maxAgents": 1}),
+            json!({}),
+            "user",
+            None,
+        )
+        .unwrap()
+        .id;
+    let mut t = task_card("T1", &[], &["src/lib.rs"], est(1000, 0.1));
+    t.risk = "high".into();
+    t.verify_level = 3;
+    t.ac_ids = vec!["AC-1".into()];
+    svc.execute(
+        &id,
+        Command::AddTasks {
+            plan_version: 0,
+            tasks: vec![t],
+        },
+        "kernel",
+        None,
+    )
+    .unwrap();
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    let st = drive_to_verify(&svc, &id, "T1", &["src/lib.rs"]);
+    let rg = st
+        .gates
+        .iter()
+        .find(|g| g.name == "redteam")
+        .expect("redteam gate")
+        .clone();
+    assert_eq!(rg.status, "waiting_review");
+
+    let st_b = svc
+        .execute(
+            &id,
+            Command::SubmitRedteamReport {
+                gate_id: rg.id.clone(),
+                report: super::events::RedteamReport {
+                    attacks: vec![super::events::AttackReport {
+                        id: "A1".into(),
+                        kind: "boundary".into(),
+                        target_ac: Some("AC-1".into()),
+                        outcome: "breached".into(),
+                        message: Some("unicode expansion leaked non-alphanumeric".into()),
+                        repro: Some("slugify(\"İ\")".into()),
+                    }],
+                },
+            },
+            "redteam",
+            None,
+        )
+        .unwrap();
+    assert!(st_b
+        .gates
+        .iter()
+        .any(|g| g.name == "redteam" && g.status == "failed"));
+    assert!(!st_b.tasks.iter().any(|t| t.status == "failed"));
+
+    svc.execute(
+        &id,
+        Command::Pause {
+            reason: Some("redteam breach".into()),
+        },
+        "user",
+        None,
+    )
+    .unwrap();
+    let resumed = svc.execute(&id, Command::Resume, "user", None).unwrap();
+    assert_eq!(resumed.status, STATUS_RUNNING);
+    assert!(resumed
+        .pending_followup
+        .as_deref()
+        .unwrap_or("")
+        .contains("unicode expansion"));
+    assert!(resumed
+        .stages
+        .iter()
+        .filter(|s| matches!(s.kind.as_str(), "implement" | "verify" | "deliver"))
+        .all(|s| s.iteration >= 1));
+
+    svc.execute(
+        &id,
+        Command::Pause {
+            reason: Some("stop again".into()),
+        },
+        "user",
+        None,
+    )
+    .unwrap();
+    let st_msg = svc
+        .execute(
+            &id,
+            Command::SendMessage {
+                text: "请把字符串先整体 to_lowercase 再折叠非字母字符".into(),
+                model: None,
+                thinking_level: None,
+                approval_policy: None,
+            },
+            "user",
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        st_msg.pending_followup.as_deref(),
+        Some("请把字符串先整体 to_lowercase 再折叠非字母字符")
+    );
+
+    svc.execute(
+        &id,
+        Command::Pause {
+            reason: Some("manual".into()),
+        },
+        "user",
+        None,
+    )
+    .unwrap();
+    let id_clean = create(&svc, 1, None);
+    svc.execute(&id_clean, Command::Start, "user", None)
+        .unwrap();
+    svc.execute(
+        &id_clean,
+        Command::Pause {
+            reason: Some("manual".into()),
+        },
+        "user",
+        None,
+    )
+    .unwrap();
+    let plain = svc
+        .execute(&id_clean, Command::Resume, "user", None)
+        .unwrap();
+    assert!(
+        plain.pending_followup.is_none(),
+        "manual resume without failed gates should not start delta followup"
+    );
+}

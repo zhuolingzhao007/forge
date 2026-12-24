@@ -15,4 +15,7 @@ mod tests;
 mod runner_e2e_tests;
 
 #[cfg(test)]
+mod real_verify_smoke;
+
+#[cfg(test)]
 mod live_e2e_tests;

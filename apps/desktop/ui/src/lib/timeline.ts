@@ -1,6 +1,7 @@
 import type {
   ChatBlock,
   MissionAttempt,
+  MissionAttemptVerification,
   MissionDetail,
   MissionGate,
   MissionInboxItem,
@@ -236,6 +237,27 @@ export type TeamSegment =
   | { kind: "planner"; key: string; ts: number; running: boolean; steps: TraceStep[] }
   | { kind: "workers"; key: string; title: string; sub: string; ts: number; entries: WorkerEntry[] }
   | { kind: "note"; key: string; text: string; ts: number };
+
+export function verificationChipLabel(
+  v: MissionAttemptVerification | null | undefined,
+): string {
+  if (!v) return "";
+  if (v.skipped) return `${v.level} 验证跳过`;
+  return v.passed ? `${v.level} 验证通过` : `${v.level} 验证未通过`;
+}
+
+export function verificationChipTone(
+  v: MissionAttemptVerification | null | undefined,
+): "success" | "danger" | "default" {
+  if (!v || v.skipped) return "default";
+  return v.passed ? "success" : "danger";
+}
+
+export function formatVerifyDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
 
 export function formatCostUsd(cost: number): string {
   if (!cost || cost <= 0) return "";

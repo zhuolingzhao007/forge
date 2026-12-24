@@ -1,8 +1,8 @@
 import { Text, View, signal } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
-import { currentActivity, taskSummary, type WorkerEntry } from "../../lib/timeline";
-import type { MissionTraceItem, UiTool } from "../../types";
+import { currentActivity, formatVerifyDuration, taskSummary, verificationChipLabel, verificationChipTone, type WorkerEntry } from "../../lib/timeline";
+import type { MissionAttemptVerification, MissionTraceItem, UiTool } from "../../types";
 import { stepsToChatBlocks } from "../../lib/timeline";
 import { statusLabel } from "../../ui/format";
 import { Btn, Chip } from "../../ui/primitives";
@@ -117,6 +117,14 @@ export function WorkerPanel(props: {
                         {"依赖 " + e().task.card.dependsOn.join(", ")}
                       </Text>
                     </If>
+                    <If when={!!e().attempt?.verification}>
+                      <View testID={"worker-verify-badge-" + e().task.id}>
+                        <Chip
+                          label={verificationChipLabel(e().attempt!.verification)}
+                          tone={verificationChipTone(e().attempt!.verification)}
+                        />
+                      </View>
+                    </If>
                     <If when={isDone()}>
                       <If when={!!e().attempt && e().attempt!.tokens > 0}>
                         <Text class="text-[10.5px] text-faint">
@@ -152,6 +160,9 @@ export function WorkerPanel(props: {
 
               <If when={isOpen(e())}>
                 <View class="pl-[34px] flex-col gap-2.5" style={{ minWidth: 0 }}>
+                  <If when={!!e().attempt?.verification}>
+                    <VerificationCard v={e().attempt!.verification!} />
+                  </If>
                   <FlowBlocks
                     scope={() => "worker-" + e().key}
                     blocks={() => blocksOf(e(), props.toolsFor)}
@@ -175,6 +186,41 @@ export function WorkerPanel(props: {
             </View>
           );
         }}
+      </Each>
+    </View>
+  );
+}
+
+function VerificationCard(props: { v: MissionAttemptVerification }) {
+  const v = () => props.v;
+  return (
+    <View
+      class="flex-col gap-1.5 rounded-[8px] border border-border bg-surface-2 px-2.5 py-2"
+      style={{ minWidth: 0 }}
+      testID="worker-verify-card"
+    >
+      <View class="flex-row items-center justify-between gap-2">
+        <Text class="text-[11.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }} testID="worker-verify-summary">
+          {v().summary}
+        </Text>
+        <Text class="text-[10.5px] text-faint" style={{ flexShrink: 0 }}>
+          {v().skipped ? "未执行" : formatVerifyDuration(v().durationMs)}
+        </Text>
+      </View>
+      <Each of={v().checks || []} key={(c) => c.id}>
+        {(c) => (
+          <View class="flex-row items-center gap-2" style={{ minWidth: 0 }} testID={"worker-verify-check-" + c().id}>
+            <View class={c().outcome === "passed" ? "text-success" : "text-danger"} style={{ flexShrink: 0 }}>
+              <Icon name={c().outcome === "passed" ? "circle-check" : "circle-alert"} size={11} />
+            </View>
+            <Text class="font-mono text-[11px] text-foreground flex-1 truncate" style={{ minWidth: 0 }}>{c().command}</Text>
+            <Text class="text-[10.5px] text-muted-foreground" style={{ flexShrink: 0 }}>
+              {(c().outcome === "passed" ? "通过" : c().outcome) +
+                (c().exitCode !== undefined && c().exitCode !== null && c().exitCode !== 0 ? ` (exit ${c().exitCode})` : "") +
+                (formatVerifyDuration(c().durationMs) ? ` · ${formatVerifyDuration(c().durationMs)}` : "")}
+            </Text>
+          </View>
+        )}
       </Each>
     </View>
   );

@@ -71,6 +71,8 @@ pub struct AttemptState {
     pub steered: Vec<String>,
     #[serde(default)]
     pub takeover_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification: Option<super::events::AttemptVerification>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -276,11 +278,15 @@ impl MissionState {
     }
 
     pub fn active_stage(&self) -> Option<&StageState> {
-        self.stages.iter().find(|s| s.status == "running" || s.status == "gating")
+        self.stages
+            .iter()
+            .find(|s| s.status == "running" || s.status == "gating")
     }
 
     pub fn active_blackboard(&self, key: &str) -> Option<&BlackboardEntry> {
-        self.blackboard.iter().find(|e| e.key == key && e.status == "active")
+        self.blackboard
+            .iter()
+            .find(|e| e.key == key && e.status == "active")
     }
 }
 
@@ -348,12 +354,27 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 }
             }
         }
-        MissionEvent::MissionMessage { text, model, thinking_level, approval_policy } => {
-            state.messages.push(MessageState { role: "user".to_string(), text: text.clone(), ts });
+        MissionEvent::MissionMessage {
+            text,
+            model,
+            thinking_level,
+            approval_policy,
+        } => {
+            state.messages.push(MessageState {
+                role: "user".to_string(),
+                text: text.clone(),
+                ts,
+            });
             if let Some(policy) = state.policy.as_object_mut() {
-                if let Some(m) = model { policy.insert("model".into(), serde_json::json!(m)); }
-                if let Some(t) = thinking_level { policy.insert("thinkingLevel".into(), serde_json::json!(t)); }
-                if let Some(a) = approval_policy { policy.insert("approvalPolicy".into(), serde_json::json!(a)); }
+                if let Some(m) = model {
+                    policy.insert("model".into(), serde_json::json!(m));
+                }
+                if let Some(t) = thinking_level {
+                    policy.insert("thinkingLevel".into(), serde_json::json!(t));
+                }
+                if let Some(a) = approval_policy {
+                    policy.insert("approvalPolicy".into(), serde_json::json!(a));
+                }
             }
         }
         MissionEvent::MissionFollowUpStarted { objective } => {
@@ -409,7 +430,10 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
             state.pause_reason = None;
             state.finished_at = Some(ts);
         }
-        MissionEvent::AttemptSteered { attempt_id, message } => {
+        MissionEvent::AttemptSteered {
+            attempt_id,
+            message,
+        } => {
             if let Some(a) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
                 a.steered.push(message.clone());
             }
@@ -419,7 +443,10 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 a.status = "takeover".to_string();
             }
         }
-        MissionEvent::AttemptTakeoverEnded { attempt_id, summary } => {
+        MissionEvent::AttemptTakeoverEnded {
+            attempt_id,
+            summary,
+        } => {
             if let Some(a) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
                 a.status = "running".to_string();
                 a.takeover_summary = summary.clone();
@@ -430,10 +457,16 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 }
             }
         }
-        MissionEvent::MissionRolledBack { target_stage_id, .. } => {
+        MissionEvent::MissionRolledBack {
+            target_stage_id, ..
+        } => {
             if let Some(tidx) = state.stages.iter().position(|s| &s.id == target_stage_id) {
                 let target_seq = state.stages[tidx].seq;
-                let implement_seq = state.stages.iter().find(|s| s.kind == "implement").map(|s| s.seq);
+                let implement_seq = state
+                    .stages
+                    .iter()
+                    .find(|s| s.kind == "implement")
+                    .map(|s| s.seq);
                 for st in state.stages.iter_mut() {
                     if st.seq > target_seq {
                         st.status = "stale".to_string();
@@ -441,8 +474,12 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 }
                 state.stages[tidx].status = "pending".to_string();
                 state.stages[tidx].iteration += 1;
-                let stale_stage_ids: Vec<String> =
-                    state.stages.iter().filter(|s| s.seq >= target_seq).map(|s| s.id.clone()).collect();
+                let stale_stage_ids: Vec<String> = state
+                    .stages
+                    .iter()
+                    .filter(|s| s.seq >= target_seq)
+                    .map(|s| s.id.clone())
+                    .collect();
                 for g in state.gates.iter_mut() {
                     if stale_stage_ids.contains(&g.stage_id) && g.status != "stale" {
                         g.status = "stale".to_string();
@@ -537,9 +574,20 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
             if status == "passed" {
                 if let Some(gate) = state.gates.iter().find(|g| &g.id == gate_id) {
                     if gate.name == "plan_approval" {
-                        let auto = result.as_ref().and_then(|r| r.get("autoApproved")).and_then(|v| v.as_bool()).unwrap_or(false)
-                            || result.as_ref().and_then(|r| r.get("autoApprovedByPolicy")).is_some()
-                            || result.as_ref().and_then(|r| r.get("revised")).and_then(|v| v.as_bool()).unwrap_or(false);
+                        let auto = result
+                            .as_ref()
+                            .and_then(|r| r.get("autoApproved"))
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false)
+                            || result
+                                .as_ref()
+                                .and_then(|r| r.get("autoApprovedByPolicy"))
+                                .is_some()
+                            || result
+                                .as_ref()
+                                .and_then(|r| r.get("revised"))
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
                         if !auto {
                             state.has_user_approved_plan = true;
                         }
@@ -582,12 +630,19 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
             if state.pending_followup.is_some() && *plan_version >= state.plan_version {
                 state.pending_followup = None;
             }
-            let prior_attempts =
-                state.attempts.iter().filter(|a| a.task_id.as_deref() == Some(task.id.as_str())).count() as i64;
+            let prior_attempts = state
+                .attempts
+                .iter()
+                .filter(|a| a.task_id.as_deref() == Some(task.id.as_str()))
+                .count() as i64;
             if let Some(pos) = state.tasks.iter().position(|t| t.id == task.id) {
                 state.tasks.remove(pos);
             }
-            let status = if task.depends_on.is_empty() { "ready" } else { "blocked" };
+            let status = if task.depends_on.is_empty() {
+                "ready"
+            } else {
+                "blocked"
+            };
             state.tasks.push(TaskState {
                 id: task.id.clone(),
                 plan_version: *plan_version,
@@ -639,7 +694,11 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
             state.attempts.push(AttemptState {
                 id: attempt.id.clone(),
                 task_id: Some(attempt.task_id.clone()),
-                stage_id: if attempt.stage_id.is_empty() { None } else { Some(attempt.stage_id.clone()) },
+                stage_id: if attempt.stage_id.is_empty() {
+                    None
+                } else {
+                    Some(attempt.stage_id.clone())
+                },
                 role: attempt.role.clone(),
                 profile: attempt.profile.clone(),
                 model: attempt.model.clone(),
@@ -659,9 +718,14 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 reason: None,
                 steered: Vec::new(),
                 takeover_summary: None,
+                verification: None,
             });
         }
-        MissionEvent::AttemptStarted { attempt_id, run_id, snap_start } => {
+        MissionEvent::AttemptStarted {
+            attempt_id,
+            run_id,
+            snap_start,
+        } => {
             if let Some(attempt) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
                 attempt.status = "running".to_string();
                 attempt.run_id = run_id.clone();
@@ -669,7 +733,11 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 attempt.started_at = Some(ts);
             }
         }
-        MissionEvent::AttemptSubmitted { attempt_id, changed_files, summary } => {
+        MissionEvent::AttemptSubmitted {
+            attempt_id,
+            changed_files,
+            summary,
+        } => {
             if let Some(attempt) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
                 attempt.status = "submitted".to_string();
                 attempt.changed_files = changed_files.clone();
@@ -704,7 +772,19 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 attempt.reason = Some(reason.clone());
             }
         }
-        MissionEvent::BudgetReserved { attempt_id, tokens, cost_usd } => {
+        MissionEvent::AttemptVerificationRecorded {
+            attempt_id,
+            verification,
+        } => {
+            if let Some(attempt) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
+                attempt.verification = Some(verification.clone());
+            }
+        }
+        MissionEvent::BudgetReserved {
+            attempt_id,
+            tokens,
+            cost_usd,
+        } => {
             state.budget_ledger.reserved_tokens += tokens;
             state.budget_ledger.reserved_cost_usd += cost_usd;
             if let Some(attempt) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
@@ -712,7 +792,11 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 attempt.reserved_cost_usd += cost_usd;
             }
         }
-        MissionEvent::BudgetSpent { attempt_id, tokens, cost_usd } => {
+        MissionEvent::BudgetSpent {
+            attempt_id,
+            tokens,
+            cost_usd,
+        } => {
             state.budget_ledger.spent_tokens += tokens;
             state.budget_ledger.spent_cost_usd += cost_usd;
             if let Some(attempt) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
@@ -720,9 +804,15 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 attempt.cost += cost_usd;
             }
         }
-        MissionEvent::BudgetReleased { attempt_id, tokens, cost_usd } => {
-            state.budget_ledger.reserved_tokens = (state.budget_ledger.reserved_tokens - tokens).max(0);
-            state.budget_ledger.reserved_cost_usd = (state.budget_ledger.reserved_cost_usd - cost_usd).max(0.0);
+        MissionEvent::BudgetReleased {
+            attempt_id,
+            tokens,
+            cost_usd,
+        } => {
+            state.budget_ledger.reserved_tokens =
+                (state.budget_ledger.reserved_tokens - tokens).max(0);
+            state.budget_ledger.reserved_cost_usd =
+                (state.budget_ledger.reserved_cost_usd - cost_usd).max(0.0);
             if let Some(attempt) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
                 attempt.reserved_tokens = (attempt.reserved_tokens - tokens).max(0);
                 attempt.reserved_cost_usd = (attempt.reserved_cost_usd - cost_usd).max(0.0);
@@ -742,7 +832,10 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 superseded_by: None,
             });
         }
-        MissionEvent::BbSuperseded { entry_id, superseded_by } => {
+        MissionEvent::BbSuperseded {
+            entry_id,
+            superseded_by,
+        } => {
             if let Some(entry) = state.blackboard.iter_mut().find(|e| &e.id == entry_id) {
                 entry.status = "superseded".to_string();
                 entry.superseded_by = Some(superseded_by.clone());
@@ -751,7 +844,10 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
         MissionEvent::PlanVersioned { version } => {
             state.plan_version = (*version).max(state.plan_version);
         }
-        MissionEvent::PlanChangeProposed { proposal_id, proposal } => {
+        MissionEvent::PlanChangeProposed {
+            proposal_id,
+            proposal,
+        } => {
             if !state.plan_proposals.iter().any(|p| &p.id == proposal_id) {
                 state.plan_proposals.push(PlanProposalState {
                     id: proposal_id.clone(),
@@ -762,14 +858,28 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 });
             }
         }
-        MissionEvent::PlanChangeApplied { proposal_id, version } => {
-            if let Some(p) = state.plan_proposals.iter_mut().find(|p| &p.id == proposal_id) {
+        MissionEvent::PlanChangeApplied {
+            proposal_id,
+            version,
+        } => {
+            if let Some(p) = state
+                .plan_proposals
+                .iter_mut()
+                .find(|p| &p.id == proposal_id)
+            {
                 p.status = "applied".to_string();
             }
             state.plan_version = (*version).max(state.plan_version);
         }
-        MissionEvent::PlanChangeRejected { proposal_id, feedback } => {
-            if let Some(p) = state.plan_proposals.iter_mut().find(|p| &p.id == proposal_id) {
+        MissionEvent::PlanChangeRejected {
+            proposal_id,
+            feedback,
+        } => {
+            if let Some(p) = state
+                .plan_proposals
+                .iter_mut()
+                .find(|p| &p.id == proposal_id)
+            {
                 p.status = "rejected".to_string();
                 p.feedback = feedback.clone();
             }
@@ -815,7 +925,11 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
             });
         }
         MissionEvent::TournamentJudging { tournament_id } => {
-            if let Some(t) = state.tournaments.iter_mut().find(|t| &t.id == tournament_id) {
+            if let Some(t) = state
+                .tournaments
+                .iter_mut()
+                .find(|t| &t.id == tournament_id)
+            {
                 if t.status == "running" {
                     t.status = "judging".into();
                 }
@@ -827,7 +941,11 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
             winner_attempt_id,
             rationale,
         } => {
-            if let Some(t) = state.tournaments.iter_mut().find(|t| &t.id == tournament_id) {
+            if let Some(t) = state
+                .tournaments
+                .iter_mut()
+                .find(|t| &t.id == tournament_id)
+            {
                 t.status = "judged".into();
                 t.ranking = ranking.clone();
                 t.winner_attempt_id = Some(winner_attempt_id.clone());
@@ -883,8 +1001,14 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 state.policy["forkAtStage"] = serde_json::json!(at);
             }
             let ledger = &mut state.budget_ledger;
-            ledger.max_tokens = budget.get("maxTokens").and_then(|v| v.as_i64()).or_else(|| budget.get("tokens").and_then(|v| v.as_i64()));
-            ledger.max_cost_usd = budget.get("maxCostUsd").and_then(|v| v.as_f64()).or_else(|| budget.get("costUsd").and_then(|v| v.as_f64()));
+            ledger.max_tokens = budget
+                .get("maxTokens")
+                .and_then(|v| v.as_i64())
+                .or_else(|| budget.get("tokens").and_then(|v| v.as_i64()));
+            ledger.max_cost_usd = budget
+                .get("maxCostUsd")
+                .and_then(|v| v.as_f64())
+                .or_else(|| budget.get("costUsd").and_then(|v| v.as_f64()));
             ledger.reserved_tokens = 0;
             ledger.spent_tokens = 0;
             ledger.reserved_cost_usd = 0.0;

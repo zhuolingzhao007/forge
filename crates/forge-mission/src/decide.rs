@@ -146,6 +146,10 @@ pub enum Command {
         gate_id: String,
         report: RedteamReport,
     },
+    RecordAttemptVerification {
+        attempt_id: String,
+        verification: super::events::AttemptVerification,
+    },
     AdoptFork {
         child_id: String,
         snapshot: Value,
@@ -176,6 +180,27 @@ fn requeue_failed_tasks_events(s: &MissionState) -> Vec<MissionEvent> {
         }
     }
     out
+}
+
+fn failed_gate_summary(s: &MissionState) -> String {
+    let mut lines: Vec<String> = s
+        .findings
+        .iter()
+        .rev()
+        .take(5)
+        .map(|f| match &f.evidence {
+            Some(ev) if !ev.trim().is_empty() => format!("- {} (evidence: {})", f.message, ev),
+            _ => format!("- {}", f.message),
+        })
+        .collect();
+    lines.reverse();
+    if lines.is_empty() {
+        if let Some(g) = s.gates.iter().find(|g| g.status == "failed") {
+            return format!("门禁 {} 未通过 (result: {})", g.name, g.result);
+        }
+        return "门禁未通过".into();
+    }
+    lines.join("\n").chars().take(1200).collect()
 }
 
 fn non_null(v: Value) -> Value {
@@ -298,6 +323,16 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
             if s.status != STATUS_PAUSED && s.status != STATUS_CANCELLED {
                 return Err(format!("cannot resume mission in status {}", s.status));
             }
+            let has_failed_tasks = s.tasks.iter().any(|t| t.status == "failed");
+            let has_failed_gates = s.gates.iter().any(|g| g.status == "failed");
+            if has_failed_gates && !has_failed_tasks {
+                return Ok(vec![MissionEvent::MissionFollowUpStarted {
+                    objective: format!(
+                        "根据评审/验证门禁未通过的记录修复问题：\n{}",
+                        failed_gate_summary(s)
+                    ),
+                }]);
+            }
             let mut events = vec![MissionEvent::MissionResumed];
             events.extend(requeue_failed_tasks_events(s));
             Ok(events)
@@ -369,8 +404,16 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                     }
                 }
                 "paused" | "cancelled" => {
-                    events.push(MissionEvent::MissionResumed);
-                    events.extend(requeue_failed_tasks_events(s));
+                    let has_failed_tasks = s.tasks.iter().any(|t| t.status == "failed");
+                    let has_failed_gates = s.gates.iter().any(|g| g.status == "failed");
+                    if has_failed_gates && !has_failed_tasks {
+                        events.push(MissionEvent::MissionFollowUpStarted {
+                            objective: text.to_string(),
+                        });
+                    } else {
+                        events.push(MissionEvent::MissionResumed);
+                        events.extend(requeue_failed_tasks_events(s));
+                    }
                 }
                 "running"
                     if s.stages.iter().any(|st| {
@@ -1481,6 +1524,17 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
             Ok(vec![MissionEvent::ForkAdopted {
                 child_id: child_id.clone(),
                 snapshot: snapshot.clone(),
+            }])
+        }
+        Command::RecordAttemptVerification {
+            attempt_id,
+            verification,
+        } => {
+            let s = state.ok_or_else(|| "mission not found".to_string())?;
+            find_attempt(s, attempt_id)?;
+            Ok(vec![MissionEvent::AttemptVerificationRecorded {
+                attempt_id: attempt_id.clone(),
+                verification: verification.clone(),
             }])
         }
     }

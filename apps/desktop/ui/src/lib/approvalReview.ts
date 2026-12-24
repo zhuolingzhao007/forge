@@ -30,7 +30,14 @@ export type ReviewItem = {
 export function missionApprovalItems(m: MissionDetail): ReviewItem[] {
   const reviewInbox = m.inbox.filter((i) => {
     if (i.status !== "open") return false;
-    return ["approval", "tool_approval", "plan_change"].includes(i.kind);
+    if (["approval", "tool_approval", "plan_change"].includes(i.kind)) return true;
+    if (i.kind === "redteam" || i.kind === "escalation") {
+      // Only surface when the bound review gate is actually waiting for a human decision,
+      // so ApprovalReviewPanel never opens an empty card for unanswerable review inboxes.
+      const gateId = (i.payload as Record<string, unknown>)?.gateId;
+      return typeof gateId === "string" && m.gates.some((g) => g.id === gateId && g.status === "waiting_human");
+    }
+    return false;
   });
   const planInbox = reviewInbox.find(
     (i) => i.kind === "approval" && (i.payload as Record<string, unknown>)?.name === "plan_approval",
@@ -140,6 +147,39 @@ function inboxToItem(i: MissionDetail["inbox"][number]): ReviewItem {
       proposalId: String(p.proposalId || ""),
       summary: typeof p.reason === "string" ? p.reason : "",
       detail: JSON.stringify(prop, null, 2),
+    };
+  }
+  if (i.kind === "redteam") {
+    const uncertain = Array.isArray(p.uncertain) ? (p.uncertain as Record<string, unknown>[]) : [];
+    const lines = uncertain.slice(0, 8).map((u, idx) => {
+      const base = `${idx + 1}. [${String(u.kind || "attack")}] ${String(u.message || "未提供说明")}`;
+      return u.repro ? `${base}\n   复现参考：${String(u.repro)}` : base;
+    });
+    const summary = uncertain[0] && uncertain[0].message ? String(uncertain[0].message) : "红队评审存在不确定项，请判断能否放行";
+    return {
+      key: "inbox:" + i.id,
+      kind: "inbox",
+      shortTitle: `红队评审：有 ${uncertain.length || 1} 项不确定项待判断`,
+      shortSub: "批准将通过红队门禁；拒绝会终止当前阶段",
+      inboxId: i.id,
+      inboxKind: i.kind,
+      summary,
+      detail: lines.length > 0 ? lines.join("\n") : summary,
+    };
+  }
+  if (i.kind === "escalation") {
+    const esc = Array.isArray(p.escalations) ? (p.escalations as Record<string, unknown>[]) : [];
+    const summary = esc[0] && esc[0].message ? String(esc[0].message) : "评审模型请求人工裁决";
+    const lines = esc.map((e, idx) => `${idx + 1}. ${String(e.message || "需人工判断")}`);
+    return {
+      key: "inbox:" + i.id,
+      kind: "inbox",
+      shortTitle: "评审需要人工裁决",
+      shortSub: "批准将通过当前评审门禁；拒绝将终止任务",
+      inboxId: i.id,
+      inboxKind: i.kind,
+      summary,
+      detail: lines.length > 0 ? lines.join("\n") : summary,
     };
   }
   const name = typeof p.name === "string" ? p.name : "";

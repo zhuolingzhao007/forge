@@ -8,9 +8,12 @@ import {
   confirmModeOf,
   currentGates,
   formatCostUsd,
+  formatVerifyDuration,
   formatTokens,
   openInboxItems,
   traceToSteps,
+  verificationChipLabel,
+  verificationChipTone,
 } from "../../src/lib/timeline";
 import type { MissionDetail, MissionTraceItem } from "../../src/types";
 
@@ -137,5 +140,24 @@ describe("mission timeline presenter", () => {
       ],
     });
     expect(openInboxItems(m).map((i) => i.id)).toEqual(["i2"]);
+  });
+});
+
+describe("verification badge helpers", () => {
+  test("labels, tones and durations for verification records", () => {
+    const passed = {
+      level: "L2", passed: true, skipped: false, outcome: "passed", durationMs: 1500, summary: "ok",
+      checks: [],
+    };
+    expect(verificationChipLabel(passed)).toBe("L2 验证通过");
+    expect(verificationChipTone(passed)).toBe("success");
+    expect(verificationChipLabel({ ...passed, passed: false, outcome: "failed" })).toBe("L2 验证未通过");
+    expect(verificationChipTone({ ...passed, passed: false })).toBe("danger");
+    expect(verificationChipLabel({ ...passed, skipped: true })).toBe("L2 验证跳过");
+    expect(verificationChipTone({ ...passed, skipped: true })).toBe("default");
+    expect(verificationChipLabel(null)).toBe("");
+    expect(formatVerifyDuration(450)).toBe("450ms");
+    expect(formatVerifyDuration(2300)).toBe("2.3s");
+    expect(formatVerifyDuration(0)).toBe("");
   });
 });

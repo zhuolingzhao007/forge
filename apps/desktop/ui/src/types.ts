@@ -363,9 +363,29 @@ export type MissionTask = {
   est: Record<string, unknown>;
 };
 
+export type MissionAttemptVerificationCheck = {
+  id: string;
+  command: string;
+  kind: string;
+  outcome: string;
+  exitCode?: number | null;
+  durationMs: number;
+};
+
+export type MissionAttemptVerification = {
+  level: string;
+  passed: boolean;
+  skipped: boolean;
+  outcome: string;
+  durationMs: number;
+  summary: string;
+  checks?: MissionAttemptVerificationCheck[];
+};
+
 export type MissionAttempt = {
   steered?: string[];
   takeoverSummary?: string | null;
+  verification?: MissionAttemptVerification | null;
   id: string;
   taskId: string | null;
   stageId: string | null;

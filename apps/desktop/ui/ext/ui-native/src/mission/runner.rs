@@ -410,6 +410,15 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
             {
                 Ok(vout) => {
                     trace(&forge, &mission_id, &attempt_id, "status", None, &vout.summary);
+                    let _ = svc.execute(
+                        &mission_id,
+                        Command::RecordAttemptVerification {
+                            attempt_id: attempt_id.clone(),
+                            verification: vout.record.clone(),
+                        },
+                        "runner",
+                        None,
+                    );
                     // User may have paused/cancelled/rolled back while verification ran — never act on stale state.
                     let fresh = svc.state(&mission_id)?;
                     let attempt_running = fresh.attempts.iter().any(|a| a.id == attempt_id && a.status == "running");
