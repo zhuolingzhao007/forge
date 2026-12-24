@@ -287,19 +287,29 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             let limit = limit_param(params, 50, 500);
             let service = forge.evolution();
             let opportunities = if route == "/evolution/scan" {
-                service.scan_opportunities().map_err(|e| e.to_string())?
+                let all = service.scan_opportunities().map_err(|e| e.to_string())?;
+                crate::evolution_scope::filter_opportunities(all, params)
             } else {
-                service
-                    .list_opportunities(limit)
-                    .map_err(|e| e.to_string())?
+                let all = service
+                    .list_opportunities(limit.max(500))
+                    .map_err(|e| e.to_string())?;
+                crate::evolution_scope::filter_opportunities(all, params)
+                    .into_iter()
+                    .take(limit)
+                    .collect()
             };
             Ok(json!({"opportunities": opportunities}).to_string())
         }
         "/evolution/draft_inputs" => {
             let policy = auto_evolution_policy(params);
+            let pid = if str_param(params, "view_scope") == Some("project") {
+                str_param(params, "project_id").or_else(|| str_param(params, "projectId"))
+            } else {
+                None
+            };
             let inputs = forge
                 .evolution()
-                .draft_inputs(&policy)
+                .draft_inputs_for_project(&policy, pid)
                 .map_err(|e| e.to_string())?;
             Ok(json!({"inputs": inputs}).to_string())
         }
@@ -322,7 +332,12 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                 .unwrap_or(true);
             let mut model_error: Option<String> = None;
             if drafts.is_empty() && use_model {
-                match service.draft_inputs(&policy) {
+                let pid = if str_param(params, "view_scope") == Some("project") {
+                    str_param(params, "project_id").or_else(|| str_param(params, "projectId"))
+                } else {
+                    None
+                };
+                match service.draft_inputs_for_project(&policy, pid) {
                     Ok(inputs) if !inputs.is_empty() => {
                         let model = crate::parse_model_param(params);
                         let thinking = str_param(params, "thinkingLevel").map(str::to_string);
@@ -341,13 +356,20 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                     Err(err) => model_error = Some(err.to_string()),
                 }
             }
-            let report = if drafts.is_empty() {
-                service.auto_evolve(&policy).map_err(|e| e.to_string())?
+            let project_pid = if str_param(params, "view_scope") == Some("project") {
+                str_param(params, "project_id").or_else(|| str_param(params, "projectId"))
             } else {
-                service
-                    .auto_evolve_with_drafts(&policy, &drafts)
-                    .map_err(|e| e.to_string())?
+                None
             };
+            let opportunities = if project_pid.is_some() {
+                let all = service.scan_opportunities().map_err(|e| e.to_string())?;
+                crate::evolution_scope::filter_opportunities(all, params)
+            } else {
+                service.scan_opportunities().map_err(|e| e.to_string())?
+            };
+            let report = service
+                .auto_propose_with_drafts(&opportunities, &policy, &drafts)
+                .map_err(|e| e.to_string())?;
             Ok(json!({
                 "report": report,
                 "drafts": drafts.len(),
@@ -357,10 +379,17 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             .to_string())
         }
         "/evolution/effectiveness" => {
-            let rows = forge
-                .evolution()
-                .effectiveness(limit_param(params, 50, 500))
-                .map_err(|e| e.to_string())?;
+            let service = forge.evolution();
+            let limit = limit_param(params, 50, 500);
+            let rows = if str_param(params, "view_scope") == Some("project") {
+                let pid =
+                    str_param(params, "project_id").or_else(|| str_param(params, "projectId"));
+                service
+                    .effectiveness_for_project(pid, limit)
+                    .map_err(|e| e.to_string())?
+            } else {
+                service.effectiveness(limit).map_err(|e| e.to_string())?
+            };
             Ok(json!({"rows": rows}).to_string())
         }
         "/evolution/insights/analyze" => crate::evolution_insights::analyze_route(data_dir, params),
@@ -376,10 +405,21 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
         }
         "/evolution/proposals" => {
             let limit = limit_param(params, 50, 500);
-            let proposals = forge
-                .evolution()
-                .list_proposals(limit)
+            let service = forge.evolution();
+            let all = service
+                .list_proposals(limit.max(500))
                 .map_err(|e| e.to_string())?;
+            let opp_projects: std::collections::HashMap<String, String> = service
+                .list_opportunities(1000)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|o| (o.id.to_string(), o.project_id))
+                .collect();
+            let proposals: Vec<_> =
+                crate::evolution_scope::filter_proposals(all, &opp_projects, params)
+                    .into_iter()
+                    .take(limit)
+                    .collect();
             Ok(json!({"proposals": proposals}).to_string())
         }
         "/evolution/experiments" => {
@@ -392,18 +432,23 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             Ok(json!({"experiments": experiments}).to_string())
         }
         "/evolution/active" => {
-            let active = forge
+            let all = forge
                 .evolution()
                 .list_active_revisions()
                 .map_err(|e| e.to_string())?;
+            let active = crate::evolution_scope::filter_pointers(all, params);
             Ok(json!({"active": active}).to_string())
         }
         "/evolution/promotions" => {
             let limit = limit_param(params, 50, 500);
-            let promotions = forge
+            let all = forge
                 .evolution()
-                .list_promotions(limit)
+                .list_promotions(limit.max(500))
                 .map_err(|e| e.to_string())?;
+            let promotions: Vec<_> = crate::evolution_scope::filter_promotions(all, params)
+                .into_iter()
+                .take(limit)
+                .collect();
             Ok(json!({"promotions": promotions}).to_string())
         }
         "/evolution/propose_agent" => {
@@ -447,25 +492,28 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
         "/evolution/promote" => {
             let proposal_id = str_param(params, "proposal_id").ok_or("missing proposal_id")?;
             let approved_by = str_param(params, "approved_by");
-            let (scope_kind, scope_id) = scope_params(params);
+            let service = forge.evolution();
+            let proposal = service
+                .get_proposal(proposal_id)
+                .map_err(|e| e.to_string())?;
+            let opp_pid = proposal
+                .opportunity_id
+                .as_ref()
+                .and_then(|id| service.get_opportunity(id.as_str()).ok())
+                .map(|o| o.project_id);
+            let settings_pid = load_ui_settings(data_dir).project_id;
+            let (scope_kind, scope_id, scope_override) = crate::evolution_scope::promote_scope(
+                &proposal,
+                opp_pid.as_deref(),
+                params,
+                settings_pid.as_deref(),
+            );
             let force = params
                 .get("force")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
             let reason =
                 str_param(params, "override_reason").or_else(|| str_param(params, "reason"));
-            let scope_override = match params.get("scope_mode").and_then(|v| v.as_str()) {
-                Some("global") => Some(forge_application::KnowledgeScopeOverride::Global),
-                _ => {
-                    // Knowledge proposals default to project scope (current project
-                    // unless explicitly chosen global) to avoid global pollution.
-                    let pid: Option<String> = str_param(params, "project_id")
-                        .map(str::to_string)
-                        .or_else(|| str_param(params, "projectId").map(str::to_string))
-                        .or_else(|| load_ui_settings(data_dir).project_id);
-                    pid.map(forge_application::KnowledgeScopeOverride::Project)
-                }
-            };
             let (promotion, active) = forge
                 .evolution()
                 .promote_with_options(
@@ -478,6 +526,30 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                     scope_override,
                 )
                 .map_err(|e| e.to_string())?;
+            let mut change = proposal.proposed_change.clone();
+            if let Some(obj) = change.as_object_mut() {
+                obj.insert(
+                    "project_scope_id".into(),
+                    json!(if scope_kind == "project" {
+                        scope_id.as_str()
+                    } else {
+                        "global"
+                    }),
+                );
+                obj.insert(
+                    "scope_preference".into(),
+                    json!(if scope_kind == "project" {
+                        "project"
+                    } else {
+                        "global"
+                    }),
+                );
+            }
+            let _ = forge.storage.set_evolution_proposal_change(
+                proposal_id,
+                &change.to_string(),
+                forge_domain::now_millis(),
+            );
             Ok(json!({"promotion": promotion, "active": active}).to_string())
         }
         "/evolution/experiment/create" => {
@@ -607,7 +679,22 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             let target_kind = str_param(params, "target_kind").ok_or("missing target_kind")?;
             let target_id = str_param(params, "target_id").ok_or("missing target_id")?;
             let approved_by = str_param(params, "approved_by");
-            let (scope_kind, scope_id) = scope_params(params);
+            let pointers = forge
+                .evolution()
+                .list_active_revisions()
+                .map_err(|e| e.to_string())?;
+            let settings_pid = load_ui_settings(data_dir).project_id;
+            let current_pid = str_param(params, "project_id")
+                .or_else(|| str_param(params, "projectId"))
+                .map(str::to_string)
+                .or(settings_pid);
+            let (scope_kind, scope_id) = crate::evolution_scope::rollback_scope(
+                &pointers,
+                target_kind,
+                target_id,
+                params,
+                current_pid.as_deref(),
+            );
             let (promotion, active) = forge
                 .evolution()
                 .rollback(target_kind, target_id, &scope_kind, &scope_id, approved_by)

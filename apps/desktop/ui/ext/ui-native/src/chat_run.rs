@@ -61,7 +61,7 @@ pub(crate) async fn run_agent_background(
             .map_err(|e| e.to_string())?;
         registered_gateway = Some(gateway);
         let invocation_id = format!("invocation-{run_id}");
-        let registry = skills::load_registry(&data_dir).unwrap_or_default();
+        let registry = skills::load_registry_for_project(&data_dir, Some(project_id.as_str())).unwrap_or_default();
         const BASE_INSTRUCTIONS: &str = "You are Forge's coding agent. Read files before editing; read_file returns a `[metadata]` JSON line whose `sha256` field (BLAKE3, whole file) must be passed verbatim as expected_hash to edit_file/write_file. Never compute hashes externally. Never modify source files through run_command (no python/sed heredocs, redirection or tee): always use edit_file/write_file so write scope, conflict checks and the edit journal apply. Stay inside the workspace. Be efficient: search first and read only relevant line ranges with read_file offset/limit; implement the change and run tests instead of reading unrelated files. For multi-step tasks or changes touching multiple files, call submit_plan first with a concise plan; the user approves or rejects it before you edit, so wait for the result and revise on rejection. Whenever you need to ask the user anything (a clarification, a choice, or confirmation), you MUST call the ask_user tool with a concise question and 2-6 short options — never ask the user in plain text and end your turn; ask_user blocks until the user answers. Do not stop until the requested task is complete. If external tools or resources are needed, discover configured MCP servers with mcp_list_tools / mcp_list_resources, then use mcp_call / mcp_read_resource. Keep answers concise.";
         let mut base_instructions = if context_mode {
             format!("{BASE_INSTRUCTIONS}\n\n{CONTEXT_MODE_INSTRUCTIONS}")
@@ -112,7 +112,7 @@ pub(crate) async fn run_agent_background(
                 applied_memory = Some((experience_ids, knowledge_ids));
             }
         }
-        let budget = forge.evolution().context_budget(8000);
+        let budget = forge.evolution().context_budget_for_project(Some(project_id.as_str()), 8000);
         let system_prompt = match assemble_context(items, budget) {
             Ok(artifact) => {
                 // Only count memory as applied when the budget actually kept it.

@@ -516,13 +516,34 @@ pub(crate) fn default_resources_dir() -> PathBuf {
 }
 
 pub(crate) fn load_skill_registry(data_dir: &Path) -> Result<SkillRegistry, String> {
+    load_skill_registry_for_project(data_dir, None)
+}
+
+pub(crate) fn load_skill_registry_for_project(
+    data_dir: &Path,
+    project_id: Option<&str>,
+) -> Result<SkillRegistry, String> {
     let mut registry = SkillRegistry::load_dir(&default_resources_dir().join("skills"))?;
-    let overlay = SkillRegistry::load_dir(&data_dir.join("skills")).unwrap_or_default();
-    for skill in overlay.skills {
-        if let Some(existing) = registry.skills.iter_mut().find(|s| s.id == skill.id) {
-            *existing = skill;
-        } else {
-            registry.skills.push(skill);
+    let mut overlays: Vec<SkillRegistry> =
+        vec![SkillRegistry::load_dir(&data_dir.join("skills")).unwrap_or_default()];
+    if let Some(pid) = project_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if pid
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            overlays.push(
+                SkillRegistry::load_dir(&data_dir.join("project_skills").join(pid))
+                    .unwrap_or_default(),
+            );
+        }
+    }
+    for overlay in overlays {
+        for skill in overlay.skills {
+            if let Some(existing) = registry.skills.iter_mut().find(|s| s.id == skill.id) {
+                *existing = skill;
+            } else {
+                registry.skills.push(skill);
+            }
         }
     }
     Ok(registry)

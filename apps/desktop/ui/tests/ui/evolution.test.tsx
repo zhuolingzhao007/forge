@@ -150,7 +150,7 @@ describe("Evolution Center", () => {
     await waitText(app, "模型提炼：关");
     await app.press("id:evolution-auto");
     await app.waitUntil(() => mock.count("/evolution/auto_evolve") >= 1);
-    expect(mock.last("/evolution/auto_evolve")!.body).toEqual({ use_model: false });
+    expect(mock.last("/evolution/auto_evolve")!.body).toEqual({ use_model: false, view_scope: "all" });
     await waitText(app, "本次没有生成新提案");
 
     // Model drafted proposals.
@@ -176,7 +176,7 @@ describe("Evolution Center", () => {
     });
     await app.press("id:evolution-auto");
     await waitText(app, "冷却期/无新观测 1 类");
-    expect(mock.last("/evolution/auto_evolve")!.body).toEqual({ use_model: true });
+    expect(mock.last("/evolution/auto_evolve")!.body).toEqual({ use_model: true, view_scope: "all" });
 
     // Model failure falls back to deterministic rules and reports it.
     mock.set("/evolution/auto_evolve", {
@@ -298,6 +298,7 @@ describe("Evolution Center", () => {
       target_kind: "knowledge",
       target_id: "exp-auto-1",
       approved_by: "本地用户",
+      scope_mode: "global",
     });
     await waitText(app, "已回滚 knowledge:exp-auto-1");
 

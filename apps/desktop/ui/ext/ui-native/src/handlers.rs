@@ -83,8 +83,10 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         .map(|p| if valid_approval_policy(p) { Ok(p.to_string()) } else { Err(format!("无效的审批策略: {p}")) })
         .transpose()?;
     let forge = forge_for(data_dir)?;
+    let project = forge.projects.open_project(&workspace).map_err(|e| e.to_string())?;
     if !selected_skills.is_empty() {
-        let registry = skills::load_registry(data_dir).unwrap_or_default();
+        let registry =
+            skills::load_registry_for_project(data_dir, Some(project.id.as_str())).unwrap_or_default();
         for id in &selected_skills {
             if registry.get(id).is_none() {
                 return Err(format!("技能不存在: {id}"));
@@ -99,8 +101,9 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
                 return Err(format!("agent 已归档: {}", def.id));
             }
             Some(
-                registry
-                    .revision(def.id.as_str(), def.active_revision)
+                forge
+                    .evolution()
+                    .agent_revision_for_project(def.id.as_str(), Some(project.id.as_str()))
                     .map_err(|e| e.to_string())?,
             )
         }
@@ -135,7 +138,6 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
     } else {
         None
     };
-    let project = forge.projects.open_project(&workspace).map_err(|e| e.to_string())?;
     let mut run = forge
         .runs
         .create_run(&project.id, &prompt, ExecutionStrategy::Focused, RiskLevel::Low, None)

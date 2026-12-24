@@ -24,6 +24,7 @@ mod lifecycle;
 mod release;
 mod replay;
 mod runtime_policy;
+mod scope;
 
 pub use auto::REPROPOSE_COOLDOWN_MS;
 pub use code_patch::{
@@ -39,6 +40,10 @@ pub use lifecycle::KnowledgeScopeOverride;
 pub use replay::{
     replay_promotion_decision, variant_spec_for_proposal, workflow_policy_from_config,
     ExperimentVariantSpec, WorkflowPolicy,
+};
+pub use scope::{
+    project_bindable, project_bindable_str, proposal_project_id, resolve_scope_target,
+    PROJECT_SCOPE_KIND,
 };
 
 #[derive(Clone)]
@@ -564,6 +569,94 @@ impl EvolutionService {
         Ok(proposal)
     }
 
+    /// Project-scoped skill candidate: revision history and overlay belong to
+    /// `project_id` when provided, otherwise fall back to global overlay.
+    pub fn create_skill_candidate_in_scope(
+        &self,
+        opportunity_id: Option<&str>,
+        skill_id: &str,
+        content: &str,
+        manifest: Option<&str>,
+        hypothesis: &str,
+        project_id: Option<&str>,
+    ) -> Result<EvolutionProposal, ForgeError> {
+        if project_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none()
+        {
+            return self.create_skill_candidate(
+                opportunity_id,
+                skill_id,
+                content,
+                manifest,
+                hypothesis,
+            );
+        }
+        let skill_id = skill_id.trim();
+        if skill_id.is_empty()
+            || !skill_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(ForgeError::InvalidInput(format!(
+                "invalid skill id: {skill_id}"
+            )));
+        }
+        let pid = project_id.unwrap().trim();
+        if content.trim().is_empty() || hypothesis.trim().is_empty() {
+            return Err(ForgeError::InvalidInput(
+                "content and hypothesis are required".into(),
+            ));
+        }
+        if let Some(opp_id) = opportunity_id {
+            self.get_opportunity(opp_id)?;
+        }
+        let now = now_millis();
+        let candidate_revision =
+            release::next_skill_revision_for(&self.data_dir, skill_id, Some(pid))?;
+        let baseline_revision = self
+            .storage
+            .get_active_revision(
+                EvolutionTargetKind::Skill.as_str(),
+                skill_id,
+                PROJECT_SCOPE_KIND,
+                pid,
+            )?
+            .or(self.storage.get_active_revision(
+                EvolutionTargetKind::Skill.as_str(),
+                skill_id,
+                GLOBAL_SCOPE_KIND,
+                GLOBAL_SCOPE_ID,
+            )?)
+            .map(|p| p.active_revision)
+            .unwrap_or(0);
+        let proposal = EvolutionProposal {
+            id: EvolutionProposalId::new(),
+            opportunity_id: opportunity_id.map(OpportunityId::from),
+            target_kind: EvolutionTargetKind::Skill,
+            target_id: Some(skill_id.to_string()),
+            baseline_revision: Some(baseline_revision),
+            candidate_revision: Some(candidate_revision),
+            hypothesis: hypothesis.trim().to_string(),
+            proposed_change: json!({
+                "kind": "skill",
+                "skill_id": skill_id,
+                "content": content,
+                "manifest": manifest,
+                "scope_preference": "project",
+                "project_scope_id": pid,
+            }),
+            risk: "medium".into(),
+            status: "candidate".into(),
+            revision: 1,
+            created_at: now,
+            updated_at: now,
+        };
+        self.storage.insert_evolution_proposal(&proposal)?;
+        Ok(proposal)
+    }
+
     /// Create a generic approved-configuration candidate for workflow/tool/
     /// provider/context-policy/runtime-component targets. The active pointer
     /// selects the revision file under `<data_dir>/evolution/configs/`.
@@ -703,6 +796,24 @@ impl EvolutionService {
     /// Effective context budget for prompt assembly, read from the promoted
     /// `context_policy/global` config revision; falls back to `default`.
     pub fn context_budget(&self, default: usize) -> usize {
+        self.context_budget_for_project(None, default)
+    }
+
+    /// Project-scoped `context_policy` override first, global policy second,
+    /// `default` last. Never widens beyond 1500..=32000 tokens.
+    pub fn context_budget_for_project(&self, project_id: Option<&str>, default: usize) -> usize {
+        if let Some(pid) = project_id.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Ok(Some(cfg)) = self.active_config(
+                EvolutionTargetKind::ContextPolicy.as_str(),
+                "global",
+                PROJECT_SCOPE_KIND,
+                pid,
+            ) {
+                if let Some(tokens) = cfg.get("max_total_tokens").and_then(|v| v.as_u64()) {
+                    return (tokens as usize).clamp(1_500, 32_000);
+                }
+            }
+        }
         self.active_config(
             EvolutionTargetKind::ContextPolicy.as_str(),
             "global",
@@ -974,6 +1085,9 @@ impl EvolutionService {
     }
 }
 
+#[cfg(test)]
+#[path = "evolution/scope_tests.rs"]
+mod scope_tests;
 #[cfg(test)]
 #[path = "evolution_tests.rs"]
 mod tests;

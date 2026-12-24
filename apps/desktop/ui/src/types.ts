@@ -801,6 +801,7 @@ export type GraphImpactResponse = { report: GraphImpactReport };
 export type EvolutionOpportunity = {
   id: string;
   category: string;
+  project_id?: string;
   observation_kind: string;
   occurrence_count: number;
   distinct_runs: number;
@@ -909,12 +910,20 @@ export type EvolutionInsightFinding = {
   targetId?: string | null;
   rule?: string | null;
   config?: Record<string, unknown> | null;
+  scope?: "project" | "global";
 };
 
 export type EvolutionInsightsResult = {
   summary: string;
   findings: EvolutionInsightFinding[];
-  analyzed: { runs: number; missions: number; observations: number; truncated: boolean };
+  analyzed: {
+    runs: number;
+    missions: number;
+    observations: number;
+    truncated: boolean;
+    projectId?: string | null;
+    scope?: string;
+  };
   generatedAt: number;
 };
 

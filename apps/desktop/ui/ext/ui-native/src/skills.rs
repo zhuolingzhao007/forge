@@ -69,9 +69,26 @@ fn valid_tool(text: &str) -> bool {
 
 /// Effective registry: built-ins merged with the data-dir overlay.
 pub(crate) fn load_registry(data_dir: &Path) -> Result<SkillRegistry, String> {
+    load_registry_for_project(data_dir, None)
+}
+
+/// Effective registry for a project: built-ins, then global data-dir overlay,
+/// then project overlay (`<data_dir>/project_skills/<project_id>`).
+pub(crate) fn load_registry_for_project(
+    data_dir: &Path,
+    project_id: Option<&str>,
+) -> Result<SkillRegistry, String> {
     let mut registry = SkillRegistry::load_dir(&resources_dir().join("skills"))?;
     let overlay = SkillRegistry::load_dir(&data_dir.join("skills"))?;
     registry.merge_overlay(overlay);
+    if let Some(pid) = project_id.map(str::trim).filter(|s| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    }) {
+        let project_overlay = SkillRegistry::load_dir(&data_dir.join("project_skills").join(pid))?;
+        registry.merge_overlay(project_overlay);
+    }
     Ok(registry)
 }
 

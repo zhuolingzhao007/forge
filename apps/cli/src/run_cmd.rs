@@ -25,7 +25,8 @@ pub(crate) fn build_context(
     run_id: Option<&str>,
     skill_filter: Option<&[String]>,
 ) -> Result<String, String> {
-    let registry = load_skill_registry(forge.data_dir()).unwrap_or_default();
+    let registry =
+        load_skill_registry_for_project(forge.data_dir(), Some(project_id)).unwrap_or_default();
     let mut items =
         vec![
             ContextItem::new("base-instructions", "instruction", base, 100, 1.0, true)
@@ -82,7 +83,9 @@ pub(crate) fn build_context(
         ));
         applied_memory = Some((applied_experience_ids, applied_knowledge_ids));
     }
-    let budget = forge.evolution().context_budget(8000);
+    let budget = forge
+        .evolution()
+        .context_budget_for_project(Some(project_id), 8000);
     let artifact = assemble_context(items, budget)?;
     if let Some(run_id) = run_id {
         if artifact

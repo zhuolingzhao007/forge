@@ -1,6 +1,13 @@
 import { signal } from "nsh";
 import { api } from "../api";
 import { DEFAULT_OVERRIDE_REASON, summarizeSkipReasons } from "../lib/evolutionPlan";
+import {
+  defaultScopeModeOf,
+  findingScopeMode,
+  isProjectBindableKind,
+  type EvolutionViewScope,
+  type ScopeMode,
+} from "../lib/evolutionScope";
 import type { StoreCore } from "./core";
 import type {
   ActiveRevision,
@@ -80,6 +87,9 @@ export function createEngineering(core: StoreCore) {
   const evolutionInsights = signal<EvolutionInsightsResult | null>(null);
   const evolutionInsightsBusy = signal(false);
   const evolutionInsightsApplied = signal<Record<number, string>>({});
+  const evolutionViewScope = signal<EvolutionViewScope>("project");
+  const insightsScope = signal<ScopeMode>("project");
+  const insightScopeOverrides = signal<Record<number, ScopeMode>>({});
 
   const labCandidates = signal<LabCandidate[]>([]);
   const labBundles = signal<RuntimeBundle[]>([]);
@@ -87,6 +97,12 @@ export function createEngineering(core: StoreCore) {
   const labBusy = signal(false);
 
   const projectId = () => (core.project() ? core.project()!.id : undefined);
+  const effectiveViewScope = (): EvolutionViewScope =>
+    evolutionViewScope() === "project" && projectId() ? "project" : "all";
+  const viewScopeQuery = (): Record<string, unknown> => ({
+    project_id: projectId(),
+    view_scope: effectiveViewScope(),
+  });
 
   const loadFabric = async () => {
     try {
@@ -286,19 +302,19 @@ export function createEngineering(core: StoreCore) {
   const loadEvolution = async () => {
     try {
       const [opps, props, exps, active, promos, eff] = await Promise.all([
-        api("/evolution/opportunities", { limit: 100 }),
-        api("/evolution/proposals", { limit: 100 }),
+        api("/evolution/opportunities", { limit: 100, ...viewScopeQuery() }),
+        api("/evolution/proposals", { limit: 100, ...viewScopeQuery() }),
         api("/evolution/experiments", { limit: 100 }),
-        api("/evolution/active", {}),
-        api("/evolution/promotions", { limit: 100 }),
-        api("/evolution/effectiveness", { limit: 100 }),
+        api("/evolution/active", viewScopeQuery()),
+        api("/evolution/promotions", { limit: 100, ...viewScopeQuery() }),
+        api("/evolution/effectiveness", { limit: 100, ...viewScopeQuery() }),
       ]);
       let loadedOpportunities = opps.opportunities || [];
       if (loadedOpportunities.length === 0) {
         // Backfill observations from completed historical runs and aggregate them
         // automatically the first time the Evolution Center opens.
         try {
-          const scannedRes = await api("/evolution/scan", {});
+          const scannedRes = await api("/evolution/scan", viewScopeQuery());
           loadedOpportunities = scannedRes.opportunities || [];
         } catch {
           // keep the empty list; the explicit scan button surfaces errors
@@ -336,11 +352,31 @@ export function createEngineering(core: StoreCore) {
     evolutionSelectedId.set(id);
   };
 
+  const setEvolutionViewScope = (scope: EvolutionViewScope) => {
+    evolutionViewScope.set(scope);
+  };
+
+  const setInsightsScope = (scope: ScopeMode) => {
+    insightsScope.set(scope);
+  };
+
+  const insightScopeModeOf = (index: number): ScopeMode => {
+    const ov = insightScopeOverrides()[index];
+    const result = evolutionInsights();
+    const finding = result ? result.findings[index] : null;
+    const base: ScopeMode = ov || (finding ? findingScopeMode(finding) : "project");
+    return base === "project" && !projectId() ? "global" : base;
+  };
+
+  const setInsightScope = (index: number, mode: ScopeMode) => {
+    insightScopeOverrides.update((m) => ({ ...m, [index]: mode }));
+  };
+
   const scanOpportunities = async () => {
     if (evolutionBusy()) return;
     evolutionBusy.set(true);
     try {
-      const res = await api("/evolution/scan", {});
+      const res = await api("/evolution/scan", viewScopeQuery());
       core.setNotice("已扫描 " + String((res.opportunities || []).length) + " 个改进机会");
       // Scanning rewrites opportunities, so proposals/experiments read after it
       // must come from the same pass instead of a stale list.
@@ -356,7 +392,7 @@ export function createEngineering(core: StoreCore) {
     if (evolutionBusy()) return;
     evolutionBusy.set(true);
     try {
-      const res = await api("/evolution/auto_evolve", { use_model: evolutionUseModel() });
+      const res = await api("/evolution/auto_evolve", { use_model: evolutionUseModel(), ...viewScopeQuery() });
       const created = res.report?.created_proposals?.length ?? 0;
       const byModel = res.drafted_by === "llm";
       const fallback = res.model_error ? "（模型回退：规则）" : "";
@@ -378,7 +414,12 @@ export function createEngineering(core: StoreCore) {
     if (evolutionInsightsBusy()) return;
     evolutionInsightsBusy.set(true);
     try {
-      const res = await api("/evolution/insights/analyze", { limit: 20 });
+      const pid = projectId();
+      const scope: ScopeMode = insightsScope() === "project" && pid ? "project" : "global";
+      const res = await api("/evolution/insights/analyze", {
+        limit: 20,
+        projectId: scope === "project" ? pid : undefined,
+      });
       evolutionInsights.set({
         summary: String(res.summary || ""),
         findings: res.findings || [],
@@ -386,9 +427,10 @@ export function createEngineering(core: StoreCore) {
         generatedAt: Number(res.generatedAt || 0),
       });
       evolutionInsightsApplied.set({});
+      insightScopeOverrides.set({});
       core.setNotice(
         (res.findings || []).length > 0
-          ? `AI 分析了历史任务，给出 ${(res.findings || []).length} 条优化建议`
+          ? `AI 分析了${scope === "project" ? "当前项目" : "全部项目"}历史任务，给出 ${(res.findings || []).length} 条优化建议`
           : "AI 分析完成，但没有给出具体建议",
       );
     } catch (err) {
@@ -405,7 +447,7 @@ export function createEngineering(core: StoreCore) {
     evolutionInsightsBusy.set(true);
     try {
       const res = (await api("/evolution/insights/apply", {
-        findings: [finding],
+        findings: [{ ...finding, scope: insightScopeModeOf(index) }],
         projectId: projectId(),
       })) as EvolutionInsightApplyResult;
       const created = res.created || [];
@@ -437,7 +479,7 @@ export function createEngineering(core: StoreCore) {
     evolutionInsightsBusy.set(true);
     try {
       const res = (await api("/evolution/insights/apply", {
-        findings: pending.map((row) => row.finding),
+        findings: pending.map((row) => ({ ...row.finding, scope: insightScopeModeOf(row.index) })),
         projectId: projectId(),
       })) as EvolutionInsightApplyResult;
       const created = res.created || [];
@@ -484,12 +526,20 @@ export function createEngineering(core: StoreCore) {
         payload.force = true;
         payload.override_reason = reason || evolutionOverrideReason();
       }
-      if (scopeMode) payload.scope_mode = scopeMode;
+      const targetProposal = proposals().find((p) => p.id === proposalId);
+      const resolvedMode =
+        scopeMode ||
+        (targetProposal && isProjectBindableKind(targetProposal.target_kind)
+          ? defaultScopeModeOf(targetProposal)
+          : "global");
+      payload.scope_mode = resolvedMode;
       const res = await api("/evolution/promote", payload);
       const record = res.promotion || {};
+      const scopeText = res.active?.scope_kind === "project" ? " · 作用域：本项目" : " · 作用域：全局";
       core.setNotice(
         "已采纳生效（" + String(record.target_kind || "proposal") + " " + proposalId.slice(0, 8) + "）" +
-          (force ? " · 人工审阅采纳，下一次运行开始应用" : " · 下一次运行开始应用"),
+          (force ? " · 人工审阅采纳，下一次运行开始应用" : " · 下一次运行开始应用") +
+          scopeText,
       );
       evolutionOverrideTarget.set(null);
       evolutionOverrideReason.set("");
@@ -642,7 +692,7 @@ export function createEngineering(core: StoreCore) {
     }
   };
 
-  const rollbackTarget = async (targetKind: string, targetId: string) => {
+  const rollbackTarget = async (targetKind: string, targetId: string, scopeMode?: "project" | "global") => {
     if (evolutionBusy()) return;
     evolutionBusy.set(true);
     try {
@@ -650,6 +700,8 @@ export function createEngineering(core: StoreCore) {
         target_kind: targetKind,
         target_id: targetId,
         approved_by: LOCAL_APPROVER,
+        scope_mode: scopeMode,
+        project_id: projectId(),
       });
       core.setNotice("已回滚 " + targetKind + ":" + targetId);
       await loadEvolution();
@@ -941,6 +993,8 @@ export function createEngineering(core: StoreCore) {
     setGraphTab, setGraphDepth, resetGraph,
     loadEvolution, scanOpportunities, autoEvolve, promoteProposal, rejectProposal, rollbackTarget,
     analyzeEvolutionInsights, applyEvolutionInsight, applyAllEvolutionInsights, clearEvolutionInsights,
+    evolutionViewScope, setEvolutionViewScope, insightsScope, setInsightsScope,
+    insightScopeModeOf, setInsightScope,
     beginOverride, cancelOverride, sendProposalToLab, setEvolutionFilter: (value: "all" | "pending" | "promoted" | "closed") => evolutionFilter.set(value),
     setEvolutionUseModel: (value: boolean) => evolutionUseModel.set(value),
     setEvolutionOverrideReason: (value: string) => evolutionOverrideReason.set(value),

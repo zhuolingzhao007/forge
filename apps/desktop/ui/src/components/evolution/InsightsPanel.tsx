@@ -63,6 +63,35 @@ export function InsightsPanel(props: { state: AppState }) {
         </Btn>
       </View>
 
+      <View class="flex-row items-center gap-1.5 flex-wrap">
+        <Text class="text-[11px] text-muted-foreground">分析范围</Text>
+        <Btn
+          variant="pill"
+          style={{ height: 24 }}
+          active={s.insightsScope() === "project" && !!s.project()}
+          disabled={!s.project() || s.evolutionInsightsBusy()}
+          onPress={() => s.setInsightsScope("project")}
+          testID="insights-scope-project"
+        >
+          <Text class="text-[11px]">{s.project() ? `本项目（${s.project()!.name}）` : "本项目（未选择）"}</Text>
+        </Btn>
+        <Btn
+          variant="pill"
+          style={{ height: 24 }}
+          active={s.insightsScope() === "global" || !s.project()}
+          disabled={s.evolutionInsightsBusy()}
+          onPress={() => s.setInsightsScope("global")}
+          testID="insights-scope-global"
+        >
+          <Text class="text-[11px]">全部项目</Text>
+        </Btn>
+        <Text class="text-[11px] text-faint">
+          {s.insightsScope() === "project" && s.project()
+            ? "只汇总本项目的运行与 Mission；切换范围后点「分析/重新分析」生效"
+            : "跨项目汇总所有运行；切换范围后点「分析/重新分析」生效"}
+        </Text>
+      </View>
+
       <If when={s.evolutionInsightsBusy() && !result()}>
         <Text class="text-[11.5px] text-muted-foreground">
           AI 正在读取历史任务数据并整理建议（可能需要几十秒）…
@@ -74,6 +103,9 @@ export function InsightsPanel(props: { state: AppState }) {
           <Text class="text-[11px] text-faint">
             已分析 {result()!.analyzed.runs} 个运行 · {result()!.analyzed.missions} 个 Mission ·{" "}
             {result()!.analyzed.observations} 类观测
+            {result()!.analyzed.scope
+              ? ` · 范围：${result()!.analyzed.scope === "project" ? "本项目" : "全部项目"}`
+              : ""}
             {result()!.generatedAt > 0 ? " · " + relativeTime(result()!.generatedAt) : ""}
             {result()!.analyzed.truncated ? " · 数据已截断" : ""}
           </Text>
@@ -117,6 +149,35 @@ export function InsightsPanel(props: { state: AppState }) {
                   </Text>
                 </If>
                 <View class="flex-row items-center gap-1.5">
+                  <If when={appliedId(row().index) === ""}>
+                    <If when={row().finding.targetKind === "team"}>
+                      <Text class="text-[11px] text-faint">作用域：全局（团队策略）</Text>
+                    </If>
+                    <If when={row().finding.targetKind !== "team"}>
+                      <View class="flex-row items-center gap-1">
+                        <Btn
+                          variant="pill"
+                          style={{ height: 24 }}
+                          active={s.insightScopeModeOf(row().index) === "project"}
+                          disabled={!s.project() || s.evolutionInsightsBusy()}
+                          onPress={() => s.setInsightScope(row().index, "project")}
+                          testID={"insight-scope-project-" + row().index}
+                        >
+                          <Text class="text-[11px]">本项目</Text>
+                        </Btn>
+                        <Btn
+                          variant="pill"
+                          style={{ height: 24 }}
+                          active={s.insightScopeModeOf(row().index) === "global"}
+                          disabled={s.evolutionInsightsBusy()}
+                          onPress={() => s.setInsightScope(row().index, "global")}
+                          testID={"insight-scope-global-" + row().index}
+                        >
+                          <Text class="text-[11px]">全局</Text>
+                        </Btn>
+                      </View>
+                    </If>
+                  </If>
                   <If when={appliedId(row().index) === ""}>
                     <Btn
                       variant="pill"

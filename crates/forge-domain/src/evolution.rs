@@ -53,6 +53,9 @@ pub struct ImprovementOpportunity {
     pub revision: u64,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Project scope of this opportunity; empty string means global/unassigned.
+    #[serde(default)]
+    pub project_id: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -320,6 +323,9 @@ pub struct ProposalDraftInput {
     pub suggested_target_kind: String,
     #[serde(default)]
     pub evidence: Vec<Value>,
+    /// Project scope of the source opportunity group ("" = global/unassigned).
+    #[serde(default)]
+    pub project_id: String,
 }
 
 /// A proposal draft. The LLM planner emits these; deterministic rules produce

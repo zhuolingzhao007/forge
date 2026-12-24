@@ -159,3 +159,19 @@ reject|rollback|active|promotions|effectiveness|send_to_lab|experiment/create|sa
 - **新创建的 Pi agent 会话**：桌面 `shared_runtime` 检测激活 bundle 的 `pi_runtime_dist` 路径变化，自动为新会话创建使用新 runtime 的 `PiRuntime`（旧会话所在 runtime 保留至跑完，不会被杀）。
 - **桌面 UI 热更新**：`promote_bundle` / `rollback_bundle` 调 `evolution::desktop_ui` 把 bundle 携带的 `apps/desktop/ui/**` 源文件写入实时桌面应用目录（写入前把旧文件备份到 `<data_dir>/evolution-ui-backups/<bundle_id>/`，并写 `evolution-ui-active.json` 标记；只允许 `apps/desktop/ui/` 下的源码且逐个核对 BLAKE3）。正在运行的 `nsh run` 开发服务器监听该目录：TSX 改动自动重建 `App.tsx` 并推送到宿主**原地热重载**（不重启宿主）；`ext/ui-native` Rust 改动由 dev server 自动重建宿主并重启应用。回滚按备份还原/移除新增文件，dev server 再热重载回旧界面。
 - **当前桌面宿主进程中的 Rust 核心**：运行中的机器码无法热替换（bundle 热更新的是 UI 源文件与 dev server 重建），宿主进程自身的 Rust 变更仍需重启宿主后生效。
+
+## 项目绑定与作用域规则
+
+进化中心按「项目」绑定经验与可项目化的策略，Forge 自身运行时策略保持全局：
+
+- **观测与机会（Opportunities）**：`aggregate_opportunities` 按 `(project_id, observation_kind, fingerprint)` 分组（迁移 `0033` 给 `improvement_opportunities` 增加 `project_id`；项目运行经 `runs.project_id` 解析，Mission 观测读 `context.project_id`）。同一浪费信号在不同项目分别计数与累计置信度；`auto_propose` 按项目维度去重/冷却，A 项目的活跃提案不会封死 B 项目。
+- **AI 分析历史任务**：默认分析「本项目」（只汇总当前项目的运行与 Mission，观测摘要也只统计本项目机会），可切换「全部项目」。模型为每条建议标注 `scope`（`project` / `global`），卡片上可逐条切换后再生成待审提案；`team` 目标固定全局。
+- **列表视图**：顶部「进化作用域」支持「当前项目」/「全部项目」。项目视图展示本项目的观测机会，并在提案/生效指针/晋升记录中同时显示**本项目 + 全局**项（隐藏其他项目的提案），每张卡片带作用域徽标。
+- **各目标类型的作用域与生效消费者**：
+  - `knowledge`：写入 experience `scope.projectId`（或 `"global"`），记忆简报 `experience_in_scope` 按当前项目过滤。
+  - `skill`：项目级晋升写入 `<data_dir>/project_skills/<project_id>/<skill_id>` overlay（独立历史与回滚备份），`load_registry_for_project` 按「内置 → 全局 overlay → 项目 overlay」合并，应用于桌面单聊与 `/run` 技能校验、CLI `build_context`。
+  - `context_policy`：`context_budget_for_project` 先读项目指针再读全局再回退默认（范围 1500–32000 不变），桌面 `chat_run` 与 CLI `run` 均已接入。
+  - `workflow`：晋升写项目 scope 指针，`workflow_policy_for_project` 已按项目覆盖全局（Mission 创建与 runner 已接入）。
+  - `agent`：晋升只移动项目 scope 的 active pointer（不改全局 AgentDefinition），`agent_revision_for_project` 在 `/run` 解析时先取项目指针修订再回退全局修订；回滚只恢复项目指针。
+  - `tool` / `provider` / `runtime_component` / `team` / `playbook` / `code_patch` bundle：固定全局作用域，UI 不显示项目选择器。
+- **效果度量与回滚**：`effectiveness_for_project` 只统计该项目运行与事件的注入/前后发生率（全局晋升也会计入本项目效果，但分母只取本项目运行）；`/evolution/rollback` 按目标指针精确回滚项目或全局版本，不串作用域。

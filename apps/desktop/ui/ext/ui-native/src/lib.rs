@@ -32,6 +32,7 @@ mod evolution_auto;
 mod evolution_code;
 mod evolution_eval;
 mod evolution_insights;
+mod evolution_scope;
 mod export;
 mod files;
 mod git;

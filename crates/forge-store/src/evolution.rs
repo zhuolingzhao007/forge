@@ -55,6 +55,7 @@ fn map_opportunity(row: &rusqlite::Row<'_>) -> rusqlite::Result<ImprovementOppor
         revision: row.get::<_, i64>(10)? as u64,
         created_at: row.get(11)?,
         updated_at: row.get(12)?,
+        project_id: row.get(13)?,
     })
 }
 
@@ -156,10 +157,18 @@ fn map_promotion(row: &rusqlite::Row<'_>) -> rusqlite::Result<PromotionRecord> {
 
 impl Storage {
     /// Aggregate stored observations into opportunities keyed by
-    /// `(observation_kind, normalized fingerprint)`. Idempotent across calls.
+    /// `(project_id, observation_kind, normalized fingerprint)` so observations
+    /// from one project never inflate another project's evidence. Idempotent.
     pub fn aggregate_opportunities(&self) -> Result<Vec<ImprovementOpportunity>, StorageError> {
         let observations = self.list_observations(None, None, 1_000_000)?;
+        let run_projects: BTreeMap<String, String> = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn.prepare("SELECT id, project_id FROM runs")?;
+            let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            rows.collect::<Result<BTreeMap<_, _>, _>>()?
+        };
         struct Group {
+            project_id: String,
             category: String,
             kind: String,
             fingerprint: ContentId,
@@ -171,8 +180,23 @@ impl Storage {
         }
         let mut groups: BTreeMap<String, Group> = BTreeMap::new();
         for obs in observations {
-            let key = format!("{}:{}", obs.kind.as_str(), obs.fingerprint.to_hex());
+            let project_id = obs
+                .context
+                .get("project_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != "global")
+                .map(str::to_string)
+                .or_else(|| run_projects.get(obs.run_id.as_str()).cloned())
+                .unwrap_or_default();
+            let key = format!(
+                "{}\u{1f}{}\u{1f}{}",
+                project_id,
+                obs.kind.as_str(),
+                obs.fingerprint.to_hex()
+            );
             let entry = groups.entry(key).or_insert_with(|| Group {
+                project_id: project_id.clone(),
                 category: opportunity_category(obs.kind).to_string(),
                 kind: obs.kind.as_str().to_string(),
                 fingerprint: obs.fingerprint,
@@ -198,9 +222,20 @@ impl Storage {
         let mut out = Vec::new();
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        for (key, group) in groups {
+        for (_map_key, group) in groups {
+            let opportunity_key = if group.project_id.is_empty() {
+                format!("{}:{}", group.kind, group.fingerprint.to_hex())
+            } else {
+                format!(
+                    "project:{}:{}:{}",
+                    group.project_id,
+                    group.kind,
+                    group.fingerprint.to_hex()
+                )
+            };
             let distinct_runs = group.runs.len() as u32;
-            let confidence = (0.4 + 0.12 * distinct_runs as f32 + 0.03 * group.max_severity as f32).min(0.95);
+            let confidence =
+                (0.4 + 0.12 * distinct_runs as f32 + 0.03 * group.max_severity as f32).min(0.95);
             let benefit = serde_json::json!({
                 "avoided_ms": group.avoided_ms,
                 "observations": group.occurrences,
@@ -209,7 +244,7 @@ impl Storage {
             let existing: Option<String> = tx
                 .query_row(
                     "SELECT id FROM improvement_opportunities WHERE opportunity_key=?1",
-                    params![key],
+                    params![opportunity_key],
                     |row| row.get(0),
                 )
                 .optional()?;
@@ -218,7 +253,7 @@ impl Storage {
                     tx.execute(
                         "UPDATE improvement_opportunities
                          SET category=?2, observation_kind=?3, fingerprint=?4, occurrence_count=?5, distinct_runs=?6,
-                             confidence=?7, estimated_benefit_json=?8, updated_at=?9, revision=revision+1
+                             confidence=?7, estimated_benefit_json=?8, updated_at=?9, revision=revision+1, project_id=?10
                          WHERE id=?1",
                         params![
                             id,
@@ -229,7 +264,8 @@ impl Storage {
                             distinct_runs as i64,
                             confidence as f64,
                             benefit.to_string(),
-                            now
+                            now,
+                            group.project_id,
                         ],
                     )?;
                     id
@@ -237,11 +273,11 @@ impl Storage {
                 None => {
                     let id = OpportunityId::new().to_string();
                     tx.execute(
-                        "INSERT INTO improvement_opportunities(id, opportunity_key, category, observation_kind, fingerprint, occurrence_count, distinct_runs, confidence, estimated_benefit_json, status, revision, created_at, updated_at)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'open', 1, ?10, ?10)",
+                        "INSERT INTO improvement_opportunities(id, opportunity_key, category, observation_kind, fingerprint, occurrence_count, distinct_runs, confidence, estimated_benefit_json, status, revision, created_at, updated_at, project_id)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'open', 1, ?10, ?10, ?11)",
                         params![
                             id,
-                            key,
+                            opportunity_key,
                             group.category,
                             group.kind,
                             group.fingerprint.to_hex(),
@@ -249,7 +285,8 @@ impl Storage {
                             distinct_runs as i64,
                             confidence as f64,
                             benefit.to_string(),
-                            now
+                            now,
+                            group.project_id,
                         ],
                     )?;
                     id
@@ -262,21 +299,49 @@ impl Storage {
                 )?;
             }
             let opp = tx.query_row(
-                "SELECT id, opportunity_key, category, observation_kind, fingerprint, occurrence_count, distinct_runs, confidence, estimated_benefit_json, status, revision, created_at, updated_at
+                "SELECT id, opportunity_key, category, observation_kind, fingerprint, occurrence_count, distinct_runs, confidence, estimated_benefit_json, status, revision, created_at, updated_at, project_id
                  FROM improvement_opportunities WHERE id=?1",
                 params![id],
                 map_opportunity,
             )?;
             out.push(opp);
         }
+        // Remove unreferenced legacy global rows that predate project scoping.
+        if !out.is_empty() {
+            let legacy_ids: Vec<String> = {
+                let mut stmt = tx.prepare(
+                    "SELECT id FROM improvement_opportunities
+                     WHERE project_id = ''
+                       AND id NOT IN (SELECT opportunity_id FROM evolution_proposals WHERE opportunity_id IS NOT NULL)",
+                )?;
+                let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+                rows.collect::<Result<Vec<_>, _>>()?
+            };
+            for id in legacy_ids {
+                if out.iter().any(|o| o.id.as_str() == id.as_str()) {
+                    continue;
+                }
+                tx.execute(
+                    "DELETE FROM opportunity_observations WHERE opportunity_id=?1",
+                    params![id],
+                )?;
+                tx.execute(
+                    "DELETE FROM improvement_opportunities WHERE id=?1",
+                    params![id],
+                )?;
+            }
+        }
         tx.commit()?;
         Ok(out)
     }
 
-    pub fn get_opportunity(&self, id: &str) -> Result<Option<ImprovementOpportunity>, StorageError> {
+    pub fn get_opportunity(
+        &self,
+        id: &str,
+    ) -> Result<Option<ImprovementOpportunity>, StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, opportunity_key, category, observation_kind, fingerprint, occurrence_count, distinct_runs, confidence, estimated_benefit_json, status, revision, created_at, updated_at
+            "SELECT id, opportunity_key, category, observation_kind, fingerprint, occurrence_count, distinct_runs, confidence, estimated_benefit_json, status, revision, created_at, updated_at, project_id
              FROM improvement_opportunities WHERE id=?1",
             params![id],
             map_opportunity,
@@ -285,10 +350,13 @@ impl Storage {
         .map_err(Into::into)
     }
 
-    pub fn list_opportunities(&self, limit: usize) -> Result<Vec<ImprovementOpportunity>, StorageError> {
+    pub fn list_opportunities(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ImprovementOpportunity>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, opportunity_key, category, observation_kind, fingerprint, occurrence_count, distinct_runs, confidence, estimated_benefit_json, status, revision, created_at, updated_at
+            "SELECT id, opportunity_key, category, observation_kind, fingerprint, occurrence_count, distinct_runs, confidence, estimated_benefit_json, status, revision, created_at, updated_at, project_id
              FROM improvement_opportunities ORDER BY (occurrence_count * confidence) DESC, updated_at DESC LIMIT ?1",
         )?;
         let mapped = stmt.query_map(params![limit.max(1) as i64], map_opportunity)?;
@@ -309,7 +377,10 @@ impl Storage {
         Ok(changed > 0)
     }
 
-    pub fn insert_evolution_proposal(&self, proposal: &EvolutionProposal) -> Result<(), StorageError> {
+    pub fn insert_evolution_proposal(
+        &self,
+        proposal: &EvolutionProposal,
+    ) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO evolution_proposals(id, opportunity_id, target_kind, target_id, baseline_revision, candidate_revision, hypothesis, proposed_change_json, risk, status, revision, created_at, updated_at)
@@ -333,7 +404,10 @@ impl Storage {
         Ok(())
     }
 
-    pub fn get_evolution_proposal(&self, id: &str) -> Result<Option<EvolutionProposal>, StorageError> {
+    pub fn get_evolution_proposal(
+        &self,
+        id: &str,
+    ) -> Result<Option<EvolutionProposal>, StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
             &format!("SELECT {PROPOSAL_COLUMNS} FROM evolution_proposals WHERE id=?1"),
@@ -344,7 +418,10 @@ impl Storage {
         .map_err(Into::into)
     }
 
-    pub fn list_evolution_proposals(&self, limit: usize) -> Result<Vec<EvolutionProposal>, StorageError> {
+    pub fn list_evolution_proposals(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<EvolutionProposal>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(&format!(
             "SELECT {PROPOSAL_COLUMNS} FROM evolution_proposals ORDER BY updated_at DESC, rowid DESC LIMIT ?1"
@@ -383,7 +460,10 @@ impl Storage {
         Ok(changed > 0)
     }
 
-    pub fn insert_evolution_experiment(&self, experiment: &EvolutionExperiment) -> Result<(), StorageError> {
+    pub fn insert_evolution_experiment(
+        &self,
+        experiment: &EvolutionExperiment,
+    ) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO evolution_experiments(id, proposal_id, specification_json, baseline_fingerprint, evaluator_fingerprint, status, started_at, finished_at, created_at, updated_at)
@@ -404,7 +484,10 @@ impl Storage {
         Ok(())
     }
 
-    pub fn get_evolution_experiment(&self, id: &str) -> Result<Option<EvolutionExperiment>, StorageError> {
+    pub fn get_evolution_experiment(
+        &self,
+        id: &str,
+    ) -> Result<Option<EvolutionExperiment>, StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
             &format!("SELECT {EXPERIMENT_COLUMNS} FROM evolution_experiments WHERE id=?1"),
@@ -415,7 +498,11 @@ impl Storage {
         .map_err(Into::into)
     }
 
-    pub fn list_evolution_experiments(&self, proposal_id: Option<&str>, limit: usize) -> Result<Vec<EvolutionExperiment>, StorageError> {
+    pub fn list_evolution_experiments(
+        &self,
+        proposal_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<EvolutionExperiment>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(&format!(
             "SELECT {EXPERIMENT_COLUMNS} FROM evolution_experiments
@@ -443,7 +530,10 @@ impl Storage {
         Ok(changed > 0)
     }
 
-    pub fn upsert_evolution_sample(&self, sample: &EvolutionSampleRecord) -> Result<(), StorageError> {
+    pub fn upsert_evolution_sample(
+        &self,
+        sample: &EvolutionSampleRecord,
+    ) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO evolution_samples(id, experiment_id, fixture_id, variant_id, repetition, execution_success, checks_passed, task_success, duration_ms, metrics_json, environment_fingerprint, runtime_fingerprint, created_at)
@@ -476,7 +566,10 @@ impl Storage {
         Ok(())
     }
 
-    pub fn list_evolution_samples(&self, experiment_id: &str) -> Result<Vec<EvolutionSampleRecord>, StorageError> {
+    pub fn list_evolution_samples(
+        &self,
+        experiment_id: &str,
+    ) -> Result<Vec<EvolutionSampleRecord>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
             "SELECT id, experiment_id, fixture_id, variant_id, repetition, execution_success, checks_passed, task_success, duration_ms, metrics_json, environment_fingerprint, runtime_fingerprint, created_at

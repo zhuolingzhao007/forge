@@ -8,6 +8,7 @@
 //! never auto-promoted: promotion stays behind the existing human approval gate.
 
 use super::*;
+use forge_application::evolution::proposal_project_id;
 use forge_application::{workflow_policy_from_config, EvolutionService};
 use forge_domain::evolution::EvolutionProposal;
 use forge_domain::OpportunityStatus;
@@ -33,6 +34,7 @@ Reply with ONLY a JSON object (no prose, no code fences):
       "suggestion": "<specific actionable Chinese suggestion>",
       "target_kind": "knowledge" | "skill" | "context_policy" | "workflow" | "agent" | "team",
       "target_id": "<optional; required for workflow/agent/team, e.g. global, builtin:general>",
+      "scope": "project" | "global",
       "rule": "<optional; knowledge rule or skill body>",
       "config": <optional object>
     }
@@ -40,6 +42,7 @@ Reply with ONLY a JSON object (no prose, no code fences):
 }
 Rules:
 - At most 6 findings, most impactful first. Only cite numbers present in the input; never invent data.
+- Set "scope" to "project" for lessons/budgets/workflows specific to the analyzed project (default), or "global" only for cross-project / Forge-wide practices that benefit every project. team is always global.
 - target_kind must be one of the allowed values: knowledge for reusable rules/lessons, skill for repeatable procedures/SOPs, context_policy for prompt budget/context bloat, workflow for pipeline/verification policy, agent for agent instruction changes, team for team concurrency/coordination.
 - context_policy config must be {"max_total_tokens": N} with N between 3000 and 6000.
 - workflow config may contain {"pipeline": "quick|standard|full|bugfix|refactor", "min_verify_level": 1-5, "instructions": "..."} and target_id "global".
@@ -164,6 +167,10 @@ pub(crate) fn parse_insights_reply(text: &str) -> Result<Value, String> {
                 get_str(item, &["target_id", "targetId"]).map(|s| truncate_chars(s, 80));
             let rule = get_str(item, &["rule"]).map(|s| truncate_chars(s, 2000));
             let config = item.get("config").filter(|v| v.is_object()).cloned();
+            let scope = match get_str(item, &["scope"]).map(|s| s.to_ascii_lowercase()) {
+                Some(s) if s == "global" => "global",
+                _ => "project",
+            };
             findings.push(json!({
                 "area": area,
                 "priority": priority,
@@ -174,6 +181,7 @@ pub(crate) fn parse_insights_reply(text: &str) -> Result<Value, String> {
                 "targetId": target_id,
                 "rule": rule,
                 "config": config,
+                "scope": scope,
             }));
         }
     }
@@ -259,13 +267,18 @@ fn mission_history(forge: &Arc<Forge>, project_id: Option<&str>, limit: usize) -
     out
 }
 
-fn observation_summary(forge: &Arc<Forge>) -> Vec<Value> {
+fn observation_summary(forge: &Arc<Forge>, project_id: Option<&str>) -> Vec<Value> {
     let opportunities = forge
         .evolution()
-        .list_opportunities(200)
+        .list_opportunities(1000)
         .unwrap_or_default();
     let mut groups: BTreeMap<String, (u32, u32, f32, String, f64)> = BTreeMap::new();
     for opp in &opportunities {
+        if let Some(pid) = project_id {
+            if opp.project_id != pid {
+                continue;
+            }
+        }
         let avoided = opp
             .estimated_benefit
             .get("avoided_ms")
@@ -367,10 +380,25 @@ pub(crate) fn build_analysis_payload(
     limit: usize,
     project_id: Option<&str>,
 ) -> Result<Value, String> {
-    let runs = crate::observability::collect_runs(forge, limit)?;
+    let fetch_limit = if project_id.is_some() {
+        (limit * 6).min(300)
+    } else {
+        limit
+    };
+    let all_runs = crate::observability::collect_runs(forge, fetch_limit)?;
+    let runs: Vec<Value> = match project_id {
+        Some(pid) => all_runs
+            .into_iter()
+            .filter(|r| r.get("projectId").and_then(|v| v.as_str()) == Some(pid))
+            .take(limit)
+            .collect(),
+        None => all_runs.into_iter().take(limit).collect(),
+    };
     let missions = mission_history(forge, project_id, MAX_MISSIONS);
-    let observations = observation_summary(forge);
+    let observations = observation_summary(forge, project_id);
     Ok(json!({
+        "scope": if project_id.is_some() { "project" } else { "global" },
+        "projectId": project_id,
         "runs": runs,
         "runAggregate": run_aggregate(&runs),
         "missions": missions,
@@ -419,6 +447,8 @@ pub(crate) fn analyze_route(data_dir: &Path, params: &Value) -> Result<String, S
                 "missions": payload["missions"].as_array().map(|a| a.len()).unwrap_or(0),
                 "observations": payload["observations"].as_array().map(|a| a.len()).unwrap_or(0),
                 "truncated": truncated,
+                "projectId": project_id,
+                "scope": if project_id.is_some() { "project" } else { "global" },
             }),
         );
         obj.insert("generatedAt".into(), json!(now_ms()));
@@ -455,9 +485,10 @@ fn duplicate_proposal(
     kind: &str,
     title: &str,
     hypothesis: &str,
+    scope_pid: Option<&str>,
 ) -> Option<String> {
     existing.iter().find_map(|p| {
-        if p.target_kind.as_str() != kind {
+        if p.target_kind.as_str() != kind || proposal_project_id(p, None).as_deref() != scope_pid {
             return None;
         }
         if p.hypothesis == hypothesis {
@@ -472,6 +503,7 @@ fn duplicate_proposal(
 
 fn apply_one(
     service: &EvolutionService,
+    storage: &Arc<forge_store::Storage>,
     existing: &[EvolutionProposal],
     finding: &Value,
     project_id: Option<&str>,
@@ -502,7 +534,28 @@ fn apply_one(
     let kind = normalize_target_kind(
         get_str(finding, &["targetKind", "target_kind"]).unwrap_or("knowledge"),
     );
-    match kind {
+    let wants_project = kind != "team" && get_str(finding, &["scope"]) != Some("global");
+    if wants_project
+        && project_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_none()
+    {
+        return Err(
+            "当前未选择项目，无法生成「本项目」提案；请先选择项目或将作用域改为「全局」".into(),
+        );
+    }
+    let scope_pid: Option<String> = if wants_project {
+        project_id.map(str::to_string)
+    } else {
+        None
+    };
+    let scope_pref = if scope_pid.is_some() {
+        "project"
+    } else {
+        "global"
+    };
+    let mut proposal = match kind {
         "skill" => {
             let skill_id = match get_str(finding, &["skillId", "skill_id"]) {
                 Some(id)
@@ -523,6 +576,7 @@ fn apply_one(
             };
             if existing.iter().any(|p| {
                 p.target_kind.as_str() == "skill"
+                    && proposal_project_id(p, None).as_deref() == scope_pid.as_deref()
                     && p.proposed_change.get("skill_id").and_then(|v| v.as_str())
                         == Some(skill_id.as_str())
             }) {
@@ -533,13 +587,24 @@ fn apply_one(
                 return Err("缺少技能内容（rule/suggestion）".into());
             }
             service
-                .create_skill_candidate(None, &skill_id, content, None, &hypothesis)
+                .create_skill_candidate_in_scope(
+                    None,
+                    &skill_id,
+                    content,
+                    None,
+                    &hypothesis,
+                    scope_pid.as_deref(),
+                )
                 .map_err(|e| e.to_string())
         }
         "context_policy" => {
-            if let Some(reason) =
-                duplicate_proposal(existing, "context_policy", &title, &hypothesis)
-            {
+            if let Some(reason) = duplicate_proposal(
+                existing,
+                "context_policy",
+                &title,
+                &hypothesis,
+                scope_pid.as_deref(),
+            ) {
                 return Err(reason);
             }
             let raw = finding
@@ -560,7 +625,13 @@ fn apply_one(
                 .map_err(|e| e.to_string())
         }
         "workflow" => {
-            if let Some(reason) = duplicate_proposal(existing, "workflow", &title, &hypothesis) {
+            if let Some(reason) = duplicate_proposal(
+                existing,
+                "workflow",
+                &title,
+                &hypothesis,
+                scope_pid.as_deref(),
+            ) {
                 return Err(reason);
             }
             let mut config = finding.get("config").cloned().unwrap_or(Value::Null);
@@ -575,12 +646,11 @@ fn apply_one(
                 }
                 config = json!({"instructions": instructions});
             }
-            let target_id = get_str(finding, &["targetId", "target_id"]).unwrap_or("global");
             service
                 .create_config_candidate(
                     None,
                     "workflow",
-                    target_id,
+                    "global",
                     config,
                     &hypothesis,
                     Some("medium"),
@@ -588,7 +658,9 @@ fn apply_one(
                 .map_err(|e| e.to_string())
         }
         "agent" => {
-            if let Some(reason) = duplicate_proposal(existing, "agent", &title, &hypothesis) {
+            if let Some(reason) =
+                duplicate_proposal(existing, "agent", &title, &hypothesis, scope_pid.as_deref())
+            {
                 return Err(reason);
             }
             let target_id =
@@ -611,7 +683,7 @@ fn apply_one(
                 .map_err(|e| e.to_string())
         }
         "team" => {
-            if let Some(reason) = duplicate_proposal(existing, "team", &title, &hypothesis) {
+            if let Some(reason) = duplicate_proposal(existing, "team", &title, &hypothesis, None) {
                 return Err(reason);
             }
             let target_id =
@@ -632,20 +704,40 @@ fn apply_one(
             }
             if existing.iter().any(|p| {
                 p.target_kind.as_str() == "knowledge"
+                    && proposal_project_id(p, None).as_deref() == scope_pid.as_deref()
                     && p.proposed_change.get("title").and_then(|v| v.as_str())
                         == Some(title.as_str())
             }) {
                 return Err(format!("已有同名知识提案：{title}"));
             }
             let mut scope = json!({"category": area, "source": "ai_insight"});
-            if let Some(pid) = project_id {
+            if let Some(pid) = &scope_pid {
                 scope["projectId"] = json!(pid);
+            } else {
+                scope["projectId"] = json!("global");
             }
             service
                 .create_knowledge_candidate(None, &title, rule_text, scope, &hypothesis)
                 .map_err(|e| e.to_string())
         }
+    }?;
+    let mut change = proposal.proposed_change.clone();
+    if let Some(obj) = change.as_object_mut() {
+        obj.insert("scope_preference".into(), json!(scope_pref));
+        obj.insert(
+            "project_scope_id".into(),
+            json!(scope_pid.as_deref().unwrap_or("global")),
+        );
     }
+    storage
+        .set_evolution_proposal_change(
+            proposal.id.as_str(),
+            &change.to_string(),
+            forge_domain::now_millis(),
+        )
+        .map_err(|e| e.to_string())?;
+    proposal.proposed_change = change;
+    Ok(proposal)
 }
 
 /// `/evolution/insights/apply { findings: [...], projectId? }` → creates
@@ -666,7 +758,14 @@ pub(crate) fn apply_route(data_dir: &Path, params: &Value) -> Result<String, Str
     let mut created: Vec<Value> = Vec::new();
     let mut skipped: Vec<Value> = Vec::new();
     for (index, finding) in findings.iter().enumerate() {
-        match apply_one(&service, &existing, finding, project_id.as_deref(), index) {
+        match apply_one(
+            &service,
+            &forge.storage,
+            &existing,
+            finding,
+            project_id.as_deref(),
+            index,
+        ) {
             Ok(proposal) => {
                 created.push(json!({
                     "index": index,

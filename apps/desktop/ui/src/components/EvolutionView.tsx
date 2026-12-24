@@ -1,4 +1,4 @@
-import { computed, Text, View } from "nsh";
+import { computed, effect, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import { relativeTime } from "../ui/format";
@@ -17,6 +17,7 @@ import {
   targetLabel,
 } from "./evolution/labels";
 import type { EvolutionOpportunity } from "../types";
+import { pointerScopeLabel } from "../lib/evolutionScope";
 
 type KindGroup = {
   kind: string;
@@ -42,6 +43,16 @@ function KpiCard(props: { label: string; value: () => string; hint?: () => strin
 
 export function EvolutionView(props: { state: AppState }) {
   const s = props.state;
+  let lastScopeKey: string | null = null;
+  effect(() => {
+    const key = s.evolutionViewScope() === "project" && s.project() ? `project:${s.project()!.id}` : "all";
+    if (lastScopeKey === key) return;
+    lastScopeKey = key;
+    const timer = setTimeout(() => {
+      void s.loadEvolution();
+    }, 0);
+    return () => clearTimeout(timer);
+  });
 
   const kindGroups = computed<KindGroup[]>(() => {
     const groups = new Map<string, KindGroup>();
@@ -97,6 +108,31 @@ export function EvolutionView(props: { state: AppState }) {
     >
       <InlineNotice message={() => s.notice()} />
       <View class="flex-col gap-3.5">
+        <View class="flex-row items-center gap-1.5 flex-wrap">
+          <Text class="text-[11.5px] text-muted-foreground">进化作用域</Text>
+          <Btn
+            variant="pill"
+            active={s.evolutionViewScope() === "project" && !!s.project()}
+            disabled={!s.project()}
+            onPress={() => s.setEvolutionViewScope("project")}
+            testID="evolution-view-scope-project"
+          >
+            <Text class="text-[11.5px]">{s.project() ? `当前项目（${s.project()!.name}）` : "当前项目（未选择）"}</Text>
+          </Btn>
+          <Btn
+            variant="pill"
+            active={s.evolutionViewScope() === "all" || !s.project()}
+            onPress={() => s.setEvolutionViewScope("all")}
+            testID="evolution-view-scope-all"
+          >
+            <Text class="text-[11.5px]">全部项目</Text>
+          </Btn>
+          <Text class="text-[11px] text-faint flex-1">
+            {s.evolutionViewScope() === "project" && s.project()
+              ? "扫描/提炼针对本项目；列表展示本项目 + 全局项（不混入其他项目提案）。经验、技能、流程、预算、Agent 默认仅本项目生效。"
+              : "跨项目汇总全部观测与提案。采纳时仍可在每张提案卡上选择「仅本项目」或「全局」。"}
+          </Text>
+        </View>
       <View class="flex-row gap-2.5">
         <View class="flex-1 flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3 py-2.5">
           <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>① 自动记忆飞轮（后台持续运行）</Text>
@@ -230,8 +266,8 @@ export function EvolutionView(props: { state: AppState }) {
                 <Chip label={targetLabel(ptr().target_kind)} tone="accent" />
                 <Text class="text-[12px] text-foreground flex-1 truncate">
                   {pointerTitle(ptr().target_kind, ptr().target_id)} · 当前 rev {ptr().active_revision}（上一版{" "}
-                  {ptr().previous_revision ?? "-"}）· 第 {ptr().generation} 代 · {ptr().scope_kind}/
-                  {ptr().scope_id}
+                  {ptr().previous_revision ?? "-"}）· 第 {ptr().generation} 代 ·{" "}
+                  {pointerScopeLabel(ptr().scope_kind, ptr().scope_id, s.project()?.id, s.projects())}
                 </Text>
                 <Btn
                   variant="pill"
@@ -245,7 +281,11 @@ export function EvolutionView(props: { state: AppState }) {
                     if (ptr().target_kind === "runtime_bundle") {
                       void s.rollbackBundle(ptr().target_id);
                     } else {
-                      void s.rollbackTarget(ptr().target_kind, ptr().target_id);
+                      void s.rollbackTarget(
+                        ptr().target_kind,
+                        ptr().target_id,
+                        ptr().scope_kind === "project" ? "project" : "global",
+                      );
                     }
                   }}
                   testID={"rollback-" + ptr().target_id}

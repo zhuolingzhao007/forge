@@ -11,6 +11,7 @@ import { ProposalDetailContent } from "./ProposalDetail";
 import { CodePatchSection } from "./CodePatchSection";
 import { ReplayExperimentBox } from "./ReplayExperimentBox";
 import { isCodePatchProposal, levelForProposal, proposalMatchesLevel, type EvolutionLevelId } from "../../lib/evolutionLevels";
+import { defaultScopeModeOf, isProjectBindableKind, proposalScopeBadge } from "../../lib/evolutionScope";
 
 const FILTERS: { id: "all" | "pending" | "promoted" | "closed"; label: string }[] = [
   { id: "all", label: "全部" },
@@ -28,7 +29,8 @@ export function ProposalList(props: { state: AppState }) {
   const advancedOpenId = signal<string | null>(null);
   const scopeModes = signal<Record<string, "project" | "global">>({});
 
-  const scopeModeOf = (id: string): "project" | "global" => scopeModes()[id] || "project";
+  const scopeModeOf = (p: { id: string; target_kind: string; proposed_change?: any }): "project" | "global" =>
+    scopeModes()[p.id] || defaultScopeModeOf(p);
   const setScopeMode = (id: string, mode: "project" | "global") => {
     scopeModes.update((m) => ({ ...m, [id]: mode }));
   };
@@ -102,6 +104,10 @@ export function ProposalList(props: { state: AppState }) {
                 <Chip label={statusLabel(proposal().status)} tone={statusTone(proposal().status)} />
                 <Chip label={levelForProposal(proposal())} tone="default" />
                 <Chip label={targetLabel(proposal().target_kind)} tone="accent" />
+                <Chip
+                  label={proposalScopeBadge(proposal(), s.projects(), s.project()?.id)}
+                  tone={proposalScopeBadge(proposal(), s.projects(), s.project()?.id) === "全局" ? "default" : "accent"}
+                />
                 <If when={!!proposal().proposed_change?.revised_from}>
                   <Chip label="迭代重提" tone="warning" />
                 </If>
@@ -142,12 +148,14 @@ export function ProposalList(props: { state: AppState }) {
                 </Text>
               </View>
 
-              <If when={proposal().target_kind === "knowledge" && action().mode !== "none"}>
+              <If when={isProjectBindableKind(proposal().target_kind) && action().mode !== "none"}>
                 <View class="flex-row items-center gap-1.5">
-                  <Text class="text-[11px] text-muted-foreground">经验作用范围</Text>
+                  <Text class="text-[11px] text-muted-foreground">
+                    {proposal().target_kind === "knowledge" ? "经验作用范围" : "作用范围"}
+                  </Text>
                   <Btn
                     variant="pill"
-                    active={scopeModeOf(proposal().id) === "project"}
+                    active={scopeModeOf(proposal()) === "project"}
                     style={{ height: 24 }}
                     onPress={() => setScopeMode(proposal().id, "project")}
                     testID={"scope-mode-project-" + proposal().id}
@@ -156,7 +164,7 @@ export function ProposalList(props: { state: AppState }) {
                   </Btn>
                   <Btn
                     variant="pill"
-                    active={scopeModeOf(proposal().id) === "global"}
+                    active={scopeModeOf(proposal()) === "global"}
                     style={{ height: 24 }}
                     onPress={() => setScopeMode(proposal().id, "global")}
                     testID={"scope-mode-global-" + proposal().id}
@@ -164,6 +172,9 @@ export function ProposalList(props: { state: AppState }) {
                     <Text class="text-[11px]">全局所有项目</Text>
                   </Btn>
                 </View>
+              </If>
+              <If when={!isProjectBindableKind(proposal().target_kind) && action().mode !== "none"}>
+                <Text class="text-[11px] text-faint">全局策略（所有项目共用，不按项目区分）</Text>
               </If>
 
               <View class="flex-row items-center gap-1.5 flex-wrap">
@@ -221,7 +232,7 @@ export function ProposalList(props: { state: AppState }) {
                           proposal().id,
                           false,
                           undefined,
-                          proposal().target_kind === "knowledge" ? scopeModeOf(proposal().id) : undefined,
+                          isProjectBindableKind(proposal().target_kind) ? scopeModeOf(proposal()) : "global",
                         )
                       }
                       testID={"promote-" + proposal().id}
@@ -264,7 +275,7 @@ export function ProposalList(props: { state: AppState }) {
                           proposal().id,
                           true,
                           s.evolutionOverrideReason() || DEFAULT_OVERRIDE_REASON,
-                          proposal().target_kind === "knowledge" ? scopeModeOf(proposal().id) : undefined,
+                          isProjectBindableKind(proposal().target_kind) ? scopeModeOf(proposal()) : "global",
                         )
                       }
                       testID="evolution-override-confirm"

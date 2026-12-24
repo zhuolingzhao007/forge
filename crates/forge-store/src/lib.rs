@@ -158,6 +158,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0032_mission_projection_pk",
         include_str!("../../../migrations/0032_mission_projection_pk.sql"),
     ),
+    (
+        "0033_opportunity_project_scope",
+        include_str!("../../../migrations/0033_opportunity_project_scope.sql"),
+    ),
 ];
 
 pub struct Storage {

@@ -102,7 +102,12 @@ impl EvolutionService {
             }
         }
         let now = now_millis();
-        let evidence_json = self.promotion_evidence(&proposal, evaluated.as_ref(), override_reason);
+        let mut evidence_json =
+            self.promotion_evidence(&proposal, evaluated.as_ref(), override_reason);
+        if let Some(obj) = evidence_json.as_object_mut() {
+            obj.insert("scope_kind".into(), json!(scope_kind));
+            obj.insert("scope_id".into(), json!(scope_id));
+        }
         let override_reason_value = if validated {
             None
         } else {
@@ -231,12 +236,23 @@ impl EvolutionService {
                         ForgeError::InvalidInput("skill proposal missing content".into())
                     })?;
                 let manifest = change.get("manifest").and_then(|v| v.as_str());
+                let skill_project = if scope_kind == super::PROJECT_SCOPE_KIND {
+                    Some(scope_id)
+                } else {
+                    None
+                };
                 if old_active > 0 {
-                    release::backup_active_skill(&self.data_dir, &target_id, old_active)?;
+                    release::backup_active_skill_for(
+                        &self.data_dir,
+                        &target_id,
+                        skill_project,
+                        old_active,
+                    )?;
                 }
-                release::write_skill_revision(
+                release::write_skill_revision_for(
                     &self.data_dir,
                     &target_id,
+                    skill_project,
                     candidate_revision,
                     content,
                     manifest,
@@ -411,9 +427,13 @@ impl EvolutionService {
         )?;
         let generation = existing_pointer.map(|p| p.generation + 1).unwrap_or(1);
         match proposal.target_kind {
-            EvolutionTargetKind::Agent => {
+            EvolutionTargetKind::Agent if scope_kind != super::PROJECT_SCOPE_KIND => {
                 AgentRegistry::new(self.storage.clone())
                     .activate_revision(&target_id, candidate_revision)?;
+            }
+            EvolutionTargetKind::Agent => {
+                // Project-scoped agent overrides only move the project pointer;
+                // the global agent definition keeps its active revision.
             }
             EvolutionTargetKind::Team => {
                 TeamService::new(self.storage.clone())
@@ -540,9 +560,15 @@ impl EvolutionService {
         ) {
             let previous = pointer.previous_revision.unwrap_or(0);
             if kind == EvolutionTargetKind::Skill {
-                release::restore_skill_revision(
+                let skill_project = if scope_kind == super::PROJECT_SCOPE_KIND {
+                    Some(scope_id)
+                } else {
+                    None
+                };
+                release::restore_skill_revision_for(
                     &self.data_dir,
                     target_id,
+                    skill_project,
                     if previous > 0 { Some(previous) } else { None },
                 )?;
             }
@@ -612,9 +638,10 @@ impl EvolutionService {
             )
         })?;
         match kind {
-            EvolutionTargetKind::Agent => {
+            EvolutionTargetKind::Agent if scope_kind != super::PROJECT_SCOPE_KIND => {
                 AgentRegistry::new(self.storage.clone()).activate_revision(target_id, previous)?;
             }
+            EvolutionTargetKind::Agent => {}
             EvolutionTargetKind::Team => {
                 TeamService::new(self.storage.clone()).activate_revision(target_id, previous)?;
             }
