@@ -3,10 +3,12 @@ import type { InputRef } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import { pipelineLabel, relativeTime, statusLabel, statusTone } from "../../ui/format";
+import { autonomyGuide, autonomyShortLabel, pipelineGuide } from "../../lib/teamConcepts";
 import { PageScroll } from "../../ui/page";
 import { Btn, Chip } from "../../ui/primitives";
 import { ConfirmModePopover } from "../timeline/ConfirmModePopover";
 import { Composer } from "../Composer";
+import { TeamConceptsPopover } from "./TeamConceptsPopover";
 
 const PIPELINES = ["quick", "standard", "full", "bugfix", "refactor"];
 
@@ -16,6 +18,7 @@ export function MissionHome(props: { s: AppState }) {
   const draft = signal("");
   const inputRef = signal<InputRef | undefined>(undefined);
   const pipeline = signal("standard");
+  const currentGuide = () => pipelineGuide(pipeline());
   const list = () => s.missions();
   const submit = () => {
     const text = draft().trim();
@@ -49,7 +52,7 @@ export function MissionHome(props: { s: AppState }) {
                   <Text class="text-[11.5px] text-muted-foreground">在下方输入目标；支持 @ 引用文件、/ 调用技能，底部可选择项目、模型、思考程度与审批策略</Text>
                 </View>
                 <View class="flex-row flex-wrap items-center gap-1.5">
-                  <Text class="text-[11.5px] text-muted-foreground pr-1">模板</Text>
+                  <Text class="text-[11.5px] text-muted-foreground pr-1">流程模板</Text>
                   <Each of={PIPELINES} key={(p) => p}>
                     {(p) => (
                       <Btn variant="pill" active={pipeline() === p()} onPress={() => pipeline.set(p())} testID={"mission-pipeline-" + p()}>
@@ -58,10 +61,27 @@ export function MissionHome(props: { s: AppState }) {
                     )}
                   </Each>
                   <View class="flex-1" />
+                  <Text class="text-[11.5px] text-muted-foreground">确认频率</Text>
                   <ConfirmModePopover
                     value={s.missionConfirmMode}
                     onChange={(m) => void s.setMissionConfirmMode(m)}
                   />
+                  <TeamConceptsPopover
+                    triggerTestID="mission-guide-trigger"
+                    activePipeline={pipeline}
+                    onGoVerify={() => s.selectNav("verify")}
+                  />
+                </View>
+                <View class="rounded-[8px] bg-surface-2 px-3 py-2 flex-col gap-1" testID="mission-pipeline-guide">
+                  <View class="flex-row items-start justify-between gap-3">
+                    <Text class="text-[12px] text-foreground flex-1" style={{ fontWeight: 550, lineHeight: 17, minWidth: 0 }}>
+                      {currentGuide().label}：{currentGuide().summary}
+                    </Text>
+                    <Text class="font-mono text-[11px] text-muted-foreground" style={{ flexShrink: 0 }}>{currentGuide().flow}</Text>
+                  </View>
+                  <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>
+                    适合：{currentGuide().bestFor}　·　模板只决定阶段，何时停下来问你由右侧「确认频率」决定。
+                  </Text>
                 </View>
               </View>
             </If>
@@ -86,7 +106,14 @@ export function MissionHome(props: { s: AppState }) {
                   </View>
                   <Chip label={pipelineLabel(m().pipeline)} tone="accent" />
                   <Chip label={statusLabel(m().status)} tone={statusTone(m().status)} />
-                  <Text class="text-[11px] text-faint">L{m().autonomy} · {relativeTime(m().updatedAt)}</Text>
+                  <Text
+                    class="text-[11px] text-faint"
+                    style={{ flexShrink: 0 }}
+                    accessibilityLabel={autonomyGuide(m().autonomy).title + "（自治度，非验证等级）"}
+                    testID={"mission-autonomy-label-" + m().id}
+                  >
+                    {autonomyShortLabel(m().autonomy)} · {relativeTime(m().updatedAt)}
+                  </Text>
                 </View>
               )}
             </Each>

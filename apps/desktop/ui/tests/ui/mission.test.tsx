@@ -548,6 +548,8 @@ describe("Approval detail review UX", () => {
     // Right panel contains full untruncated first task detail
     await waitText(app, detailText);
     expect(textIncludes(app, "src/a.ts")).toBe(true);
+    expect(textIncludes(app, "验证要求 L2")).toBe(true);
+    expect(app.shows("id:approval-verify-level-note")).toBe(true);
 
     // Click second item in bottom list -> right panel updates
     await app.press("id:approval-select-task-T2");

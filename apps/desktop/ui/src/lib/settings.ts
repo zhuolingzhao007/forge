@@ -1,4 +1,5 @@
 /** Settings information architecture and pure formatting/validation helpers. */
+import { CONFIRM_MODE_GUIDE } from "./teamConcepts";
 
 export type SettingsSectionId =
   | "general"
@@ -176,11 +177,11 @@ export const SANDBOX_TIER_OPTIONS = [
   { value: "off", title: "关闭额外沙箱（off）", description: "不做额外沙箱拦截；命令是否执行仍由上方审批策略控制。" },
 ];
 
-export const MISSION_CONFIRM_MODE_OPTIONS = [
-  { value: "key", title: "关键节点确认（key，默认）", description: "计划审批、回滚等关键人工门禁等待你确认，其余自动推进。" },
-  { value: "auto", title: "全自动（auto）", description: "自动通过计划审批等人工门禁，按计划与策略连续执行。" },
-  { value: "strict", title: "严格逐步确认（strict）", description: "每个配置的人工门禁都逐一等待确认，适合高风险任务。" },
-];
+export const MISSION_CONFIRM_MODE_OPTIONS = CONFIRM_MODE_GUIDE.map((m) => ({
+  value: m.value,
+  title: m.value === "key" ? `${m.title}（默认）` : m.title,
+  description: m.desc,
+}));
 
 export const MAX_AGENTS_OPTIONS = [
   { value: "1", label: "1" },

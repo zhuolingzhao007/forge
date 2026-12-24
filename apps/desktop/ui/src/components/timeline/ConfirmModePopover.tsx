@@ -2,27 +2,10 @@ import { Text, View, signal } from "nsh";
 import { Popover } from "nsh/base";
 import { Icon } from "ui-native";
 import { confirmModeLabel, type ConfirmMode } from "../../lib/timeline";
+import { CONFIRM_MODE_GUIDE } from "../../lib/teamConcepts";
 import { Btn } from "../../ui/primitives";
 
-const OPTIONS: { value: ConfirmMode; title: string; desc: string; badge?: string }[] = [
-  {
-    value: "auto",
-    title: "全自动执行",
-    desc: "计划和任务直接执行，不打断你；只有异常无法自愈时才通知。",
-    badge: "省心",
-  },
-  {
-    value: "key",
-    title: "关键节点确认",
-    desc: "首次执行前确认一次计划，后续补充需求、修复重试和交付直接推进。",
-    badge: "推荐",
-  },
-  {
-    value: "strict",
-    title: "逐步确认",
-    desc: "每次计划变更、验收确认都等你手动通过后继续。",
-  },
-];
+const OPTIONS = CONFIRM_MODE_GUIDE.map((o) => ({ value: o.value as ConfirmMode, title: o.title, desc: o.desc, badge: o.badge }));
 
 export function ConfirmModePopover(props: {
   value: () => ConfirmMode;

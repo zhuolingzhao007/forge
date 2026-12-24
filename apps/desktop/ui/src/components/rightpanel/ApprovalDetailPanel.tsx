@@ -5,6 +5,7 @@ import type { AppState } from "../../store";
 import type { ReviewItem } from "../../lib/approvalReview";
 import { diffLineClass, parseDiffLines } from "../../lib/diff";
 import { Btn, Chip } from "../../ui/primitives";
+import { TASK_VERIFY_NOTE_SHORT } from "../../lib/teamConcepts";
 
 /** Right-hand side panel showing full details of the selected approval item, alongside Task/Project panels. */
 export function ApprovalDetailPanel(props: { s: AppState; onClose: () => void }) {
@@ -69,9 +70,14 @@ function TaskDetail(props: { task: () => NonNullable<ReviewItem["task"]>; contex
           <Chip label={"风险：" + riskText()} tone={t().risk === "high" ? "danger" : t().risk === "medium" ? "warning" : "default"} />
         </If>
         <If when={t().verifyLevel > 0}>
-          <Chip label={`验证 V${t().verifyLevel}`} />
+          <Chip label={`验证要求 L${t().verifyLevel}`} />
         </If>
       </View>
+      <If when={t().verifyLevel > 0}>
+        <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }} testID="approval-verify-level-note">
+          {TASK_VERIFY_NOTE_SHORT}
+        </Text>
+      </If>
       <If when={props.contextNote() !== ""}>
         <View class="rounded-[8px] bg-surface-2 px-2.5 py-2">
           <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>{props.contextNote()}</Text>

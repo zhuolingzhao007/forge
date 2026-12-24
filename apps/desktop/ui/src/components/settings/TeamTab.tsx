@@ -3,6 +3,7 @@ import { MAX_AGENTS_OPTIONS, MISSION_CONFIRM_MODE_OPTIONS } from "../../lib/sett
 import type { AppState } from "../../store";
 import { Btn, ChoiceGroup, SegmentedChoice } from "../../ui/primitives";
 import { GroupSection, SettingRow, SettingsPage } from "./parts";
+import { TeamConceptsPopover } from "../mission/TeamConceptsPopover";
 
 export function TeamTab(props: { s: AppState }) {
   const s = props.s;
@@ -66,6 +67,15 @@ export function TeamTab(props: { s: AppState }) {
           >
             <Text class="text-[12px] text-foreground">打开项目目录</Text>
           </Btn>
+        </SettingRow>
+      </GroupSection>
+
+      <GroupSection title="概念说明" icon="book-open">
+        <SettingRow
+          label="流程模板、自治度与验证等级"
+          description="区分「快速/标准/完整」模板、列表里的「自治 L0–L4」与「验证 L1–L5」各自的含义。"
+        >
+          <TeamConceptsPopover triggerTestID="settings-team-concepts-trigger" triggerLabel="查看说明" />
         </SettingRow>
       </GroupSection>
     </SettingsPage>

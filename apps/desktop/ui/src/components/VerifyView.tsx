@@ -1,11 +1,13 @@
 import { signal, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import { VERIFY_LEVELS } from "../lib/options";
+import { VERIFY_RULES_NOTE } from "../lib/teamConcepts";
 import type { AppState } from "../store";
 import type { VerificationItem } from "../types";
 import { formatDuration, outcomeLabel } from "../ui/format";
 import { PageHeader, PageScroll, PageView } from "../ui/page";
 import { Btn, Chip } from "../ui/primitives";
+import { TeamConceptsPopover } from "./mission/TeamConceptsPopover";
 
 function ResultCard(props: { item: () => VerificationItem }) {
   const cls = () => {
@@ -79,9 +81,9 @@ function ResultCard(props: { item: () => VerificationItem }) {
 export function VerifyView(props: { state: AppState }) {
   const s = props.state;
   const level = signal("L2");
-  const levelDesc = () => {
+  const levelShortTitle = () => {
     const found = VERIFY_LEVELS.find((l) => l.value === level());
-    return found ? found.desc : "";
+    return found ? found.shortTitle : "";
   };
   return (
     <PageView>
@@ -105,24 +107,28 @@ export function VerifyView(props: { state: AppState }) {
                     项目 {s.project()!.name}
                   </Text>
                   <Text class="text-[11.5px] text-muted-foreground truncate">
-                    {levelDesc()} · 自动优先使用 .agent/project.toml 声明的命令
+                    {level()} · {levelShortTitle()} · 优先使用 .agent/project.toml 声明的命令
                   </Text>
                 </View>
-                <Btn
-                  variant="primary"
-                  disabled={s.verifyBusy()}
-                  onPress={() => void s.runVerify(level())}
-                  testID="run-verify"
-                >
-                  <If when={s.verifyBusy()}>
-                    <View class="animate-spin text-primary-foreground">
-                      <Icon name="loader-circle" size={13} />
-                    </View>
-                  </If>
-                  <Text class="text-[12.5px] text-primary-foreground" style={{ fontWeight: 550 }}>
-                    {s.verifyBusy() ? "验证中…" : "运行验证"}
-                  </Text>
-                </Btn>
+                <View class="flex-row items-center gap-2" style={{ flexShrink: 0 }}>
+                  <TeamConceptsPopover triggerTestID="verify-guide-trigger" triggerLabel="图例" initialTab="verify" />
+                  <Btn
+                    variant="primary"
+                    disabled={s.verifyBusy()}
+                    onPress={() => void s.runVerify(level())}
+                    testID="run-verify"
+                    style={{ flexShrink: 0 }}
+                  >
+                    <If when={s.verifyBusy()}>
+                      <View class="animate-spin text-primary-foreground">
+                        <Icon name="loader-circle" size={13} />
+                      </View>
+                    </If>
+                    <Text class="text-[12.5px] text-primary-foreground" style={{ fontWeight: 550 }}>
+                      {s.verifyBusy() ? "验证中…" : "运行验证"}
+                    </Text>
+                  </Btn>
+                </View>
               </View>
               <View class="flex-row items-center gap-1.5 flex-wrap">
                 <Each of={VERIFY_LEVELS} key={(l) => l.value}>
@@ -132,11 +138,40 @@ export function VerifyView(props: { state: AppState }) {
                       class={level() === l().value ? "bg-accent-weak border-accent-weak text-accent" : ""}
                       onPress={() => level.set(l().value)}
                       accessibilityLabel={`验证级别 ${l().value}`}
+                      testID={"verify-level-pill-" + l().value}
                     >
                       <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{l().value}</Text>
                     </Btn>
                   )}
                 </Each>
+              </View>
+              <View class="flex-col gap-1 border-t border-border pt-2.5" testID="verify-level-guide-list">
+                <Each of={VERIFY_LEVELS} key={(l) => l.value}>
+                  {(l) => (
+                    <Btn
+                      variant="item"
+                      active={level() === l().value}
+                      onPress={() => level.set(l().value)}
+                      accessibilityLabel={"选择验证级别 " + l().value}
+                      testID={"verify-level-row-" + l().value}
+                    >
+                      <View
+                        class="items-center justify-center rounded-[6px] bg-surface-2"
+                        style={{ width: 32, height: 24, flexShrink: 0 }}
+                      >
+                        <Text class={"text-[12px] " + (level() === l().value ? "text-accent" : "text-foreground")} style={{ fontWeight: 650 }}>{l().value}</Text>
+                      </View>
+                      <View class="flex-1 flex-col gap-[2px]" style={{ minWidth: 0 }}>
+                        <View class="flex-row items-center gap-2 flex-wrap">
+                          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{l().shortTitle}</Text>
+                          <Text class="font-mono text-[10.5px] text-faint">{l().cap}</Text>
+                        </View>
+                        <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{l().desc}</Text>
+                      </View>
+                    </Btn>
+                  )}
+                </Each>
+                <Text class="text-[10.5px] text-faint pt-1" style={{ lineHeight: 16 }}>{VERIFY_RULES_NOTE}</Text>
               </View>
             </View>
 
