@@ -61,7 +61,7 @@
 
 <script>
 const PIPELINE_GUIDE = [
-  { id:"quick", label:"快速", summary:"跳过独立验证阶段，出计划后直接并行实现并交付，链路最短。", flow:"计划 → 执行 → 交付", bestFor:"小改动、目标一句话能说清、希望尽快拿到结果的任务。" },
+  { id:"quick", label:"快速", summary:"不含独立「验证」阶段与验收确认环节，链路最短；代码合并前仍按 verifyLevel 自动跑引擎检查。", flow:"计划 → 执行 → 交付", bestFor:"小改动、目标一句话能说清、希望尽快拿到结果的任务。" },
   { id:"standard", label:"标准", summary:"通用默认流程：在快速之上增加独立的「验证」阶段，统一检查任务合并与验收。", flow:"计划 → 执行 → 验证 → 交付", bestFor:"大多数常规功能开发或中等规模修改。" },
   { id:"full", label:"完整", summary:"先确认需求再规划，验证交付后自动复盘沉淀经验，阶段最完整、周期最长。", flow:"需求 → 计划 → 执行 → 验证 → 交付 → 复盘", bestFor:"需求较模糊、跨模块或范围较大的复杂任务。" },
   { id:"bugfix", label:"修复", summary:"先复现缺陷确认现象，再修改并验证；不走交付与复盘阶段。", flow:"复现 → 执行 → 验证", bestFor:"明确的 Bug、报错、失败或崩溃修复。" },
@@ -70,7 +70,7 @@ const PIPELINE_GUIDE = [
 
 const CONFIRM_MODES = [
   { value:"key", title:"关键节点确认", auto:1, desc:"首次计划审批由你确认；你批准过一次计划后，后续计划审批与验收确认自动推进，计划被拒修改时会再次请你确认。" },
-  { value:"auto", title:"全自动执行", auto:3, desc:"自动通过所有人工门禁（含计划审批），按流水线连续推进，遇到无法自愈的异常或预算上限才找你。" },
+  { value:"auto", title:"全自动执行", auto:3, desc:"自动通过所有人工门禁（含计划审批与验收确认），并按 verifyLevel 自动跑合并前验证与评审门禁；验证失败会自动重试或暂停找你。" },
   { value:"strict", title:"逐步确认", auto:0, desc:"每一个配置的人工门禁（需求确认、计划审批、验收确认）都逐一等你手动通过后再继续。" },
 ];
 
@@ -78,7 +78,7 @@ const AUTONOMY_GUIDE = [
   { level:0, title:"L0 · 最低自治", summary:"对应「逐步确认」。人工门禁逐一等人通过；宿主重启导致中断后保持暂停，等你手动恢复；计划调整不自动批准。" },
   { level:1, title:"L1 · 关键节点自治", summary:"对应「关键节点确认」（默认）。首次计划由人把关；重启中断后同样保持暂停；计划外调整仍需审批。" },
   { level:2, title:"L2 · 自动恢复自治", summary:"新增自动能力：重启中断后自动恢复执行；不增删带验收标准任务、写范围在允许范围内的计划调整可自动批准。（若未显式设置确认频率，门禁按最严格的逐个人工确认处理。）" },
-  { level:3, title:"L3 · 高自治（含红队）", summary:"对应「全自动执行」新建时推导的自治度。含 L2 的自动恢复与计划调整能力；也是自动触发器允许的最高自治度。注意：自治度 ≥L3 会触发红队评审门禁（非自动测试）。" },
+  { level:3, title:"L3 · 高自治（含红队）", summary:"对应「全自动执行」新建时推导的自治度。含 L2 的自动恢复与计划调整能力；验证阶段包含自动执行的红队评审（自治度 ≥L3 触发）。" },
   { level:4, title:"L4 · 最高档（禁自触发）", summary:"包含 L3 的自动推进能力，但内核禁止用于自动触发器自派生新任务（上限 L3），避免无人监管的自我派生。" },
 ];
 
@@ -174,7 +174,7 @@ function renderTeamPage() {
         <span class="chip warn">风险：高</span>
         <span class="chip" onclick="openGuide('verify')">验证要求 L2</span>
       </div>
-      <div class="muted" style="font-size:11px;margin-top:6px;line-height:1.55">验证要求 L1–L5 是计划为单个任务声明的期望深度，当前只用于计划检查（范围 1–5、高风险任务必须 ≥ L3），任务完成后不会自动按它调用验证引擎；流水线的「验证」阶段也只查任务合并状态与评审/确认门禁，不会自动跑测试。需要真实跑检查：可在左侧「验证」页手动运行 L1–L5，或要求 worker 在任务中执行测试命令。</div>
+      <div class="muted" style="font-size:11px;margin-top:6px;line-height:1.55">验证要求 L1–L5 是该任务的合并前自动验证级别：worker 完成后、合并前自动用验证引擎执行真实检查；未通过拒绝合并并携带编译/测试诊断自动重试（最多自动尝试 3 次，仍不过则暂停等人处理）。代码只有通过检查才能合并。</div>
     </div>
   `;
 }
@@ -243,7 +243,7 @@ function renderGuide() {
           <tbody>${PIPELINE_GUIDE.map(p => `<tr class="${state.pipeline===p.id?'sel':''}"><td><b>${p.label}</b></td><td class="mono">${p.flow}</td><td><div>${p.summary}</div><div class="muted" style="font-size:11px;margin-top:2px">适合：${p.bestFor}</div></td></tr>`).join("")}</tbody>
         </table>
         <div class="info-strip muted" style="font-size:11.5px">
-          <b style="color:var(--fg)">门禁如何工作（不自动跑测试）：</b>计划检查校验任务格式/范围；架构评审（任一 medium/high 风险触发）由模型看任务清单快速评审，不读代码不跑测试；任务完成校验只检查任务都已合并；验收确认在关键节点/全自动模式下自动通过。存在高风险任务、policy.redteam 或自治度 ≥L3 时还会触发「红队评审」门禁（非测试套件），当前桌面端不会自动执行该门禁，触发后会停在「等待评审」。
+          <b style="color:var(--fg)">门禁如何工作：</b>代码任务在合并前已按各自 verifyLevel 通过 VerificationEngine 自动检查（失败带诊断重试最多 3 次）。计划阶段含计划检查、架构评审（medium/high 风险触发，只读工具审阅）、计划审批；验证阶段含任务完成校验、条件触发的红队评审（自动执行：held 放行、uncertain 转人工确认卡、breached 记发现项并暂停任务）和验收确认（关键节点/全自动模式自动通过）。评审异常会暂停并说明原因，点「继续」重试，绝不静默放行。
         </div>
       ` : state.guideTab === "confirm" ? `
         <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px">
@@ -255,7 +255,7 @@ function renderGuide() {
         <div class="muted" style="font-size:11.5px;margin-bottom:8px">这是「验证」页与验证引擎（forge verify）实际执行的检查阶梯：</div>
         ${VERIFY_LEVELS.map(l => `<div class="lvl-row ${state.selectedVerify===l.value?'sel':''}" style="cursor:default"><span class="lvl-badge">${l.value}</span><div><b style="font-size:12px">${l.title}</b><div class="mono faint" style="font-size:10.5px">${esc(l.cap)}</div><div class="muted" style="font-size:11.5px;margin-top:2px">${l.desc}</div></div></div>`).join("")}
         <div class="info-strip muted" style="font-size:11.5px">
-          <b style="color:var(--fg)">关于任务卡上的「验证要求 L1–L5」（verifyLevel）：</b>它只用于计划检查（1–5、高风险须 ≥L3），任务完成后不会自动按它调用验证引擎；流水线的「验证」阶段也只查任务合并状态与评审/确认门禁，<b>不会自动跑测试</b>。需要真实跑检查请前往左侧「验证」页（或 CLI forge verify），或要求 worker 在任务中执行测试命令。
+          <b style="color:var(--fg)">关于任务卡上的「验证要求 L1–L5」（verifyLevel）：</b>它是该任务的合并前自动验证级别。worker 完成后、合并前，系统自动调用 VerificationEngine 按该等级与项目路径规则执行真实检查；未通过拒绝合并、携带诊断自动重试（最多自动 3 次后暂停）。也可前往左侧「验证」页手动运行任意 L1–L5。
         </div>
       `}
     </div>

@@ -341,19 +341,30 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                     }
                 }
                 "paused" | "cancelled" => events.push(MissionEvent::MissionResumed),
-                "running" if s.stages.iter().any(|st| st.kind == "plan" && (st.status == "gating" || st.status == "running")) =>
+                "running"
+                    if s.stages.iter().any(|st| {
+                        st.kind == "plan" && (st.status == "gating" || st.status == "running")
+                    }) =>
                 {
                     let in_human_plan_gate = s.gates.iter().any(|g| {
                         matches!(g.status.as_str(), "waiting_human" | "waiting_review")
-                            && s.stages.iter().any(|st| st.id == g.stage_id && st.kind == "plan")
+                            && s.stages
+                                .iter()
+                                .any(|st| st.id == g.stage_id && st.kind == "plan")
                     });
                     if in_human_plan_gate {
                         // User gave plan revision feedback during approval: answer that gate
                         // and reopen planning with the feedback included.
                         for item in &s.inbox {
                             if item.status == "open" {
-                                if let Some(gid) = item.payload.get("gateId").and_then(|v| v.as_str()) {
-                                    if let Some(g) = s.gates.iter().find(|g| g.id == gid && g.status == "waiting_human") {
+                                if let Some(gid) =
+                                    item.payload.get("gateId").and_then(|v| v.as_str())
+                                {
+                                    if let Some(g) = s
+                                        .gates
+                                        .iter()
+                                        .find(|g| g.id == gid && g.status == "waiting_human")
+                                    {
                                         events.push(MissionEvent::GateFinished {
                                             gate_id: g.id.clone(),
                                             status: "passed".to_string(),
@@ -382,7 +393,11 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                     objective: text.to_string(),
                 }),
                 "running" => {
-                    for a in s.attempts.iter().filter(|a| matches!(a.status.as_str(), "queued" | "running")) {
+                    for a in s
+                        .attempts
+                        .iter()
+                        .filter(|a| matches!(a.status.as_str(), "queued" | "running"))
+                    {
                         events.push(MissionEvent::AttemptSteered {
                             attempt_id: a.id.clone(),
                             message: text.to_string(),
@@ -461,7 +476,8 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                 ];
                 for item in &s.inbox {
                     if item.status == "open"
-                        && item.payload.get("gateId").and_then(|v| v.as_str()) == Some(gate_id.as_str())
+                        && item.payload.get("gateId").and_then(|v| v.as_str())
+                            == Some(gate_id.as_str())
                     {
                         events.push(MissionEvent::InboxAnswered {
                             item_id: item.id.clone(),
@@ -502,7 +518,8 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                 ];
                 for item in &s.inbox {
                     if item.status == "open"
-                        && item.payload.get("gateId").and_then(|v| v.as_str()) == Some(gate_id.as_str())
+                        && item.payload.get("gateId").and_then(|v| v.as_str())
+                            == Some(gate_id.as_str())
                     {
                         events.push(MissionEvent::InboxAnswered {
                             item_id: item.id.clone(),
@@ -572,14 +589,22 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                     {
                         Ok(Vec::new())
                     } else {
-                        Ok(vec![MissionEvent::InboxOpened {
-                            item: InboxSeed {
-                                id: item_id,
-                                kind: "escalation".to_string(),
-                                blocking: true,
-                                payload: json!({"gateId": gate_id, "escalations": review.escalations}),
+                        // Transition to waiting_human (like redteam WaitingHuman) so the human's
+                        // Inbox decision can be applied via Command::DecideGate; leaving the gate
+                        // in waiting_review made every Inbox answer fail validation.
+                        Ok(vec![
+                            MissionEvent::GateWaitingHuman {
+                                gate_id: gate_id.clone(),
                             },
-                        }])
+                            MissionEvent::InboxOpened {
+                                item: InboxSeed {
+                                    id: item_id,
+                                    kind: "escalation".to_string(),
+                                    blocking: true,
+                                    payload: json!({"gateId": gate_id, "escalations": review.escalations}),
+                                },
+                            },
+                        ])
                     }
                 }
                 Verdict::Revise(blockers) => Ok(vec![

@@ -9,6 +9,7 @@ use forge_tools::WritePolicy;
 use serde_json::{json, Value};
 
 use super::decide::Command;
+use super::review;
 use super::approval::{self, MissionApprovalGate, MissionWriteGuard};
 use super::service::MissionService;
 use super::state::MissionState;
@@ -102,15 +103,27 @@ pub fn schedule(forge: &Arc<Forge>, state: &MissionState) {
             let _worker_guard = WorkerGuard::enter(&mission_id);
             let svc = MissionService::new(&forge_c);
             if let Err(err) = run_attempt(forge_c.clone(), mission_id.clone(), attempt_id.clone()).await {
-                let _ = svc.execute(
-                    &mission_id,
-                    Command::FailAttempt {
-                        attempt_id: attempt_id.clone(),
-                        reason: err.chars().take(240).collect::<String>(),
-                    },
-                    "runner",
-                    None,
-                );
+                let still_active = svc
+                    .state(&mission_id)
+                    .ok()
+                    .and_then(|st| {
+                        st.attempts
+                            .into_iter()
+                            .find(|a| a.id == attempt_id)
+                            .map(|a| st.status == "running" && matches!(a.status.as_str(), "queued" | "running"))
+                    })
+                    .unwrap_or(false);
+                if still_active {
+                    let _ = svc.execute(
+                        &mission_id,
+                        Command::FailAttempt {
+                            attempt_id: attempt_id.clone(),
+                            reason: err.chars().take(240).collect::<String>(),
+                        },
+                        "runner",
+                        None,
+                    );
+                }
             }
             approval::release_for_attempt(&mission_id, &attempt_id);
             RUNNING.lock().unwrap().remove(&attempt_id);
@@ -121,7 +134,7 @@ pub fn schedule(forge: &Arc<Forge>, state: &MissionState) {
     }
 }
 
-fn trace(forge: &Forge, mission_id: &str, attempt_id: &str, kind: &str, tool: Option<&str>, text: &str) {
+pub(super) fn trace(forge: &Forge, mission_id: &str, attempt_id: &str, kind: &str, tool: Option<&str>, text: &str) {
     let text: String = text.chars().take(2000).collect();
     let _ = forge
         .storage
@@ -133,7 +146,7 @@ fn recent_messages(state: &MissionState) -> String {
     list.iter().map(|m| format!("- {}", m.text)).collect::<Vec<_>>().join("\n")
 }
 
-fn tool_detail(params: &Value) -> String {
+pub(super) fn tool_detail(params: &Value) -> String {
     let name = event_field(params, "name");
     let args = params.get("arguments").cloned().unwrap_or(Value::Null);
     crate::summarize_args(name, &args).chars().take(180).collect()
@@ -235,12 +248,20 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         let convo = recent_messages(&state);
         let convo_block = if convo.is_empty() { String::new() } else { format!("\n\n[User conversation / follow-up instructions]\n{convo}") };
         let system_prompt = format!(
-            "You are a Forge Mission worker executing task {}.\nObjective: {}\nTask card: {}\nRules:\n- Only modify files matching the write scope: {}.\n- Read files before editing; use write_file/edit_file to make changes.\n- When finished, reply with a concise summary of the changes. Do not ask questions.{}{}\n",
-            task.id, task.card.objective, card_json, scope, context, convo_block
+            "You are a Forge Mission worker executing task {}.\nObjective: {}\nTask card: {}\nRules:\n- Only modify files matching the write scope: {}.\n- Read files before editing; use write_file/edit_file to make changes.\n- Task verifyLevel is L{}: before merging, Forge automatically runs VerificationEngine at L{} on the project. If it fails, your attempt is rejected and retried. Ensure the code compiles and passes tests.\n- When finished, reply with a concise summary of the changes. Do not ask questions.{}{}\n",
+            task.id,
+            task.card.objective,
+            card_json,
+            scope,
+            super::verification::clamp_level(task.card.verify_level),
+            super::verification::clamp_level(task.card.verify_level),
+            context,
+            convo_block
         );
+        let prior_failures = super::verification::prior_failure_prompt(&state, &task.id, &attempt_id);
         let user_prompt = format!(
-            "Execute task {}: {}\nWrite scope: {}.",
-            task.id, task.card.objective, scope
+            "Execute task {}: {}\nWrite scope: {}.{}",
+            task.id, task.card.objective, scope, prior_failures
         );
         let spec = SessionSpec {
             session_id: session_id.clone(),
@@ -362,11 +383,101 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
                 return Err(err);
             }
         };
-        trace(&forge, &mission_id, &attempt_id, "status", None, "Agent 已完成，正在提交结果");
         let verification_only = forge_mission::guard::is_verification_only(&task.card);
         if changed.is_empty() && !verification_only {
             return Err("worker produced no file changes".into());
         }
+
+        // Pre-merge VerificationEngine gate at the task's verifyLevel (shift-left; runs outside mission lock).
+        if super::verification::auto_verify_enabled(&state) && (!changed.is_empty() || verification_only) {
+            let lvl = super::verification::clamp_level(task.card.verify_level);
+            trace(
+                &forge,
+                &mission_id,
+                &attempt_id,
+                "status",
+                None,
+                &format!("Agent 已完成，正在运行 L{lvl} 合并前自动验证…"),
+            );
+            match super::verification::verify_changes(
+                &forge,
+                &workspace,
+                project.id.as_str(),
+                task.card.verify_level,
+                &changed,
+            )
+            .await
+            {
+                Ok(vout) => {
+                    trace(&forge, &mission_id, &attempt_id, "status", None, &vout.summary);
+                    // User may have paused/cancelled/rolled back while verification ran — never act on stale state.
+                    let fresh = svc.state(&mission_id)?;
+                    let attempt_running = fresh.attempts.iter().any(|a| a.id == attempt_id && a.status == "running");
+                    if fresh.status != "running" || !attempt_running {
+                        return Ok(());
+                    }
+                    if vout.ran_checks && !vout.passed {
+                        let next = svc.execute(
+                            &mission_id,
+                            Command::FailAttempt {
+                                attempt_id: attempt_id.clone(),
+                                reason: vout.failure_reason.clone(),
+                            },
+                            "runner",
+                            None,
+                        )?;
+                        if super::verification::task_stopped_retrying(&next, &task.id) {
+                            trace(&forge, &mission_id, &attempt_id, "status", None, "多次自动验证未通过，已暂停任务等待人工处理");
+                            let _ = svc.execute(
+                                &mission_id,
+                                Command::Pause {
+                                    reason: Some(format!(
+                                        "任务 {} 自动验证多次未通过（最后失败：{}），已暂停。可回滚到计划/执行阶段调整或补充指令后继续",
+                                        task.id, vout.summary
+                                    )),
+                                },
+                                "runner",
+                                None,
+                            );
+                        } else {
+                            trace(&forge, &mission_id, &attempt_id, "status", None, "验证未通过，已退回任务并携带错误诊断自动重试");
+                        }
+                        return Ok(());
+                    }
+                }
+                Err(verr) => {
+                    // Verification infrastructure/config error (e.g. broken project.toml), not worker code fault:
+                    // end current attempt and pause so a queued retry only runs when the user resumes.
+                    trace(&forge, &mission_id, &attempt_id, "status", None, &format!("自动验证执行异常：{verr}"));
+                    let fresh = svc.state(&mission_id)?;
+                    let attempt_active = fresh.attempts.iter().any(|a| a.id == attempt_id && matches!(a.status.as_str(), "running" | "queued"));
+                    if fresh.status == "running" && attempt_active {
+                        let _ = svc.execute(
+                            &mission_id,
+                            Command::FailAttempt {
+                                attempt_id: attempt_id.clone(),
+                                reason: format!("verification failed to execute engine checks (infrastructure, retry after fix): {}", verr.chars().take(300).collect::<String>()),
+                            },
+                            "runner",
+                            None,
+                        );
+                        let after_fail = svc.state(&mission_id).unwrap_or(fresh);
+                        if after_fail.status == "running" {
+                            let _ = svc.execute(
+                                &mission_id,
+                                Command::Pause {
+                                    reason: Some(format!("自动验证配置/执行异常（{verr}）。已暂停，请检查 .agent/project.toml 或验证环境后点击「继续」重试")),
+                                },
+                                "runner",
+                                None,
+                            );
+                        }
+                    }
+                    return Ok(());
+                }
+            }
+        }
+        trace(&forge, &mission_id, &attempt_id, "status", None, "验证检查完成，正在提交并合并结果");
         let summary: String = run.text.trim().chars().take(400).collect();
         svc.execute(
             &mission_id,
@@ -475,13 +586,10 @@ fn spawn_planner_with_key(
 }
 
 fn maybe_review(forge: &Arc<Forge>, state: &MissionState) {
-    if forge_mission::pipeline::confirm_mode(state) == "strict" {
-        return;
-    }
     for gate in state
         .gates
         .iter()
-        .filter(|g| g.status == "waiting_review" && g.name == "architect_review")
+        .filter(|g| g.status == "waiting_review" && matches!(g.name.as_str(), "architect_review" | "redteam"))
     {
         let key = gate.id.clone();
         if !REVIEWERS.lock().unwrap().insert(key.clone()) {
@@ -490,25 +598,26 @@ fn maybe_review(forge: &Arc<Forge>, state: &MissionState) {
         let forge_c = forge.clone();
         let mid = state.id.clone();
         let gid = gate.id.clone();
+        let gate_name = gate.name.clone();
         tokio_rt().spawn(async move {
             let _worker_guard = WorkerGuard::enter(&mid);
             let svc = MissionService::new(&forge_c);
-            if let Err(err) = run_review(&forge_c, &mid, &gid).await {
-                trace(&forge_c, &mid, &gid, "status", None, &format!("自动评审完成（{err}）"));
-                let _ = svc.execute(
-                    &mid,
-                    Command::SubmitReview {
-                        gate_id: gid,
-                        review: forge_mission::judge::ReviewInput {
-                            checks_completed: vec!["cards".into(), "contracts".into(), "scope".into()],
-                            findings: vec![],
-                            escalations: vec![],
-                        },
-                        decided_by: "reviewer".into(),
-                    },
-                    "reviewer",
-                    None,
-                );
+            if let Err(err) = review::run_review_gate(&forge_c, &mid, &gid, &gate_name).await {
+                trace(&forge_c, &mid, &gid, "status", None, &format!("自动评审未完成：{}", err.chars().take(180).collect::<String>()));
+                // Never fake-approve on error; pause with reason so user can Resume to retry cleanly.
+                if let Ok(st) = svc.state(&mid) {
+                    let still_waiting = st.gates.iter().any(|g| g.id == gid && g.status == "waiting_review");
+                    if st.status == "running" && still_waiting {
+                        let _ = svc.execute(
+                            &mid,
+                            Command::Pause {
+                                reason: Some(review::review_pause_reason(&gate_name, &err)),
+                            },
+                            "reviewer",
+                            None,
+                        );
+                    }
+                }
             }
             REVIEWERS.lock().unwrap().remove(&key);
             if let Ok(st) = svc.state(&mid) {
@@ -516,69 +625,6 @@ fn maybe_review(forge: &Arc<Forge>, state: &MissionState) {
             }
         });
     }
-}
-
-async fn run_review(forge: &Arc<Forge>, mission_id: &str, gate_id: &str) -> Result<(), String> {
-    let svc = MissionService::new(forge);
-    let state = svc.state(mission_id)?;
-    let projects = forge.storage.list_projects().map_err(|e| e.to_string())?;
-    let project = projects
-        .into_iter()
-        .find(|p| p.id.as_str() == state.project_id)
-        .ok_or_else(|| "project not found".to_string())?;
-    let cards: Vec<String> = state
-        .tasks
-        .iter()
-        .filter(|t| !matches!(t.status.as_str(), "stale" | "superseded" | "merged"))
-        .map(|t| format!("- {}: {} (scope: {}, deps: {:?})", t.id, t.card.objective, t.card.write_scope.join(","), t.card.depends_on))
-        .collect();
-    let review_id = format!("review-{}-{}", mission_id, crate::now_ms());
-    let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
-    let profile = resolve_execution(&settings, Some(&state.policy), None, None);
-    let spec = SessionSpec {
-        session_id: review_id.clone(),
-        workspace_id: "workspace-local".into(),
-        cwd: project.root.clone(),
-        system_prompt: "You are a pragmatic software architect. Review a task DAG for obvious contract, scope overlap or missing dependency blockers. Reply ONLY with compact JSON: {\"ok\": true|false}. Approve reasonable plans.".into(),
-        model: profile.model,
-        thinking_level: Some("low".into()),
-        skills: vec![],
-        tools: vec![],
-        persistence: None,
-    };
-    let prompt = format!("Goal: {}\nTasks:\n{}", state.objective, cards.join("\n"));
-    trace(forge, mission_id, gate_id, "status", None, "正在进行架构评审…");
-    let _ = run_prompt_session(
-        &forge.data_dir,
-        spec,
-        &format!("inv-{review_id}"),
-        &prompt,
-        Vec::new(),
-        Duration::from_secs(45),
-        |_, _, _| LoopControl::Continue,
-        |_| match svc.state(mission_id) {
-            Ok(st) if st.status == "running" => None,
-            _ => Some(LoopControl::Fail("mission not running".into())),
-        },
-    )
-    .await?;
-    let review = forge_mission::judge::ReviewInput {
-        checks_completed: vec!["cards".into(), "contracts".into(), "scope".into()],
-        findings: vec![],
-        escalations: vec![],
-    };
-    svc.execute(
-        mission_id,
-        Command::SubmitReview {
-            gate_id: gate_id.to_string(),
-            review,
-            decided_by: "reviewer".into(),
-        },
-        "reviewer",
-        None,
-    )?;
-    trace(forge, mission_id, gate_id, "status", None, "架构评审已通过");
-    Ok(())
 }
 
 async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String, is_delta: bool) -> Result<(), String> {
@@ -640,10 +686,7 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String, is
                 workspace.display()
             )
         };
-        let tools: Vec<String> = forge_tools::session_tool_names(false)
-            .into_iter()
-            .filter(|n| !matches!(n.as_str(), "write_file" | "edit_file" | "replace_symbol_body" | "run_command" | "screenshot" | "web_search" | "mcp_call"))
-            .collect();
+        let tools: Vec<String> = review::readonly_tools();
         let spec = SessionSpec {
             session_id: session_id.clone(),
             workspace_id: "workspace-local".into(),

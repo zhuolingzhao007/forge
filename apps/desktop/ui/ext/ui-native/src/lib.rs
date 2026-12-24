@@ -207,6 +207,10 @@ pub(crate) fn tool_router() -> &'static Arc<SessionToolRouter> {
 }
 
 pub(crate) async fn shared_runtime(data_dir: &Path) -> Result<Arc<PiRuntime>, String> {
+    #[cfg(test)]
+    if let Some(rt) = test_runtimes().lock().unwrap().get(data_dir).cloned() {
+        return Ok(rt);
+    }
     static RT: OnceLock<tokio::sync::Mutex<Option<(PathBuf, Arc<PiRuntime>)>>> = OnceLock::new();
     let lock = RT.get_or_init(|| tokio::sync::Mutex::new(None));
     let mut guard = lock.lock().await;
@@ -228,6 +232,46 @@ pub(crate) async fn shared_runtime(data_dir: &Path) -> Result<Arc<PiRuntime>, St
     runtime.initialize(env!("CARGO_PKG_VERSION")).await.map_err(|e| e.to_string())?;
     *guard = Some((data_dir.to_path_buf(), runtime.clone()));
     Ok(runtime)
+}
+
+#[cfg(test)]
+static TEST_RUNTIMES: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, Arc<PiRuntime>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+#[cfg(test)]
+fn test_runtimes() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, Arc<PiRuntime>>> {
+    &TEST_RUNTIMES
+}
+
+/// Test-only per-data_dir runtime override. Never touches FORGE_RUNTIME_DIR env or the
+/// production shared runtime slot, so concurrent tests stay isolated.
+#[cfg(test)]
+pub(crate) struct TestRuntimeCleanup {
+    data_dir: PathBuf,
+}
+
+#[cfg(test)]
+impl Drop for TestRuntimeCleanup {
+    fn drop(&mut self) {
+        test_runtimes().lock().unwrap().remove(&self.data_dir);
+    }
+}
+
+#[cfg(test)]
+pub(crate) async fn install_test_runtime(data_dir: &Path, rt_dir: &Path) -> Result<TestRuntimeCleanup, String> {
+    let runtime = Arc::new(
+        PiRuntime::new(RuntimeOptions {
+            runtime_dir: rt_dir.to_path_buf(),
+            agent_dir: forge_pi_dir(data_dir),
+            tool_handler: tool_router().clone(),
+            stderr_prefix: "pi-test".into(),
+        })
+        .map_err(|e| e.to_string())?,
+    );
+    runtime.initialize(env!("CARGO_PKG_VERSION")).await.map_err(|e| e.to_string())?;
+    test_runtimes().lock().unwrap().insert(data_dir.to_path_buf(), runtime);
+    Ok(TestRuntimeCleanup { data_dir: data_dir.to_path_buf() })
 }
 
 pub(crate) fn crate_root() -> PathBuf {

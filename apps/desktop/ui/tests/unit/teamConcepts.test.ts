@@ -45,11 +45,13 @@ describe("team concept guides match kernel semantics", () => {
     expect(CONFIRM_MODE_GUIDE.find((c) => c.value === "auto")!.desc).toContain("自动通过所有人工门禁");
   });
 
-  test("verification notes state accurately that team stages do not run VerificationEngine", () => {
-    expect(TASK_VERIFY_NOTE_SHORT).toContain("不会自动跑测试");
-    expect(TASK_VERIFY_NOTE_SHORT).not.toContain("统一把关");
-    expect(GATE_FLOW_NOTE).toContain("不会自动调用 L1–L5 验证引擎");
-    expect(REDTEAM_GATE_NOTE).toContain("停在「等待评审」");
+  test("verification notes accurately describe pre-merge engine checks and redteam handling", () => {
+    expect(TASK_VERIFY_NOTE_SHORT).toContain("合并前");
+    expect(TASK_VERIFY_NOTE_SHORT).toContain("VerificationEngine");
+    expect(TASK_VERIFY_NOTE_SHORT).not.toContain("不会自动跑测试");
+    expect(GATE_FLOW_NOTE).toContain("verifyLevel");
+    expect(REDTEAM_GATE_NOTE).toContain("uncertain");
+    expect(REDTEAM_GATE_NOTE).toContain("绝不静默放行");
     expect(gateNameLabel("redteam")).toBe("红队评审");
   });
 

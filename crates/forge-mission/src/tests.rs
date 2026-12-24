@@ -545,14 +545,67 @@ fn w3_review_gate_submit_verdicts() {
             .find(|g| g.name == "architect_review")
             .unwrap()
             .status,
-        "waiting_review"
+        "waiting_human"
     );
     assert_eq!(waiting.inbox.len(), 1);
-    let approved = svc
+    // Human answers the escalated review through standard Inbox answer -> DecideGate.
+    let inbox_id = waiting.inbox[0].id.clone();
+    api::dispatch(
+        svc.forge(),
+        "/mission/inbox/answer",
+        &json!({"id": id, "inboxId": inbox_id, "decision": "pass"}),
+    )
+    .unwrap();
+    let approved = svc.state(&id).unwrap();
+    assert_eq!(
+        approved
+            .gates
+            .iter()
+            .find(|g| g.name == "architect_review")
+            .unwrap()
+            .status,
+        "passed"
+    );
+    assert_eq!(
+        approved
+            .inbox
+            .iter()
+            .find(|i| i.id == inbox_id)
+            .map(|i| i.status.as_str()),
+        Some("answered")
+    );
+    let plan_gate = approved
+        .gates
+        .iter()
+        .find(|g| g.name == "plan_approval")
+        .unwrap();
+    assert_eq!(plan_gate.status, "waiting_human");
+
+    // Warning findings (non-blocking) still approve the review gate.
+    let idw = create(&svc, 1, None);
+    svc.execute(
+        &idw,
+        Command::AddTasks {
+            plan_version: 1,
+            tasks: vec![medium_task("T1", &[], &["src/a/**"])],
+        },
+        "kernel",
+        None,
+    )
+    .unwrap();
+    let stw = svc.execute(&idw, Command::Start, "user", None).unwrap();
+    let rgw = stw
+        .gates
+        .iter()
+        .find(|g| g.name == "architect_review")
+        .unwrap()
+        .id
+        .clone();
+    let warned = svc
         .execute(
-            &id,
+            &idw,
             Command::SubmitReview {
-                gate_id: review_gate.id.clone(),
+                gate_id: rgw,
                 review: ReviewInput {
                     checks_completed: vec!["cards".into(), "contracts".into(), "scope".into()],
                     findings: vec![ReviewFinding {
@@ -569,7 +622,7 @@ fn w3_review_gate_submit_verdicts() {
         )
         .unwrap();
     assert_eq!(
-        approved
+        warned
             .gates
             .iter()
             .find(|g| g.name == "architect_review")
@@ -577,12 +630,6 @@ fn w3_review_gate_submit_verdicts() {
             .status,
         "passed"
     );
-    let plan_gate = approved
-        .gates
-        .iter()
-        .find(|g| g.name == "plan_approval")
-        .unwrap();
-    assert_eq!(plan_gate.status, "waiting_human");
 
     // Revise path fails mission
     let id2 = create(&svc, 1, None);

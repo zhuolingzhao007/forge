@@ -20,7 +20,7 @@ export const PIPELINE_GUIDE: PipelineGuideItem[] = [
   {
     id: "quick",
     label: "快速",
-    summary: "跳过独立验证阶段，出计划后直接并行实现并交付，链路最短。",
+    summary: "不含独立「验证」阶段与验收确认环节，链路最短；代码合并前仍按 verifyLevel 自动跑引擎检查。",
     flow: "计划 → 执行 → 交付",
     bestFor: "小改动、目标一句话能说清、希望尽快拿到结果的任务。",
   },
@@ -79,7 +79,7 @@ export const CONFIRM_MODE_GUIDE: ConfirmModeGuideItem[] = [
     title: "全自动执行",
     badge: "省心",
     autoLevel: 3,
-    desc: "自动通过所有人工门禁（含计划审批与验收确认），按流水线连续推进，人工确认环节不再打断你。",
+    desc: "自动通过所有人工门禁（含计划审批与验收确认），并按 verifyLevel 自动跑合并前验证与评审门禁；验证失败会自动重试或暂停找你。",
   },
   {
     value: "strict",
@@ -114,7 +114,7 @@ export const AUTONOMY_GUIDE: AutonomyGuideItem[] = [
   {
     level: 3,
     title: "L3 · 高自治（含红队）",
-    summary: "对应「全自动执行」新建时推导的自治度。含 L2 的自动恢复与计划调整能力；也是自动触发器允许的最高自治度。注意：自治度 ≥L3 会触发红队评审门禁（见流程模板页签说明）。",
+    summary: "对应「全自动执行」新建时推导的自治度。含 L2 的自动恢复与计划调整能力；验证阶段包含自动执行的红队评审（自治度 ≥L3 触发）。也是自动触发器允许的最高自治度。",
   },
   {
     level: 4,
@@ -133,13 +133,13 @@ export function autonomyShortLabel(level: number): string {
 
 /** Short note shown under task-card verifyLevel chips. */
 export const TASK_VERIFY_NOTE_SHORT =
-  "验证要求 L1–L5 是计划为单个任务声明的期望深度，当前只用于计划检查（范围 1–5、高风险任务必须 ≥ L3），任务完成后不会自动按它调用验证引擎；流水线的「验证」阶段也只查任务合并状态与评审/确认门禁，不会自动跑测试。需要真实跑检查：可在左侧「验证」页手动运行 L1–L5（或 CLI forge verify），或要求 worker 在任务中执行测试命令。";
+  "验证要求 L1–L5 是该任务的合并前自动验证级别：worker 完成后、合并前，系统会调用验证引擎（VerificationEngine）按该等级并叠加项目 .agent/project.toml 路径规则执行真实检查；未通过会拒绝合并并携带编译/测试诊断自动重试（最多自动尝试 3 次，仍不通过则暂停任务等人处理）。代码只有通过检查才能合并。也可在「验证」页手动运行任意 L1–L5。";
 
 export const GATE_FLOW_NOTE =
-  "计划阶段：计划检查（校验任务格式/范围/依赖）→ 架构评审（有任一 medium/high 风险任务时触发，模型仅看任务清单做快速评审，不读代码不跑测试）→ 计划审批。验证阶段：任务完成校验（只检查所有任务状态已合并）→ 红队评审（条件触发）→ 验收确认（在「关键节点确认」和「全自动执行」模式下自动通过）。整个团队流水线不会自动调用 L1–L5 验证引擎执行测试命令。";
+  "计划阶段：计划检查（校验任务格式/范围/依赖）→ 架构评审（有 medium/high 风险任务时触发，模型用只读工具审阅任务清单与契约范围）→ 计划审批。代码任务在进入验证阶段前，合并时已逐个通过各自 verifyLevel 的 VerificationEngine 自动检查。验证阶段门禁依次为：任务完成校验（确认任务均已通过检查并合并）→ 红队评审（条件触发）→ 验收确认（在「关键节点确认」和「全自动执行」模式下自动通过）。";
 
 export const REDTEAM_GATE_NOTE =
-  "红队门禁提醒：当存在任一高风险（high）任务、policy.redteam=true 或自治度 ≥L3 时，验证阶段会触发「红队评审」门禁（评审门禁，非测试套件）。当前桌面端不会自动执行这道门禁（runner 只自动驱动架构评审），触发后会停在「等待评审」；如遇卡住可先暂停、取消或回滚该任务。";
+  "红队评审说明：当存在任一高风险（high）任务、policy.redteam=true 或自治度 ≥L3 时触发，由系统自动执行（红队模型用只读工具检查代码后提交结构化报告）：全部 held 自动放行；有 uncertain 会转成下方人工确认卡片；发现 breached 突破会记入「发现项」并暂停任务，等你回滚或补充指令后修复。若自动评审执行异常（如模型超时/输出损坏），任务会暂停并给出原因，点击「继续」即可重试评审，绝不静默放行。";
 
 export const VERIFY_RULES_NOTE =
-  "优先执行 .agent/project.toml 中 [[commands]] 声明对应 capability 的命令，未声明时用内置语言命令；[[verification.rules]] 可按变更文件路径强制抬升最低等级（如契约文件 → L4）。";
+  "优先执行 .agent/project.toml 中 [[commands]] 声明对应 capability 的命令，未声明时用内置语言命令；[[verification.rules]] 可按变更文件路径强制抬升最低等级（如契约文件 → L4）。团队任务的合并前自动验证也走同一套规则。";
