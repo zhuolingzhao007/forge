@@ -33,9 +33,9 @@ describe("Evolution Center", () => {
     const { mock, app } = await openEvolution(EMPTY_EVOLUTION);
     await waitText(app, "还没有改进机会");
     expect(textIncludes(app, "改进机会 (OPPORTUNITIES)")).toBe(true);
-    expect(textIncludes(app, "候选提案 (PROPOSALS)")).toBe(true);
-    expect(textIncludes(app, "晋升效果 (EFFECTIVENESS)")).toBe(true);
-    expect(textIncludes(app, "还没有晋升记录")).toBe(true);
+    expect(textIncludes(app, "配置与策略提案")).toBe(true);
+    expect(textIncludes(app, "采纳效果与回滚")).toBe(true);
+    expect(textIncludes(app, "还没有采纳记录")).toBe(true);
     expect(textIncludes(app, "没有生效中的版本指针")).toBe(true);
     expect(textIncludes(app, "暂无晋升记录")).toBe(true);
     expect(textIncludes(app, "0 条待处理机会 · 0 个待验证候选 · 0 个激活指针")).toBe(true);
@@ -51,7 +51,11 @@ describe("Evolution Center", () => {
     const { app } = await openEvolution(evolutionRoutes());
     await waitText(app, "复用重复命令的结果");
     await waitText(app, "同一文件不重复整读");
+    expect(app.shows("id:record-sample-exp-eval-1")).toBe(false);
+    expect(app.shows("id:create-exp-prop-skill-1")).toBe(false);
+    await app.press("id:exp-advanced-prop-config-1");
     await waitText(app, "f1 · baseline · 通过 · 1000 ms");
+    expect(textIncludes(app, "点击按钮不会在你的代码上执行测试")).toBe(true);
 
     // Header summary and KPIs.
     expect(textIncludes(app, "2 条待处理机会 · 2 个待验证候选 · 3 个激活指针")).toBe(true);
@@ -83,7 +87,6 @@ describe("Evolution Center", () => {
     // Actions: validated proposal offers "通过"; unvalidated offers the override path.
     expect(app.shows("id:promote-prop-config-1")).toBe(true);
     expect(app.shows("id:promote-prop-skill-1")).toBe(true);
-    expect(app.shows("id:create-exp-prop-skill-1")).toBe(true);
     expect(app.shows("id:record-sample-exp-eval-1")).toBe(true);
     expect(app.shows("id:compare-exp-exp-eval-1")).toBe(true);
     // Skill and context_policy proposals have candidates; the promoted one has no action.
@@ -93,9 +96,9 @@ describe("Evolution Center", () => {
     // Effectiveness rows.
     expect(textIncludes(app, "改善")).toBe(true);
     expect(textIncludes(app, "变差")).toBe(true);
-    expect(textIncludes(app, "晋升前 1.00 次/运行（4/4） → 晋升后 0.20 次/运行（1/5） · -80%")).toBe(true);
-    expect(textIncludes(app, "晋升前 0.50 次/运行（2/4） → 晋升后 2.50 次/运行（5/2） · +400%")).toBe(true);
-    expect(textIncludes(app, "注入 3 次")).toBe(true);
+    expect(textIncludes(app, "采纳前 1.00 次/观测运行（4/4） → 采纳后 0.20 次/观测运行（1/5） · -80%")).toBe(true);
+    expect(textIncludes(app, "采纳前 0.50 次/观测运行（2/4） → 采纳后 2.50 次/观测运行（5/2） · +400%")).toBe(true);
+    expect(textIncludes(app, "相关性指标而非严格因果证明")).toBe(true);
     expect(textIncludes(app, "建议回滚")).toBe(true);
 
     // Active revisions + promotions.
@@ -148,7 +151,7 @@ describe("Evolution Center", () => {
     await app.press("id:evolution-auto");
     await app.waitUntil(() => mock.count("/evolution/auto_evolve") >= 1);
     expect(mock.last("/evolution/auto_evolve")!.body).toEqual({ use_model: false });
-    await waitText(app, "自动进化：暂无可提炼的新机会");
+    await waitText(app, "本次没有生成新提案");
 
     // Model drafted proposals.
     mock.set("/evolution/auto_evolve", {
@@ -159,7 +162,20 @@ describe("Evolution Center", () => {
     await app.press("id:evolution-use-model");
     await waitText(app, "模型提炼：开");
     await app.press("id:evolution-auto");
-    await waitText(app, "自动进化生成 1 个待验证候选（模型提炼）");
+    await waitText(app, "生成 1 个待审提案（模型提炼）");
+    mock.set("/evolution/auto_evolve", {
+      report: {
+        scanned_opportunities: 2,
+        open_opportunities: 2,
+        created_proposals: [],
+        skipped_kinds: ["k"],
+        skip_reasons: [{ kind: "k", reason: "cooldown", detail: "cooling" }],
+      },
+      drafted_by: "rule",
+      model_error: null,
+    });
+    await app.press("id:evolution-auto");
+    await waitText(app, "冷却期/无新观测 1 类");
     expect(mock.last("/evolution/auto_evolve")!.body).toEqual({ use_model: true });
 
     // Model failure falls back to deterministic rules and reports it.
@@ -169,7 +185,7 @@ describe("Evolution Center", () => {
       model_error: "planner timed out",
     });
     await app.press("id:evolution-auto");
-    await waitText(app, "自动进化：暂无可提炼的新机会（模型回退：规则）");
+    await waitText(app, "本次没有生成新提案（模型回退：规则）");
   });
 
   test("validated promotion promotes directly while unvalidated requires a recorded override reason", async () => {
@@ -183,12 +199,15 @@ describe("Evolution Center", () => {
     expect(direct.proposal_id).toBe("prop-config-1");
     expect(direct.approved_by).toBe("本地用户");
     expect(direct.force).toBeUndefined();
-    await waitText(app, "已晋升");
+    await waitText(app, "已采纳生效");
 
-    // Unvalidated proposal → override form; confirm is disabled without a reason.
+    // Unvalidated proposal → review form prefilled with editable reason; clearing reason disables confirm.
     await app.press("id:promote-prop-skill-1");
     await app.waitFor("id:evolution-override-reason");
     expect(app.shows("id:evolution-override-reason")).toBe(true);
+    expect(app.enabled("id:evolution-override-confirm")).toBe(true);
+    expect(String(app.value("id:evolution-override-reason"))).toContain("人工审阅");
+    await app.clear("id:evolution-override-reason");
     expect(app.enabled("id:evolution-override-confirm")).toBe(false);
     await app.type("id:evolution-override-reason", "reviewed manually");
     await app.waitUntil(() => app.value("id:evolution-override-reason") === "reviewed manually");
@@ -199,7 +218,7 @@ describe("Evolution Center", () => {
     expect(forced.proposal_id).toBe("prop-skill-1");
     expect(forced.force).toBe(true);
     expect(forced.override_reason).toBe("reviewed manually");
-    await waitText(app, "（跳过验证）");
+    await waitText(app, "已采纳生效");
     expect(app.shows("id:evolution-override-reason")).toBe(false);
 
     // Cancel hides the override form without calling the backend.
@@ -222,6 +241,7 @@ describe("Evolution Center", () => {
 
   test("records experiment samples and compares them", async () => {
     const { mock, app } = await openEvolution(evolutionRoutes());
+    await app.press("id:exp-advanced-prop-config-1");
     await waitText(app, "f1 · baseline · 通过 · 1000 ms");
 
     await app.press("id:record-sample-exp-eval-1");
@@ -259,6 +279,7 @@ describe("Evolution Center", () => {
   test("new experiment creation posts the proposal id", async () => {
     const { mock, app } = await openEvolution(evolutionRoutes());
     await waitText(app, "复用已验证的交付路径");
+    await app.press("id:exp-advanced-prop-skill-1");
     await app.press("id:create-exp-prop-skill-1");
     await app.waitUntil(() => mock.count("/evolution/experiment/create") >= 1);
     const body = mock.last("/evolution/experiment/create")!.body;

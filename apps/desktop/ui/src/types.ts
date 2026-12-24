@@ -68,6 +68,7 @@ export type UiSettings = {
   defaultMaxAgents: number;
   missionConfirmMode: string;
   onboardingDone: boolean;
+  autoEvolve?: boolean;
 };
 
 export type AttachmentKind = "image" | "file";
@@ -892,6 +893,9 @@ export type EvolutionEffectivenessRow = {
   confidence?: number | null;
   status?: string | null;
   rollback_recommended: boolean;
+  applied_runs_after?: number;
+  applied_occurrences_after?: number;
+  applied_rate_after?: number | null;
 };
 
 export type LabCandidate = {

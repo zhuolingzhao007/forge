@@ -53,6 +53,7 @@ export const STATUS_LABELS: Record<string, string> = {
   experimenting: "实验中",
   evaluated: "已评估",
   inconclusive: "结论不明",
+  rolled_back: "已回滚",
 };
 
 export type ChipTone = "default" | "success" | "accent" | "warning" | "danger";

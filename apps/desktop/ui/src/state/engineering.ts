@@ -1,5 +1,6 @@
 import { signal } from "nsh";
 import { api } from "../api";
+import { DEFAULT_OVERRIDE_REASON, summarizeSkipReasons } from "../lib/evolutionPlan";
 import type { StoreCore } from "./core";
 import type {
   ActiveRevision,
@@ -340,10 +341,11 @@ export function createEngineering(core: StoreCore) {
       const created = res.report?.created_proposals?.length ?? 0;
       const byModel = res.drafted_by === "llm";
       const fallback = res.model_error ? "（模型回退：规则）" : "";
+      const skipNote = summarizeSkipReasons(res.report);
       core.setNotice(
         created > 0
-          ? "自动进化生成 " + String(created) + " 个待验证候选" + (byModel ? "（模型提炼）" : fallback || "（规则提炼）")
-          : "自动进化：暂无可提炼的新机会" + fallback,
+          ? `生成 ${created} 个待审提案${byModel ? "（模型提炼）" : fallback || "（规则提炼）"}${skipNote}`
+          : `本次没有生成新提案${fallback}${skipNote || "（同类已有活跃提案、冷却期内或信号未达阈值）"}`,
       );
       await loadEvolution();
     } catch (err) {
@@ -353,23 +355,30 @@ export function createEngineering(core: StoreCore) {
     }
   };
 
-  const promoteProposal = async (proposalId: string, force?: boolean, reason?: string) => {
+  const promoteProposal = async (
+    proposalId: string,
+    force?: boolean,
+    reason?: string,
+    scopeMode?: "project" | "global",
+  ) => {
     if (evolutionBusy()) return;
     evolutionBusy.set(true);
     try {
       const payload: Record<string, unknown> = {
         proposal_id: proposalId,
         approved_by: LOCAL_APPROVER,
+        project_id: core.project() ? core.project()!.id : undefined,
       };
       if (force) {
         payload.force = true;
         payload.override_reason = reason || evolutionOverrideReason();
       }
+      if (scopeMode) payload.scope_mode = scopeMode;
       const res = await api("/evolution/promote", payload);
       const record = res.promotion || {};
       core.setNotice(
-        "已晋升 " + String(record.target_kind || "proposal") + " " + proposalId.slice(0, 8) +
-          (force ? "（跳过验证）" : ""),
+        "已采纳生效（" + String(record.target_kind || "proposal") + " " + proposalId.slice(0, 8) + "）" +
+          (force ? " · 人工审阅采纳，下一次运行开始应用" : " · 下一次运行开始应用"),
       );
       evolutionOverrideTarget.set(null);
       evolutionOverrideReason.set("");
@@ -378,7 +387,8 @@ export function createEngineering(core: StoreCore) {
       const message = String(err);
       if (message.includes("PROPOSAL_NOT_VALIDATED")) {
         evolutionOverrideTarget.set(proposalId);
-        core.setNotice("该候选还没有实验证据：请先运行实验，或填写原因后跳过验证");
+        evolutionOverrideReason.set(evolutionOverrideReason() || DEFAULT_OVERRIDE_REASON);
+        core.setNotice("该提案尚无对照实验证据：可直接在审阅确认框中采纳（记录原因）");
       } else {
         core.setNotice("晋升失败: " + message);
       }
@@ -389,7 +399,7 @@ export function createEngineering(core: StoreCore) {
 
   const beginOverride = (proposalId: string) => {
     evolutionOverrideTarget.set(proposalId);
-    evolutionOverrideReason.set("");
+    evolutionOverrideReason.set(DEFAULT_OVERRIDE_REASON);
   };
   const cancelOverride = () => {
     evolutionOverrideTarget.set(null);

@@ -2,7 +2,7 @@
 //! targeted waste actually go down after the change became active?
 
 use super::*;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 const IMPROVED_THRESHOLD: f32 = -20.0;
 const REGRESSED_THRESHOLD: f32 = 20.0;
@@ -14,10 +14,12 @@ impl EvolutionService {
     /// Before/after effect of recent promotions. For promotions linked to an
     /// observation kind (knowledge scope / auto proposals / evidence snapshot),
     /// compares occurrences per run before and after the promotion timestamp.
-    pub fn effectiveness(&self, limit: usize) -> Result<Vec<EvolutionEffectivenessRow>, ForgeError> {
+    pub fn effectiveness(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<EvolutionEffectivenessRow>, ForgeError> {
         let limit = limit.max(1);
         let promotions = self.storage.list_promotions(limit * 3)?;
-        let runs = self.storage.list_runs(None, 5_000)?;
         let observations = self.storage.list_observations(None, None, 1_000_000)?;
         let events = self.storage.list_events(None, 0, 5_000)?;
         let experiences: HashMap<String, Experience> = self
@@ -80,13 +82,71 @@ impl EvolutionService {
 
             let start = promotion.created_at;
             let end = promotion.rolled_back_at.unwrap_or(i64::MAX);
-            let runs_before = runs.iter().filter(|r| r.created_at < start).count() as u32;
-            let runs_after = runs
-                .iter()
-                .filter(|r| r.created_at >= start && r.created_at <= end)
-                .count() as u32;
+            // Denominator: distinct runs that actually produced observation
+            // data in the window (not all DB runs, which mixes unobserved runs,
+            // other projects, and in-flight runs).
+            let mut observed_before: BTreeSet<&str> = BTreeSet::new();
+            let mut observed_after: BTreeSet<&str> = BTreeSet::new();
+            for observation in &observations {
+                if observation.created_at < start {
+                    observed_before.insert(observation.run_id.as_str());
+                } else if observation.created_at <= end {
+                    observed_after.insert(observation.run_id.as_str());
+                }
+            }
+            let runs_before = observed_before.len() as u32;
+            let runs_after = observed_after.len() as u32;
             let mut occurrences_before = 0u32;
             let mut occurrences_after = 0u32;
+            // Runs after promotion in which the promoted knowledge/skill
+            // actually reached model context (injection trace).
+            let mut applied_run_ids: BTreeSet<String> = BTreeSet::new();
+            let is_knowledge = promotion.target_kind == EvolutionTargetKind::Knowledge.as_str()
+                || experience.is_some();
+            let is_skill = promotion.target_kind == EvolutionTargetKind::Skill.as_str();
+            if is_knowledge || is_skill {
+                for event in &events {
+                    if !event.run_id.as_deref().is_some_and(|id| !id.is_empty()) {
+                        continue;
+                    }
+                    if event.created_at < start || event.created_at > end {
+                        continue;
+                    }
+                    if is_knowledge && event.event_type == "evolution.applied" {
+                        if let Ok(value) = serde_json::from_str::<Value>(&event.payload_json) {
+                            let hit = value
+                                .get("experienceIds")
+                                .and_then(|v| v.as_array())
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|v| v.as_str())
+                                .any(|id| id == promotion.target_id);
+                            if hit {
+                                if let Some(rid) = &event.run_id {
+                                    applied_run_ids.insert(rid.clone());
+                                }
+                            }
+                        }
+                    } else if is_skill && event.event_type == "context.manifest" {
+                        if let Ok(value) = serde_json::from_str::<Value>(&event.payload_json) {
+                            let hit = value
+                                .get("items")
+                                .and_then(|v| v.as_array())
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|item| item.get("id").and_then(|v| v.as_str()))
+                                .any(|id| id == promotion.target_id);
+                            if hit {
+                                if let Some(rid) = &event.run_id {
+                                    applied_run_ids.insert(rid.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let applied_runs_after = applied_run_ids.len() as u32;
+            let mut applied_occurrences_after = 0u32;
             if !observation_kind.is_empty() {
                 for observation in &observations {
                     if observation.kind.as_str() != observation_kind {
@@ -96,9 +156,17 @@ impl EvolutionService {
                         occurrences_before += 1;
                     } else if observation.created_at <= end {
                         occurrences_after += 1;
+                        if applied_run_ids.contains(observation.run_id.as_str()) {
+                            applied_occurrences_after += 1;
+                        }
                     }
                 }
             }
+            let applied_rate_after = if applied_runs_after > 0 {
+                Some(applied_occurrences_after as f32 / applied_runs_after as f32)
+            } else {
+                None
+            };
             let rate_before = if runs_before > 0 {
                 occurrences_before as f32 / runs_before as f32
             } else {
@@ -142,10 +210,16 @@ impl EvolutionService {
                 rate_after,
                 change_pct,
                 verdict: verdict.clone(),
-                applied_count: applied_counts.get(&promotion.target_id).copied().unwrap_or(0),
+                applied_count: applied_counts
+                    .get(&promotion.target_id)
+                    .copied()
+                    .unwrap_or(0),
                 confidence: experience.map(|e| e.confidence),
                 status: experience.map(|e| e.status.as_str().to_string()),
                 rollback_recommended: verdict == "regressed" && promotion.rolled_back_at.is_none(),
+                applied_runs_after,
+                applied_occurrences_after,
+                applied_rate_after,
             });
         }
         Ok(rows)

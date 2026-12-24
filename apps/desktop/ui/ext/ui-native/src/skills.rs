@@ -77,13 +77,25 @@ pub(crate) fn load_registry(data_dir: &Path) -> Result<SkillRegistry, String> {
 
 /// Default chat skills: align on the request first, then engineering practice.
 pub(crate) fn default_chat_skill_ids(registry: &SkillRegistry) -> Vec<String> {
-    registry
-        .select_for_phase("chat")
-        .into_iter()
-        .chain(registry.select_for_phase("implement"))
-        .take(2)
-        .map(|s| s.id.clone())
-        .collect()
+    let mut ids: Vec<String> = Vec::new();
+    // Two passes: explicit phase matches first (chat, then implement), wildcards
+    // (`phases = []`) only fill remaining slots — never displace built-in defaults.
+    for wildcard in [false, true] {
+        for phase in ["chat", "implement"] {
+            for skill in registry.select_for_phase(phase) {
+                if skill.phases.is_empty() != wildcard {
+                    continue;
+                }
+                if !ids.iter().any(|id| id == &skill.id) {
+                    ids.push(skill.id.clone());
+                }
+                if ids.len() >= 2 {
+                    return ids;
+                }
+            }
+        }
+    }
+    ids
 }
 
 fn overlay_ids(data_dir: &Path) -> std::collections::HashSet<String> {

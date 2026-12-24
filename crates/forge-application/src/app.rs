@@ -2,16 +2,16 @@ use crate::agents::AgentRegistry;
 use crate::collaboration::TeamCollaborationService;
 use crate::conversations::ConversationService;
 use crate::evolution::EvolutionService;
-use crate::lab::LabService;
 use crate::execution_manifest::ExecutionManifestService;
+use crate::lab::LabService;
 use crate::observations::ObservationService;
 use crate::recovery::RecoveryService;
 use crate::teams::TeamService;
-use forge_knowledge::KnowledgeService;
-use forge_verification::VerificationEngine;
 use forge_domain::ForgeError;
 use forge_domain::*;
+use forge_knowledge::KnowledgeService;
 use forge_store::Storage;
+use forge_verification::VerificationEngine;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -60,11 +60,20 @@ impl Forge {
     /// Evolution Center opportunity aggregates and draft rule-based proposals
     /// (still approval-gated). Returns (observations, opportunities).
     pub fn observe_run(&self, run_id: &str) -> Result<(usize, usize), ForgeError> {
-        let observations = self.observations().collect_run(run_id)?;
-        let opportunities = self.evolution().aggregate_opportunities()?;
+        let (obs, opps) = self.observe_run_facts(run_id)?;
+        let open = self.evolution().list_opportunities(1_000)?;
         let _ = self
             .evolution()
-            .auto_propose(&opportunities, &forge_domain::AutoEvolutionPolicy::default());
+            .auto_propose(&open, &forge_domain::AutoEvolutionPolicy::default());
+        Ok((obs, opps))
+    }
+
+    /// Collect observations and aggregate opportunities WITHOUT drafting
+    /// proposals, so an async LLM drafter can draft first (with deterministic
+    /// fallback) instead of rule templates claiming `auto_key` first.
+    pub fn observe_run_facts(&self, run_id: &str) -> Result<(usize, usize), ForgeError> {
+        let observations = self.observations().collect_run(run_id)?;
+        let opportunities = self.evolution().aggregate_opportunities()?;
         Ok((observations.len(), opportunities.len()))
     }
 
@@ -86,9 +95,7 @@ impl Forge {
         manifest: &[(String, String, usize)],
         dropped: &[(String, String, usize)],
     ) {
-        let entry = |(kind, id, tokens): &(String, String, usize)| {
-            serde_json::json!({"kind": kind, "id": id, "tokens": tokens})
-        };
+        let entry = |(kind, id, tokens): &(String, String, usize)| serde_json::json!({"kind": kind, "id": id, "tokens": tokens});
         let payload = serde_json::json!({
             "source": source,
             "budget": budget,
@@ -125,9 +132,15 @@ impl Forge {
         let storage = Arc::new(Storage::open(dir.join("forge.db"))?);
         AgentRegistry::new(storage.clone()).ensure_builtins()?;
         Ok(Self {
-            projects: Arc::new(ProjectService { storage: storage.clone() }),
-            runs: Arc::new(RunService { storage: storage.clone() }),
-            verification: Arc::new(VerificationEngine::new(Some(storage.clone())).with_data_dir(dir)),
+            projects: Arc::new(ProjectService {
+                storage: storage.clone(),
+            }),
+            runs: Arc::new(RunService {
+                storage: storage.clone(),
+            }),
+            verification: Arc::new(
+                VerificationEngine::new(Some(storage.clone())).with_data_dir(dir),
+            ),
             storage,
             data_dir: dir.to_path_buf(),
         })
@@ -140,8 +153,12 @@ impl Forge {
             .map(PathBuf::from)
             .unwrap_or_else(default_data_dir);
         Self {
-            projects: Arc::new(ProjectService { storage: storage.clone() }),
-            runs: Arc::new(RunService { storage: storage.clone() }),
+            projects: Arc::new(ProjectService {
+                storage: storage.clone(),
+            }),
+            runs: Arc::new(RunService {
+                storage: storage.clone(),
+            }),
             verification: Arc::new(VerificationEngine::new(Some(storage.clone()))),
             storage,
             data_dir,
@@ -156,10 +173,16 @@ pub struct ProjectService {
 impl ProjectService {
     pub fn open_project(&self, root: impl AsRef<Path>) -> Result<Project, ForgeError> {
         let root = root.as_ref().canonicalize().map_err(|e| {
-            ForgeError::InvalidInput(format!("cannot open project {}: {e}", root.as_ref().display()))
+            ForgeError::InvalidInput(format!(
+                "cannot open project {}: {e}",
+                root.as_ref().display()
+            ))
         })?;
         if !root.is_dir() {
-            return Err(ForgeError::InvalidInput(format!("not a directory: {}", root.display())));
+            return Err(ForgeError::InvalidInput(format!(
+                "not a directory: {}",
+                root.display()
+            )));
         }
         let root_str = root.to_string_lossy().into_owned();
         if let Some(existing) = self.storage.find_project_by_root(&root_str)? {
@@ -222,18 +245,27 @@ impl RunService {
         run.updated_at = now_millis();
         let event_type = format!("run.{}", status.as_str());
         let payload = serde_json::json!({"status": status.as_str()}).to_string();
-        self.storage.transition_run_with_event(run, &event_type, &payload)?;
+        self.storage
+            .transition_run_with_event(run, &event_type, &payload)?;
         Ok(())
     }
 
-    pub fn list_runs(&self, project_id: Option<&str>, limit: usize) -> Result<Vec<Run>, ForgeError> {
+    pub fn list_runs(
+        &self,
+        project_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<Run>, ForgeError> {
         Ok(self.storage.list_runs(project_id, limit)?)
     }
 
-    pub fn events(&self, run_id: &str, after_seq: i64, limit: usize) -> Result<Vec<forge_store::EventRecord>, ForgeError> {
+    pub fn events(
+        &self,
+        run_id: &str,
+        after_seq: i64,
+        limit: usize,
+    ) -> Result<Vec<forge_store::EventRecord>, ForgeError> {
         Ok(self.storage.list_events(Some(run_id), after_seq, limit)?)
     }
-
 }
 
 /// Default application data directory.
@@ -241,6 +273,8 @@ pub fn default_data_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("FORGE_DATA_DIR") {
         return PathBuf::from(dir);
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
     home.join(".forge")
 }

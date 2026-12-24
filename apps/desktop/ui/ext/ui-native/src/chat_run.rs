@@ -585,9 +585,10 @@ pub(crate) async fn run_agent_background(
             });
             if let Ok(forge) = &forge {
                 let _ = forge.knowledge().complete_evolution(&run_id);
-                if let Err(err) = forge.observe_run(&run_id) {
+                if let Err(err) = forge.observe_run_facts(&run_id) {
                     eprintln!("[forge] observation collection unavailable for {run_id}: {err}");
                 }
+                crate::evolution_auto::schedule_auto_draft();
             }
         }
         Err(err) => {

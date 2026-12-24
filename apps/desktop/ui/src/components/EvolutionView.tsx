@@ -2,7 +2,7 @@ import { computed, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import { relativeTime } from "../ui/format";
-import { Btn, Chip } from "../ui/primitives";
+import { Btn, Chip, Switch } from "../ui/primitives";
 import { InlineNotice, SettingsPage } from "./settings/parts";
 import { EffectivenessList } from "./evolution/EffectivenessList";
 import { ProposalList } from "./evolution/ProposalList";
@@ -94,6 +94,34 @@ export function EvolutionView(props: { state: AppState }) {
     >
       <InlineNotice message={() => s.notice()} />
       <View class="flex-col gap-3.5">
+      <View class="flex-row gap-2.5">
+        <View class="flex-1 flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3 py-2.5">
+          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>① 自动记忆飞轮（后台持续运行）</Text>
+          <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
+            每次对话结束自动复盘经验、按成败与浪费复发调置信度，并按提问相关性注入后续对话——无需在这里审批。也可在「项目记忆」里直接固定或停用经验。
+          </Text>
+          <View class="flex-row">
+            <Btn variant="pill" onPress={() => s.settingsSection.set("memory")} testID="evolution-goto-memory">
+              <Text class="text-[11.5px] text-foreground">查看项目记忆</Text>
+            </Btn>
+          </View>
+        </View>
+        <View class="flex-1 flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3 py-2.5">
+          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>② 配置与代码提案（当前页 · 人工采纳）</Text>
+          <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
+            运行结束自动采集真实信号并生成提案 → 在此看清「采纳后改什么、在哪里生效」后审阅采纳（或跑对照评测）→ 下一次运行生效，下方跟踪实际注入次数与效果，可一键回滚。
+          </Text>
+          <View class="flex-row items-center gap-2">
+            <Switch
+              checked={s.settings().autoEvolve !== false}
+              onChange={(v) => void s.saveSettings({ autoEvolve: v })}
+              label="运行后自动提炼提案"
+              testID="evolution-auto-draft-enabled"
+            />
+            <Text class="text-[11px] text-muted-foreground">运行后自动提炼提案（模型起草）</Text>
+          </View>
+        </View>
+      </View>
       <View class="flex-row items-center gap-2 flex-wrap">
         <Btn
           variant="pill"
@@ -120,7 +148,7 @@ export function EvolutionView(props: { state: AppState }) {
           testID="evolution-auto"
         >
           <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>
-            {s.evolutionBusy() ? "处理中…" : "自动进化"}
+            {s.evolutionBusy() ? "提炼中…" : "提炼待审提案"}
           </Text>
         </Btn>
       </View>

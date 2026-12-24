@@ -26,6 +26,7 @@ export type SettingsPatch = {
   defaultMaxAgents?: number;
   missionConfirmMode?: string;
   onboardingDone?: boolean;
+  autoEvolve?: boolean;
 };
 
 export type McpSaveInput = {

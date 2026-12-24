@@ -2,35 +2,33 @@ import { computed, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import type { AppState } from "../../store";
 import type { EvolutionProposal } from "../../types";
+import { DEFAULT_OVERRIDE_REASON, proposalActionState, promotionImpact } from "../../lib/evolutionPlan";
 import { relativeTime } from "../../ui/format";
 import { Btn, Chip, inputClass } from "../../ui/primitives";
-import {
-  statusLabel,
-  statusTone,
-  targetLabel,
-  truncateText,
-} from "./labels";
+import { statusLabel, statusTone, targetLabel, truncateText } from "./labels";
 import { generatedLabel, proposalBody, proposalTitle } from "./model";
 import { ProposalDetailContent } from "./ProposalDetail";
 
 const FILTERS: { id: "all" | "pending" | "promoted" | "closed"; label: string }[] = [
   { id: "all", label: "全部" },
   { id: "pending", label: "待处理" },
-  { id: "promoted", label: "已晋升" },
-  { id: "closed", label: "已拒绝" },
+  { id: "promoted", label: "已采纳" },
+  { id: "closed", label: "已关闭" },
 ];
 
-const PENDING_STATUSES = ["proposed", "candidate", "experimenting", "eligible", "awaiting_approval"];
-const CLOSED_STATUSES = ["rejected", "inconclusive"];
+const PENDING_STATUSES = ["proposed", "candidate", "experimenting", "eligible", "awaiting_approval", "inconclusive"];
+const CLOSED_STATUSES = ["rejected", "rolled_back"];
 
-function canAct(status: string): boolean {
-  return status !== "promoted" && !CLOSED_STATUSES.includes(status);
-}
-
-/** Proposals with evidence: draft preview, experiment samples, validated/override promotion. */
 export function ProposalList(props: { state: AppState }) {
   const s = props.state;
   const openDetailId = signal<string | null>(null);
+  const advancedOpenId = signal<string | null>(null);
+  const scopeModes = signal<Record<string, "project" | "global">>({});
+
+  const scopeModeOf = (id: string): "project" | "global" => scopeModes()[id] || "project";
+  const setScopeMode = (id: string, mode: "project" | "global") => {
+    scopeModes.update((m) => ({ ...m, [id]: mode }));
+  };
 
   const filtered = computed(() => {
     const filter = s.evolutionFilter();
@@ -56,17 +54,18 @@ export function ProposalList(props: { state: AppState }) {
   const samplesFor = (experimentId: string) => s.experimentSamples()[experimentId] || [];
 
   return (
-    <View class="flex-col gap-2">
-      <View class="flex-row items-center gap-1.5">
-        <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>
-          候选提案 (Proposals)
+    <View class="flex-col gap-2.5">
+      <View class="flex-row items-center gap-1.5 flex-wrap">
+        <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>
+          配置与策略提案 ({filtered().length})
         </Text>
-        <View style={{ flex: 1 }} />
+        <Text class="text-[11px] text-faint flex-1 truncate">每张卡片标明「采纳后改什么、在哪里生效」</Text>
         <Each of={FILTERS} key={(f) => f.id}>
           {(filter) => (
             <Btn
               variant="pill"
               active={s.evolutionFilter() === filter().id}
+              style={{ height: 26 }}
               onPress={() => s.setEvolutionFilter(filter().id)}
               testID={"evolution-filter-" + filter().id}
             >
@@ -76,257 +75,343 @@ export function ProposalList(props: { state: AppState }) {
         </Each>
       </View>
       <If when={filtered().length === 0}>
-        <Text class="text-[12.5px] text-muted-foreground">
-          没有符合条件的候选。点「自动进化」会把重复出现的浪费提炼成待验证候选（可选用模型起草）；通过后立即生效。
-        </Text>
+        <View class="rounded-[10px] border border-border bg-surface px-3.5 py-4">
+          <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
+            当前筛选下没有提案。完成几次对话或团队任务后，系统会自动采集信号并生成待审提案；也可点上方「提炼待审提案」立即生成。
+          </Text>
+        </View>
       </If>
+
       <Each of={filtered()} key={(p) => p.id}>
-        {(proposal) => (
-          <View
-            class={
-              "flex-col gap-2 rounded-[10px] border bg-surface px-3.5 py-3 " +
-              (s.evolutionSelectedId() === proposal().id ? "border-primary" : "border-border")
-            }
-            testID={"proposal-card-" + proposal().id}
-          >
-            <View class="flex-row items-center gap-2">
-              <Chip label={statusLabel(proposal().status)} tone={statusTone(proposal().status)} />
-              <Chip label={targetLabel(proposal().target_kind)} tone="accent" />
-              <Text class="text-[12.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>
-                {proposalTitle(proposal())}
-              </Text>
-              <Text class="text-[11px] text-faint">{relativeTime(proposal().updated_at)}</Text>
-            </View>
-            <If when={proposalBody(proposal()) !== ""}>
-              <View class="rounded-[8px] border border-border bg-surface-2 px-2.5 py-2">
-                <Text class="font-mono text-[11.5px] text-foreground" style={{ lineHeight: 17 }}>
-                  {truncateText(proposalBody(proposal()), 700)}
-                </Text>
-              </View>
-            </If>
-            <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
-              {proposal().hypothesis}
-            </Text>
-            <View class="flex-row items-center gap-2">
-              <Text class="text-[11px] text-faint flex-1 truncate">
-                id {proposal().id.slice(0, 8)} · {generatedLabel(proposal())}
-                {proposal().target_id ? ` · ${proposal().target_id}` : ""}
-                {proposal().baseline_revision !== null && proposal().baseline_revision !== undefined
-                  ? ` · rev ${proposal().baseline_revision ?? "-"} → ${proposal().candidate_revision ?? "-"}`
-                  : ""}
-              </Text>
-            </View>
-
-            <View class="flex-col gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 py-2">
-              <View class="flex-row items-center gap-2">
-                <Text class="text-[10.5px] text-faint uppercase tracking-[0.05em]">实验验证</Text>
-                <View style={{ flex: 1 }} />
-                <Btn
-                  variant="pill"
-                  disabled={s.evolutionBusy()}
-                  onPress={() => void s.createEvolutionExperiment(proposal().id)}
-                  testID={"create-exp-" + proposal().id}
-                >
-                  <Text class="text-[11.5px]">新建实验</Text>
-                </Btn>
-              </View>
-              <If when={experimentsFor(proposal().id).length === 0}>
-                <Text class="text-[11.5px] text-muted-foreground">
-                  还没有实验。新建实验并记录 baseline / candidate 样本后点「对比样本」，结论会更新候选状态；没有实验证据时只能跳过验证并填写原因。
-                </Text>
-              </If>
-              <Each of={experimentsFor(proposal().id)} key={(exp) => exp.id}>
-                {(exp) => (
-                  <View class="flex-col gap-1 rounded-[8px] border border-border bg-surface px-2.5 py-2">
-                    <View class="flex-row items-center gap-2">
-                      <Chip label={statusLabel(exp().status)} tone={statusTone(exp().status)} />
-                      <Text class="text-[11.5px] text-muted-foreground flex-1 truncate">
-                        实验 {exp().id.slice(0, 8)} · 样本 {samplesFor(exp().id).length}
-                      </Text>
-                      <Btn
-                        variant="pill"
-                        disabled={s.evolutionBusy()}
-                        onPress={() => s.beginEvolutionSample(exp().id)}
-                        testID={"record-sample-" + exp().id}
-                      >
-                        <Text class="text-[11.5px]">记录样本</Text>
-                      </Btn>
-                      <Btn
-                        variant="pill"
-                        disabled={s.evolutionBusy()}
-                        onPress={() => void s.compareEvolutionExperiment(exp().id)}
-                        testID={"compare-exp-" + exp().id}
-                      >
-                        <Text class="text-[11.5px]">对比样本</Text>
-                      </Btn>
-                    </View>
-                    <Each of={samplesFor(exp().id)} key={(sample) => sample.id}>
-                      {(sample) => (
-                        <Text class="font-mono text-[11px] text-muted-foreground">
-                          {sample().fixture_id} · {sample().variant_id} ·{" "}
-                          {sample().task_success && sample().checks_passed ? "通过" : "失败"} · {sample().duration_ms} ms
-                        </Text>
-                      )}
-                    </Each>
-                    <If
-                      when={
-                        s.evolutionSampleDraft() !== null &&
-                        s.evolutionSampleDraft()!.experimentId === exp().id
-                      }
-                    >
-                      <View class="flex-row items-center gap-1.5 pt-1">
-                        <Input
-                          class={inputClass + " h-[28px] w-[72px]"}
-                          value={s.evolutionSampleDraft()!.fixture}
-                          placeholder="fixture"
-                          testID="evolution-sample-fixture"
-                          onChange={(e) => s.updateEvolutionSampleDraft({ fixture: e.value })}
-                        />
-                        <Btn
-                          variant="pill"
-                          active={s.evolutionSampleDraft()!.variant === "baseline"}
-                          onPress={() => s.updateEvolutionSampleDraft({ variant: "baseline" })}
-                          testID="evolution-sample-variant-baseline"
-                        >
-                          <Text class="text-[11.5px]">baseline</Text>
-                        </Btn>
-                        <Btn
-                          variant="pill"
-                          active={s.evolutionSampleDraft()!.variant === "candidate"}
-                          onPress={() => s.updateEvolutionSampleDraft({ variant: "candidate" })}
-                          testID="evolution-sample-variant-candidate"
-                        >
-                          <Text class="text-[11.5px]">candidate</Text>
-                        </Btn>
-                        <Btn
-                          variant="pill"
-                          active={s.evolutionSampleDraft()!.passed}
-                          onPress={() => s.updateEvolutionSampleDraft({ passed: !s.evolutionSampleDraft()!.passed })}
-                          testID="evolution-sample-passed"
-                        >
-                          <Text class="text-[11.5px]">{s.evolutionSampleDraft()!.passed ? "通过" : "失败"}</Text>
-                        </Btn>
-                        <Input
-                          class={inputClass + " h-[28px] w-[84px]"}
-                          value={s.evolutionSampleDraft()!.durationMs}
-                          placeholder="耗时 ms"
-                          testID="evolution-sample-duration"
-                          onChange={(e) => s.updateEvolutionSampleDraft({ durationMs: e.value })}
-                        />
-                        <Btn
-                          variant="primary"
-                          disabled={s.evolutionBusy()}
-                          onPress={() => void s.recordEvolutionSample()}
-                          testID="evolution-sample-save"
-                        >
-                          <Text class="text-[11.5px] text-primary-foreground">保存样本</Text>
-                        </Btn>
-                        <Btn variant="pill" onPress={() => s.cancelEvolutionSample()} testID="evolution-sample-cancel">
-                          <Text class="text-[11.5px]">取消</Text>
-                        </Btn>
-                      </View>
-                    </If>
-                  </View>
-                )}
-              </Each>
-            </View>
-
-            <View class="flex-row items-center gap-2">
-              <Btn
-                variant="pill"
-                active={openDetailId() === proposal().id}
-                onPress={() => {
-                  const next = openDetailId() === proposal().id ? null : proposal().id;
-                  openDetailId.set(next);
-                  s.selectEvolutionProposal(next);
-                }}
-                testID={"select-proposal-" + proposal().id}
-              >
-                <Text class="text-[11.5px]">{openDetailId() === proposal().id ? "收起详情" : "详情"}</Text>
-              </Btn>
-              <If when={!!proposal().proposed_change?.lab_candidate_id}>
-                <Chip
-                  label={"Lab 候选 " + String(proposal().proposed_change?.lab_candidate_id).slice(0, 8)}
-                  tone="accent"
-                />
-              </If>
-              <If when={s.project() !== null && !proposal().proposed_change?.lab_candidate_id}>
-                <Btn
-                  variant="pill"
-                  disabled={s.evolutionBusy()}
-                  onPress={() => void s.sendProposalToLab(proposal().id)}
-                  testID={"to-lab-" + proposal().id}
-                >
-                  <Text class="text-[11.5px]">送入实验室</Text>
-                </Btn>
-              </If>
-              <View style={{ flex: 1 }} />
-              <If when={canAct(proposal().status)}>
-                <If when={validatedIds().has(proposal().id)}>
-                  <Btn
-                    variant="primary"
-                    disabled={s.evolutionBusy()}
-                    onPress={() => void s.promoteProposal(proposal().id)}
-                    testID={"promote-" + proposal().id}
-                  >
-                    <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>通过</Text>
-                  </Btn>
+        {(proposal) => {
+          const impact = () => promotionImpact(proposal(), s.project()?.name);
+          const action = () => proposalActionState(proposal().status, validatedIds().has(proposal().id));
+          return (
+            <View
+              class={
+                "flex-col gap-2.5 rounded-[10px] border bg-surface px-3.5 py-3 " +
+                (s.evolutionSelectedId() === proposal().id ? "border-primary" : "border-border")
+              }
+              testID={"proposal-card-" + proposal().id}
+            >
+              <View class="flex-row items-center gap-1.5 flex-wrap">
+                <Chip label={statusLabel(proposal().status)} tone={statusTone(proposal().status)} />
+                <Chip label={targetLabel(proposal().target_kind)} tone="accent" />
+                <If when={!!proposal().proposed_change?.revised_from}>
+                  <Chip label="迭代重提" tone="warning" />
                 </If>
-                <If when={!validatedIds().has(proposal().id)}>
+                <Text class="text-[12.5px] text-foreground flex-1 truncate" style={{ fontWeight: 600 }}>
+                  {proposalTitle(proposal())}
+                </Text>
+                <Text class="text-[11px] text-faint">{relativeTime(proposal().updated_at)}</Text>
+              </View>
+
+              <If when={proposalBody(proposal()) !== ""}>
+                <View class="rounded-[8px] border border-border bg-surface-2 px-2.5 py-2">
+                  <Text class="font-mono text-[11.5px] text-foreground" style={{ lineHeight: 17 }}>
+                    {truncateText(proposalBody(proposal()), 900)}
+                  </Text>
+                </View>
+              </If>
+              <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
+                依据：{proposal().hypothesis}
+              </Text>
+              <Text class="text-[11px] text-faint truncate">
+                {`id ${proposal().id.slice(0, 8)} · ${generatedLabel(proposal())}${proposal().target_id ? ` · ${proposal().target_id}` : ""}`}
+              </Text>
+
+              <View class="flex-col gap-1 rounded-[8px] border border-border bg-surface px-2.5 py-2" testID={"impact-box-" + proposal().id}>
+                <View class="flex-row items-center gap-2">
+                  <Text class="text-[11.5px] text-accent" style={{ fontWeight: 600 }}>
+                    采纳后改什么：{impact().consumer}
+                  </Text>
+                  <If when={!impact().live}>
+                    <Chip label="仅记录，暂不改变运行" tone="warning" />
+                  </If>
+                </View>
+                <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16.5 }}>
+                  生效位置：{impact().where}
+                </Text>
+                <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16.5 }}>
+                  {impact().detail}
+                </Text>
+              </View>
+
+              <If when={proposal().target_kind === "knowledge" && action().mode !== "none"}>
+                <View class="flex-row items-center gap-1.5">
+                  <Text class="text-[11px] text-muted-foreground">经验作用范围</Text>
+                  <Btn
+                    variant="pill"
+                    active={scopeModeOf(proposal().id) === "project"}
+                    style={{ height: 24 }}
+                    onPress={() => setScopeMode(proposal().id, "project")}
+                    testID={"scope-mode-project-" + proposal().id}
+                  >
+                    <Text class="text-[11px]">{s.project() ? `本项目（${s.project()!.name}）` : "当前项目"}</Text>
+                  </Btn>
+                  <Btn
+                    variant="pill"
+                    active={scopeModeOf(proposal().id) === "global"}
+                    style={{ height: 24 }}
+                    onPress={() => setScopeMode(proposal().id, "global")}
+                    testID={"scope-mode-global-" + proposal().id}
+                  >
+                    <Text class="text-[11px]">全局所有项目</Text>
+                  </Btn>
+                </View>
+              </If>
+
+              <View class="flex-row items-center gap-1.5 flex-wrap">
+                <Btn
+                  variant="pill"
+                  active={openDetailId() === proposal().id}
+                  onPress={() => {
+                    const next = openDetailId() === proposal().id ? null : proposal().id;
+                    openDetailId.set(next);
+                    s.selectEvolutionProposal(next);
+                  }}
+                  testID={"select-proposal-" + proposal().id}
+                >
+                  <Text class="text-[11.5px]">{openDetailId() === proposal().id ? "收起详情" : "查看完整提案"}</Text>
+                </Btn>
+                <If when={!!proposal().proposed_change?.lab_candidate_id}>
+                  <Chip label={"Lab 候选 " + String(proposal().proposed_change?.lab_candidate_id).slice(0, 8)} tone="accent" />
+                </If>
+                <If when={s.project() !== null && !proposal().proposed_change?.lab_candidate_id}>
                   <Btn
                     variant="pill"
                     disabled={s.evolutionBusy()}
-                    onPress={() => s.beginOverride(proposal().id)}
-                    testID={"promote-" + proposal().id}
+                    onPress={() => void s.sendProposalToLab(proposal().id)}
+                    testID={"to-lab-" + proposal().id}
                   >
-                    <Text class="text-[12px]">跳过验证并晋升</Text>
+                    <Text class="text-[11.5px]">送入实验室</Text>
                   </Btn>
                 </If>
+                <View style={{ flex: 1 }} />
+                <If when={action().mode !== "none"}>
+                  <If
+                    when={action().mode === "direct"}
+                    else={
+                      <Btn
+                        variant="primary"
+                        active={s.evolutionOverrideTarget() === proposal().id}
+                        disabled={s.evolutionBusy()}
+                        onPress={() => {
+                          if (s.evolutionOverrideTarget() === proposal().id) s.cancelOverride();
+                          else s.beginOverride(proposal().id);
+                        }}
+                        testID={"promote-" + proposal().id}
+                      >
+                        <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>
+                          {action().label}
+                        </Text>
+                      </Btn>
+                    }
+                  >
+                    <Btn
+                      variant="primary"
+                      disabled={s.evolutionBusy()}
+                      onPress={() =>
+                        void s.promoteProposal(
+                          proposal().id,
+                          false,
+                          undefined,
+                          proposal().target_kind === "knowledge" ? scopeModeOf(proposal().id) : undefined,
+                        )
+                      }
+                      testID={"promote-" + proposal().id}
+                    >
+                      <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>通过并生效</Text>
+                    </Btn>
+                  </If>
+                  <Btn
+                    variant="pill"
+                    disabled={s.evolutionBusy()}
+                    onPress={() => void s.rejectProposal(proposal().id)}
+                    testID={"reject-" + proposal().id}
+                  >
+                    <Text class="text-[12px]">拒绝</Text>
+                  </Btn>
+                </If>
+              </View>
+
+              <If when={s.evolutionOverrideTarget() === proposal().id}>
+                <View class="flex-col gap-2 rounded-[8px] border border-border bg-surface-2 px-3 py-2.5" testID="evolution-review-box">
+                  <Text class="text-[11.5px] text-foreground" style={{ lineHeight: 17 }}>
+                    确认采纳「{proposalTitle(proposal())}」→ 生效于：{impact().where}。采纳后可随时在下方「效果与回滚」或「生效中的版本」回滚。
+                  </Text>
+                  <Input
+                    class={inputClass + " h-[30px] w-full"}
+                    value={s.evolutionOverrideReason()}
+                    placeholder="采纳原因（会记录到审计，可修改）"
+                    testID="evolution-override-reason"
+                    onChange={(e) => s.setEvolutionOverrideReason(e.value)}
+                  />
+                  <View class="flex-row items-center justify-end gap-2">
+                    <Btn variant="pill" onPress={() => s.cancelOverride()} testID="evolution-override-cancel">
+                      <Text class="text-[12px]">取消</Text>
+                    </Btn>
+                    <Btn
+                      variant="primary"
+                      disabled={s.evolutionBusy() || !s.evolutionOverrideReason().trim()}
+                      onPress={() =>
+                        void s.promoteProposal(
+                          proposal().id,
+                          true,
+                          s.evolutionOverrideReason() || DEFAULT_OVERRIDE_REASON,
+                          proposal().target_kind === "knowledge" ? scopeModeOf(proposal().id) : undefined,
+                        )
+                      }
+                      testID="evolution-override-confirm"
+                    >
+                      <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>确认采纳</Text>
+                    </Btn>
+                  </View>
+                </View>
+              </If>
+
+              <View class="flex-row items-center gap-2 pt-0.5">
                 <Btn
                   variant="pill"
-                  disabled={s.evolutionBusy()}
-                  onPress={() => void s.rejectProposal(proposal().id)}
-                  testID={"reject-" + proposal().id}
+                  active={advancedOpenId() === proposal().id}
+                  style={{ height: 24 }}
+                  onPress={() => advancedOpenId.set(advancedOpenId() === proposal().id ? null : proposal().id)}
+                  testID={"exp-advanced-" + proposal().id}
                 >
-                  <Text class="text-[12px]">拒绝</Text>
+                  <Text class="text-[11px] text-muted-foreground">外部评测样本账本（高级）</Text>
                 </Btn>
+                <Text class="text-[10.5px] text-faint flex-1 truncate">手工录入外部 benchmark 样本；不会自动跑测试</Text>
+              </View>
+
+              <If when={advancedOpenId() === proposal().id}>
+                <View class="flex-col gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 py-2">
+                  <View class="flex-row items-center gap-2">
+                    <Text class="text-[11px] text-foreground" style={{ fontWeight: 600 }}>手工评测样本（外部 benchmark 录入）</Text>
+                    <View style={{ flex: 1 }} />
+                    <Btn
+                      variant="pill"
+                      disabled={s.evolutionBusy()}
+                      onPress={() => void s.createEvolutionExperiment(proposal().id)}
+                      testID={"create-exp-" + proposal().id}
+                    >
+                      <Text class="text-[11.5px]">新建实验记录</Text>
+                    </Btn>
+                  </View>
+                  <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16.5 }}>
+                    这里只登记你在外部已经跑好的 baseline / candidate 样本并做统计对比，点击按钮不会在你的代码上执行测试。对比通过（≥ 配对样本阈值）后上方按钮变为「通过并生效」。
+                  </Text>
+                  <If when={experimentsFor(proposal().id).length === 0}>
+                    <Text class="text-[11.5px] text-muted-foreground">还没有样本记录。</Text>
+                  </If>
+                  <Each of={experimentsFor(proposal().id)} key={(exp) => exp.id}>
+                    {(exp) => (
+                      <View class="flex-col gap-1 rounded-[8px] border border-border bg-surface px-2.5 py-2">
+                        <View class="flex-row items-center gap-2">
+                          <Chip label={statusLabel(exp().status)} tone={statusTone(exp().status)} />
+                          <Text class="text-[11.5px] text-muted-foreground flex-1 truncate">
+                            实验 {exp().id.slice(0, 8)} · 样本 {samplesFor(exp().id).length}
+                          </Text>
+                          <Btn
+                            variant="pill"
+                            disabled={s.evolutionBusy()}
+                            onPress={() => s.beginEvolutionSample(exp().id)}
+                            testID={"record-sample-" + exp().id}
+                          >
+                            <Text class="text-[11.5px]">记录样本</Text>
+                          </Btn>
+                          <Btn
+                            variant="pill"
+                            disabled={s.evolutionBusy()}
+                            onPress={() => void s.compareEvolutionExperiment(exp().id)}
+                            testID={"compare-exp-" + exp().id}
+                          >
+                            <Text class="text-[11.5px]">对比样本</Text>
+                          </Btn>
+                        </View>
+                        <Each of={samplesFor(exp().id)} key={(sample) => sample.id}>
+                          {(sample) => (
+                            <Text class="font-mono text-[11px] text-muted-foreground">
+                              {sample().fixture_id} · {sample().variant_id} ·{" "}
+                              {sample().task_success && sample().checks_passed ? "通过" : "失败"} · {sample().duration_ms} ms
+                            </Text>
+                          )}
+                        </Each>
+                        <If
+                          when={
+                            s.evolutionSampleDraft() !== null &&
+                            s.evolutionSampleDraft()!.experimentId === exp().id
+                          }
+                        >
+                          <View class="flex-row items-center gap-1.5 pt-1 flex-wrap">
+                            <Input
+                              class={inputClass + " h-[28px] w-[72px]"}
+                              value={s.evolutionSampleDraft()!.fixture}
+                              placeholder="fixture"
+                              testID="evolution-sample-fixture"
+                              onChange={(e) => s.updateEvolutionSampleDraft({ fixture: e.value })}
+                            />
+                            <Btn
+                              variant="pill"
+                              active={s.evolutionSampleDraft()!.variant === "baseline"}
+                              onPress={() => s.updateEvolutionSampleDraft({ variant: "baseline" })}
+                              testID="evolution-sample-variant-baseline"
+                            >
+                              <Text class="text-[11.5px]">baseline</Text>
+                            </Btn>
+                            <Btn
+                              variant="pill"
+                              active={s.evolutionSampleDraft()!.variant === "candidate"}
+                              onPress={() => s.updateEvolutionSampleDraft({ variant: "candidate" })}
+                              testID="evolution-sample-variant-candidate"
+                            >
+                              <Text class="text-[11.5px]">candidate</Text>
+                            </Btn>
+                            <Btn
+                              variant="pill"
+                              active={s.evolutionSampleDraft()!.passed}
+                              onPress={() => s.updateEvolutionSampleDraft({ passed: !s.evolutionSampleDraft()!.passed })}
+                              testID="evolution-sample-passed"
+                            >
+                              <Text class="text-[11.5px]">{s.evolutionSampleDraft()!.passed ? "通过" : "失败"}</Text>
+                            </Btn>
+                            <Input
+                              class={inputClass + " h-[28px] w-[84px]"}
+                              value={s.evolutionSampleDraft()!.durationMs}
+                              placeholder="耗时 ms"
+                              testID="evolution-sample-duration"
+                              onChange={(e) => s.updateEvolutionSampleDraft({ durationMs: e.value })}
+                            />
+                            <Btn
+                              variant="primary"
+                              disabled={s.evolutionBusy()}
+                              onPress={() => void s.recordEvolutionSample()}
+                              testID="evolution-sample-save"
+                            >
+                              <Text class="text-[11.5px] text-primary-foreground">保存样本</Text>
+                            </Btn>
+                            <Btn variant="pill" onPress={() => s.cancelEvolutionSample()} testID="evolution-sample-cancel">
+                              <Text class="text-[11.5px]">取消</Text>
+                            </Btn>
+                          </View>
+                        </If>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
+
+              <If when={openDetailId() === proposal().id}>
+                <ProposalDetailContent
+                  state={s}
+                  onClose={() => {
+                    openDetailId.set(null);
+                    s.selectEvolutionProposal(null);
+                  }}
+                />
               </If>
             </View>
-            <If when={openDetailId() === proposal().id}>
-              <ProposalDetailContent
-                state={s}
-                onClose={() => {
-                  openDetailId.set(null);
-                  s.selectEvolutionProposal(null);
-                }}
-              />
-            </If>
-            <If when={s.evolutionOverrideTarget() === proposal().id}>
-              <View class="flex-row items-center gap-2">
-                <Input
-                  class={inputClass + " h-[30px] flex-1"}
-                  value={s.evolutionOverrideReason()}
-                  placeholder="跳过验证的原因（必填，会记入晋升记录）"
-                  testID="evolution-override-reason"
-                  onChange={(e) => s.setEvolutionOverrideReason(e.value)}
-                />
-                <Btn
-                  variant="primary"
-                  disabled={s.evolutionBusy() || !s.evolutionOverrideReason().trim()}
-                  onPress={() =>
-                    void s.promoteProposal(proposal().id, true, s.evolutionOverrideReason())
-                  }
-                  testID="evolution-override-confirm"
-                >
-                  <Text class="text-[12px] text-primary-foreground">确认晋升</Text>
-                </Btn>
-                <Btn variant="pill" onPress={() => s.cancelOverride()} testID="evolution-override-cancel">
-                  <Text class="text-[12px]">取消</Text>
-                </Btn>
-              </View>
-            </If>
-          </View>
-        )}
+          );
+        }}
       </Each>
     </View>
   );

@@ -1,0 +1,137 @@
+/** Pure presentation/decision helpers for the Evolution Center closed loop. */
+
+export const DEFAULT_OVERRIDE_REASON = "人工审阅提案内容后采纳（未做对照实验）";
+
+export type ProposalActionMode = "direct" | "review" | "none";
+
+export function proposalActionState(
+  status: string,
+  hasEvaluatedExperiment: boolean,
+): { mode: ProposalActionMode; label: string } {
+  if (status === "promoted" || status === "rejected" || status === "rolled_back") {
+    return { mode: "none", label: "" };
+  }
+  if ((status === "eligible" || status === "awaiting_approval") && hasEvaluatedExperiment) {
+    return { mode: "direct", label: "通过并生效" };
+  }
+  if (status === "inconclusive") {
+    return { mode: "review", label: "实验无定论 · 审阅后采纳" };
+  }
+  return { mode: "review", label: "审阅后采纳" };
+}
+
+export type PromotionImpact = {
+  consumer: string;
+  where: string;
+  detail: string;
+  live: boolean;
+};
+
+/** Describes the REAL runtime consumer and scope of adopting a proposal. */
+export function promotionImpact(
+  proposal: { target_kind: string; target_id?: string | null; proposed_change?: any },
+  currentProjectName?: string | null,
+): PromotionImpact {
+  switch (proposal.target_kind) {
+    case "knowledge": {
+      const pid = proposal.proposed_change?.scope?.projectId;
+      const isGlobal = pid === "global" || proposal.proposed_change?.scope?.scope === "global";
+      return {
+        consumer: "项目记忆 / 经验",
+        where: isGlobal ? "全局所有项目（按提问相关性注入）" : `项目内（按提问相关性注入）`,
+        detail: `写入或复用 1 条启用经验（相同规则自动去重，不重复堆叠）。按与当前提问的相关性参与注入，不是无视上下文的硬编码。`,
+        live: true,
+      };
+    }
+    case "skill":
+      return {
+        consumer: "技能覆盖（skills 目录）",
+        where: "后续对话 / 团队对应阶段（非手动技能按 phases 自动注入）",
+        detail: "把提案正文写入数据目录的同名技能覆盖；内置原文件不改，回滚会恢复原覆盖或内置。显式阶段技能优先于通配技能，不挤占默认技能。",
+        live: true,
+      };
+    case "context_policy": {
+      const budget = proposal.proposed_change?.config?.max_total_tokens;
+      return {
+        consumer: "上下文组装预算",
+        where: "后续桌面对话 / 团队规划与执行 / CLI 的上下文组装",
+        detail: `将 max_total_tokens ${budget ? `调整为 ${budget}` : "按提案值调整"}（限制在 1500–32000 安全区间；只调上下文预算，不放宽审批或沙箱权限）。`,
+        live: true,
+      };
+    }
+    case "playbook":
+      return {
+        consumer: "项目记忆手册（Playbook）",
+        where: "该项目的后续上下文组装（优先于零散经验）",
+        detail: "把该项目激活的 Playbook 切到提案修订版；合并同类经验为结构化手册注入，回滚切回上一版。",
+        live: true,
+      };
+    case "agent":
+      return {
+        consumer: "Agent 预设激活版本",
+        where: `仅在使用 Agent「${proposal.target_id || "builtin:general"}」预设的运行中`,
+        detail: "把该 Agent 的激活修订版切到候选版（instructions / skills / model_policy 随修订版生效）；未选该预设的对话不受影响。",
+        live: true,
+      };
+    case "team":
+      return {
+        consumer: "团队模板激活版本",
+        where: `按团队模板「${proposal.target_id || "-"}」实例化的运行`,
+        detail: "激活团队模板的候选修订版（成员、角色与团队级策略参数随之生效）。",
+        live: true,
+      };
+    case "workflow":
+      return {
+        consumer: "流程 / 阶段模板配置",
+        where: "（流程消费者接入中）",
+        detail: "当前版本 workflow 采纳仅记录配置版本；下一阶段接入团队流程/阶段模板消费。",
+        live: false,
+      };
+    case "tool":
+    case "provider":
+    case "runtime_component":
+      return {
+        consumer: "运行时策略配置",
+        where: "（消费者接入中）",
+        detail: "当前版本该目标采纳仅记录配置版本，不改变模型运行行为。",
+        live: false,
+      };
+    default:
+      return {
+        consumer: proposal.target_kind,
+        where: "未知",
+        detail: "未知目标类型。",
+        live: false,
+      };
+  }
+}
+
+export function summarizeSkipReasons(report: any): string {
+  const reasons: any[] = Array.isArray(report?.skip_reasons) ? report.skip_reasons : [];
+  if (reasons.length === 0) return "";
+  const counts: Record<string, number> = {};
+  for (const r of reasons) {
+    const key = String(r?.reason || "other");
+    counts[key] = (counts[key] || 0) + 1;
+  }
+  const parts: string[] = [];
+  if (counts.active_proposal) parts.push(`已有活跃提案 ${counts.active_proposal} 类`);
+  if (counts.cooldown) parts.push(`冷却期/无新观测 ${counts.cooldown} 类`);
+  if (counts.below_threshold) parts.push(`观测未达阈值 ${counts.below_threshold} 类`);
+  if (counts.batch_limit) parts.push(`超单轮上限 ${counts.batch_limit} 类`);
+  const other = reasons.length - parts.reduce((n, s) => n + (Number(s.match(/\d+/)?.[0] || 0)), 0);
+  if (other > 0) parts.push(`其他 ${other} 类`);
+  return parts.length > 0 ? ` · 跳过原因：${parts.join("、")}` : "";
+}
+
+export function experienceStatusLabel(status?: string | null): string {
+  if (!status) return "";
+  const map: Record<string, string> = {
+    active: "已启用注入",
+    promoted: "已启用注入",
+    candidate: "候选未注入",
+    validated: "已验证未启用",
+    deprecated: "已停用注入",
+  };
+  return map[status] || status;
+}

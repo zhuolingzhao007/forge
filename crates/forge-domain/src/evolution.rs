@@ -87,19 +87,21 @@ impl EvolutionTargetKind {
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        Some(match value.trim().to_ascii_lowercase().replace('-', "_").as_str() {
-            "knowledge" => Self::Knowledge,
-            "skill" => Self::Skill,
-            "agent" => Self::Agent,
-            "team" => Self::Team,
-            "tool" => Self::Tool,
-            "provider" => Self::Provider,
-            "workflow" => Self::Workflow,
-            "context_policy" => Self::ContextPolicy,
-            "runtime_component" => Self::RuntimeComponent,
-            "playbook" => Self::Playbook,
-            _ => return None,
-        })
+        Some(
+            match value.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+                "knowledge" => Self::Knowledge,
+                "skill" => Self::Skill,
+                "agent" => Self::Agent,
+                "team" => Self::Team,
+                "tool" => Self::Tool,
+                "provider" => Self::Provider,
+                "workflow" => Self::Workflow,
+                "context_policy" => Self::ContextPolicy,
+                "runtime_component" => Self::RuntimeComponent,
+                "playbook" => Self::Playbook,
+                _ => return None,
+            },
+        )
     }
 }
 
@@ -237,7 +239,9 @@ pub fn default_target_for_kind(kind: ObservationKind) -> EvolutionTargetKind {
         RepeatedFileRead | ExcessiveContext | ExcessiveModelRequests | ContextOverflow => {
             EvolutionTargetKind::ContextPolicy
         }
-        RepeatedCommand | RepeatedProbe | MissingTool | MissingCapability => EvolutionTargetKind::Tool,
+        RepeatedCommand | RepeatedProbe | MissingTool | MissingCapability => {
+            EvolutionTargetKind::Tool
+        }
         RepeatedDiagnostic | FailedCorrection | Regression => EvolutionTargetKind::Knowledge,
         ResourceWait | BuildContention => EvolutionTargetKind::RuntimeComponent,
         DuplicateImplementation | ContractMismatch => EvolutionTargetKind::Team,
@@ -267,7 +271,11 @@ impl Default for AutoEvolutionPolicy {
         // `forge-store` scores confidence as `0.4 + 0.12*ru_ns + 0.03*severity`,
         // so two medium-severity hits in one run land at 0.58: 0.55 lets repeated
         // waste become a proposal while a single hit stays below the bar.
-        Self { min_confidence: 0.55, min_occurrences: 2, max_proposals: 4 }
+        Self {
+            min_confidence: 0.55,
+            min_occurrences: 2,
+            max_proposals: 4,
+        }
     }
 }
 
@@ -280,6 +288,17 @@ pub struct AutoEvolutionReport {
     pub open_opportunities: usize,
     pub created_proposals: Vec<EvolutionProposal>,
     pub skipped_kinds: Vec<String>,
+    #[serde(default)]
+    pub skip_reasons: Vec<ProposalSkipReason>,
+}
+
+/// Why a candidate `observation_kind` group was not turned into a proposal in
+/// this cycle (`active_proposal` | `cooldown` | `below_threshold`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProposalSkipReason {
+    pub kind: String,
+    pub reason: String,
+    pub detail: String,
 }
 
 impl AutoEvolutionReport {
@@ -361,4 +380,13 @@ pub struct EvolutionEffectivenessRow {
     #[serde(default)]
     pub status: Option<String>,
     pub rollback_recommended: bool,
+    /// Runs after promotion (in window) where the promoted target actually
+    /// reached the model context (memory `evolution.applied` or skill in
+    /// `context.manifest`). Populated for knowledge/skill targets.
+    #[serde(default)]
+    pub applied_runs_after: u32,
+    #[serde(default)]
+    pub applied_occurrences_after: u32,
+    #[serde(default)]
+    pub applied_rate_after: Option<f32>,
 }

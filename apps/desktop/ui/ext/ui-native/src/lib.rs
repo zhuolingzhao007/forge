@@ -28,6 +28,7 @@ mod attachments;
 mod compact;
 mod engineering;
 mod evolution_ai;
+mod evolution_auto;
 mod export;
 mod files;
 mod git;
@@ -579,6 +580,9 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             }
             if let Some(v) = params.get("onboardingDone").and_then(|x| x.as_bool()) {
                 settings.onboarding_done = Some(v);
+            }
+            if let Some(v) = params.get("autoEvolve").and_then(|x| x.as_bool()) {
+                settings.auto_evolve = Some(v);
             }
             if let Some(v) = params.get("missionConfirmMode").and_then(|x| x.as_str()) {
                 if matches!(v, "auto" | "key" | "strict") {

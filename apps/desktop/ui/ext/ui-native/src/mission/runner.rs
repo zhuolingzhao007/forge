@@ -125,6 +125,7 @@ pub fn schedule(forge: &Arc<Forge>, state: &MissionState) {
                     );
                 }
             }
+            observe_terminal_attempt(&forge_c, &mission_id, &attempt_id);
             approval::release_for_attempt(&mission_id, &attempt_id);
             RUNNING.lock().unwrap().remove(&attempt_id);
             if let Ok(st) = svc.state(&mission_id) {
@@ -132,6 +133,71 @@ pub fn schedule(forge: &Arc<Forge>, state: &MissionState) {
             }
         });
     }
+}
+
+/// Collect deterministic observations for a finished attempt (idempotent per
+/// attempt id) and trigger coalesced background proposal drafting.
+fn observe_terminal_attempt(forge: &Arc<Forge>, mission_id: &str, attempt_id: &str) {
+    let svc = MissionService::new(forge);
+    let Ok(st) = svc.state(mission_id) else {
+        return;
+    };
+    let Some(attempt) = st
+        .attempts
+        .iter()
+        .find(|a| a.id == attempt_id && !matches!(a.status.as_str(), "queued" | "running" | "submitted"))
+    else {
+        return;
+    };
+    let attempt_number = st
+        .attempts
+        .iter()
+        .filter(|a| a.task_id == attempt.task_id)
+        .position(|a| a.id == attempt_id)
+        .map(|i| (i + 1) as i64)
+        .unwrap_or(1);
+    let mut tool_events: Vec<(String, String)> = Vec::new();
+    if let Ok(rows) = forge.storage.mission_trace_list(mission_id, 0, 20_000) {
+        for row in rows {
+            if row.get("attemptId").and_then(|v| v.as_str()) != Some(attempt_id) {
+                continue;
+            }
+            if let Some(tool) = row.get("tool").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                tool_events.push((
+                    tool.to_string(),
+                    row.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                ));
+            }
+        }
+    }
+    let input = forge_application::MissionAttemptObservationInput {
+        mission_id: st.id.clone(),
+        project_id: st.project_id.clone(),
+        task_id: attempt.task_id.clone().unwrap_or_default(),
+        attempt_id: attempt.id.clone(),
+        attempt_number,
+        status: attempt.status.clone(),
+        reason: attempt.reason.clone(),
+        summary: attempt.summary.clone(),
+        changed_files_count: attempt.changed_files.len(),
+        tokens: attempt.tokens,
+        cost_usd: attempt.cost,
+        started_at: attempt.started_at,
+        ended_at: attempt.ended_at,
+        verification_passed: attempt.verification.as_ref().map(|v| v.passed),
+        verification_summary: attempt.verification.as_ref().map(|v| v.summary.clone()),
+        model: attempt.model.clone(),
+        profile: attempt.profile.clone(),
+        tool_events,
+    };
+    if let Err(err) = forge.observations().collect_mission_attempt(&input) {
+        eprintln!("[mission-observe] collect failed for {attempt_id}: {err}");
+        return;
+    }
+    if let Err(err) = forge.evolution().aggregate_opportunities() {
+        eprintln!("[mission-observe] aggregate failed: {err}");
+    }
+    crate::evolution_auto::schedule_auto_draft();
 }
 
 pub(super) fn trace(forge: &Forge, mission_id: &str, attempt_id: &str, kind: &str, tool: Option<&str>, text: &str) {

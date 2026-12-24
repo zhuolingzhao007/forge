@@ -4,6 +4,22 @@
 
 use super::*;
 
+/// Cooldown before a rejected / inconclusive / rolled-back auto proposal's kind
+/// may be proposed again — earlier when fresh observations recur.
+pub const REPROPOSE_COOLDOWN_MS: i64 = 3 * 24 * 60 * 60 * 1000;
+
+/// Pure cooldown gate: inside the cooldown window the kind is blocked unless
+/// at least `min_new_obs` fresh observations arrived after the last attempt.
+pub fn cooldown_blocks(
+    last_at: i64,
+    now: i64,
+    new_obs: u32,
+    min_new_obs: u32,
+    cooldown_ms: i64,
+) -> bool {
+    now.saturating_sub(last_at) < cooldown_ms && new_obs < min_new_obs
+}
+
 /// Deterministic lesson text for an observation kind. The autonomous cycle can
 /// only propose text, so every kind maps to a fixed, reviewable rule.
 fn auto_rule(kind: &str) -> (String, String) {
@@ -77,12 +93,63 @@ pub(super) struct OpenGroup {
     pub occurrences: u32,
     pub distinct_runs: u32,
     pub confidence: f32,
+    pub revised_from: Option<String>,
 }
 
-fn deterministic_draft(group: &OpenGroup) -> ProposalDraft {
+struct DedupeIndex {
+    active: BTreeSet<String>,
+    cooldown: BTreeMap<String, String>,
+    previous_non_active: BTreeMap<String, String>,
+}
+
+fn evidence_sample_lines(evidence: &[Value]) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut lines: Vec<String> = Vec::new();
+    for item in evidence {
+        let subj = item.get("subject").unwrap_or(item);
+        let text = subj
+            .get("message")
+            .and_then(|v| v.as_str())
+            .or_else(|| subj.get("command").and_then(|v| v.as_str()))
+            .or_else(|| subj.get("path").and_then(|v| v.as_str()))
+            .map(str::to_string)
+            .unwrap_or_else(|| subj.to_string());
+        let cleaned: String = text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(160)
+            .collect();
+        if !cleaned.is_empty() && seen.insert(cleaned.clone()) {
+            lines.push(format!("- {cleaned}"));
+        }
+        if lines.len() >= 3 {
+            break;
+        }
+    }
+    lines
+}
+
+fn deterministic_draft(group: &OpenGroup, evidence: &[Value]) -> ProposalDraft {
     let kind = ObservationKind::parse(&group.kind);
-    let target = kind.map(deterministic_target).unwrap_or(EvolutionTargetKind::Knowledge);
-    let (title, rule) = auto_rule(&group.kind);
+    let target = kind
+        .map(deterministic_target)
+        .unwrap_or(EvolutionTargetKind::Knowledge);
+    let (title, base_rule) = auto_rule(&group.kind);
+    let sample_lines = evidence_sample_lines(evidence);
+    let rule = if sample_lines.is_empty() {
+        base_rule
+    } else {
+        let inline: Vec<String> = sample_lines
+            .iter()
+            .map(|l| l.trim_start_matches("- ").to_string())
+            .collect();
+        format!(
+            "{base_rule}\n实际触发样本（先核对是否仍适用）：{}",
+            inline.join("；")
+        )
+    };
     let base_hypothesis = format!(
         "{} 类观测在 {} 次运行中累计出现 {} 次（置信度 {:.2}），提炼为一条可复用经验以减少重复开销。",
         group.kind, group.distinct_runs, group.occurrences, group.confidence
@@ -109,10 +176,17 @@ fn deterministic_draft(group: &OpenGroup) -> ProposalDraft {
             target_kind: Some("skill".into()),
             target_id: None,
             title,
-            rule,
+            rule: rule.clone(),
             hypothesis: base_hypothesis,
             skill_id: Some(format!("evolved-{}", group.kind.replace('_', "-"))),
-            content: None,
+            content: Some(format!(
+                "{rule}\n\n{}\n## 执行步骤\n1. 开始前确认当前任务是否命中上述触发场景（参考真实信号样本）。\n2. 严格按上面的规则选择最小动作，避免重复无效探索。\n3. 用最小定向验证确认结果；若同类信号仍复发，记录未生效原因再调整步骤。\n",
+                if sample_lines.is_empty() {
+                    "## 触发场景\n同类信号在最近多次运行中出现，执行时按规则主动规避。".to_string()
+                } else {
+                    format!("## 触发场景（真实运行样本）\n{}", sample_lines.join("\n"))
+                }
+            )),
             mutation: None,
             config: None,
             risk: Some("low".into()),
@@ -137,7 +211,7 @@ fn deterministic_draft(group: &OpenGroup) -> ProposalDraft {
 
 fn skill_manifest(skill_id: &str) -> String {
     format!(
-        "id = \"{skill_id}\"\nversion = \"1.0.0\"\ncategory = \"evolution\"\nphases = []\nrequires_tools = []\nmax_context_tokens = 600\nmanual = false\n"
+        "id = \"{skill_id}\"\nversion = \"1.0.0\"\ncategory = \"evolution\"\nphases = [\"chat\", \"implement\"]\nrequires_tools = []\nmax_context_tokens = 600\nmanual = false\n"
     )
 }
 
@@ -154,7 +228,10 @@ impl EvolutionService {
     /// One autonomous cycle: refresh opportunities from stored observations,
     /// then turn the strongest open groups into approval-gated proposals.
     /// Nothing is promoted here; a proposal must be validated/approved later.
-    pub fn auto_evolve(&self, policy: &AutoEvolutionPolicy) -> Result<AutoEvolutionReport, ForgeError> {
+    pub fn auto_evolve(
+        &self,
+        policy: &AutoEvolutionPolicy,
+    ) -> Result<AutoEvolutionReport, ForgeError> {
         let opportunities = self.scan_opportunities()?;
         self.auto_propose(&opportunities, policy)
     }
@@ -173,14 +250,21 @@ impl EvolutionService {
 
     /// Groups that pass the policy and have not been proposed yet, with sample
     /// evidence, so an LLM planner can draft proposals for them.
-    pub fn draft_inputs(&self, policy: &AutoEvolutionPolicy) -> Result<Vec<ProposalDraftInput>, ForgeError> {
+    pub fn draft_inputs(
+        &self,
+        policy: &AutoEvolutionPolicy,
+    ) -> Result<Vec<ProposalDraftInput>, ForgeError> {
         let opportunities = self.list_opportunities(1000)?;
-        let handled = self.handled_auto_kinds()?;
+        let dedupe = self.dedupe_index(policy)?;
         let open: Vec<&ImprovementOpportunity> = opportunities
             .iter()
-            .filter(|o| o.status == OpportunityStatus::Open)
+            .filter(|o| {
+                o.status == OpportunityStatus::Open
+                    || (o.status == OpportunityStatus::Accepted
+                        && !dedupe.active.contains(&o.observation_kind))
+            })
             .collect();
-        let (groups, _) = self.select_auto_groups(&open, policy, &handled);
+        let (groups, _) = self.select_auto_groups(&open, policy, &dedupe);
         Ok(groups
             .into_iter()
             .map(|group| {
@@ -201,9 +285,9 @@ impl EvolutionService {
     }
 
     /// Convert already-aggregated open opportunities into at most
-    /// `policy.max_proposals` proposals. Groups are keyed by observation kind,
-    /// so a kind that already has an auto proposal (any status, including
-    /// `rejected`) is never proposed again.
+    /// `policy.max_proposals` proposals. Groups with an active proposal are
+    /// deduplicated; rejected/inconclusive/rolled-back kinds re-enter after a
+    /// cooldown or enough fresh observations.
     pub fn auto_propose(
         &self,
         opportunities: &[ImprovementOpportunity],
@@ -218,13 +302,17 @@ impl EvolutionService {
         policy: &AutoEvolutionPolicy,
         drafts: &[ProposalDraft],
     ) -> Result<AutoEvolutionReport, ForgeError> {
-        let handled = self.handled_auto_kinds()?;
+        let dedupe = self.dedupe_index(policy)?;
         let open: Vec<&ImprovementOpportunity> = opportunities
             .iter()
-            .filter(|o| o.status == OpportunityStatus::Open)
+            .filter(|o| {
+                o.status == OpportunityStatus::Open
+                    || (o.status == OpportunityStatus::Accepted
+                        && !dedupe.active.contains(&o.observation_kind))
+            })
             .collect();
-        let (candidates, skipped_kinds) = self.select_auto_groups(&open, policy, &handled);
-        let now = now_millis();
+        let (candidates, skip_reasons) = self.select_auto_groups(&open, policy, &dedupe);
+        let skipped_kinds: Vec<String> = skip_reasons.iter().map(|s| s.kind.clone()).collect();
         let mut created_proposals = Vec::new();
         for group in candidates {
             let draft = drafts
@@ -234,10 +322,17 @@ impl EvolutionService {
             let proposal = match draft {
                 Some(draft) => match self.create_from_draft(&group, &draft) {
                     Ok(proposal) => proposal,
-                    Err(_) => self.create_from_draft(&group, &deterministic_draft(&group))?,
+                    Err(_) => self.create_from_draft(
+                        &group,
+                        &deterministic_draft(&group, &self.group_evidence(&group.kind)),
+                    )?,
                 },
-                None => self.create_from_draft(&group, &deterministic_draft(&group))?,
+                None => self.create_from_draft(
+                    &group,
+                    &deterministic_draft(&group, &self.group_evidence(&group.kind)),
+                )?,
             };
+            let now = now_millis();
             for id in &group.opportunity_ids {
                 let _ = self
                     .storage
@@ -250,40 +345,101 @@ impl EvolutionService {
             open_opportunities: open.len(),
             created_proposals,
             skipped_kinds,
+            skip_reasons,
         })
     }
 
-    fn handled_auto_kinds(&self) -> Result<BTreeSet<String>, ForgeError> {
-        Ok(self
+    fn dedupe_index(&self, policy: &AutoEvolutionPolicy) -> Result<DedupeIndex, ForgeError> {
+        let proposals = self
             .storage
             .list_evolution_proposals(1_000)?
-            .iter()
-            .filter_map(|p| {
-                p.proposed_change
-                    .get("auto_key")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_string)
-            })
-            .collect())
+            .into_iter()
+            .collect::<Vec<_>>();
+        let now = now_millis();
+        let min_new_obs = policy.min_occurrences.max(2);
+        let mut by_kind: BTreeMap<String, Vec<&forge_domain::EvolutionProposal>> = BTreeMap::new();
+        for p in &proposals {
+            if let Some(key) = p.proposed_change.get("auto_key").and_then(|v| v.as_str()) {
+                by_kind.entry(key.to_string()).or_default().push(p);
+            }
+        }
+        let mut index = DedupeIndex {
+            active: BTreeSet::new(),
+            cooldown: BTreeMap::new(),
+            previous_non_active: BTreeMap::new(),
+        };
+        for (kind, list) in by_kind {
+            let has_active = list.iter().any(|p| {
+                matches!(
+                    p.status.as_str(),
+                    "proposed"
+                        | "candidate"
+                        | "experimenting"
+                        | "eligible"
+                        | "awaiting_approval"
+                        | "promoted"
+                )
+            });
+            if has_active {
+                index.active.insert(kind);
+                continue;
+            }
+            if let Some(latest) = list.iter().max_by_key(|p| p.updated_at) {
+                let parsed = ObservationKind::parse(&kind);
+                let new_obs = self
+                    .storage
+                    .list_observations(None, parsed, 2_000)?
+                    .into_iter()
+                    .filter(|o| o.created_at > latest.updated_at)
+                    .count() as u32;
+                if cooldown_blocks(
+                    latest.updated_at,
+                    now,
+                    new_obs,
+                    min_new_obs,
+                    REPROPOSE_COOLDOWN_MS,
+                ) {
+                    let hours = now.saturating_sub(latest.updated_at).max(0) / 3_600_000;
+                    index.cooldown.insert(
+                        kind.clone(),
+                        format!(
+                            "上次同类提案为「{}」：冷却期内暂不重复生成（已过 {hours}h；满 72h 或新增 {min_new_obs} 条同类观测后自动重提）",
+                            latest.status
+                        ),
+                    );
+                }
+                index
+                    .previous_non_active
+                    .insert(kind, latest.id.as_str().to_string());
+            }
+        }
+        Ok(index)
     }
 
     fn select_auto_groups(
         &self,
         open: &[&ImprovementOpportunity],
         policy: &AutoEvolutionPolicy,
-        handled: &BTreeSet<String>,
-    ) -> (Vec<OpenGroup>, Vec<String>) {
+        dedupe: &DedupeIndex,
+    ) -> (Vec<OpenGroup>, Vec<ProposalSkipReason>) {
         let mut groups: BTreeMap<String, OpenGroup> = BTreeMap::new();
         for opp in open {
-            let entry = groups.entry(opp.observation_kind.clone()).or_insert_with(|| OpenGroup {
-                category: opp.category.clone(),
-                kind: opp.observation_kind.clone(),
-                opportunity_ids: Vec::new(),
-                top: (*opp).clone(),
-                occurrences: 0,
-                distinct_runs: 0,
-                confidence: 0.0,
-            });
+            let revised_from = dedupe
+                .previous_non_active
+                .get(&opp.observation_kind)
+                .cloned();
+            let entry = groups
+                .entry(opp.observation_kind.clone())
+                .or_insert_with(|| OpenGroup {
+                    category: opp.category.clone(),
+                    kind: opp.observation_kind.clone(),
+                    opportunity_ids: Vec::new(),
+                    top: (*opp).clone(),
+                    occurrences: 0,
+                    distinct_runs: 0,
+                    confidence: 0.0,
+                    revised_from,
+                });
             entry.occurrences = entry.occurrences.saturating_add(opp.occurrence_count);
             entry.distinct_runs = entry.distinct_runs.max(opp.distinct_runs);
             entry.confidence = entry.confidence.max(opp.confidence);
@@ -295,26 +451,86 @@ impl EvolutionService {
             entry.opportunity_ids.push(opp.id.to_string());
         }
         let mut candidates = Vec::new();
-        let mut skipped_kinds = Vec::new();
+        let mut skip_reasons: Vec<ProposalSkipReason> = Vec::new();
         for group in groups.into_values() {
+            if dedupe.active.contains(&group.kind) {
+                skip_reasons.push(ProposalSkipReason {
+                    kind: group.kind,
+                    reason: "active_proposal".into(),
+                    detail: "已有待审或已生效的同类提案（先处理该提案再生成新的）".into(),
+                });
+                continue;
+            }
+            if let Some(detail) = dedupe.cooldown.get(&group.kind) {
+                skip_reasons.push(ProposalSkipReason {
+                    kind: group.kind,
+                    reason: "cooldown".into(),
+                    detail: detail.clone(),
+                });
+                continue;
+            }
             let passes = group.occurrences >= policy.min_occurrences
                 && group.confidence >= policy.min_confidence;
-            if passes && !handled.contains(&group.kind) {
-                candidates.push(group);
-            } else {
-                skipped_kinds.push(group.kind);
+            if !passes {
+                skip_reasons.push(ProposalSkipReason {
+                    kind: group.kind,
+                    reason: "below_threshold".into(),
+                    detail: format!(
+                        "观测 {} 次（阈值 ≥{}）/ 置信 {:.2}（阈值 ≥{:.2}）未达标",
+                        group.occurrences,
+                        policy.min_occurrences,
+                        group.confidence,
+                        policy.min_confidence
+                    ),
+                });
+                continue;
             }
+            candidates.push(group);
         }
         candidates.sort_by(|a, b| {
             let left = b.occurrences as f32 * b.confidence;
             let right = a.occurrences as f32 * a.confidence;
-            left.partial_cmp(&right).unwrap_or(std::cmp::Ordering::Equal)
+            left.partial_cmp(&right)
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
         let limit = policy.max_proposals.max(1);
         if candidates.len() > limit {
-            skipped_kinds.extend(candidates.drain(limit..).map(|g| g.kind));
+            for dropped in candidates.drain(limit..) {
+                skip_reasons.push(ProposalSkipReason {
+                    kind: dropped.kind,
+                    reason: "batch_limit".into(),
+                    detail: format!("单轮最多生成 {limit} 个提案，其余高优先级组下轮处理"),
+                });
+            }
         }
-        (candidates, skipped_kinds)
+        (candidates, skip_reasons)
+    }
+
+    fn group_project_id(&self, kind: &str) -> Option<String> {
+        let parsed = ObservationKind::parse(kind);
+        let observations = self
+            .storage
+            .list_observations(None, parsed, 200)
+            .unwrap_or_default();
+        for observation in observations.iter().rev() {
+            if let Some(pid) = observation
+                .context
+                .get("project_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty() && *s != "global")
+            {
+                return Some(pid.to_string());
+            }
+            if let Some(run) = self
+                .storage
+                .get_run(observation.run_id.as_str())
+                .ok()
+                .flatten()
+            {
+                return Some(run.project_id.as_str().to_string());
+            }
+        }
+        None
     }
 
     /// Sample the most recent distinct observation subjects for a kind so a
@@ -362,25 +578,28 @@ impl EvolutionService {
             .unwrap_or(EvolutionTargetKind::Knowledge);
         let title = clean_text(&draft.title, MAX_TITLE)
             .ok_or_else(|| ForgeError::InvalidInput("draft title is required".into()))?;
-        let hypothesis = clean_text(&draft.hypothesis, MAX_HYPOTHESIS)
-            .unwrap_or_else(|| {
-                format!(
-                    "{} 类观测在 {} 次运行中累计出现 {} 次（置信度 {:.2}）。",
-                    group.kind, group.distinct_runs, group.occurrences, group.confidence
-                )
-            });
+        let hypothesis = clean_text(&draft.hypothesis, MAX_HYPOTHESIS).unwrap_or_else(|| {
+            format!(
+                "{} 类观测在 {} 次运行中累计出现 {} 次（置信度 {:.2}）。",
+                group.kind, group.distinct_runs, group.occurrences, group.confidence
+            )
+        });
         let generated_by = draft.generated_by.as_deref().unwrap_or("rule");
         let proposal = match target {
             EvolutionTargetKind::Knowledge => {
-                let rule = clean_text(&draft.rule, MAX_RULE)
-                    .ok_or_else(|| ForgeError::InvalidInput("knowledge draft requires rule".into()))?;
-                let scope = json!({
+                let rule = clean_text(&draft.rule, MAX_RULE).ok_or_else(|| {
+                    ForgeError::InvalidInput("knowledge draft requires rule".into())
+                })?;
+                let mut scope = json!({
                     "category": group.category,
                     "observation_kind": group.kind,
                     "opportunities": group.opportunity_ids,
                     "occurrences": group.occurrences,
                     "distinct_runs": group.distinct_runs,
                 });
+                if let Some(pid) = self.group_project_id(&group.kind) {
+                    scope["projectId"] = json!(pid);
+                }
                 self.insert_knowledge_proposal(
                     Some(group.top.id.as_str()),
                     &title,
@@ -404,10 +623,15 @@ impl EvolutionService {
                     .unwrap_or_else(|| format!("evolved-{}", group.kind.replace('_', "-")));
                 let rule = clean_text(&draft.rule, MAX_RULE)
                     .ok_or_else(|| ForgeError::InvalidInput("skill draft requires rule".into()))?;
-                let content = match draft.content.as_deref().and_then(|c| clean_text(c, MAX_SKILL_CONTENT)) {
+                let body = match draft
+                    .content
+                    .as_deref()
+                    .and_then(|c| clean_text(c, MAX_SKILL_CONTENT))
+                {
                     Some(content) => content,
-                    None => skill_document(&skill_id, &title, &rule),
+                    None => rule,
                 };
+                let content = skill_document(&skill_id, &title, &body);
                 let manifest = skill_manifest(&skill_id);
                 self.create_skill_candidate(
                     Some(group.top.id.as_str()),
@@ -434,15 +658,18 @@ impl EvolutionService {
                 )?
             }
             EvolutionTargetKind::Team => {
-                let team_id = draft
-                    .target_id
-                    .clone()
-                    .ok_or_else(|| ForgeError::InvalidInput("team draft requires target_id".into()))?;
-                let mutation = draft
-                    .mutation
-                    .clone()
-                    .ok_or_else(|| ForgeError::InvalidInput("team draft requires mutation".into()))?;
-                self.create_team_candidate(Some(group.top.id.as_str()), &team_id, &hypothesis, &mutation)?
+                let team_id = draft.target_id.clone().ok_or_else(|| {
+                    ForgeError::InvalidInput("team draft requires target_id".into())
+                })?;
+                let mutation = draft.mutation.clone().ok_or_else(|| {
+                    ForgeError::InvalidInput("team draft requires mutation".into())
+                })?;
+                self.create_team_candidate(
+                    Some(group.top.id.as_str()),
+                    &team_id,
+                    &hypothesis,
+                    &mutation,
+                )?
             }
             EvolutionTargetKind::Playbook => {
                 return Err(ForgeError::InvalidInput(
@@ -454,7 +681,10 @@ impl EvolutionService {
             | EvolutionTargetKind::Workflow
             | EvolutionTargetKind::ContextPolicy
             | EvolutionTargetKind::RuntimeComponent => {
-                let target_id = draft.target_id.clone().unwrap_or_else(|| "global".to_string());
+                let target_id = draft
+                    .target_id
+                    .clone()
+                    .unwrap_or_else(|| "global".to_string());
                 let config = draft
                     .config
                     .clone()
@@ -483,6 +713,9 @@ impl EvolutionService {
             obj.insert("auto_key".into(), json!(group.kind));
             obj.insert("generated_by".into(), json!(generated_by));
             obj.insert("observation_kind".into(), json!(group.kind));
+            if let Some(prev) = &group.revised_from {
+                obj.insert("revised_from".into(), json!(prev));
+            }
         }
         self.storage.set_evolution_proposal_change(
             proposal.id.as_str(),

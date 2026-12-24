@@ -70,7 +70,10 @@ impl SkillRegistry {
                 .and_then(|s| toml::from_str(&s).ok())
                 .unwrap_or_default();
             let id = if manifest.id.is_empty() {
-                path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+                path.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned()
             } else {
                 manifest.id.clone()
             };
@@ -89,10 +92,18 @@ impl SkillRegistry {
     }
 
     pub fn select_for_phase(&self, phase: &str) -> Vec<&Skill> {
-        self.skills
-            .iter()
-            .filter(|s| !s.manual && (s.phases.is_empty() || s.phases.iter().any(|p| p == phase)))
-            .collect()
+        // Explicit phase matches rank before `phases = []` wildcards so a
+        // broad catch-all skill never evicts a dedicated default skill.
+        let mut explicit: Vec<&Skill> = Vec::new();
+        let mut wildcard: Vec<&Skill> = Vec::new();
+        for s in self.skills.iter().filter(|s| !s.manual) {
+            if s.phases.is_empty() {
+                wildcard.push(s);
+            } else if s.phases.iter().any(|p| p == phase) {
+                explicit.push(s);
+            }
+        }
+        explicit.into_iter().chain(wildcard).collect()
     }
 
     /// Skill ids for one team worker task: explicit task skills win (ignoring
@@ -164,7 +175,11 @@ mod tests {
 
     #[test]
     fn loads_skill_with_frontmatter_and_manifest() {
-        let dir = std::env::temp_dir().join(format!("forge-skill-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!(
+            "forge-skill-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
         let sub = dir.join("review-changes");
         std::fs::create_dir_all(&sub).unwrap();
         std::fs::write(
@@ -189,8 +204,43 @@ mod tests {
     }
 
     #[test]
+    fn explicit_phase_skills_rank_before_wildcard_skills() {
+        let sk = |id: &str, phases: Vec<&str>| Skill {
+            id: id.to_string(),
+            version: "1.0.0".into(),
+            description: String::new(),
+            content: String::new(),
+            phases: phases.into_iter().map(str::to_string).collect(),
+            requires_tools: Vec::new(),
+            max_context_tokens: 600,
+            manual: false,
+        };
+        let reg = SkillRegistry {
+            // Wildcard sorts first alphabetically, must still rank after explicit phase match.
+            skills: vec![
+                sk("aaa-wildcard", vec![]),
+                sk("implement-feature", vec!["implement"]),
+            ],
+        };
+        let ids: Vec<&str> = reg
+            .select_for_phase("implement")
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["implement-feature", "aaa-wildcard"]);
+        assert_eq!(
+            reg.task_skill_ids("implement", &[]),
+            vec!["implement-feature"]
+        );
+    }
+
+    #[test]
     fn task_skill_ids_prefer_explicit_and_fall_back_to_the_kind_phase() {
-        let dir = std::env::temp_dir().join(format!("forge-task-skill-{}-{}", std::process::id(), uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!(
+            "forge-task-skill-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
         for (id, phases, manual) in [
             ("implement-feature", "[\"implement\"]", false),
             ("model-check", "[\"verify\"]", false),
@@ -199,7 +249,11 @@ mod tests {
         ] {
             let sub = dir.join(id);
             std::fs::create_dir_all(&sub).unwrap();
-            std::fs::write(sub.join("SKILL.md"), format!("---\nname: {id}\ndescription: d\n---\nbody\n")).unwrap();
+            std::fs::write(
+                sub.join("SKILL.md"),
+                format!("---\nname: {id}\ndescription: d\n---\nbody\n"),
+            )
+            .unwrap();
             std::fs::write(
                 sub.join("manifest.toml"),
                 format!("id = \"{id}\"\nphases = {phases}\nmanual = {manual}\n"),

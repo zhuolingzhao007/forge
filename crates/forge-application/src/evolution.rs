@@ -5,10 +5,10 @@
 use crate::agents::{compute_agent_revision_hash, AgentRegistry};
 use crate::teams::{compute_team_revision_hash, TeamService};
 use forge_domain::*;
-use forge_knowledge::KnowledgeService;
 use forge_evaluation::{
     compare_evaluations, EvaluationComparison, EvaluationSample, PromotionDecision, PromotionPolicy,
 };
+use forge_knowledge::KnowledgeService;
 use forge_store::Storage;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +20,9 @@ mod effectiveness;
 mod lab_bridge;
 mod lifecycle;
 mod release;
+
+pub use auto::REPROPOSE_COOLDOWN_MS;
+pub use lifecycle::KnowledgeScopeOverride;
 
 #[derive(Clone)]
 pub struct EvolutionService {
@@ -36,7 +39,9 @@ fn apply_agent_mutation(revision: &mut AgentRevision, mutation: &Value) -> Resul
     let kind = mutation
         .get("kind")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| ForgeError::InvalidInput("agent mutation requires a string `kind`".into()))?;
+        .ok_or_else(|| {
+            ForgeError::InvalidInput("agent mutation requires a string `kind`".into())
+        })?;
     match kind {
         "enable_skill" => {
             let skill = mutation
@@ -64,7 +69,10 @@ fn apply_agent_mutation(revision: &mut AgentRevision, mutation: &Value) -> Resul
             if let Some(v) = mutation.get("max_initial_tokens").and_then(|v| v.as_u64()) {
                 revision.context_policy.max_initial_tokens = v as usize;
             }
-            if let Some(v) = mutation.get("max_knowledge_tokens").and_then(|v| v.as_u64()) {
+            if let Some(v) = mutation
+                .get("max_knowledge_tokens")
+                .and_then(|v| v.as_u64())
+            {
                 revision.context_policy.max_knowledge_tokens = v as usize;
             }
             if let Some(v) = mutation.get("max_source_tokens").and_then(|v| v.as_u64()) {
@@ -105,7 +113,9 @@ fn apply_agent_mutation(revision: &mut AgentRevision, mutation: &Value) -> Resul
             let text = mutation
                 .get("instructions")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| ForgeError::InvalidInput("set_instructions requires `instructions`".into()))?;
+                .ok_or_else(|| {
+                    ForgeError::InvalidInput("set_instructions requires `instructions`".into())
+                })?;
             revision.instructions = text.to_string();
         }
         other => {
@@ -142,7 +152,10 @@ fn config_kind_supported(kind: EvolutionTargetKind) -> bool {
 
 impl EvolutionService {
     pub fn new(storage: Arc<Storage>, data_dir: impl Into<PathBuf>) -> Self {
-        Self { storage, data_dir: data_dir.into() }
+        Self {
+            storage,
+            data_dir: data_dir.into(),
+        }
     }
 
     pub fn storage(&self) -> &Arc<Storage> {
@@ -162,7 +175,9 @@ impl EvolutionService {
                 ) {
                     continue;
                 }
-                let existing = self.storage.list_observations(Some(run.id.as_str()), None, 1)?;
+                let existing = self
+                    .storage
+                    .list_observations(Some(run.id.as_str()), None, 1)?;
                 if existing.is_empty() {
                     let _ = observations.collect_run(run.id.as_str());
                 }
@@ -177,7 +192,10 @@ impl EvolutionService {
         Ok(self.storage.aggregate_opportunities()?)
     }
 
-    pub fn list_opportunities(&self, limit: usize) -> Result<Vec<ImprovementOpportunity>, ForgeError> {
+    pub fn list_opportunities(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<ImprovementOpportunity>, ForgeError> {
         Ok(self.storage.list_opportunities(limit)?)
     }
 
@@ -240,7 +258,10 @@ impl EvolutionService {
         let registry = AgentRegistry::new(self.storage.clone());
         let def = registry.get(agent_id)?;
         if def.status == AgentDefinitionStatus::Archived {
-            return Err(ForgeError::InvalidInput(format!("agent is archived: {}", def.id)));
+            return Err(ForgeError::InvalidInput(format!(
+                "agent is archived: {}",
+                def.id
+            )));
         }
         let base = registry.revision(def.id.as_str(), def.active_revision)?;
         let mut candidate = base.clone();
@@ -253,7 +274,8 @@ impl EvolutionService {
         candidate.created_at = now;
         candidate.content_hash = compute_agent_revision_hash(&candidate);
         let manifest_json = serde_json::to_string(&candidate)?;
-        self.storage.insert_agent_revision_only(&candidate, &manifest_json)?;
+        self.storage
+            .insert_agent_revision_only(&candidate, &manifest_json)?;
         let proposal = EvolutionProposal {
             id: EvolutionProposalId::new(),
             opportunity_id: opportunity_id.map(OpportunityId::from),
@@ -294,21 +316,30 @@ impl EvolutionService {
         let kind = mutation
             .get("kind")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| ForgeError::InvalidInput("team mutation requires a string `kind`".into()))?;
+            .ok_or_else(|| {
+                ForgeError::InvalidInput("team mutation requires a string `kind`".into())
+            })?;
         match kind {
             "set_coordination" => {
                 let mode = mutation
                     .get("mode")
                     .and_then(|v| v.as_str())
-                    .ok_or_else(|| ForgeError::InvalidInput("set_coordination requires `mode`".into()))?;
-                candidate.coordination = CoordinationMode::parse(mode)
-                    .ok_or_else(|| ForgeError::InvalidInput(format!("invalid coordination mode: {mode}")))?;
+                    .ok_or_else(|| {
+                        ForgeError::InvalidInput("set_coordination requires `mode`".into())
+                    })?;
+                candidate.coordination = CoordinationMode::parse(mode).ok_or_else(|| {
+                    ForgeError::InvalidInput(format!("invalid coordination mode: {mode}"))
+                })?;
             }
             "set_max_concurrency" => {
                 let value = mutation
                     .get("max_active_agents")
                     .and_then(|v| v.as_u64())
-                    .ok_or_else(|| ForgeError::InvalidInput("set_max_concurrency requires `max_active_agents`".into()))?;
+                    .ok_or_else(|| {
+                        ForgeError::InvalidInput(
+                            "set_max_concurrency requires `max_active_agents`".into(),
+                        )
+                    })?;
                 candidate.membership_policy.max_active_agents = value.max(1) as u32;
             }
             other => {
@@ -323,7 +354,8 @@ impl EvolutionService {
         candidate.created_at = now;
         candidate.content_hash = compute_team_revision_hash(&candidate);
         let json_text = serde_json::to_string(&candidate)?;
-        self.storage.insert_team_revision_only(&candidate, &json_text)?;
+        self.storage
+            .insert_team_revision_only(&candidate, &json_text)?;
         let proposal = EvolutionProposal {
             id: EvolutionProposalId::new(),
             opportunity_id: opportunity_id.map(OpportunityId::from),
@@ -354,7 +386,9 @@ impl EvolutionService {
         hypothesis: &str,
     ) -> Result<EvolutionProposal, ForgeError> {
         if title.trim().is_empty() || rule.trim().is_empty() || hypothesis.trim().is_empty() {
-            return Err(ForgeError::InvalidInput("title, rule and hypothesis are required".into()));
+            return Err(ForgeError::InvalidInput(
+                "title, rule and hypothesis are required".into(),
+            ));
         }
         if let Some(opp_id) = opportunity_id {
             self.get_opportunity(opp_id)?;
@@ -384,7 +418,9 @@ impl EvolutionService {
         status: &str,
     ) -> Result<EvolutionProposal, ForgeError> {
         if title.trim().is_empty() || rule.trim().is_empty() || hypothesis.trim().is_empty() {
-            return Err(ForgeError::InvalidInput("title, rule and hypothesis are required".into()));
+            return Err(ForgeError::InvalidInput(
+                "title, rule and hypothesis are required".into(),
+            ));
         }
         if let Some(opp_id) = opportunity_id {
             self.get_opportunity(opp_id)?;
@@ -434,10 +470,14 @@ impl EvolutionService {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         {
-            return Err(ForgeError::InvalidInput(format!("invalid skill id: {skill_id}")));
+            return Err(ForgeError::InvalidInput(format!(
+                "invalid skill id: {skill_id}"
+            )));
         }
         if content.trim().is_empty() || hypothesis.trim().is_empty() {
-            return Err(ForgeError::InvalidInput("content and hypothesis are required".into()));
+            return Err(ForgeError::InvalidInput(
+                "content and hypothesis are required".into(),
+            ));
         }
         if let Some(opp_id) = opportunity_id {
             self.get_opportunity(opp_id)?;
@@ -446,7 +486,12 @@ impl EvolutionService {
         let candidate_revision = release::next_skill_revision(&self.data_dir, skill_id)?;
         let baseline_revision = self
             .storage
-            .get_active_revision(EvolutionTargetKind::Skill.as_str(), skill_id, GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)?
+            .get_active_revision(
+                EvolutionTargetKind::Skill.as_str(),
+                skill_id,
+                GLOBAL_SCOPE_KIND,
+                GLOBAL_SCOPE_ID,
+            )?
             .map(|p| p.active_revision)
             .unwrap_or(0);
         let proposal = EvolutionProposal {
@@ -494,13 +539,16 @@ impl EvolutionService {
         }
         let target_id = target_id.trim();
         if target_id.is_empty() || hypothesis.trim().is_empty() {
-            return Err(ForgeError::InvalidInput("target_id and hypothesis are required".into()));
+            return Err(ForgeError::InvalidInput(
+                "target_id and hypothesis are required".into(),
+            ));
         }
         if let Some(opp_id) = opportunity_id {
             self.get_opportunity(opp_id)?;
         }
         let now = now_millis();
-        let candidate_revision = release::next_config_revision(&self.data_dir, kind.as_str(), target_id)?;
+        let candidate_revision =
+            release::next_config_revision(&self.data_dir, kind.as_str(), target_id)?;
         let baseline_revision = self
             .storage
             .get_active_revision(kind.as_str(), target_id, GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID)?
@@ -538,7 +586,11 @@ impl EvolutionService {
     ) -> Result<EvolutionProposal, ForgeError> {
         let title = title.trim();
         let content = content.trim();
-        if project_id.trim().is_empty() || title.is_empty() || content.is_empty() || hypothesis.trim().is_empty() {
+        if project_id.trim().is_empty()
+            || title.is_empty()
+            || content.is_empty()
+            || hypothesis.trim().is_empty()
+        {
             return Err(ForgeError::InvalidInput(
                 "project_id, title, content and hypothesis are required".into(),
             ));
@@ -585,16 +637,21 @@ impl EvolutionService {
         scope_id: &str,
     ) -> Result<Option<Value>, ForgeError> {
         let kind = parse_target_kind(target_kind)?;
-        let Some(pointer) = self
-            .storage
-            .get_active_revision(kind.as_str(), target_id, scope_kind, scope_id)?
+        let Some(pointer) =
+            self.storage
+                .get_active_revision(kind.as_str(), target_id, scope_kind, scope_id)?
         else {
             return Ok(None);
         };
         if pointer.active_revision == 0 {
             return Ok(None);
         }
-        release::read_config_revision(&self.data_dir, kind.as_str(), target_id, pointer.active_revision)
+        release::read_config_revision(
+            &self.data_dir,
+            kind.as_str(),
+            target_id,
+            pointer.active_revision,
+        )
     }
 
     /// Effective context budget for prompt assembly, read from the promoted
@@ -637,6 +694,31 @@ impl EvolutionService {
         let now = now_millis();
         self.storage
             .set_evolution_proposal_status(proposal.id.as_str(), "rejected", now)?;
+        // Reopen opportunities that were marked `accepted` for this rejected
+        // proposal so they can surface / be re-drafted after cooldown.
+        let mut opp_ids: Vec<String> = proposal
+            .opportunity_id
+            .as_ref()
+            .map(|id| vec![id.as_str().to_string()])
+            .unwrap_or_default();
+        for key in ["opportunities"] {
+            if let Some(arr) = proposal.proposed_change.get(key).and_then(|v| v.as_array()) {
+                opp_ids.extend(arr.iter().filter_map(|v| v.as_str().map(str::to_string)));
+            }
+        }
+        if let Some(arr) = proposal
+            .proposed_change
+            .get("scope")
+            .and_then(|s| s.get("opportunities"))
+            .and_then(|v| v.as_array())
+        {
+            opp_ids.extend(arr.iter().filter_map(|v| v.as_str().map(str::to_string)));
+        }
+        for id in opp_ids {
+            let _ = self
+                .storage
+                .set_opportunity_status(&id, OpportunityStatus::Open, now);
+        }
         self.get_proposal(proposal_id)
     }
 
@@ -661,7 +743,10 @@ impl EvolutionService {
                     "{}:{}:{}",
                     proposal.target_kind.as_str(),
                     proposal.target_id.clone().unwrap_or_default(),
-                    proposal.baseline_revision.map(|r| r.to_string()).unwrap_or_else(|| "-".into())
+                    proposal
+                        .baseline_revision
+                        .map(|r| r.to_string())
+                        .unwrap_or_else(|| "-".into())
                 )
             });
         let experiment = EvolutionExperiment {
@@ -678,8 +763,11 @@ impl EvolutionService {
         };
         self.storage.insert_evolution_experiment(&experiment)?;
         if proposal.status == "candidate" || proposal.status == "proposed" {
-            self.storage
-                .set_evolution_proposal_status(proposal.id.as_str(), "experimenting", now)?;
+            self.storage.set_evolution_proposal_status(
+                proposal.id.as_str(),
+                "experimenting",
+                now,
+            )?;
         }
         Ok(experiment)
     }
@@ -695,7 +783,9 @@ impl EvolutionService {
         proposal_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<EvolutionExperiment>, ForgeError> {
-        Ok(self.storage.list_evolution_experiments(proposal_id, limit)?)
+        Ok(self
+            .storage
+            .list_evolution_experiments(proposal_id, limit)?)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -715,7 +805,9 @@ impl EvolutionService {
     ) -> Result<EvolutionSampleRecord, ForgeError> {
         let experiment = self.get_experiment(experiment_id)?;
         if fixture_id.trim().is_empty() || variant_id.trim().is_empty() {
-            return Err(ForgeError::InvalidInput("fixture_id and variant_id are required".into()));
+            return Err(ForgeError::InvalidInput(
+                "fixture_id and variant_id are required".into(),
+            ));
         }
         let now = now_millis();
         let record = EvolutionSampleRecord {
@@ -750,7 +842,10 @@ impl EvolutionService {
         Ok(record)
     }
 
-    pub fn list_samples(&self, experiment_id: &str) -> Result<Vec<EvolutionSampleRecord>, ForgeError> {
+    pub fn list_samples(
+        &self,
+        experiment_id: &str,
+    ) -> Result<Vec<EvolutionSampleRecord>, ForgeError> {
         self.get_experiment(experiment_id)?;
         Ok(self.storage.list_evolution_samples(experiment_id)?)
     }
@@ -763,7 +858,9 @@ impl EvolutionService {
         policy: &PromotionPolicy,
     ) -> Result<EvaluationComparison, ForgeError> {
         let experiment = self.get_experiment(experiment_id)?;
-        let records = self.storage.list_evolution_samples(experiment.id.as_str())?;
+        let records = self
+            .storage
+            .list_evolution_samples(experiment.id.as_str())?;
         let samples: Vec<EvaluationSample> = records
             .iter()
             .map(|r| EvaluationSample {
@@ -787,7 +884,11 @@ impl EvolutionService {
             experiment.id.as_str(),
             experiment_status,
             experiment.started_at.or(Some(now)),
-            if experiment_status == "running" { None } else { Some(now) },
+            if experiment_status == "running" {
+                None
+            } else {
+                Some(now)
+            },
             now,
         )?;
         let proposal_status = match comparison.decision {
@@ -797,8 +898,11 @@ impl EvolutionService {
             PromotionDecision::Reject => "rejected",
             PromotionDecision::Inconclusive => "inconclusive",
         };
-        self.storage
-            .set_evolution_proposal_status(experiment.proposal_id.as_str(), proposal_status, now)?;
+        self.storage.set_evolution_proposal_status(
+            experiment.proposal_id.as_str(),
+            proposal_status,
+            now,
+        )?;
         Ok(comparison)
     }
 

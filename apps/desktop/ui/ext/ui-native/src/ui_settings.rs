@@ -17,6 +17,7 @@ pub(crate) struct UiSettings {
     pub(crate) mission_confirm_mode: Option<String>,
     pub(crate) default_approval_policy: Option<String>,
     pub(crate) default_max_agents: Option<u64>,
+    pub(crate) auto_evolve: Option<bool>,
 }
 
 pub(crate) fn settings_path(data_dir: &Path) -> PathBuf {
@@ -26,7 +27,9 @@ pub(crate) fn settings_path(data_dir: &Path) -> PathBuf {
 /// Serializes ui-settings.json load-modify-write operations across routes.
 pub(crate) fn ui_settings_guard() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    LOCK.get_or_init(|| Mutex::new(())).lock().unwrap_or_else(|e| e.into_inner())
+    LOCK.get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 pub(crate) fn valid_approval_policy(v: &str) -> bool {
@@ -48,19 +51,26 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
     let Ok(v) = serde_json::from_str::<Value>(&text) else {
         return UiSettings::default();
     };
-    let s = |key: &str| v.get(key).and_then(|x| x.as_str()).filter(|x| !x.is_empty()).map(str::to_string);
+    let s = |key: &str| {
+        v.get(key)
+            .and_then(|x| x.as_str())
+            .filter(|x| !x.is_empty())
+            .map(str::to_string)
+    };
     let context_mode = v.get("contextMode").and_then(|x| x.as_bool());
     let show_shortcut_hints = v.get("showShortcutHints").and_then(|x| x.as_bool());
     let thinking_level = s("thinkingLevel").filter(|v| valid_thinking_level(v));
     let sandbox_tier = s("sandboxTier").filter(|v| valid_sandbox_tier(v));
     let onboarding_done = v.get("onboardingDone").and_then(|x| x.as_bool());
-    let mission_confirm_mode = s("missionConfirmMode").filter(|m| matches!(m.as_str(), "auto" | "key" | "strict"));
+    let mission_confirm_mode =
+        s("missionConfirmMode").filter(|m| matches!(m.as_str(), "auto" | "key" | "strict"));
     let theme = s("theme").filter(|t| matches!(t.as_str(), "light" | "dark" | "system"));
     let default_approval_policy = s("defaultApprovalPolicy").filter(|p| valid_approval_policy(p));
     let default_max_agents = v
         .get("defaultMaxAgents")
         .and_then(|x| x.as_u64())
         .filter(|n| (1..=16).contains(n));
+    let auto_evolve = v.get("autoEvolve").and_then(|x| x.as_bool());
     UiSettings {
         model: s("model"),
         project_id: s("projectId"),
@@ -73,6 +83,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
         mission_confirm_mode,
         default_approval_policy,
         default_max_agents,
+        auto_evolve,
     }
 }
 
@@ -106,11 +117,21 @@ pub(crate) fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result
     if let Some(mode) = &settings.mission_confirm_mode {
         obj.insert("missionConfirmMode".into(), Value::String(mode.clone()));
     }
-    if let Some(policy) = settings.default_approval_policy.as_deref().filter(|p| valid_approval_policy(p)) {
-        obj.insert("defaultApprovalPolicy".into(), Value::String(policy.to_string()));
+    if let Some(policy) = settings
+        .default_approval_policy
+        .as_deref()
+        .filter(|p| valid_approval_policy(p))
+    {
+        obj.insert(
+            "defaultApprovalPolicy".into(),
+            Value::String(policy.to_string()),
+        );
     }
     if let Some(max_agents) = settings.default_max_agents.filter(|n| (1..=16).contains(n)) {
         obj.insert("defaultMaxAgents".into(), json!(max_agents));
+    }
+    if let Some(auto) = settings.auto_evolve {
+        obj.insert("autoEvolve".into(), json!(auto));
     }
     let path = settings_path(data_dir);
     let tmp = path.with_extension("json.tmp");
@@ -131,6 +152,7 @@ pub(crate) fn settings_json(settings: &UiSettings) -> Value {
         "defaultMaxAgents": settings.default_max_agents.filter(|n| (1..=16).contains(n)).unwrap_or(3),
         "onboardingDone": settings.onboarding_done.unwrap_or(false),
         "missionConfirmMode": settings.mission_confirm_mode.clone().filter(|m| matches!(m.as_str(), "auto" | "key" | "strict")).unwrap_or_else(|| "key".into()),
+        "autoEvolve": settings.auto_evolve.unwrap_or(true),
     })
 }
 
@@ -163,7 +185,11 @@ pub(crate) fn load_thread_policy(data_dir: &Path, thread_id: &str) -> String {
         .to_string()
 }
 
-pub(crate) fn save_thread_policy(data_dir: &Path, thread_id: &str, policy: &str) -> Result<(), String> {
+pub(crate) fn save_thread_policy(
+    data_dir: &Path,
+    thread_id: &str,
+    policy: &str,
+) -> Result<(), String> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     if !valid_approval_policy(policy) {
         return Err(format!("无效的审批策略: {policy}"));
@@ -177,12 +203,15 @@ pub(crate) fn save_thread_policy(data_dir: &Path, thread_id: &str, policy: &str)
         std::process::id(),
         SEQ.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::write(&tmp, json!({"approvalPolicy": policy}).to_string()).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, json!({"approvalPolicy": policy}).to_string())
+        .map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
 }
 
 pub(crate) fn has_thread_policy(data_dir: &Path, thread_id: &str) -> bool {
-    thread_policy_path(data_dir, thread_id).map(|p| p.is_file()).unwrap_or(false)
+    thread_policy_path(data_dir, thread_id)
+        .map(|p| p.is_file())
+        .unwrap_or(false)
 }
 
 /// Approval policy for a run without an explicit request policy: the thread's
@@ -247,7 +276,9 @@ pub(crate) fn ensure_models(data_dir: &Path) -> Result<(), String> {
 
 fn read_json(path: &Path) -> Result<Option<Value>, String> {
     match std::fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text).map(Some).map_err(|e| format!("{}: {e}", path.display())),
+        Ok(text) => serde_json::from_str(&text)
+            .map(Some)
+            .map_err(|e| format!("{}: {e}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
@@ -261,7 +292,8 @@ fn write_private_json(path: &Path, value: &Value) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
     }
     let tmp = path.with_extension("tmp");
     let mut options = std::fs::OpenOptions::new();
@@ -271,19 +303,25 @@ fn write_private_json(path: &Path, value: &Value) -> Result<(), String> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    file.write_all(value.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    let mut file = options
+        .open(&tmp)
+        .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    file.write_all(value.to_string().as_bytes())
+        .map_err(|e| e.to_string())?;
     file.sync_all().map_err(|e| e.to_string())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
     }
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn read_auth(data_dir: &Path) -> Result<serde_json::Map<String, Value>, String> {
-    Ok(read_json(&auth_path(data_dir))?.and_then(|v| v.as_object().cloned()).unwrap_or_default())
+    Ok(read_json(&auth_path(data_dir))?
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default())
 }
 
 fn auth_credential(key: &str) -> Value {
@@ -291,10 +329,16 @@ fn auth_credential(key: &str) -> Value {
 }
 
 fn has_auth(auth: &serde_json::Map<String, Value>, provider: &str) -> bool {
-    auth.get(provider).map(|credential| {
-        credential.get("type").and_then(|v| v.as_str()) == Some("oauth")
-            || credential.get("key").and_then(|v| v.as_str()).map(|k| !k.is_empty()).unwrap_or(false)
-    }).unwrap_or(false)
+    auth.get(provider)
+        .map(|credential| {
+            credential.get("type").and_then(|v| v.as_str()) == Some("oauth")
+                || credential
+                    .get("key")
+                    .and_then(|v| v.as_str())
+                    .map(|k| !k.is_empty())
+                    .unwrap_or(false)
+        })
+        .unwrap_or(false)
 }
 
 fn configure_api_key(
@@ -305,7 +349,10 @@ fn configure_api_key(
     clear: bool,
 ) {
     let env_name = provider_env_var(provider);
-    let existing = cfg.get("apiKey").and_then(|v| v.as_str()).map(str::to_string);
+    let existing = cfg
+        .get("apiKey")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
     let incoming = incoming.map(str::trim).filter(|key| !key.is_empty());
     if let Some(key) = incoming {
         auth.insert(provider.to_string(), auth_credential(key));
@@ -323,34 +370,66 @@ fn configure_api_key(
     }
     if let Some(key) = existing.filter(|key| !key.is_empty()) {
         // Preserve command-backed and genuine environment-backed configuration.
-        if key.starts_with('!') || key == env_name || (!key.starts_with('$') && std::env::var(&key).is_ok()) {
+        if key.starts_with('!')
+            || key == env_name
+            || (!key.starts_with('$') && std::env::var(&key).is_ok())
+        {
             cfg.insert("apiKey".into(), Value::String(key));
             return;
         }
         // Import literal (and legacy $ENV) keys into Forge's private auth store.
-        let secret = key.strip_prefix('$').and_then(|var| std::env::var(var).ok()).unwrap_or(key);
+        let secret = key
+            .strip_prefix('$')
+            .and_then(|var| std::env::var(var).ok())
+            .unwrap_or(key);
         auth.insert(provider.to_string(), auth_credential(&secret));
     }
     cfg.insert("apiKey".into(), Value::String(env_name));
 }
 
 fn validate_provider_id(id: &str) -> Result<(), String> {
-    if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
         return Err("Provider ID 须为 1-64 位字母、数字、.、_ 或 -".into());
     }
     Ok(())
 }
 
 pub(crate) fn save_provider(data_dir: &Path, params: &Value) -> Result<(), String> {
-    let id = params.get("id").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+    let id = params
+        .get("id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
     validate_provider_id(id)?;
-    let base_url = params.get("baseUrl").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+    let base_url = params
+        .get("baseUrl")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
     if !(base_url.starts_with("https://") || base_url.starts_with("http://")) {
         return Err("Base URL 须以 http:// 或 https:// 开头".into());
     }
-    let api = params.get("api").and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).unwrap_or("openai-completions");
-    let name = params.get("name").and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).unwrap_or(id);
-    let input_models = params.get("models").and_then(|v| v.as_array()).ok_or("models 必须是数组")?;
+    let api = params
+        .get("api")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or("openai-completions");
+    let name = params
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .unwrap_or(id);
+    let input_models = params
+        .get("models")
+        .and_then(|v| v.as_array())
+        .ok_or("models 必须是数组")?;
     if input_models.is_empty() {
         return Err("至少需要填写一个模型 ID".into());
     }
@@ -360,7 +439,8 @@ pub(crate) fn save_provider(data_dir: &Path, params: &Value) -> Result<(), Strin
             id
         } else {
             model.get("id").and_then(|v| v.as_str()).unwrap_or("")
-        }.trim();
+        }
+        .trim();
         if model_id.is_empty() || model_id.contains("::") || !seen.insert(model_id.to_string()) {
             return Err(format!("模型 ID 为空、包含 :: 或重复: {model_id}"));
         }
@@ -369,30 +449,59 @@ pub(crate) fn save_provider(data_dir: &Path, params: &Value) -> Result<(), Strin
     let _ = ensure_models(data_dir);
     let path = models_path(data_dir);
     let mut root = read_json(&path)?.unwrap_or_else(|| json!({"providers": {}}));
-    let mut providers = root.get("providers").and_then(|v| v.as_object().cloned()).unwrap_or_default();
-    let mut cfg = providers.get(id).and_then(|v| v.as_object().cloned()).unwrap_or_default();
-    let existing_models = cfg.get("models").and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let mut providers = root
+        .get("providers")
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let mut cfg = providers
+        .get(id)
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let existing_models = cfg
+        .get("models")
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
     let mut models = Vec::new();
     for input in input_models {
         let (model_id, input_name) = if let Some(model_id) = input.as_str() {
             (model_id.trim(), None)
         } else {
             (
-                input.get("id").and_then(|v| v.as_str()).unwrap_or("").trim(),
+                input
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim(),
                 input.get("name").and_then(|v| v.as_str()),
             )
         };
-        let mut model = existing_models.iter().find(|old| old.get("id").and_then(|v| v.as_str()) == Some(model_id))
+        let mut model = existing_models
+            .iter()
+            .find(|old| old.get("id").and_then(|v| v.as_str()) == Some(model_id))
             .and_then(|v| v.as_object().cloned())
-            .unwrap_or_else(|| serde_json::Map::from_iter([
-                ("reasoning".into(), json!(false)),
-                ("input".into(), json!(["text"])),
-                ("cost".into(), json!({"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0})),
-                ("contextWindow".into(), json!(128000)),
-                ("maxTokens".into(), json!(16384)),
-            ]));
+            .unwrap_or_else(|| {
+                serde_json::Map::from_iter([
+                    ("reasoning".into(), json!(false)),
+                    ("input".into(), json!(["text"])),
+                    (
+                        "cost".into(),
+                        json!({"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}),
+                    ),
+                    ("contextWindow".into(), json!(128000)),
+                    ("maxTokens".into(), json!(16384)),
+                ])
+            });
         model.insert("id".into(), Value::String(model_id.to_string()));
-        model.insert("name".into(), Value::String(input_name.filter(|v| !v.trim().is_empty()).unwrap_or(model_id).trim().to_string()));
+        model.insert(
+            "name".into(),
+            Value::String(
+                input_name
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or(model_id)
+                    .trim()
+                    .to_string(),
+            ),
+        );
         models.push(Value::Object(model));
     }
     cfg.insert("name".into(), Value::String(name.to_string()));
@@ -405,10 +514,15 @@ pub(crate) fn save_provider(data_dir: &Path, params: &Value) -> Result<(), Strin
         &mut cfg,
         &mut auth,
         params.get("apiKey").and_then(|v| v.as_str()),
-        params.get("clearApiKey").and_then(|v| v.as_bool()).unwrap_or(false),
+        params
+            .get("clearApiKey")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
     );
     providers.insert(id.to_string(), Value::Object(cfg));
-    root.as_object_mut().ok_or("models.json 根节点必须是对象")?.insert("providers".into(), Value::Object(providers));
+    root.as_object_mut()
+        .ok_or("models.json 根节点必须是对象")?
+        .insert("providers".into(), Value::Object(providers));
     write_private_json(&auth_path(data_dir), &Value::Object(auth))?;
     write_private_json(&path, &root)
 }
@@ -420,7 +534,9 @@ pub(crate) fn delete_provider(data_dir: &Path, id: &str) -> Result<(), String> {
     if let Some(providers) = root.get("providers").and_then(|v| v.as_object().cloned()) {
         let mut providers = providers;
         providers.remove(id);
-        root.as_object_mut().ok_or("models.json 根节点必须是对象")?.insert("providers".into(), Value::Object(providers));
+        root.as_object_mut()
+            .ok_or("models.json 根节点必须是对象")?
+            .insert("providers".into(), Value::Object(providers));
     }
     let mut auth = read_auth(data_dir)?;
     auth.remove(id);
@@ -431,7 +547,10 @@ pub(crate) fn delete_provider(data_dir: &Path, id: &str) -> Result<(), String> {
 /// Import providers from the legacy Pi agent directory. When `merge` is true,
 /// existing Forge providers/auth are preserved and only missing entries are
 /// added; otherwise an existing Forge config causes an error.
-pub(crate) fn import_legacy_providers(data_dir: &Path, merge: bool) -> Result<(usize, usize), String> {
+pub(crate) fn import_legacy_providers(
+    data_dir: &Path,
+    merge: bool,
+) -> Result<(usize, usize), String> {
     import_legacy_providers_from(data_dir, &legacy_pi_agent_dir(), merge)
 }
 
@@ -467,9 +586,21 @@ pub(crate) fn load_models(data_dir: &Path) -> (Vec<ModelInfo>, Vec<ProviderInfo>
     let auth = read_auth(data_dir).unwrap_or_default();
     if let Some(map) = value.get("providers").and_then(|p| p.as_object()) {
         for (provider, cfg) in map {
-            let provider_name = cfg.get("name").and_then(|v| v.as_str()).unwrap_or(provider).to_string();
-            let base_url = cfg.get("baseUrl").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let api = cfg.get("api").and_then(|v| v.as_str()).unwrap_or("openai-completions").to_string();
+            let provider_name = cfg
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or(provider)
+                .to_string();
+            let base_url = cfg
+                .get("baseUrl")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let api = cfg
+                .get("api")
+                .and_then(|v| v.as_str())
+                .unwrap_or("openai-completions")
+                .to_string();
             let key_ok = match cfg.get("apiKey").and_then(|v| v.as_str()) {
                 Some(key) if !key.is_empty() => {
                     key.starts_with('!')
@@ -482,16 +613,37 @@ pub(crate) fn load_models(data_dir: &Path) -> (Vec<ModelInfo>, Vec<ProviderInfo>
             let mut count = 0usize;
             if let Some(list) = cfg.get("models").and_then(|m| m.as_array()) {
                 for model in list {
-                    let Some(id) = model.get("id").and_then(|v| v.as_str()) else { continue };
-                    let name = model.get("name").and_then(|v| v.as_str()).unwrap_or(id).to_string();
-                    models.push(ModelInfo { provider: provider.clone(), id: id.to_string(), name });
+                    let Some(id) = model.get("id").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    let name = model
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(id)
+                        .to_string();
+                    models.push(ModelInfo {
+                        provider: provider.clone(),
+                        id: id.to_string(),
+                        name,
+                    });
                     count += 1;
                 }
             }
-            providers.push(ProviderInfo { id: provider.clone(), name: provider_name, base_url, api, configured, model_count: count });
+            providers.push(ProviderInfo {
+                id: provider.clone(),
+                name: provider_name,
+                base_url,
+                api,
+                configured,
+                model_count: count,
+            });
         }
     }
-    providers.sort_by(|a, b| b.model_count.cmp(&a.model_count).then_with(|| a.id.cmp(&b.id)));
+    providers.sort_by(|a, b| {
+        b.model_count
+            .cmp(&a.model_count)
+            .then_with(|| a.id.cmp(&b.id))
+    });
     (models, providers)
 }
 
@@ -505,10 +657,12 @@ pub(crate) fn models_json(models: &[ModelInfo]) -> Vec<Value> {
 pub(crate) fn providers_json(providers: &[ProviderInfo]) -> Vec<Value> {
     providers
         .iter()
-        .map(|p| json!({
-            "id": p.id, "name": p.name, "baseUrl": p.base_url, "api": p.api,
-            "configured": p.configured, "modelCount": p.model_count,
-        }))
+        .map(|p| {
+            json!({
+                "id": p.id, "name": p.name, "baseUrl": p.base_url, "api": p.api,
+                "configured": p.configured, "modelCount": p.model_count,
+            })
+        })
         .collect()
 }
 

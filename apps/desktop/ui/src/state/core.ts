@@ -45,6 +45,7 @@ export const DEFAULT_SETTINGS: UiSettings = {
   defaultMaxAgents: 3,
   missionConfirmMode: "key",
   onboardingDone: true,
+  autoEvolve: true,
 };
 
 /** Shared reactive state and derived selectors used by every store slice. */

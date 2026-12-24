@@ -9,7 +9,11 @@ use std::collections::HashMap;
 use std::path::Path;
 
 fn param_str<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
-    params.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())
+    params
+        .get(key)
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 fn knowledge_json(item: &KnowledgeItem) -> Value {
@@ -165,7 +169,8 @@ pub(crate) fn knowledge_list(data_dir: &Path, params: &Value) -> Result<String, 
         .latest_event_by_type(project_id, "context.manifest")
         .map_err(|e| e.to_string())?
         .and_then(|event| {
-            let mut payload: Value = serde_json::from_str(&event.payload_json).unwrap_or_else(|_| json!({}));
+            let mut payload: Value =
+                serde_json::from_str(&event.payload_json).unwrap_or_else(|_| json!({}));
             if let Some(obj) = payload.as_object_mut() {
                 obj.insert("runId".into(), json!(event.run_id));
                 obj.insert("createdAt".into(), json!(event.created_at));
@@ -231,7 +236,10 @@ pub(crate) fn knowledge_update(data_dir: &Path, params: &Value) -> Result<String
 pub(crate) fn knowledge_delete(data_dir: &Path, params: &Value) -> Result<String, String> {
     let id = param_str(params, "id").ok_or("missing id")?;
     let forge = forge_for(data_dir)?;
-    let deleted = forge.knowledge().delete_knowledge(id).map_err(|e| e.to_string())?;
+    let deleted = forge
+        .knowledge()
+        .delete_knowledge(id)
+        .map_err(|e| e.to_string())?;
     if !deleted {
         return Err("knowledge item not found".into());
     }
@@ -240,9 +248,15 @@ pub(crate) fn knowledge_delete(data_dir: &Path, params: &Value) -> Result<String
 
 pub(crate) fn knowledge_toggle(data_dir: &Path, params: &Value) -> Result<String, String> {
     let id = param_str(params, "id").ok_or("missing id")?;
-    let enabled = params.get("enabled").and_then(|v| v.as_bool()).ok_or("missing enabled")?;
+    let enabled = params
+        .get("enabled")
+        .and_then(|v| v.as_bool())
+        .ok_or("missing enabled")?;
     let forge = forge_for(data_dir)?;
-    let changed = forge.knowledge().set_knowledge_enabled(id, enabled).map_err(|e| e.to_string())?;
+    let changed = forge
+        .knowledge()
+        .set_knowledge_enabled(id, enabled)
+        .map_err(|e| e.to_string())?;
     if !changed {
         return Err("knowledge item not found".into());
     }
@@ -272,6 +286,24 @@ pub(crate) fn experience_status(data_dir: &Path, params: &Value) -> Result<Strin
         .knowledge()
         .set_experience_policy(id, policy)
         .map_err(|e| e.to_string())?;
+    if raw == "active" {
+        if let Ok(Some(ptr)) = forge
+            .storage
+            .get_active_revision("knowledge", id, "global", "*")
+        {
+            if ptr.active_revision == 0 {
+                let mut next = ptr;
+                next.active_revision = next
+                    .previous_revision
+                    .filter(|r| *r > 0)
+                    .unwrap_or(1)
+                    .max(1);
+                next.generation += 1;
+                next.updated_at = crate::now_ms();
+                let _ = forge.storage.set_active_revision(&next);
+            }
+        }
+    }
     Ok(json!({"ok": true, "status": raw, "policy": policy}).to_string())
 }
 
@@ -306,7 +338,9 @@ pub(crate) fn curate(data_dir: &Path, params: &Value) -> Result<String, String> 
     if experiences.is_empty() {
         return Err("还没有可整理的经验（需要启用或固定的经验）".into());
     }
-    let current = service.active_playbook(project_id).map_err(|e| e.to_string())?;
+    let current = service
+        .active_playbook(project_id)
+        .map_err(|e| e.to_string())?;
     let knowledge = service
         .list_enabled_knowledge(Some(project_id), 20)
         .map_err(|e| e.to_string())?;
@@ -334,7 +368,10 @@ pub(crate) fn curate(data_dir: &Path, params: &Value) -> Result<String, String> 
             _ => return Err("draft 需要非空的 title 与 content".into()),
         }
     } else {
-        let use_model = params.get("use_model").and_then(|v| v.as_bool()).unwrap_or(false);
+        let use_model = params
+            .get("use_model")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         if use_model {
             let model = crate::parse_model_param(params);
             let thinking = param_str(params, "thinkingLevel").map(str::to_string);
@@ -371,7 +408,11 @@ pub(crate) fn curate(data_dir: &Path, params: &Value) -> Result<String, String> 
     let hypothesis = format!(
         "由记忆园丁整理 {} 条启用经验{}生成，合并重复规则并分组为可执行手册；审批后生效。",
         experiences.len(),
-        if used_model { "（模型整理）" } else { "（规则整理）" },
+        if used_model {
+            "（模型整理）"
+        } else {
+            "（规则整理）"
+        },
     );
     let proposal = forge
         .evolution()
@@ -417,7 +458,13 @@ pub(crate) fn knowledge_from_experience(data_dir: &Path, params: &Value) -> Resu
     );
     let proposal = forge
         .evolution()
-        .create_knowledge_candidate(None, &exp.title, &exp.rule, Value::Object(scope), &hypothesis)
+        .create_knowledge_candidate(
+            None,
+            &exp.title,
+            &exp.rule,
+            Value::Object(scope),
+            &hypothesis,
+        )
         .map_err(|e| e.to_string())?;
     Ok(json!({"proposal": proposal}).to_string())
 }

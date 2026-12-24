@@ -1,5 +1,5 @@
-pub mod app;
 pub mod agents;
+pub mod app;
 pub mod attachments;
 pub mod collaboration;
 pub mod conversations;
@@ -9,31 +9,32 @@ pub mod lab;
 pub mod lab_harness;
 pub mod mission;
 pub mod observations;
-pub mod storage_admin;
 pub mod recovery;
+pub mod storage_admin;
 pub mod team_selection;
 pub mod teams;
-pub use app::*;
 pub use agents::{resolve_agent_tools, tool_aliases, AgentRegistry, ToolResolution};
+pub use app::*;
 pub use attachments::{base64_encode, AttachmentService};
 pub use collaboration::{AskOptions, AskOutcome, TeamCollaborationService};
 pub use conversations::ConversationService;
-pub use evolution::EvolutionService;
+pub use evolution::{EvolutionService, KnowledgeScopeOverride, REPROPOSE_COOLDOWN_MS};
+pub use execution_manifest::{policy_fingerprint, ExecutionManifestService};
 pub use lab::{BuildSpec, LabService};
 pub use lab_harness::{
     CandidateForgeSubject, CommandSubject, InstalledForgeSubject, LabHarness, MockSubject,
     ReplaySubject, SubjectEvaluation, SubjectExecution, SubjectKind, SubjectRequest,
     SubjectRuntime,
 };
-pub use execution_manifest::{policy_fingerprint, ExecutionManifestService};
+pub use mission::*;
 pub use observations::{
-    default_detectors, normalize_subject_key, observation_fingerprint, ContextWasteDetector,
-    ExcessiveModelRequestsDetector, ExecutionAnalysisInput, ObservationDetector, ObservationPolicy,
-    ObservationService, RepeatedCommandDetector, RepeatedDiagnosticDetector, RepeatedFileReadDetector,
+    default_detectors, mission_attempt_drafts, normalize_subject_key, observation_fingerprint,
+    ContextWasteDetector, ExcessiveModelRequestsDetector, ExecutionAnalysisInput,
+    MissionAttemptObservationInput, ObservationDetector, ObservationPolicy, ObservationService,
+    RepeatedCommandDetector, RepeatedDiagnosticDetector, RepeatedFileReadDetector,
     ResourceContentionDetector,
 };
-pub use mission::*;
-pub use storage_admin::*;
 pub use recovery::*;
+pub use storage_admin::*;
 pub use team_selection::{select_team, AgentCandidate};
 pub use teams::TeamService;

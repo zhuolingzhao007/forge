@@ -221,3 +221,29 @@ fn bundled_default_skills_cover_implement_and_plan() {
     }
     let _ = std::fs::remove_dir_all(&data_dir);
 }
+
+#[test]
+fn default_chat_skill_ids_dedupes_and_ignores_wildcard_for_default_slots() {
+    let data_dir = std::env::temp_dir().join(format!("forge-skills-defaultchat-{}", now_ms()));
+    let dir = data_dir.join("skills").join("aaa-wildcard");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: aaa-wildcard\ndescription: all\n---\nbody\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("manifest.toml"),
+        "id = \"aaa-wildcard\"\nversion = \"1.0.0\"\nphases = []\nmanual = false\n",
+    )
+    .unwrap();
+    let registry = load_registry(&data_dir).unwrap();
+    assert_eq!(
+        default_chat_skill_ids(&registry),
+        vec![
+            "clarify-requirements".to_string(),
+            "implement-feature".to_string()
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&data_dir);
+}

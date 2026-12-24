@@ -8,7 +8,11 @@ use forge_domain::GLOBAL_SCOPE_ID;
 use forge_workspace::{Materializer, VirtualWorkspace};
 
 fn str_param<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
-    params.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())
+    params
+        .get(key)
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
 fn limit_param(params: &Value, default: usize, max: usize) -> usize {
@@ -22,8 +26,12 @@ fn limit_param(params: &Value, default: usize, max: usize) -> usize {
 
 fn scope_params(params: &Value) -> (String, String) {
     (
-        str_param(params, "scope_kind").unwrap_or("global").to_string(),
-        str_param(params, "scope_id").unwrap_or(GLOBAL_SCOPE_ID).to_string(),
+        str_param(params, "scope_kind")
+            .unwrap_or("global")
+            .to_string(),
+        str_param(params, "scope_id")
+            .unwrap_or(GLOBAL_SCOPE_ID)
+            .to_string(),
     )
 }
 
@@ -80,7 +88,11 @@ fn promotion_policy(params: &Value) -> forge_evaluation::PromotionPolicy {
 }
 
 fn safe_segment(raw: &str) -> Result<&str, String> {
-    if raw.is_empty() || !raw.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+    if raw.is_empty()
+        || !raw
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
         return Err("invalid id for path".into());
     }
     Ok(raw)
@@ -128,14 +140,18 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
         "/fabric/layer/fork" => {
             let snapshot_id = str_param(params, "snapshot_id").ok_or("missing snapshot_id")?;
             let owner = str_param(params, "owner").unwrap_or("ui");
-            let workspace = VirtualWorkspace::fork(forge.storage.clone(), data_dir, snapshot_id, Some(owner))
-                .map_err(|e| e.to_string())?;
+            let workspace =
+                VirtualWorkspace::fork(forge.storage.clone(), data_dir, snapshot_id, Some(owner))
+                    .map_err(|e| e.to_string())?;
             Ok(json!({"layer": workspace.layer()}).to_string())
         }
         "/fabric/layer/write" => {
             let layer_id = str_param(params, "layer_id").ok_or("missing layer_id")?;
             let path = str_param(params, "path").ok_or("missing path")?;
-            let content = params.get("content").and_then(|v| v.as_str()).ok_or("missing content")?;
+            let content = params
+                .get("content")
+                .and_then(|v| v.as_str())
+                .ok_or("missing content")?;
             let mut workspace = VirtualWorkspace::open(forge.storage.clone(), data_dir, layer_id)
                 .map_err(|e| e.to_string())?;
             let expected = match workspace.effective_leaves().get(path) {
@@ -162,7 +178,8 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                     .map_err(|e| e.to_string())?;
                 return Ok(json!({"materialized": materialized}).to_string());
             }
-            let layer_id = str_param(params, "layer_id").ok_or("missing layer_id or candidate_id")?;
+            let layer_id =
+                str_param(params, "layer_id").ok_or("missing layer_id or candidate_id")?;
             let safe_id = safe_segment(layer_id)?;
             let workspace = VirtualWorkspace::open(forge.storage.clone(), data_dir, layer_id)
                 .map_err(|e| e.to_string())?;
@@ -195,8 +212,16 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             if symbols.is_empty() {
                 return Err("missing symbols".into());
             }
-            let depth = params.get("depth").and_then(|v| v.as_u64()).unwrap_or(2).clamp(1, 4) as usize;
-            let max_tokens = params.get("max_tokens").and_then(|v| v.as_u64()).unwrap_or(6000).clamp(500, 40000) as usize;
+            let depth = params
+                .get("depth")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(2)
+                .clamp(1, 4) as usize;
+            let max_tokens = params
+                .get("max_tokens")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(6000)
+                .clamp(500, 40000) as usize;
             let context = EngineeringGraphService::local()
                 .context(&root, &symbols, depth, Some(max_tokens))
                 .map_err(|e| e.to_string())?;
@@ -204,27 +229,57 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
         }
         "/graph/search" => {
             let root = resolve_workspace(&forge, params)?;
-            let query = params.get("query").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let query = params
+                .get("query")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
             let limit = limit_param(params, 80, 100);
             match EngineeringGraphService::local()
-                .query(&root, &EngineeringQuery::FindSymbol { query, limit: Some(limit) })
+                .query(
+                    &root,
+                    &EngineeringQuery::FindSymbol {
+                        query,
+                        limit: Some(limit),
+                    },
+                )
                 .map_err(|e| e.to_string())?
             {
-                EngineeringQueryResult::Symbols { metadata, symbols, truncated } => {
-                    Ok(json!({"metadata": metadata, "symbols": symbols, "truncated": truncated}).to_string())
-                }
+                EngineeringQueryResult::Symbols {
+                    metadata,
+                    symbols,
+                    truncated,
+                } => Ok(
+                    json!({"metadata": metadata, "symbols": symbols, "truncated": truncated})
+                        .to_string(),
+                ),
                 _ => Err("unexpected graph search result".into()),
             }
         }
         "/graph/impact" => {
             let root = resolve_workspace(&forge, params)?;
-            let symbol = str_param(params, "symbol").ok_or("missing symbol")?.to_string();
-            let depth = params.get("depth").and_then(|v| v.as_u64()).unwrap_or(2).clamp(1, 4) as usize;
+            let symbol = str_param(params, "symbol")
+                .ok_or("missing symbol")?
+                .to_string();
+            let depth = params
+                .get("depth")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(2)
+                .clamp(1, 4) as usize;
             match EngineeringGraphService::local()
-                .query(&root, &EngineeringQuery::Impact { symbol, depth: Some(depth) })
+                .query(
+                    &root,
+                    &EngineeringQuery::Impact {
+                        symbol,
+                        depth: Some(depth),
+                    },
+                )
                 .map_err(|e| e.to_string())?
             {
-                EngineeringQueryResult::Impact { report, .. } => Ok(json!({"report": report}).to_string()),
+                EngineeringQueryResult::Impact { report, .. } => {
+                    Ok(json!({"report": report}).to_string())
+                }
                 _ => Err("unexpected graph impact result".into()),
             }
         }
@@ -234,13 +289,18 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             let opportunities = if route == "/evolution/scan" {
                 service.scan_opportunities().map_err(|e| e.to_string())?
             } else {
-                service.list_opportunities(limit).map_err(|e| e.to_string())?
+                service
+                    .list_opportunities(limit)
+                    .map_err(|e| e.to_string())?
             };
             Ok(json!({"opportunities": opportunities}).to_string())
         }
         "/evolution/draft_inputs" => {
             let policy = auto_evolution_policy(params);
-            let inputs = forge.evolution().draft_inputs(&policy).map_err(|e| e.to_string())?;
+            let inputs = forge
+                .evolution()
+                .draft_inputs(&policy)
+                .map_err(|e| e.to_string())?;
             Ok(json!({"inputs": inputs}).to_string())
         }
         "/evolution/auto_evolve" => {
@@ -250,8 +310,16 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                 .get("drafts")
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
-            let mut drafted_by = if drafts.is_empty() { "rule" } else { "provided" }.to_string();
-            let use_model = params.get("use_model").and_then(|v| v.as_bool()).unwrap_or(false);
+            let mut drafted_by = if drafts.is_empty() {
+                "rule"
+            } else {
+                "provided"
+            }
+            .to_string();
+            let use_model = params
+                .get("use_model")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
             let mut model_error: Option<String> = None;
             if drafts.is_empty() && use_model {
                 match service.draft_inputs(&policy) {
@@ -259,10 +327,7 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                         let model = crate::parse_model_param(params);
                         let thinking = str_param(params, "thinkingLevel").map(str::to_string);
                         match crate::evolution_ai::draft_proposals_with_model(
-                            data_dir,
-                            &inputs,
-                            model,
-                            thinking,
+                            data_dir, &inputs, model, thinking,
                         ) {
                             Ok(llm_drafts) if !llm_drafts.is_empty() => {
                                 drafts = llm_drafts;
@@ -309,7 +374,10 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
         }
         "/evolution/proposals" => {
             let limit = limit_param(params, 50, 500);
-            let proposals = forge.evolution().list_proposals(limit).map_err(|e| e.to_string())?;
+            let proposals = forge
+                .evolution()
+                .list_proposals(limit)
+                .map_err(|e| e.to_string())?;
             Ok(json!({"proposals": proposals}).to_string())
         }
         "/evolution/experiments" => {
@@ -322,12 +390,18 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             Ok(json!({"experiments": experiments}).to_string())
         }
         "/evolution/active" => {
-            let active = forge.evolution().list_active_revisions().map_err(|e| e.to_string())?;
+            let active = forge
+                .evolution()
+                .list_active_revisions()
+                .map_err(|e| e.to_string())?;
             Ok(json!({"active": active}).to_string())
         }
         "/evolution/promotions" => {
             let limit = limit_param(params, 50, 500);
-            let promotions = forge.evolution().list_promotions(limit).map_err(|e| e.to_string())?;
+            let promotions = forge
+                .evolution()
+                .list_promotions(limit)
+                .map_err(|e| e.to_string())?;
             Ok(json!({"promotions": promotions}).to_string())
         }
         "/evolution/propose_agent" => {
@@ -345,17 +419,34 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             let proposal_id = str_param(params, "proposal_id").ok_or("missing proposal_id")?;
             let approved_by = str_param(params, "approved_by");
             let (scope_kind, scope_id) = scope_params(params);
-            let force = params.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
-            let reason = str_param(params, "override_reason").or_else(|| str_param(params, "reason"));
+            let force = params
+                .get("force")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let reason =
+                str_param(params, "override_reason").or_else(|| str_param(params, "reason"));
+            let scope_override = match params.get("scope_mode").and_then(|v| v.as_str()) {
+                Some("global") => Some(forge_application::KnowledgeScopeOverride::Global),
+                _ => {
+                    // Knowledge proposals default to project scope (current project
+                    // unless explicitly chosen global) to avoid global pollution.
+                    let pid: Option<String> = str_param(params, "project_id")
+                        .map(str::to_string)
+                        .or_else(|| str_param(params, "projectId").map(str::to_string))
+                        .or_else(|| load_ui_settings(data_dir).project_id);
+                    pid.map(forge_application::KnowledgeScopeOverride::Project)
+                }
+            };
             let (promotion, active) = forge
                 .evolution()
-                .promote_with_override(
+                .promote_with_options(
                     proposal_id,
                     approved_by,
                     &scope_kind,
                     &scope_id,
                     force,
                     reason,
+                    scope_override,
                 )
                 .map_err(|e| e.to_string())?;
             Ok(json!({"promotion": promotion, "active": active}).to_string())
@@ -374,10 +465,14 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             Ok(json!({"experiment": experiment}).to_string())
         }
         "/evolution/experiment/sample" => {
-            let experiment_id = str_param(params, "experiment_id").ok_or("missing experiment_id")?;
+            let experiment_id =
+                str_param(params, "experiment_id").ok_or("missing experiment_id")?;
             let fixture_id = str_param(params, "fixture_id").ok_or("missing fixture_id")?;
             let variant_id = str_param(params, "variant_id").ok_or("missing variant_id")?;
-            let repetition = params.get("repetition").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+            let repetition = params
+                .get("repetition")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as u32;
             let execution_success = params
                 .get("execution_success")
                 .and_then(|v| v.as_bool())
@@ -390,11 +485,11 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                 .get("task_success")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let duration_ms = params.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
-            let metrics = params
-                .get("metrics")
-                .cloned()
-                .unwrap_or_else(|| json!({}));
+            let duration_ms = params
+                .get("duration_ms")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+            let metrics = params.get("metrics").cloned().unwrap_or_else(|| json!({}));
             let sample = forge
                 .evolution()
                 .record_sample(
@@ -414,7 +509,8 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             Ok(json!({"sample": sample}).to_string())
         }
         "/evolution/experiment/samples" => {
-            let experiment_id = str_param(params, "experiment_id").ok_or("missing experiment_id")?;
+            let experiment_id =
+                str_param(params, "experiment_id").ok_or("missing experiment_id")?;
             let samples = forge
                 .evolution()
                 .list_samples(experiment_id)
@@ -422,7 +518,8 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             Ok(json!({"samples": samples}).to_string())
         }
         "/evolution/experiment/compare" => {
-            let experiment_id = str_param(params, "experiment_id").ok_or("missing experiment_id")?;
+            let experiment_id =
+                str_param(params, "experiment_id").ok_or("missing experiment_id")?;
             let baseline = str_param(params, "baseline").unwrap_or("baseline");
             let candidate = str_param(params, "candidate").unwrap_or("candidate");
             let policy = promotion_policy(params);
@@ -434,7 +531,10 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
         }
         "/evolution/reject" => {
             let proposal_id = str_param(params, "proposal_id").ok_or("missing proposal_id")?;
-            let proposal = forge.evolution().reject_proposal(proposal_id).map_err(|e| e.to_string())?;
+            let proposal = forge
+                .evolution()
+                .reject_proposal(proposal_id)
+                .map_err(|e| e.to_string())?;
             Ok(json!({"proposal": proposal}).to_string())
         }
         "/evolution/rollback" => {
@@ -450,12 +550,19 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
         }
         "/lab/improvements" => {
             let service = forge.evolution();
-            let opportunities = service.list_opportunities(limit_param(params, 30, 200)).map_err(|e| e.to_string())?;
-            let proposals = service.list_proposals(limit_param(params, 50, 200)).map_err(|e| e.to_string())?;
+            let opportunities = service
+                .list_opportunities(limit_param(params, 30, 200))
+                .map_err(|e| e.to_string())?;
+            let proposals = service
+                .list_proposals(limit_param(params, 50, 200))
+                .map_err(|e| e.to_string())?;
             Ok(json!({"opportunities": opportunities, "proposals": proposals}).to_string())
         }
         "/lab/candidates" => {
-            let candidates = forge.lab().list_candidates(limit_param(params, 50, 200)).map_err(|e| e.to_string())?;
+            let candidates = forge
+                .lab()
+                .list_candidates(limit_param(params, 50, 200))
+                .map_err(|e| e.to_string())?;
             Ok(json!({"candidates": candidates}).to_string())
         }
         "/lab/candidate/create" => {
@@ -469,7 +576,10 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
         }
         "/lab/releases" => {
             let target = str_param(params, "target");
-            let bundles = forge.lab().list_bundles(target, limit_param(params, 50, 200)).map_err(|e| e.to_string())?;
+            let bundles = forge
+                .lab()
+                .list_bundles(target, limit_param(params, 50, 200))
+                .map_err(|e| e.to_string())?;
             let active: Vec<_> = forge
                 .evolution()
                 .list_active_revisions()
@@ -558,22 +668,43 @@ mod tests {
         )
         .unwrap();
         let parsed: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(parsed["context"]["results"][0]["symbol"]["name"], "OrdersSheet");
-        assert_eq!(parsed["context"]["results"][0]["consumers"][0]["path"], "src/screen.ts");
+        assert_eq!(
+            parsed["context"]["results"][0]["symbol"]["name"],
+            "OrdersSheet"
+        );
+        assert_eq!(
+            parsed["context"]["results"][0]["consumers"][0]["path"],
+            "src/screen.ts"
+        );
 
         let search: Value = serde_json::from_str(
-            &handle("/graph/search", &json!({"workspace": workspace, "query": "Orders"}), &data).unwrap(),
+            &handle(
+                "/graph/search",
+                &json!({"workspace": workspace, "query": "Orders"}),
+                &data,
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(search["symbols"][0]["name"], "OrdersSheet");
         let all: Value = serde_json::from_str(
-            &handle("/graph/search", &json!({"workspace": workspace, "query": ""}), &data).unwrap(),
+            &handle(
+                "/graph/search",
+                &json!({"workspace": workspace, "query": ""}),
+                &data,
+            )
+            .unwrap(),
         )
         .unwrap();
         assert!(all["symbols"].as_array().unwrap().len() >= 2);
 
         let impact: Value = serde_json::from_str(
-            &handle("/graph/impact", &json!({"workspace": workspace, "symbol": "OrdersSheet", "depth": 1}), &data).unwrap(),
+            &handle(
+                "/graph/impact",
+                &json!({"workspace": workspace, "symbol": "OrdersSheet", "depth": 1}),
+                &data,
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(impact["report"]["symbol"]["name"], "OrdersSheet");
@@ -587,34 +718,49 @@ mod tests {
             .unwrap()
             .iter()
             .any(|t| t.as_str() == Some("src/orders.test.ts")));
-        assert!(handle("/graph/impact", &json!({"workspace": workspace, "symbol": "Missing"}), &data).is_err());
-        assert!(handle("/graph/search", &json!({"workspace": "/definitely/not/here"}), &data).is_err());
-
-        let opps: Value = serde_json::from_str(
-            &handle("/evolution/opportunities", &json!({}), &data).unwrap(),
+        assert!(handle(
+            "/graph/impact",
+            &json!({"workspace": workspace, "symbol": "Missing"}),
+            &data
         )
-        .unwrap();
+        .is_err());
+        assert!(handle(
+            "/graph/search",
+            &json!({"workspace": "/definitely/not/here"}),
+            &data
+        )
+        .is_err());
+
+        let opps: Value =
+            serde_json::from_str(&handle("/evolution/opportunities", &json!({}), &data).unwrap())
+                .unwrap();
         assert!(opps["opportunities"].is_array());
-        let effectiveness: Value = serde_json::from_str(
-            &handle("/evolution/effectiveness", &json!({}), &data).unwrap(),
-        )
-        .unwrap();
+        let effectiveness: Value =
+            serde_json::from_str(&handle("/evolution/effectiveness", &json!({}), &data).unwrap())
+                .unwrap();
         assert!(effectiveness["rows"].is_array());
-        let draft_inputs: Value = serde_json::from_str(
-            &handle("/evolution/draft_inputs", &json!({}), &data).unwrap(),
-        )
-        .unwrap();
+        let draft_inputs: Value =
+            serde_json::from_str(&handle("/evolution/draft_inputs", &json!({}), &data).unwrap())
+                .unwrap();
         assert!(draft_inputs["inputs"].is_array());
-        assert!(handle("/evolution/experiment/create", &json!({"proposal_id": "missing"}), &data).is_err());
-
-        let releases: Value = serde_json::from_str(
-            &handle("/lab/releases", &json!({}), &data).unwrap(),
+        assert!(handle(
+            "/evolution/experiment/create",
+            &json!({"proposal_id": "missing"}),
+            &data
         )
-        .unwrap();
+        .is_err());
+
+        let releases: Value =
+            serde_json::from_str(&handle("/lab/releases", &json!({}), &data).unwrap()).unwrap();
         assert!(releases["bundles"].is_array());
         assert!(releases["active"].is_array());
 
-        assert!(handle("/evolution/promote", &json!({"proposal_id": "missing"}), &data).is_err());
+        assert!(handle(
+            "/evolution/promote",
+            &json!({"proposal_id": "missing"}),
+            &data
+        )
+        .is_err());
         assert!(handle("/lab/promote", &json!({}), &data).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
