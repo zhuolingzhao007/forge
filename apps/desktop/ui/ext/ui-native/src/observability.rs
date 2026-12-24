@@ -31,7 +31,11 @@ fn transcript_meta(forge: &Forge, run_id: &str) -> (Value, String, Value, Option
                 if let Some(mr) = v.get("modelRef") {
                     model_ref = mr.clone();
                 }
-                if let Some(a) = v.get("agentId").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                if let Some(a) = v
+                    .get("agentId")
+                    .and_then(|x| x.as_str())
+                    .filter(|s| !s.is_empty())
+                {
                     agent_id = Some(a.to_string());
                 }
             }
@@ -41,51 +45,21 @@ fn transcript_meta(forge: &Forge, run_id: &str) -> (Value, String, Value, Option
     (usage, model, model_ref, agent_id)
 }
 
-/// `/observability { limit?, run_id? }` → aggregate summary, per-run metrics and
-/// per-request model spans for the selected run.
-pub(crate) fn route(data_dir: &Path, params: &Value) -> Result<String, String> {
-    let limit = params
-        .get("limit")
-        .and_then(|v| v.as_u64())
-        .map(|n| n as usize)
-        .unwrap_or(20)
-        .clamp(1, 100);
-    let forge = forge_for(data_dir)?;
+/// Per-run cost/waste metrics for the most recent runs. Shared by the Cost page
+/// (`/observability`) and the Evolution Center's historical-task analysis.
+pub(crate) fn collect_runs(forge: &Forge, limit: usize) -> Result<Vec<Value>, String> {
     let entries = forge
         .storage
         .list_recent_runs_with_project(limit)
         .map_err(|e| e.to_string())?;
-    let param_run = params
-        .get("run_id")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-
     let mut runs: Vec<Value> = Vec::new();
-    let mut total_cost = 0.0f64;
-    let mut total_input = 0u64;
-    let mut total_output = 0u64;
-    let mut total_cache_read = 0u64;
-    let mut total_cache_write = 0u64;
-    let mut total_reasoning = 0u64;
-    let mut total_requests = 0u64;
-    let mut total_inference_ms = 0u64;
-    let mut total_tool_calls = 0u64;
-    let mut total_failed_tools = 0u64;
-    let mut total_dup_reads = 0u64;
-    let mut total_dup_cmds = 0u64;
-    let mut total_conflicts = 0u64;
-    let mut total_files_changed = 0u64;
-    let mut total_resource_wait = 0u64;
-
     for (run, _thread_id, project) in &entries {
         let run_id = run.id.as_str();
         let report = match forge_observability::build_run_report(&forge.storage, run_id) {
             Ok(report) => report,
             Err(_) => continue,
         };
-        let (usage, model, model_ref, agent_id) = transcript_meta(&forge, run_id);
+        let (usage, model, model_ref, agent_id) = transcript_meta(forge, run_id);
         let input = if report.total_input_tokens > 0 {
             report.total_input_tokens
         } else {
@@ -108,23 +82,12 @@ pub(crate) fn route(data_dir: &Path, params: &Value) -> Result<String, String> {
         };
         let cost = fnum(usage.get("costUsd"));
         let hit_denom = input + cache_read;
-        let cache_hit_rate = if hit_denom > 0 { cache_read as f64 / hit_denom as f64 } else { 0.0 };
+        let cache_hit_rate = if hit_denom > 0 {
+            cache_read as f64 / hit_denom as f64
+        } else {
+            0.0
+        };
         let reasoning = report.reasoning_tokens;
-        total_cost += cost;
-        total_input += input;
-        total_output += output;
-        total_cache_read += cache_read;
-        total_cache_write += cache_write;
-        total_reasoning += reasoning;
-        total_requests += report.model_requests as u64;
-        total_inference_ms += report.model_inference_wall_ms;
-        total_tool_calls += report.tool_calls as u64;
-        total_failed_tools += report.failed_tool_calls as u64;
-        total_dup_reads += report.duplicate_file_reads as u64;
-        total_dup_cmds += report.duplicate_commands as u64;
-        total_conflicts += report.edit_conflicts as u64;
-        total_files_changed += report.files_changed as u64;
-        total_resource_wait += report.resource_wait_ms;
         runs.push(json!({
             "runId": run_id,
             "projectId": run.project_id,
@@ -162,15 +125,73 @@ pub(crate) fn route(data_dir: &Path, params: &Value) -> Result<String, String> {
             },
         }));
     }
+    Ok(runs)
+}
 
-    let selected_run_id = param_run.or_else(|| runs.first().and_then(|r| r["runId"].as_str()).map(str::to_string));
+/// `/observability { limit?, run_id? }` → aggregate summary, per-run metrics and
+/// per-request model spans for the selected run.
+pub(crate) fn route(data_dir: &Path, params: &Value) -> Result<String, String> {
+    let limit = params
+        .get("limit")
+        .and_then(|v| v.as_u64())
+        .map(|n| n as usize)
+        .unwrap_or(20)
+        .clamp(1, 100);
+    let forge = forge_for(data_dir)?;
+    let param_run = params
+        .get("run_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let runs = collect_runs(&forge, limit)?;
+
+    let mut total_cost = 0.0f64;
+    let mut total_input = 0u64;
+    let mut total_output = 0u64;
+    let mut total_cache_read = 0u64;
+    let mut total_cache_write = 0u64;
+    let mut total_reasoning = 0u64;
+    let mut total_requests = 0u64;
+    let mut total_inference_ms = 0u64;
+    let mut total_tool_calls = 0u64;
+    let mut total_failed_tools = 0u64;
+    let mut total_dup_reads = 0u64;
+    let mut total_dup_cmds = 0u64;
+    let mut total_conflicts = 0u64;
+    let mut total_files_changed = 0u64;
+    let mut total_resource_wait = 0u64;
+    for row in &runs {
+        total_cost += fnum(row.get("costUsd"));
+        total_input += num(row.get("inputTokens"));
+        total_output += num(row.get("outputTokens"));
+        total_cache_read += num(row.get("cacheReadTokens"));
+        total_cache_write += num(row.get("cacheWriteTokens"));
+        total_reasoning += num(row.get("reasoningTokens"));
+        total_requests += num(row.get("modelRequests"));
+        total_inference_ms += num(row.get("modelInferenceWallMs"));
+        total_tool_calls += num(row.get("toolCalls"));
+        total_failed_tools += num(row.get("failedToolCalls"));
+        total_dup_reads += num(row.get("duplicateFileReads"));
+        total_dup_cmds += num(row.get("duplicateCommands"));
+        total_conflicts += num(row.get("editConflicts"));
+        total_files_changed += num(row.get("filesChanged"));
+        total_resource_wait += num(row.get("resourceWaitMs"));
+    }
+
+    let selected_run_id = param_run.or_else(|| {
+        runs.first()
+            .and_then(|r| r["runId"].as_str())
+            .map(str::to_string)
+    });
     let mut requests: Vec<Value> = Vec::new();
     if let Some(run_id) = &selected_run_id {
         if let Ok(mut spans) = forge.storage.list_spans(run_id) {
             spans.retain(|s| s.kind == "model_inference");
             spans.sort_by_key(|s| s.started_at_ms);
             for span in spans {
-                let attrs: Value = serde_json::from_str(&span.attributes_json).unwrap_or(Value::Null);
+                let attrs: Value =
+                    serde_json::from_str(&span.attributes_json).unwrap_or(Value::Null);
                 let elapsed = span
                     .finished_at_ms
                     .unwrap_or(span.started_at_ms)

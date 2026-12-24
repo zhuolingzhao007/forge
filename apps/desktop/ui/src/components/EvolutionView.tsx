@@ -8,6 +8,7 @@ import { EffectivenessList } from "./evolution/EffectivenessList";
 import { LevelOverview } from "./evolution/LevelOverview";
 import { CodeBootstrapPanel } from "./evolution/CodeBootstrapPanel";
 import { ProposalList } from "./evolution/ProposalList";
+import { InsightsPanel } from "./evolution/InsightsPanel";
 import {
   formatMs,
   kindLabel,
@@ -154,6 +155,7 @@ export function EvolutionView(props: { state: AppState }) {
           </Text>
         </Btn>
       </View>
+        <InsightsPanel state={s} />
         <View class="flex-row gap-2">
           <KpiCard
             label="待处理机会"

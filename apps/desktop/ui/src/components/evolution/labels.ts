@@ -71,6 +71,27 @@ export const statusTone = (status: string): ChipTone =>
         ? "accent"
         : "default";
 
+export const INSIGHT_AREA_LABELS: Record<string, string> = {
+  performance: "性能",
+  workflow: "流程",
+  context: "上下文",
+  tools: "工具",
+  verification: "验证",
+  quality: "质量",
+};
+
+export const INSIGHT_PRIORITY_LABELS: Record<string, string> = {
+  high: "高优先",
+  medium: "中优先",
+  low: "低优先",
+};
+
+export const insightAreaLabel = (area: string): string => INSIGHT_AREA_LABELS[area] || area;
+export const insightPriorityLabel = (priority: string): string =>
+  INSIGHT_PRIORITY_LABELS[priority] || priority;
+export const insightPriorityTone = (priority: string): ChipTone =>
+  priority === "high" ? "danger" : priority === "low" ? "default" : "warning";
+
 export const verdictLabel = (verdict: string): string =>
   ({ improved: "改善", neutral: "持平", regressed: "变差", no_data: "暂无数据" })[verdict] || verdict;
 

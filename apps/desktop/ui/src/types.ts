@@ -899,6 +899,30 @@ export type EvolutionEffectivenessRow = {
   applied_rate_after?: number | null;
 };
 
+export type EvolutionInsightFinding = {
+  area: string;
+  priority: string;
+  title: string;
+  evidence: string;
+  suggestion: string;
+  targetKind: string;
+  targetId?: string | null;
+  rule?: string | null;
+  config?: Record<string, unknown> | null;
+};
+
+export type EvolutionInsightsResult = {
+  summary: string;
+  findings: EvolutionInsightFinding[];
+  analyzed: { runs: number; missions: number; observations: number; truncated: boolean };
+  generatedAt: number;
+};
+
+export type EvolutionInsightApplyResult = {
+  created: { index?: number; id: string; targetKind: string; targetId?: string | null; title: string }[];
+  skipped: { index?: number; title: string; reason: string }[];
+};
+
 export type LabCandidate = {
   id: string;
   project_id?: string | null;

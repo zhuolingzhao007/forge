@@ -36,38 +36,11 @@ fn str_param<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
 /// Picks the model for a Git AI action: explicit request value, then the
 /// remembered default in `ui-settings.json`, then the first configured model.
 pub(crate) fn resolve_git_model(data_dir: &Path, params: &Value) -> Option<(String, String)> {
-    let raw = str_param(params, "model")
-        .or_else(|| str_param(params, "modelRef"))
-        .filter(|s| *s != "auto")
-        .map(str::to_string)
-        .or_else(|| {
-            load_ui_settings(data_dir)
-                .model
-                .filter(|m| !m.is_empty() && m != "auto")
-        });
-    if let Some(raw) = raw {
-        if let Some((provider, id)) = raw.split_once("::") {
-            let provider = provider.trim();
-            let id = id.trim();
-            if !provider.is_empty() && !id.is_empty() {
-                return Some((provider.to_string(), id.to_string()));
-            }
-        }
-    }
-    let (models, _) = load_models(data_dir);
-    models.first().map(|m| (m.provider.clone(), m.id.clone()))
+    model_once::resolve_action_model(data_dir, params)
 }
 
 fn resolve_thinking(data_dir: &Path, params: &Value) -> String {
-    str_param(params, "thinkingLevel")
-        .filter(|v| valid_thinking_level(v))
-        .map(str::to_string)
-        .or_else(|| {
-            load_ui_settings(data_dir)
-                .thinking_level
-                .filter(|v| valid_thinking_level(v))
-        })
-        .unwrap_or_else(|| "low".into())
+    model_once::resolve_action_thinking(data_dir, params, "low")
 }
 
 fn run_model_once(
@@ -78,23 +51,7 @@ fn run_model_once(
     thinking: String,
     timeout_secs: u64,
 ) -> Result<String, String> {
-    let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
-    let data_dir = data_dir.to_path_buf();
-    let system = system.to_string();
-    let user = user.to_string();
-    tokio_rt().spawn(async move {
-        let result = model_once::prompt_model_once(
-            &data_dir,
-            &system,
-            &user,
-            model,
-            thinking,
-            timeout_secs,
-        )
-        .await;
-        let _ = tx.send(result);
-    });
-    rx.recv().map_err(|e| format!("模型任务中断: {e}"))?
+    model_once::prompt_once_blocking(data_dir, system, user, model, thinking, timeout_secs)
 }
 
 fn clean_model_text(raw: &str) -> String {
@@ -113,7 +70,9 @@ fn clean_commit_message(raw: &str) -> String {
     let mut text = clean_model_text(raw);
     for quote in ['"', '\'', '`'] {
         if text.chars().count() >= 2 && text.starts_with(quote) && text.ends_with(quote) {
-            text = text[quote.len_utf8()..text.len() - quote.len_utf8()].trim().to_string();
+            text = text[quote.len_utf8()..text.len() - quote.len_utf8()]
+                .trim()
+                .to_string();
         }
     }
     text.lines()
@@ -178,11 +137,8 @@ pub(crate) fn parse_review_reply(text: &str) -> Result<Value, String> {
     let mut issues = Vec::new();
     if let Some(list) = value.get("issues").and_then(|v| v.as_array()) {
         for item in list.iter().take(MAX_REVIEW_ISSUES) {
-            let severity = normalize_severity(
-                item.get("severity")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(""),
-            );
+            let severity =
+                normalize_severity(item.get("severity").and_then(|v| v.as_str()).unwrap_or(""));
             let path = item
                 .get("path")
                 .and_then(|v| v.as_str())
@@ -445,11 +401,7 @@ pub(crate) fn commit_message_route(
     Ok(json!({"message": message}).to_string())
 }
 
-pub(crate) fn review_route(
-    root: &Path,
-    params: &Value,
-    data_dir: &Path,
-) -> Result<String, String> {
+pub(crate) fn review_route(root: &Path, params: &Value, data_dir: &Path) -> Result<String, String> {
     crate::git::ensure_repo(root)?;
     let scope = if str_param(params, "scope") == Some("staged") {
         "staged"

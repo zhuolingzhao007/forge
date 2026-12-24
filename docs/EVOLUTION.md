@@ -111,7 +111,13 @@ forge evolution active|active-config|promotions
 ```
 
 UI 路由：`/evolution/opportunities|scan|draft_inputs|auto_evolve|proposals|promote|
-reject|rollback|active|promotions|effectiveness|send_to_lab|experiment/create|sample|samples|compare`。
+reject|rollback|active|promotions|effectiveness|send_to_lab|experiment/create|sample|samples|compare|insights/analyze|insights/apply`。
+
+## AI 历史任务分析（进化中心 → AI 分析历史任务）
+
+- **数据来源**：`observability::collect_runs`（最近 N 次运行：耗时、模型请求、token/缓存命中、成本、工具调用/失败、重复读文件/重复命令、编辑冲突、验证结果）、最近 Mission 执行（`MissionService::load_state`：任务状态分布、attempt 失败次数与失败原因、验证 passed/failed/skipped、findings/triage、等待人工的门禁）、以及已聚合的改进机会（`list_opportunities` 按 observation_kind 汇总）。
+- **路由**：`/evolution/insights/analyze { limit?, projectId?, model?, thinkingLevel? }` 把上述数据压缩为 JSON（截断至 36k 字符）交给 `model_once` 单次无工具会话（模型取 `ui-settings.json` 的 `model`，回退首个已配置模型；thinking 取设置），返回结构化 `{ summary, findings: [{ area, priority, title, evidence, suggestion, targetKind, targetId?, rule?, config? }], analyzed }`；`/evolution/insights/apply { findings, projectId? }` 把选中的建议转成**待审候选提案**（`knowledge` / `skill` / `context_policy` / `workflow` / `agent` / `team`，按 target 类型调用既有 `create_*_candidate`，context_policy 预算 clamp 到 3000–6000，workflow 配置经 `workflow_policy_from_config` 归一化，重复建议/同名提案自动跳过）。
+- **人工审批**：AI 分析只生成 `candidate` 提案，不自动晋升；采纳仍走既有审阅/晋升/回滚流程，且 AI 提示词明确禁止放宽审批、沙箱、权限或绕过 ToolGateway。UI 在进化中心顶部显示分析摘要、建议卡片（优先级/领域/证据/建议/将生成的提案类型）与「生成待审提案」「全部生成待审提案」按钮。
 
 ## L1–L5 全层级正向反馈闭环（2026-12-24 升级）
 

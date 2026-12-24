@@ -1,6 +1,9 @@
 import { describe, expect, test } from "nsh/test";
 import {
   formatMs,
+  insightAreaLabel,
+  insightPriorityLabel,
+  insightPriorityTone,
   kindLabel,
   statusLabel,
   statusTone,
@@ -62,5 +65,16 @@ describe("evolution labels", () => {
     expect(truncateText("short", 10)).toBe("short");
     expect(truncateText("exactlyten", 10)).toBe("exactlyten");
     expect(truncateText("elevenchars", 10)).toBe("elevenchar…");
+  });
+
+  test("insight area and priority labels map to Chinese and tones", () => {
+    expect(insightAreaLabel("performance")).toBe("性能");
+    expect(insightAreaLabel("workflow")).toBe("流程");
+    expect(insightAreaLabel("unknown-area")).toBe("unknown-area");
+    expect(insightPriorityLabel("high")).toBe("高优先");
+    expect(insightPriorityLabel("low")).toBe("低优先");
+    expect(insightPriorityTone("high")).toBe("danger");
+    expect(insightPriorityTone("medium")).toBe("warning");
+    expect(insightPriorityTone("low")).toBe("default");
   });
 });

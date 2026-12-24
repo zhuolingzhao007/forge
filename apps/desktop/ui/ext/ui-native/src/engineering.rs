@@ -363,6 +363,8 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                 .map_err(|e| e.to_string())?;
             Ok(json!({"rows": rows}).to_string())
         }
+        "/evolution/insights/analyze" => crate::evolution_insights::analyze_route(data_dir, params),
+        "/evolution/insights/apply" => crate::evolution_insights::apply_route(data_dir, params),
         "/evolution/send_to_lab" => {
             let proposal_id = str_param(params, "proposal_id").ok_or("missing proposal_id")?;
             let workspace = resolve_workspace(&forge, params)?;

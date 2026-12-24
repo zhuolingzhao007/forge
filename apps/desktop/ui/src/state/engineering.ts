@@ -7,6 +7,8 @@ import type {
   CodeSymbol,
   EvolutionEffectivenessRow,
   EvolutionExperiment,
+  EvolutionInsightApplyResult,
+  EvolutionInsightsResult,
   EvolutionOpportunity,
   EvolutionProposal,
   EvolutionSampleRecord,
@@ -75,6 +77,9 @@ export function createEngineering(core: StoreCore) {
     { experimentId: string; fixture: string; variant: string; passed: boolean; durationMs: string } | null
   >(null);
   const evolutionBusy = signal(false);
+  const evolutionInsights = signal<EvolutionInsightsResult | null>(null);
+  const evolutionInsightsBusy = signal(false);
+  const evolutionInsightsApplied = signal<Record<number, string>>({});
 
   const labCandidates = signal<LabCandidate[]>([]);
   const labBundles = signal<RuntimeBundle[]>([]);
@@ -367,6 +372,98 @@ export function createEngineering(core: StoreCore) {
     } finally {
       evolutionBusy.set(false);
     }
+  };
+
+  const analyzeEvolutionInsights = async () => {
+    if (evolutionInsightsBusy()) return;
+    evolutionInsightsBusy.set(true);
+    try {
+      const res = await api("/evolution/insights/analyze", { limit: 20 });
+      evolutionInsights.set({
+        summary: String(res.summary || ""),
+        findings: res.findings || [],
+        analyzed: res.analyzed || { runs: 0, missions: 0, observations: 0, truncated: false },
+        generatedAt: Number(res.generatedAt || 0),
+      });
+      evolutionInsightsApplied.set({});
+      core.setNotice(
+        (res.findings || []).length > 0
+          ? `AI 分析了历史任务，给出 ${(res.findings || []).length} 条优化建议`
+          : "AI 分析完成，但没有给出具体建议",
+      );
+    } catch (err) {
+      core.setNotice("AI 分析历史任务失败: " + String(err));
+    } finally {
+      evolutionInsightsBusy.set(false);
+    }
+  };
+
+  const applyEvolutionInsight = async (index: number) => {
+    const result = evolutionInsights();
+    const finding = result ? result.findings[index] : null;
+    if (!finding || evolutionInsightsBusy()) return;
+    evolutionInsightsBusy.set(true);
+    try {
+      const res = (await api("/evolution/insights/apply", {
+        findings: [finding],
+        projectId: projectId(),
+      })) as EvolutionInsightApplyResult;
+      const created = res.created || [];
+      const skipped = res.skipped || [];
+      if (created.length > 0) {
+        const first = created[0];
+        evolutionInsightsApplied.update((m) => ({ ...m, [index]: first.id }));
+        core.setNotice("已生成待审提案：" + (first.title || finding.title));
+        selectEvolutionProposal(first.id);
+        await loadEvolution();
+      } else {
+        core.setNotice("未生成提案：" + (skipped[0] ? skipped[0].reason : "未知原因"));
+      }
+    } catch (err) {
+      core.setNotice("生成提案失败: " + String(err));
+    } finally {
+      evolutionInsightsBusy.set(false);
+    }
+  };
+
+  const applyAllEvolutionInsights = async () => {
+    const result = evolutionInsights();
+    if (!result || evolutionInsightsBusy()) return;
+    const applied = evolutionInsightsApplied();
+    const pending = result.findings
+      .map((finding, index) => ({ finding, index }))
+      .filter((row) => !applied[row.index]);
+    if (pending.length === 0) return;
+    evolutionInsightsBusy.set(true);
+    try {
+      const res = (await api("/evolution/insights/apply", {
+        findings: pending.map((row) => row.finding),
+        projectId: projectId(),
+      })) as EvolutionInsightApplyResult;
+      const created = res.created || [];
+      const skipped = res.skipped || [];
+      evolutionInsightsApplied.update((m) => {
+        const next = { ...m };
+        created.forEach((item, i) => {
+          const idx = item.index !== undefined && item.index !== null ? item.index : pending[i]?.index;
+          if (idx !== undefined) next[idx] = item.id;
+        });
+        return next;
+      });
+      const skipNote = skipped.length > 0 ? `，${skipped.length} 条跳过（${skipped[0].reason}）` : "";
+      core.setNotice(`已生成 ${created.length} 个待审提案${skipNote}`);
+      if (created.length > 0) selectEvolutionProposal(created[0].id);
+      await loadEvolution();
+    } catch (err) {
+      core.setNotice("生成提案失败: " + String(err));
+    } finally {
+      evolutionInsightsBusy.set(false);
+    }
+  };
+
+  const clearEvolutionInsights = () => {
+    evolutionInsights.set(null);
+    evolutionInsightsApplied.set({});
   };
 
   const promoteProposal = async (
@@ -833,6 +930,7 @@ export function createEngineering(core: StoreCore) {
     graphQuery, graphResults, graphResultsTruncated, graphListBusy, graphContext, graphImpact, graphTab, graphDepth, graphBusy,
     opportunities, proposals, experiments, activeRevisions, promotions, evolutionBusy,
     effectiveness, experimentSamples, evolutionFilter, evolutionUseModel,
+    evolutionInsights, evolutionInsightsBusy, evolutionInsightsApplied,
     evolutionOverrideTarget, evolutionOverrideReason, evolutionSampleDraft,
     evolutionSelectedId, selectEvolutionProposal,
     labCandidates, labBundles, labActive, labBusy,
@@ -840,6 +938,7 @@ export function createEngineering(core: StoreCore) {
     loadGraphSymbols, searchGraphSymbols, setGraphQuery, selectGraphSymbol, runGraphImpact,
     setGraphTab, setGraphDepth, resetGraph,
     loadEvolution, scanOpportunities, autoEvolve, promoteProposal, rejectProposal, rollbackTarget,
+    analyzeEvolutionInsights, applyEvolutionInsight, applyAllEvolutionInsights, clearEvolutionInsights,
     beginOverride, cancelOverride, sendProposalToLab, setEvolutionFilter: (value: "all" | "pending" | "promoted" | "closed") => evolutionFilter.set(value),
     setEvolutionUseModel: (value: boolean) => evolutionUseModel.set(value),
     setEvolutionOverrideReason: (value: string) => evolutionOverrideReason.set(value),
