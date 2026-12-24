@@ -27,7 +27,7 @@ mod tools_web;
 mod tools_write;
 
 use helpers::*;
-pub use mcp::configured_servers;
+pub use mcp::{configured_servers, delete_mcp_server, list_servers_with_meta, probe_mcp_server, set_mcp_server_enabled, upsert_mcp_server};
 pub use tools_context::{
     extend_context_tools, CONTEXT_EXEC_TOOL_NAMES, CONTEXT_MODE_INSTRUCTIONS,
     CONTEXT_READ_TOOL_NAMES, CONTEXT_TOOL_NAMES,

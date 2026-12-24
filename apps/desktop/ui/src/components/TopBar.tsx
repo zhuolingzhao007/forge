@@ -54,7 +54,7 @@ export function TopBar(props: { state: AppState }) {
         onPress={() => s.toggleTheme()}
         testID="theme-toggle"
       />
-      <IconBtn name="settings" label="设置" onPress={() => s.settingsOpen.set(true)} testID="settings-open" />
+      <IconBtn name="settings" label="设置" onPress={() => s.openSettings("general")} testID="settings-open" />
     </View>
   );
 }

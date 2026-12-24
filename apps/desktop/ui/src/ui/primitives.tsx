@@ -1,6 +1,6 @@
 import type { JSX, ViewStyle } from "nsh";
-import { Text, View } from "nsh";
-import { Button, Select } from "nsh/base";
+import { Text, token, View } from "nsh";
+import { Button, Radio, RadioGroup, Select, Switch as BaseSwitch } from "nsh/base";
 import { Icon } from "ui-native";
 
 export const inputClass =
@@ -235,6 +235,156 @@ export function ChoiceCard(props: {
           <Icon name="check" size={15} />
         </View>
       </If>
+    </Button>
+  );
+}
+
+/** App-owned Switch wrapping nsh/base Switch; label comes from accessibilityLabel. */
+export function Switch(props: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  disabled?: boolean;
+  testID?: string;
+}) {
+  return (
+    <BaseSwitch
+      checked={props.checked}
+      disabled={props.disabled}
+      accessibilityLabel={props.label}
+      testID={props.testID}
+      onChange={(e) => {
+        if (!props.disabled) props.onChange(e.checked);
+      }}
+      hitSlop={6}
+      trackClass="w-10 h-5 rounded-full bg-border-strong p-0.5 transition-colors duration-150 checked:bg-primary disabled:opacity-40 motion-reduce:transition-none"
+      thumbClass="size-4 rounded-full bg-surface shadow-sm transition-transform duration-150 checked:translate-x-5 motion-reduce:transition-none"
+    />
+  );
+}
+
+export type ChoiceOption = { value: string; title: string; description?: string };
+
+/** Vertical radio list wrapping nsh/base RadioGroup + Radio with hairline row dividers. */
+export function ChoiceGroup(props: {
+  options: ChoiceOption[];
+  value: string;
+  onChange: (value: string) => void;
+  label: string;
+  testIDPrefix?: string;
+}) {
+  return (
+    <RadioGroup axis="vertical" class="flex-col" accessibilityLabel={props.label}>
+      <Each of={props.options} key={(o) => o.value}>
+        {(o, i) => (
+          <View class="flex-col">
+            <If when={i() > 0}>
+              <View class="bg-border" style={{ height: 1 }} />
+            </If>
+            <Radio
+              checked={props.value === o().value}
+              onChange={() => props.onChange(o().value)}
+              accessibilityLabel={o().title}
+              testID={props.testIDPrefix ? props.testIDPrefix + "-" + o().value : undefined}
+              class="flex-row items-start justify-start gap-2.5 w-full rounded-[8px] px-3.5 py-2.5 transition-colors duration-150 hover:bg-surface-2 motion-reduce:transition-none"
+            >
+              <View
+                class="rounded-full items-center justify-center"
+                style={{
+                  width: 16,
+                  height: 16,
+                  marginTop: 2,
+                  flexShrink: 0,
+                  borderWidth: 1.5,
+                  borderColor: props.value === o().value ? token("accent") : token("border-strong"),
+                }}
+              >
+                <View
+                  class="rounded-full"
+                  style={{
+                    width: 8,
+                    height: 8,
+                    backgroundColor: props.value === o().value ? token("accent") : token("surface"),
+                  }}
+                />
+              </View>
+              <View class="flex-col flex-1 gap-[2px]" style={{ minWidth: 0 }}>
+                <Text class="text-[13px] text-foreground" style={{ fontWeight: 550 }}>{o().title}</Text>
+                <If when={!!o().description}>
+                  <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 17 }}>{o().description || ""}</Text>
+                </If>
+              </View>
+            </Radio>
+          </View>
+        )}
+      </Each>
+    </RadioGroup>
+  );
+}
+
+/** Horizontal segmented choice wrapping nsh/base RadioGroup + Radio. */
+export function SegmentedChoice(props: {
+  options: { value: string; label: string }[];
+  value: string;
+  onChange: (value: string) => void;
+  label: string;
+  testIDPrefix?: string;
+}) {
+  return (
+    <RadioGroup
+      axis="horizontal"
+      class="flex-row items-center gap-0.5 rounded-[8px] border border-border bg-surface-2 p-0.5"
+      accessibilityLabel={props.label}
+    >
+      <Each of={props.options} key={(o) => o.value}>
+        {(o) => (
+          <Radio
+            checked={props.value === o().value}
+            onChange={() => props.onChange(o().value)}
+            accessibilityLabel={o().label}
+            testID={props.testIDPrefix ? props.testIDPrefix + "-" + o().value : undefined}
+            class="rounded-[6px] px-2.5 py-1 transition-colors duration-150 motion-reduce:transition-none"
+            style={{ backgroundColor: props.value === o().value ? token("accent-weak") : token("surface-2") }}
+          >
+            <Text
+              class="text-[12px]"
+              style={{
+                color: props.value === o().value ? token("accent") : token("muted-foreground"),
+                fontWeight: props.value === o().value ? 550 : 400,
+              }}
+            >
+              {o().label}
+            </Text>
+          </Radio>
+        )}
+      </Each>
+    </RadioGroup>
+  );
+}
+
+/** Selectable list row wrapping nsh/base Button (used for master lists). */
+export function ListRow(props: {
+  active?: boolean;
+  onPress?: () => void;
+  accessibilityLabel?: string;
+  testID?: string;
+  divided?: boolean;
+  children?: JSX.Element;
+}) {
+  return (
+    <Button
+      class={
+        "flex-col items-start justify-start w-full px-3 py-2.5 text-left transition-colors duration-150 motion-reduce:transition-none " +
+        (props.active ? "bg-accent-weak" : "bg-surface hover:bg-surface-2") +
+        (props.divided ? " border-t border-border" : "")
+      }
+      accessibilityLabel={props.accessibilityLabel}
+      testID={props.testID}
+      onPress={() => {
+        if (props.onPress) props.onPress();
+      }}
+    >
+      {props.children}
     </Button>
   );
 }

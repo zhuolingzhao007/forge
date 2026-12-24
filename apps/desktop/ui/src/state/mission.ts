@@ -50,6 +50,7 @@ export function createMission(core: StoreCore) {
     inspectorTab,
     inspectorTabChosen,
     taskAlerts,
+    settings,
   } = core;
 
   let lastDetailSeq = 0;
@@ -149,6 +150,7 @@ export function createMission(core: StoreCore) {
         approvalPolicy: approvalPolicy(),
         agent: agent(),
         confirmMode: mode,
+        maxAgents: settings().defaultMaxAgents || 3,
         attachments: attachments().map((a) => ({
           name: a.name,
           kind: a.kind,

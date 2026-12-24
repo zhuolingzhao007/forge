@@ -6,7 +6,7 @@ It is implemented natively in Forge (Rust `ToolGateway` + Pi runtime tool schema
 
 ## Enabling
 
-- **Desktop UI**: enable **Context Mode** in 设置 → 通用 (`ui-settings.json`: `"contextMode": true`). It is a global setting applied to every new chat and team worker task; the top bar shows a read-only `Context Mode` badge while active. `/run` and `/team/start` always read the global setting (per-request `contextMode` overrides are ignored).
+- **Desktop UI**: enable **Context Mode** in 设置 → 上下文与记忆 (`ui-settings.json`: `"contextMode": true`). It is a global setting applied to every new chat and team worker task; settings shows current-project index stats with a cache purge action. `/run` and `/team/start` always read the global setting (per-request `contextMode` overrides are ignored).
 - **CLI**:
   - `forge run --context-mode ...` (also defaults to the remembered `ui-settings.json` `contextMode` when the flag is omitted)
   - `forge team --context-mode --plan plan.json ...` (same remembered default)

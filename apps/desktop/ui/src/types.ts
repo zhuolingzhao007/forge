@@ -64,6 +64,9 @@ export type UiSettings = {
   showShortcutHints: boolean;
   thinkingLevel: string;
   sandboxTier: string;
+  defaultApprovalPolicy: string;
+  defaultMaxAgents: number;
+  missionConfirmMode: string;
   onboardingDone: boolean;
 };
 
@@ -925,7 +928,60 @@ export type GitDiff = {
   truncated: boolean;
 };
 
-export type McpServerInfo = { name: string; command: string; args: string[] };
+export type McpServerInfo = {
+  name: string;
+  command: string;
+  args: string[];
+  envKeys?: string[];
+  enabled?: boolean;
+  source?: "global" | "project";
+  file?: string;
+};
+
+export type ApprovalOverviewThread = {
+  threadId: string;
+  title: string;
+  project: string;
+  commandPrefixes: string[];
+  actions: string[];
+  count: number;
+};
+
+export type ApprovalOverview = {
+  threads: ApprovalOverviewThread[];
+  totalRules: number;
+};
+
+export type ContextIndexStats = {
+  hasProject: boolean;
+  projectName: string | null;
+  root: string | null;
+  sourceCount: number;
+  chunkCount: number;
+  indexedBytes: number;
+  returnedBytes: number;
+  purgedSources?: number;
+};
+
+export type SystemInfo = {
+  dataDir: string;
+  piDir: string;
+  uiSettingsPath: string;
+  mcpGlobalPath: string;
+  dbBytes: number;
+  dirSizes: Record<string, number>;
+  runtimeDir: string;
+  piRuntimeOk: boolean;
+  piRuntimePath: string;
+  nodeOk: boolean;
+  nodeDetail: string;
+  layerfsOk: boolean;
+  layerfsDetail: string;
+  modelCount: number;
+  providerCount: number;
+  configuredProviderCount: number;
+  modelConfigError: string | null;
+};
 
 export type SkillInfo = {
   id: string;

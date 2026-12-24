@@ -15,6 +15,8 @@ pub(crate) struct UiSettings {
     pub(crate) sandbox_tier: Option<String>,
     pub(crate) onboarding_done: Option<bool>,
     pub(crate) mission_confirm_mode: Option<String>,
+    pub(crate) default_approval_policy: Option<String>,
+    pub(crate) default_max_agents: Option<u64>,
 }
 
 pub(crate) fn settings_path(data_dir: &Path) -> PathBuf {
@@ -53,16 +55,24 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
     let sandbox_tier = s("sandboxTier").filter(|v| valid_sandbox_tier(v));
     let onboarding_done = v.get("onboardingDone").and_then(|x| x.as_bool());
     let mission_confirm_mode = s("missionConfirmMode").filter(|m| matches!(m.as_str(), "auto" | "key" | "strict"));
+    let theme = s("theme").filter(|t| matches!(t.as_str(), "light" | "dark" | "system"));
+    let default_approval_policy = s("defaultApprovalPolicy").filter(|p| valid_approval_policy(p));
+    let default_max_agents = v
+        .get("defaultMaxAgents")
+        .and_then(|x| x.as_u64())
+        .filter(|n| (1..=16).contains(n));
     UiSettings {
         model: s("model"),
         project_id: s("projectId"),
-        theme: s("theme"),
+        theme,
         context_mode,
         show_shortcut_hints,
         thinking_level,
         sandbox_tier,
         onboarding_done,
         mission_confirm_mode,
+        default_approval_policy,
+        default_max_agents,
     }
 }
 
@@ -96,6 +106,12 @@ pub(crate) fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result
     if let Some(mode) = &settings.mission_confirm_mode {
         obj.insert("missionConfirmMode".into(), Value::String(mode.clone()));
     }
+    if let Some(policy) = settings.default_approval_policy.as_deref().filter(|p| valid_approval_policy(p)) {
+        obj.insert("defaultApprovalPolicy".into(), Value::String(policy.to_string()));
+    }
+    if let Some(max_agents) = settings.default_max_agents.filter(|n| (1..=16).contains(n)) {
+        obj.insert("defaultMaxAgents".into(), json!(max_agents));
+    }
     let path = settings_path(data_dir);
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, Value::Object(obj).to_string()).map_err(|e| e.to_string())?;
@@ -106,11 +122,13 @@ pub(crate) fn settings_json(settings: &UiSettings) -> Value {
     json!({
         "model": settings.model.clone().unwrap_or_else(|| "auto".into()),
         "projectId": settings.project_id,
-        "theme": settings.theme,
+        "theme": settings.theme.clone().filter(|t| matches!(t.as_str(), "light" | "dark" | "system")),
         "contextMode": settings.context_mode.unwrap_or(false),
         "showShortcutHints": settings.show_shortcut_hints.unwrap_or(false),
         "thinkingLevel": settings.thinking_level.clone().filter(|v| valid_thinking_level(v)).unwrap_or_else(|| "medium".into()),
         "sandboxTier": settings.sandbox_tier.clone().filter(|v| valid_sandbox_tier(v)).unwrap_or_else(|| "workspace".into()),
+        "defaultApprovalPolicy": settings.default_approval_policy.clone().filter(|p| valid_approval_policy(p)).unwrap_or_else(|| "allow".into()),
+        "defaultMaxAgents": settings.default_max_agents.filter(|n| (1..=16).contains(n)).unwrap_or(3),
         "onboardingDone": settings.onboarding_done.unwrap_or(false),
         "missionConfirmMode": settings.mission_confirm_mode.clone().filter(|m| matches!(m.as_str(), "auto" | "key" | "strict")).unwrap_or_else(|| "key".into()),
     })
@@ -161,6 +179,22 @@ pub(crate) fn save_thread_policy(data_dir: &Path, thread_id: &str, policy: &str)
     ));
     std::fs::write(&tmp, json!({"approvalPolicy": policy}).to_string()).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
+pub(crate) fn has_thread_policy(data_dir: &Path, thread_id: &str) -> bool {
+    thread_policy_path(data_dir, thread_id).map(|p| p.is_file()).unwrap_or(false)
+}
+
+/// Approval policy for a run without an explicit request policy: the thread's
+/// saved policy when it has one, otherwise the global default from ui-settings.
+pub(crate) fn default_or_thread_policy(data_dir: &Path, thread_id: &str) -> String {
+    if has_thread_policy(data_dir, thread_id) {
+        return load_thread_policy(data_dir, thread_id);
+    }
+    load_ui_settings(data_dir)
+        .default_approval_policy
+        .filter(|v| valid_approval_policy(v))
+        .unwrap_or_else(|| "allow".into())
 }
 
 // ---------------------------------------------------------------------------

@@ -116,3 +116,221 @@ fn mcp_config_validation_rejects_missing_command_and_bad_json() {
     assert!(mcp::configured_servers(&root, None).is_err());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn mcp_list_with_meta_merges_and_hides_env_values() {
+    let base = temp_root("meta");
+    let global_dir = base.join("global");
+    let proj_dir = base.join("project");
+    std::fs::create_dir_all(&global_dir).unwrap();
+    std::fs::create_dir_all(&proj_dir).unwrap();
+    std::fs::write(
+        global_dir.join("mcp.json"),
+        json!({
+            "mcpServers": {
+                "alpha": {"command": "python3", "args": ["a.py"], "env": {"G_TOKEN": "global-secret"}},
+                "beta": {"command": "python3", "args": ["b.py"], "env": {"Z_KEY": "z-secret", "A_KEY": "a-secret"}, "enabled": false},
+                "only-global": {"command": "python3"}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        proj_dir.join(".mcp.json"),
+        json!({
+            "mcpServers": {
+                "alpha": {"command": "python3", "args": ["override.py"], "enabled": false}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let list = list_servers_with_meta(&proj_dir, Some(&global_dir)).unwrap();
+    assert_eq!(list.len(), 3);
+    assert_eq!(list[0]["name"], "alpha");
+    assert_eq!(list[0]["source"], "project");
+    assert_eq!(list[0]["enabled"], false);
+    assert_eq!(list[0]["args"], json!(["override.py"]));
+    assert_eq!(list[0]["envKeys"], json!([]));
+    assert!(list[0]["file"].as_str().unwrap().ends_with(".mcp.json"));
+    assert!(Path::new(list[0]["file"].as_str().unwrap()).is_absolute());
+
+    assert_eq!(list[1]["name"], "beta");
+    assert_eq!(list[1]["source"], "global");
+    assert_eq!(list[1]["enabled"], false);
+    assert_eq!(list[1]["envKeys"], json!(["A_KEY", "Z_KEY"]));
+    assert_eq!(list[2]["name"], "only-global");
+    assert_eq!(list[2]["source"], "global");
+    assert_eq!(list[2]["enabled"], true);
+
+    let serialized = serde_json::to_string(&list).unwrap();
+    for secret in ["global-secret", "z-secret", "a-secret"] {
+        assert!(!serialized.contains(secret), "env value leaked in {serialized}");
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn mcp_upsert_delete_toggle_preserve_fields_and_reject_corrupt() {
+    let base = temp_root("crud");
+    let file = base.join("nested").join("mcp.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        json!({
+            "customTop": {"keep": 42},
+            "mcpServers": {
+                "srv": {
+                    "command": "old-cmd",
+                    "args": ["old"],
+                    "env": {"TOKEN": "top-secret-token"},
+                    "enabled": false,
+                    "customField": "untouched"
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    // preserveEnv keeps the existing env map even when incoming env is omitted or present.
+    upsert_mcp_server(&file, "srv", &json!({"command": "python3", "args": ["srv.py"], "enabled": true, "preserveEnv": true})).unwrap();
+    upsert_mcp_server(&file, "srv", &json!({"command": "python3", "args": ["srv.py"], "preserveEnv": true, "env": {"OTHER": "x"}})).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.ends_with('\n'));
+    let saved: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(saved["customTop"]["keep"], 42);
+    assert_eq!(saved["mcpServers"]["srv"]["customField"], "untouched");
+    assert_eq!(saved["mcpServers"]["srv"]["env"], json!({"TOKEN": "top-secret-token"}));
+    assert_eq!(saved["mcpServers"]["srv"]["command"], "python3");
+    assert_eq!(saved["mcpServers"]["srv"]["args"], json!(["srv.py"]));
+    assert_eq!(saved["mcpServers"]["srv"]["enabled"], true);
+
+    // Explicit env replaces old env; empty env omits the key.
+    upsert_mcp_server(&file, "srv", &json!({"command": "python3", "env": {"NEW": "value"}})).unwrap();
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(saved["mcpServers"]["srv"]["env"], json!({"NEW": "value"}));
+
+    upsert_mcp_server(&file, "srv", &json!({"command": "python3", "env": {}})).unwrap();
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(saved["mcpServers"]["srv"].get("env").is_none());
+
+    // preserveEnv with no existing env and no incoming env also omits env.
+    upsert_mcp_server(&file, "srv", &json!({"command": "python3", "preserveEnv": true})).unwrap();
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert!(saved["mcpServers"]["srv"].get("env").is_none());
+
+    // New entry created in fresh file without mcpServers parent directory pre-existing.
+    let fresh = base.join("brand-new").join("mcp.json");
+    upsert_mcp_server(&fresh, "new-srv", &json!({"command": "npx", "args": ["-y", "pkg"]})).unwrap();
+    let fresh_val: Value = serde_json::from_str(&std::fs::read_to_string(&fresh).unwrap()).unwrap();
+    assert_eq!(fresh_val["mcpServers"]["new-srv"]["enabled"], true);
+    assert_eq!(fresh_val["mcpServers"]["new-srv"]["args"], json!(["-y", "pkg"]));
+
+    // Toggle enabled preserves unknown fields and errors on missing entry.
+    set_mcp_server_enabled(&file, "srv", false).unwrap();
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(saved["mcpServers"]["srv"]["enabled"], false);
+    assert_eq!(saved["mcpServers"]["srv"]["customField"], "untouched");
+    let missing_err = set_mcp_server_enabled(&file, "nope", true).unwrap_err();
+    assert!(missing_err.contains("不存在于"), "{missing_err}");
+
+    // Name & command validation.
+    for bad_name in ["", "has space", "a/b", "a\\b", &"x".repeat(65)] {
+        assert!(upsert_mcp_server(&file, bad_name, &json!({"command": "ok"})).is_err(), "accepted {bad_name:?}");
+    }
+    assert!(upsert_mcp_server(&file, "ok", &json!({"args": ["a"]})).is_err());
+    assert!(upsert_mcp_server(&file, "ok", &json!({"command": "  "})).is_err());
+    assert!(upsert_mcp_server(&file, "ok", &json!({"command": "ok", "args": "not-array"})).is_err());
+
+    // Delete removes once and is idempotent.
+    assert!(delete_mcp_server(&file, "srv").unwrap());
+    assert!(!delete_mcp_server(&file, "srv").unwrap());
+    assert!(!delete_mcp_server(&base.join("missing.json"), "srv").unwrap());
+
+    // Corrupt or wrong-shape files are rejected and left untouched.
+    let corrupt = base.join("corrupt.json");
+    std::fs::write(&corrupt, "{not valid json").unwrap();
+    assert!(upsert_mcp_server(&corrupt, "x", &json!({"command": "ok"})).is_err());
+    assert!(delete_mcp_server(&corrupt, "x").is_err());
+    assert!(set_mcp_server_enabled(&corrupt, "x", false).is_err());
+    assert_eq!(std::fs::read_to_string(&corrupt).unwrap(), "{not valid json");
+
+    let wrong_shape = base.join("wrong-shape.json");
+    std::fs::write(&wrong_shape, r#"{"mcpServers": []}"#).unwrap();
+    assert!(upsert_mcp_server(&wrong_shape, "x", &json!({"command": "ok"})).is_err());
+    assert!(set_mcp_server_enabled(&wrong_shape, "x", false).is_err());
+    assert_eq!(std::fs::read_to_string(&wrong_shape).unwrap(), r#"{"mcpServers": []}"#);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn mcp_runtime_skips_disabled_and_project_overrides_global() {
+    let base = temp_root("disabled");
+    let global_dir = base.join("global");
+    let root = base.join("project");
+    std::fs::create_dir_all(&global_dir).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("server.py"), FAKE_SERVER).unwrap();
+    std::fs::write(
+        global_dir.join("mcp.json"),
+        json!({
+            "mcpServers": {
+                "keep": {"command": "python3", "args": ["server.py"]},
+                "global-off": {"command": "python3", "args": ["server.py"], "enabled": false},
+                "shared": {"command": "python3", "args": ["server.py"]},
+                "stubbed": {"command": "python3", "args": ["server.py"]}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".mcp.json"),
+        json!({
+            "mcpServers": {
+                "shared": {"command": "python3", "args": ["server.py"], "enabled": false},
+                "stubbed": {"enabled": false}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let configured = configured_servers(&root, Some(&global_dir)).unwrap();
+    assert_eq!(configured.len(), 1);
+    assert_eq!(configured[0], json!({"name": "keep", "command": "python3", "args": ["server.py"]}));
+
+    let gateway = ToolGateway::new(&root, WritePolicy::Allow).unwrap().with_mcp_dir(global_dir.clone());
+    let list = gateway.mcp_list_tools(json!({})).unwrap_or_else(|_| panic!("mcp_list_tools failed"));
+    assert_eq!(list.metadata["servers"].as_array().unwrap().len(), 1);
+    assert_eq!(list.metadata["servers"][0]["server"], "keep");
+
+    assert!(gateway.mcp_list_tools(json!({"server": "shared"})).is_err());
+    assert!(gateway.mcp_list_tools(json!({"server": "stubbed"})).is_err());
+    assert!(gateway.mcp_call(json!({"server": "shared", "tool": "echo", "arguments": {}})).await.is_err());
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn mcp_probe_server_lists_tools_and_rejects_bad_command() {
+    let root = temp_root("probe");
+    std::fs::write(root.join("server.py"), FAKE_SERVER).unwrap();
+
+    let out = probe_mcp_server("python3", &["server.py".to_string()], &BTreeMap::new(), &root).unwrap();
+    assert_eq!(out["ok"], true);
+    assert_eq!(out["toolCount"], 1);
+    assert_eq!(out["tools"], json!(["echo"]));
+
+    let started = Instant::now();
+    assert!(probe_mcp_server("/nonexistent/forge-mcp-binary-xyz", &[], &BTreeMap::new(), &root).is_err());
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(probe_mcp_server("   ", &[], &BTreeMap::new(), &root).is_err());
+    assert!(probe_mcp_server("python3", &[], &BTreeMap::new(), &root.join("does-not-exist")).is_err());
+
+    let _ = std::fs::remove_dir_all(&root);
+}

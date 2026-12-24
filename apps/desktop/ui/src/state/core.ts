@@ -1,6 +1,7 @@
 import { signal } from "nsh";
 import { parseModelValue } from "../lib/models";
 import { groupTasks, mergeUnifiedTasks } from "../lib/tasks";
+import type { SettingsSectionId } from "../lib/settings";
 import type {
   ChatAttachment,
   ChatTurn,
@@ -40,6 +41,9 @@ export const DEFAULT_SETTINGS: UiSettings = {
   showShortcutHints: false,
   thinkingLevel: "medium",
   sandboxTier: "workspace",
+  defaultApprovalPolicy: "allow",
+  defaultMaxAgents: 3,
+  missionConfirmMode: "key",
   onboardingDone: true,
 };
 
@@ -82,6 +86,7 @@ export function createCore() {
   const usage = signal<Usage | null>(null);
   const contextUsage = signal<ContextUsage | null>(null);
   const settingsOpen = signal(false);
+  const settingsSection = signal<SettingsSectionId>("general");
   const onboardingOpen = signal(false);
   const dataDir = signal("");
   const appVersion = signal("");
@@ -185,7 +190,7 @@ export function createCore() {
     selectedRun.set(null);
     threadId.set(null);
     currentPrompt.set("");
-    approvalPolicy.set("allow");
+    approvalPolicy.set(settings().defaultApprovalPolicy || "allow");
     model.set(settings().model || "auto");
     thinkingLevel.set(settings().thinkingLevel || "medium");
     agent.set("auto");
@@ -213,7 +218,7 @@ export function createCore() {
   return {
     projects, runs, models, providers, settings, project, model, approvalPolicy, thinkingLevel, agent, draft, busy, currentRun, selectedRun,
     threadId, currentPrompt, turns, followUps, live, activeRuns, liveRuns, events, toolCalls, files, report, verification, plan, runMeta, usage, contextUsage,
-    settingsOpen, onboardingOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav,
+    settingsOpen, settingsSection, onboardingOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav,
     rightPanelClosed, toggleRightPanel,
     inspectorTab, inspectorTabChosen, approvalDetailOpen, approvalSideDismissed, approvalDetailItem, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
     reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, taskAlerts, backendOk,

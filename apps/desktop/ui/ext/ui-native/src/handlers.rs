@@ -147,7 +147,7 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         }
         policy
     } else {
-        load_thread_policy(data_dir, &thread_id)
+        default_or_thread_policy(data_dir, &thread_id)
     };
     let staged = match attachments::stage_attachments(data_dir, &run_id, &incoming) {
         Ok(staged) => staged,

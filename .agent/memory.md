@@ -28,6 +28,8 @@
 
 ## 踩过的坑
 
+- [2026-12-24 ×1] 设置模块重构为 7 目的地分组导航（通用/模型/权限与安全/上下文与记忆/MCP 服务器/团队/数据与诊断），设计规范与 motion inventory 在 `design/settings-redesign.md`，原型 `design/prototype-settings.html`；简单开关/单选/选择即点即存（`state/settings.ts::saveSettings` 乐观更新 + 序号防乱序 + 失败回滚并内联报错），Provider/MCP 表单各自保存、弹窗无全局保存栏；新字段 `defaultApprovalPolicy`（无策略文件的新对话生效）、`defaultMaxAgents`（写 Mission `policy.maxAgents`）、`theme` 支持 `system`；新路由 `/approvals/overview`、`/mcp/save|delete|toggle|test`（`mcp.json` `enabled` 项目覆盖全局、运行时过滤）、`/context/index-stats`、`/settings/system-info`；`mod+,` 打开设置须在组件体顶层 `keymap.bind(..., { scope:"app", when:"always" })`（effect 里默认 window scope 在无焦点窗口不触发）；**`nsh/test` 的 `open()` 默认 `platform:"ios"`**，测桌面快捷键/Esc 必须显式传 `{ platform: "macos" }`；锁屏下可用 `echo '...' | nsh test --attach=8791 --device macos` 驱动真实宿主离屏截图与 `app.layout` 验证（`layoutTree`/`screenshot` 无头不画像素）；旧记录「`/task/delete` 拒绝执行中任务」已过时——普通与团队任务均支持执行中直接删除（先取消再删）。来源：设置模块重构目标
+
 - [2026-12-19 ×1] 项目没有任何 lint 配置（无 eslint/ruff/clippy 配置）；类型/编译检查即 `cargo check` + `nsh check`。来源：project-setup
 - [2026-12-19 ×1] 仓库没有 `.env` / `.env.example` 或测试用本地配置文件；测试都用临时目录（`--data-dir /tmp/...`）。来源：project-setup
 - [2026-12-20 ×1] Pi SDK 的 tool result `details` 只给 UI、不发给模型：模型需要看到的值（如 read_file 的 BLAKE3 `sha256`）必须拼进 content text；`runtime.ts` bridgeTool 已在正文末尾追加 `[metadata] {...}` 行。来源：sanguo dogfooding run10（模型一直传 placeholder hash）

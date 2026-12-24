@@ -97,19 +97,24 @@ describe("App shell and navigation", () => {
 });
 
 describe("Settings dialog", () => {
-  test("opens on the general tab, switches tabs and closes", async () => {
+  test("opens on general, lazy-loads data sections on demand and closes", async () => {
     const { mock, app } = await openShell();
     await app.press("id:settings-open");
     await waitText(app, "外观");
-    expect(textIncludes(app, "模型与供应商")).toBe(true);
-    expect(textIncludes(app, "数据与关于")).toBe(true);
-    expect(mock.count("/mcp/servers")).toBeGreaterThan(0);
+    expect(textIncludes(app, "模型与供应商")).toBe(false);
+    expect(textIncludes(app, "权限与安全")).toBe(true);
+    expect(textIncludes(app, "MCP 服务器")).toBe(true);
+    expect(textIncludes(app, "数据与诊断")).toBe(true);
+    expect(mock.count("/mcp/servers")).toBe(0);
 
     await app.press("id:settings-tab-models");
-    await waitText(app, "模型供应商 Provider");
+    await waitText(app, "新对话默认值");
     await app.press("id:settings-tab-data");
     await waitText(app, "存储位置");
-    expect(textIncludes(app, "桌面端版本")).toBe(true);
+    expect(textIncludes(app, "Forge Desktop")).toBe(true);
+    await app.waitUntil(() => mock.count("/settings/system-info") >= 1);
+    await app.press("id:settings-tab-permissions");
+    await waitText(app, "默认审批策略");
     await app.press("id:settings-tab-general");
     await waitText(app, "外观");
 
@@ -117,27 +122,36 @@ describe("Settings dialog", () => {
     await app.waitUntil(() => !app.shows("id:settings-close"));
   });
 
-  test("saves the edited draft and applies the patched settings", async () => {
+  test("persists toggles immediately without a dialog save button and rolls back on failure", async () => {
+    let current: Record<string, unknown> = { ...DEFAULT_UI_SETTINGS };
     const { mock, app } = await openShell({
-      "/settings": (body: any) => ({
-        settings: { ...DEFAULT_UI_SETTINGS, ...body },
-        models: [],
-        providers: [],
-      }),
+      "/settings": (body: Record<string, unknown>) => {
+        current = { ...current, ...body };
+        return { settings: current, models: [], providers: [] };
+      },
     });
     await app.press("id:settings-open");
     await waitText(app, "外观");
-    await app.press("id:settings-context-mode-on");
     await app.press("id:settings-theme-dark");
-    await app.press("id:settings-save");
     await app.waitUntil(() => mock.count("/settings") >= 1);
     const body = mock.last("/settings")!.body;
-    expect(body.contextMode).toBe(true);
     expect(body.theme).toBe("dark");
-    expect(body.model).toBe("auto");
-    expect(body.thinkingLevel).toBe("medium");
-    expect(body.sandboxTier).toBe("workspace");
-    await app.waitUntil(() => !app.shows("id:settings-close"));
+    expect(body.contextMode).toBeUndefined();
+    expect(app.shows("id:settings-save")).toBe(false);
+    expect(app.shows("id:settings-close")).toBe(true);
+
+    await app.press("id:settings-tab-context");
+    await waitText(app, "当前状态与作用范围");
+    await app.press("id:settings-context-mode");
+    await app.waitUntil(() => textIncludes(app, "已开启"));
+
+    mock.set("/settings", () => {
+      throw new Error("disk full");
+    });
+    await app.press("id:settings-context-mode");
+    await app.waitUntil(() => app.shows("id:settings-save-error"));
+    expect(textIncludes(app, "已开启")).toBe(true);
+    expect(textIncludes(app, "已关闭")).toBe(false);
   });
 });
 

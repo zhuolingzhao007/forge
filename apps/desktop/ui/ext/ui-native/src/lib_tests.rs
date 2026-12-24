@@ -75,6 +75,7 @@
             sandbox_tier: Some("strict".into()),
             onboarding_done: Some(true),
             mission_confirm_mode: None,
+            ..UiSettings::default()
         };
         save_ui_settings(&dir, &settings).unwrap();
         let loaded = load_ui_settings(&dir);

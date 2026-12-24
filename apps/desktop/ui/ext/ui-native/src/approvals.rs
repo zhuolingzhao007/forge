@@ -148,6 +148,128 @@ pub(crate) fn route(data_dir: &Path, params: &Value) -> Result<String, String> {
     Ok(saved.json().to_string())
 }
 
+fn overview_json(data_dir: &Path, forge: &Forge) -> Result<String, String> {
+    let mut titles: HashMap<String, (String, String)> = HashMap::new();
+    if let Ok(rows) = forge.storage.list_recent_runs_with_project(1000) {
+        for (run, thread_id, project_name) in rows {
+            titles
+                .entry(thread_id)
+                .or_insert_with(|| (truncate_chars(&run.request, 60), project_name));
+        }
+    }
+
+    let mut threads: Vec<(usize, String, String, String, ThreadApprovals)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(data_dir.join("approvals")) {
+        let mut paths: Vec<String> = entries
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().map(|ft| ft.is_file()).unwrap_or(false))
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                let stem = name.strip_suffix(".json")?;
+                if is_safe_id(stem) { Some(stem.to_string()) } else { None }
+            })
+            .collect();
+        paths.sort();
+        for thread_id in paths.into_iter().take(200) {
+            let rules = load(data_dir, &thread_id);
+            let count = rules.command_prefixes.len() + rules.actions.len();
+            if count == 0 {
+                continue;
+            }
+            let (title, project) = titles
+                .get(&thread_id)
+                .filter(|(t, _)| !t.is_empty())
+                .cloned()
+                .unwrap_or_else(|| (thread_id.chars().take(8).collect(), String::new()));
+            threads.push((count, thread_id, title, project, rules));
+        }
+    }
+
+    threads.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
+    let total_rules: usize = threads.iter().map(|t| t.0).sum();
+    let items: Vec<Value> = threads
+        .into_iter()
+        .map(|(count, thread_id, title, project, rules)| {
+            json!({
+                "threadId": thread_id,
+                "title": title,
+                "project": project,
+                "commandPrefixes": rules.command_prefixes,
+                "actions": rules.actions,
+                "count": count,
+            })
+        })
+        .collect();
+    Ok(json!({"threads": items, "totalRules": total_rules}).to_string())
+}
+
+/// `/approvals/overview { clearAll?, clearThread?, threadId?, removeCommand?, removeAction? }`
+pub(crate) fn overview_route(data_dir: &Path, forge: &Forge, params: &Value) -> Result<String, String> {
+    let dir = data_dir.join("approvals");
+    if params.get("clearAll").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.filter_map(|e| e.ok()) {
+                if !entry.file_type().map(|ft| ft.is_file()).unwrap_or(false) {
+                    continue;
+                }
+                let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue };
+                let Some(stem) = name.strip_suffix(".json") else { continue };
+                if is_safe_id(stem) {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+    if params.get("clearThread").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let thread_id = params
+            .get("threadId")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("missing threadId")?;
+        let path = approvals_path(data_dir, thread_id)?;
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let remove_command = params
+        .get("removeCommand")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let remove_action = params
+        .get("removeAction")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if remove_command.is_some() || remove_action.is_some() {
+        let thread_id = params
+            .get("threadId")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("missing threadId")?;
+        if !is_safe_id(thread_id) {
+            return Err("invalid threadId".into());
+        }
+        let mut current = load(data_dir, thread_id);
+        if let Some(cmd) = remove_command {
+            current.command_prefixes.retain(|x| x != cmd);
+        }
+        if let Some(action) = remove_action {
+            current.actions.retain(|x| x != action);
+        }
+        if current.command_prefixes.is_empty() && current.actions.is_empty() {
+            let _ = std::fs::remove_file(approvals_path(data_dir, thread_id)?);
+        } else {
+            save(data_dir, thread_id, current)?;
+        }
+    }
+    overview_json(data_dir, forge)
+}
+
 #[cfg(test)]
 #[path = "approvals_tests.rs"]
 mod tests;

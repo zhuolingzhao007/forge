@@ -29,6 +29,9 @@ export const DEFAULT_UI_SETTINGS = {
   showShortcutHints: false,
   thinkingLevel: "medium",
   sandboxTier: "workspace",
+  defaultApprovalPolicy: "allow",
+  defaultMaxAgents: 3,
+  missionConfirmMode: "key",
   onboardingDone: true,
 };
 

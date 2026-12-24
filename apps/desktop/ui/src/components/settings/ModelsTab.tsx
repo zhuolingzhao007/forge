@@ -1,12 +1,11 @@
-import { signal, Text, View } from "nsh";
+import { signal, Text, token, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import { modelValue } from "../../lib/models";
 import { THINKING_LEVEL_OPTIONS } from "../../lib/options";
 import type { AppState } from "../../store";
-import { Btn, Chip, Field, FormSelect, inputClass } from "../../ui/primitives";
-import type { SettingsDraft } from "./draft";
-import { Divider, InfoBox, Section } from "./parts";
+import { Btn, Chip, Field, FormSelect, inputClass, ListRow } from "../../ui/primitives";
+import { GroupSection, InlineAlert, InlineConfirm, SettingRow, SettingsPage } from "./parts";
 
 const API_OPTIONS = [
   { value: "openai-completions", title: "OpenAI Completions（兼容，默认）" },
@@ -19,10 +18,10 @@ const API_OPTIONS = [
   { value: "google-vertex", title: "Google Vertex" },
 ];
 
-export function ModelsTab(props: { s: AppState; draft: SettingsDraft }) {
+export function ModelsTab(props: { s: AppState }) {
   const s = props.s;
-  const d = props.draft;
 
+  const selectedId = signal("");
   const editorOpen = signal(false);
   const editingExisting = signal(false);
   const formId = signal("");
@@ -33,57 +32,42 @@ export function ModelsTab(props: { s: AppState; draft: SettingsDraft }) {
   const formClearKey = signal(false);
   const formModels = signal("");
   const formError = signal("");
+  const detailError = signal("");
   const saving = signal(false);
   const deleting = signal(false);
   const importing = signal(false);
-
-  const providerItems = () => {
+  const refreshing = signal(false);
+  const confirmDelete = signal(false);
+  const modelHint = signal("");
+  const resolvedSelectedId = () => {
     const list = s.providers();
-    if (list.length > 0) {
-      return list.map((p) => {
-        const detail = p.baseUrl ? p.baseUrl : p.name && p.name !== p.id ? p.name : "";
-        return { value: p.id, title: detail ? `${p.id}（${detail}）` : p.id };
-      });
-    }
-    const ids: string[] = [];
-    for (const m of s.models()) if (!ids.includes(m.provider)) ids.push(m.provider);
-    return ids.map((id) => ({ value: id, title: id }));
+    if (list.some((p) => p.id === selectedId())) return selectedId();
+    return list.length > 0 ? list[0].id : "";
+  };
+  const providerInfo = () => s.providers().find((p) => p.id === resolvedSelectedId());
+  const providerModels = () => {
+    const id = resolvedSelectedId();
+    return s.models().filter((m) => m.provider === id);
   };
 
-  const modelItems = () => {
-    const prov = d.provider();
-    const filtered = s.models().filter((m) => !prov || m.provider === prov);
-    return [
-      { value: "auto", title: "Auto（首个可用）" },
-      ...filtered.map((m) => ({ value: modelValue(m), title: `${m.provider}/${m.id}` })),
-    ];
-  };
+  const modelItems = () => [
+    { value: "auto", title: "Auto（首个可用）" },
+    ...s.models().map((m) => ({ value: modelValue(m), title: `${m.provider}/${m.id}` })),
+  ];
 
-  const changeProvider = (value: string) => {
-    d.provider.set(value);
-    const cur = d.defaultModel();
-    if (cur !== "auto" && !cur.startsWith(value + "::")) {
-      const first = s.models().find((m) => m.provider === value);
-      d.defaultModel.set(first ? modelValue(first) : "auto");
-    }
-  };
-
-  const providerInfo = () => s.providers().find((p) => p.id === d.provider());
-  const authHint = () => {
-    const info = providerInfo();
-    if (!info) return "这是自定义/旧配置：保存 Provider 时会同时写入 Forge 数据目录下的 models.json 与 auth.json。";
-    if (info.configured) return `已检测到 ${info.id} 的调用凭据（auth.json / 环境变量 / 命令引用）`;
-    return "未检测到该 Provider 凭据：可在编辑窗口填写 API Key（可选，支持留空沿用 Pi 配置）";
-  };
-
-  const resetForm = () => {
+  const selectProvider = (id: string) => {
+    selectedId.set(id);
+    editorOpen.set(false);
+    confirmDelete.set(false);
     formError.set("");
-    formApiKey.set("");
-    formClearKey.set(false);
+    detailError.set("");
   };
 
   const openAdd = () => {
-    resetForm();
+    confirmDelete.set(false);
+    formError.set("");
+    formApiKey.set("");
+    formClearKey.set(false);
     editingExisting.set(false);
     formId.set("");
     formName.set("");
@@ -96,19 +80,20 @@ export function ModelsTab(props: { s: AppState; draft: SettingsDraft }) {
   const openEdit = () => {
     const info = providerInfo();
     if (!info) {
-      formError.set("请先选择要编辑的 Provider，或点击新增 Provider");
+      detailError.set("请先选择要编辑的供应商");
       return;
     }
-    resetForm();
+    detailError.set("");
+    formError.set("");
+    formApiKey.set("");
+    formClearKey.set(false);
     editingExisting.set(true);
     formId.set(info.id);
     formName.set(info.name && info.name !== info.id ? info.name : "");
     formBaseUrl.set(info.baseUrl || "");
     formApi.set(info.api || "openai-completions");
     formModels.set(
-      s
-        .models()
-        .filter((m) => m.provider === info.id)
+      providerModels()
         .map((m) => (m.name && m.name !== m.id ? `${m.id} | ${m.name}` : m.id))
         .join("\n"),
     );
@@ -132,7 +117,7 @@ export function ModelsTab(props: { s: AppState; draft: SettingsDraft }) {
     const id = formId().trim();
     const baseUrl = formBaseUrl().trim();
     const models = parseModels();
-    if (!id) return formError.set("请填写 Provider ID");
+    if (!id || !/^[A-Za-z0-9._-]+$/.test(id)) return formError.set("Provider ID 只能包含字母、数字、. _ -");
     if (!baseUrl.startsWith("https://") && !baseUrl.startsWith("http://")) {
       return formError.set("Base URL 须以 http:// 或 https:// 开头");
     }
@@ -154,281 +139,337 @@ export function ModelsTab(props: { s: AppState; draft: SettingsDraft }) {
       return;
     }
     editorOpen.set(false);
-    formApiKey.set("");
-    formClearKey.set(false);
-    d.provider.set(id);
-    const cur = d.defaultModel();
-    if (cur === "auto" || !cur.startsWith(id + "::")) {
-      const first = s.models().find((m) => m.provider === id);
-      if (first) d.defaultModel.set(modelValue(first));
-    }
-    d.modelHint.set(result.message || `已保存 Provider ${id}`);
+    selectedId.set(id);
+    modelHint.set(result.message || `已保存供应商 ${id}`);
   };
 
   const removeProvider = async () => {
-    const id = d.provider();
-    if (!id || deleting()) return;
+    const info = providerInfo();
+    if (!info || deleting()) return;
     deleting.set(true);
-    formError.set("");
-    const result = await s.deleteProvider(id);
+    detailError.set("");
+    const result = await s.deleteProvider(info.id);
     deleting.set(false);
+    confirmDelete.set(false);
     if (!result.ok) {
-      formError.set(result.error || "删除 Provider 失败");
+      detailError.set(result.error || "删除供应商失败");
       return;
     }
-    editorOpen.set(false);
-    if (d.defaultModel().startsWith(id + "::")) d.defaultModel.set("auto");
     const first = s.providers()[0];
-    d.provider.set(first ? first.id : "");
-    d.modelHint.set(result.message || `已删除 Provider ${id}`);
+    selectedId.set(first ? first.id : "");
+    modelHint.set(result.message || `已删除供应商 ${info.id}`);
   };
 
   const importLegacy = async () => {
     if (importing()) return;
     importing.set(true);
-    formError.set("");
     const result = await s.importLegacyProviders();
     importing.set(false);
     if (!result.ok) {
-      formError.set(result.error || "导入旧 Pi 配置失败");
+      detailError.set(result.error || "导入旧 Pi 配置失败");
       return;
     }
-    const first = s.providers()[0];
-    if (first && !providerInfo()) d.provider.set(first.id);
-    d.modelHint.set(result.message || "已从 ~/.pi/agent 导入 Provider");
+    if (!providerInfo() && s.providers()[0]) selectedId.set(s.providers()[0].id);
+    modelHint.set(result.message || "已从 ~/.pi/agent 导入配置");
   };
 
   const refresh = async () => {
-    if (d.refreshing()) return;
-    d.refreshing.set(true);
-    d.modelHint.set("");
+    if (refreshing()) return;
+    refreshing.set(true);
     await s.refreshModels();
-    d.refreshing.set(false);
-    d.modelHint.set(`已重新读取 ${s.models().length} 个模型`);
+    refreshing.set(false);
+    modelHint.set(`已重新读取 ${s.models().length} 个模型`);
   };
 
   return (
-    <View class="flex-col gap-4">
-      <Section title="模型供应商 Provider" description="支持任意 OpenAI 兼容或 Pi 支持的 API 端点；配置保存在 Forge 数据目录，不写入项目仓库。">
-        <Field label="当前供应商">
-          <FormSelect
-            value={d.provider()}
-            items={providerItems()}
-            onChange={changeProvider}
-            accessibilityLabel="模型供应商 Provider"
-            testID="settings-provider"
-          />
-        </Field>
-        <View class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface-2 px-3 py-2.5">
-          <View class="flex-row items-center gap-1.5">
-            <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 600 }}>
-              {providerInfo()?.name || d.provider() || "未选择"}
-            </Text>
-            <If when={!!providerInfo()}>
-              <Chip
-                label={providerInfo()!.configured ? "已检测到凭据" : "未检测到凭据"}
-                tone={providerInfo()!.configured ? "success" : "default"}
-              />
-              <View class="flex-1" />
-              <Chip label={`${providerInfo()!.modelCount} 个模型`} />
-            </If>
+    <SettingsPage
+      title="模型"
+      description="新对话的默认模型与思考程度，以及模型供应商与凭据。"
+      saving={s.settingsSaving()}
+      error={s.settingsSaveError()}
+      onDismissError={s.clearSettingsSaveError}
+    >
+      <GroupSection title="新对话默认值" icon="sparkles">
+        <SettingRow label="默认模型" description="作为新对话默认模型；当前对话可在输入框底部单独切换。">
+          <View style={{ width: 272 }}>
+            <FormSelect
+              value={s.settings().model || "auto"}
+              items={modelItems()}
+              onChange={(v) => void s.saveSettings({ model: v })}
+              accessibilityLabel="默认模型"
+              testID="settings-default-model"
+            />
           </View>
-          <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-[11.5px] text-muted-foreground">Base URL</Text>
-            <Text class="font-mono text-[11.5px] text-foreground flex-1 text-right truncate">
-              {providerInfo()?.baseUrl || "使用 Pi 默认地址"}
-            </Text>
+        </SettingRow>
+        <SettingRow label="默认思考程度" description="模型不支持所选档位时，Pi 会按模型能力自动调整。" divided>
+          <View style={{ width: 272 }}>
+            <FormSelect
+              value={s.settings().thinkingLevel || "medium"}
+              items={THINKING_LEVEL_OPTIONS}
+              onChange={(v) => void s.saveSettings({ thinkingLevel: v })}
+              accessibilityLabel="默认思考程度"
+              testID="settings-thinking-level"
+            />
           </View>
-          <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-[11.5px] text-muted-foreground">API 类型</Text>
-            <Text class="font-mono text-[11.5px] text-muted-foreground flex-1 text-right truncate">
-              {providerInfo()?.api || "openai-completions"}
-            </Text>
-          </View>
-          <View class="flex-row items-center justify-between gap-2">
-            <Text class="text-[11.5px] text-muted-foreground">配置目录</Text>
-            <Text class="font-mono text-[11.5px] text-muted-foreground flex-1 text-right truncate">
-              {(s.piDir() || "~/.forge/pi") + "/models.json"}
-            </Text>
-          </View>
-        </View>
-        <If when={s.modelConfigError() !== null}>
-          <View class="flex-col gap-1 rounded-[10px] border border-border bg-surface-2 px-3 py-2.5">
-            <Text class="text-[12px] text-danger" style={{ fontWeight: 550 }}>模型配置读取失败</Text>
-            <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>{s.modelConfigError() || ""}</Text>
-            <Text class="text-[11px] text-faint" style={{ lineHeight: 16 }}>
-              可修复或删除 {(s.piDir() || "~/.forge/pi") + "/models.json"} 后点击刷新；也可以从 {s.legacyPiDir() || "~/.pi/agent"} 合并导入缺失的 Provider。
-            </Text>
-          </View>
-        </If>
-        <View class="flex-row items-center gap-2 flex-wrap">
-          <Btn variant="primary" disabled={saving() || deleting()} onPress={() => openAdd()} testID="provider-add">
-            <Icon name="plus" size={12} />
-            <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>新增 Provider</Text>
-          </Btn>
-          <Btn variant="pill" disabled={!providerInfo() || saving()} onPress={() => openEdit()} testID="provider-edit">
-            <Text class="text-[12px]">编辑当前</Text>
-          </Btn>
-          <Btn variant="pill" disabled={!providerInfo() || deleting()} onPress={() => void removeProvider()} testID="provider-delete">
-            <Text class="text-[12px] text-danger">{deleting() ? "删除中…" : "删除当前"}</Text>
-          </Btn>
-          <Btn variant="pill" disabled={importing()} onPress={() => void importLegacy()} testID="provider-import">
-            <Text class="text-[12px]">{importing() ? "导入中…" : "从 Pi 配置合并导入"}</Text>
-          </Btn>
-          <Btn variant="pill" disabled={d.refreshing()} onPress={() => void refresh()} testID="settings-refresh-models">
-            <If when={d.refreshing()} else={<Icon name="refresh-cw" size={12} />}>
-              <View class="animate-spin">
-                <Icon name="loader-circle" size={12} />
-              </View>
-            </If>
-            <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>
-              {d.refreshing() ? "读取中…" : "刷新模型"}
-            </Text>
-          </Btn>
-        </View>
+        </SettingRow>
+      </GroupSection>
 
-        <If when={editorOpen()}>
-          <View class="flex-col gap-2.5 rounded-[10px] border border-border bg-surface-2 px-3 py-3">
-            <View class="flex-row items-center gap-2">
-              <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 600 }}>
-                {editingExisting() ? `编辑 Provider：${formId()}` : "新增自定义 Provider"}
-              </Text>
-              <View class="flex-1" />
-              <Btn variant="pill" onPress={() => editorOpen.set(false)} testID="provider-cancel">
-                <Text class="text-[12px]">取消</Text>
-              </Btn>
-            </View>
-            <View class="flex-row gap-2">
-              <View class="flex-1">
-                <Field label="Provider ID">
-                  <Input
-                    value={formId()}
-                    onChange={(e) => formId.set(e.value)}
-                    readonly={editingExisting()}
-                    placeholder="例如 my-provider（字母、数字、. _ -）"
-                    accessibilityLabel="Provider ID"
-                    testID="provider-id"
-                    class={inputClass}
-                    style={{ height: 34 }}
-                  />
-                </Field>
-              </View>
-              <View class="flex-1">
-                <Field label="显示名称（可选）">
-                  <Input
-                    value={formName()}
-                    onChange={(e) => formName.set(e.value)}
-                    placeholder="例如 My Provider"
-                    accessibilityLabel="Provider 显示名称"
-                    testID="provider-name"
-                    class={inputClass}
-                    style={{ height: 34 }}
-                  />
-                </Field>
-              </View>
-            </View>
-            <Field label="Base URL">
-              <Input
-                value={formBaseUrl()}
-                onChange={(e) => formBaseUrl.set(e.value)}
-                placeholder="https://api.example.com/v1 或 http://127.0.0.1:1234/v1"
-                accessibilityLabel="Base URL"
-                testID="provider-base-url"
-                class={inputClass}
-                style={{ height: 34 }}
-              />
-            </Field>
-            <Field label="API 类型">
-              <FormSelect
-                value={formApi()}
-                items={API_OPTIONS}
-                onChange={(v) => formApi.set(v)}
-                accessibilityLabel="API 类型"
-                testID="provider-api"
-              />
-            </Field>
-            <Field label={editingExisting() ? "API Key（留空保留现有；默认存 auth.json）" : "API Key（可选，默认存 auth.json）"}>
-              <Input
-                value={formApiKey()}
-                onChange={(e) => formApiKey.set(e.value)}
-                masked
-                placeholder={providerInfo()?.configured ? "已配置，留空保持不变" : "sk-... / 留空则使用环境变量或命令引用"}
-                accessibilityLabel="API Key"
-                testID="provider-api-key"
-                class={inputClass}
-                style={{ height: 34 }}
-              />
-            </Field>
-            <If when={editingExisting() && providerInfo()?.configured}>
+      <View class="flex-col gap-2.5">
+        <View class="flex-row items-center justify-between gap-2 flex-wrap" style={{ minHeight: 26 }}>
+          <View class="flex-row items-center gap-1.5">
+            <View class="text-muted-foreground"><Icon name="cpu" size={13} /></View>
+            <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 600 }}>模型供应商</Text>
+          </View>
+          <View class="flex-row items-center gap-1.5">
+            <Btn variant="pill" onPress={() => void importLegacy()} disabled={importing()} testID="provider-import">
+              <Text class="text-[11.5px] text-foreground">{importing() ? "导入中…" : "从 Pi 导入"}</Text>
+            </Btn>
+            <Btn variant="pill" onPress={() => void refresh()} disabled={refreshing()} testID="settings-refresh-models">
+              <Icon name="refresh-cw" size={12} />
+              <Text class="text-[11.5px] text-foreground">{refreshing() ? "读取中…" : "刷新模型"}</Text>
+            </Btn>
+            <Btn variant="primary" onPress={openAdd} testID="provider-add">
+              <Icon name="plus" size={12} />
+              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>新增供应商</Text>
+            </Btn>
+          </View>
+        </View>
+        <View class="flex-col gap-2.5">
+          <If when={s.modelConfigError() !== null}>
+            <InlineAlert tone="danger" text={`模型配置读取失败：${s.modelConfigError() || ""}`} testID="model-config-error">
               <View class="flex-row items-center gap-2">
-                <Btn variant="pill" active={formClearKey()} onPress={() => formClearKey.set(!formClearKey())} testID="provider-clear-key">
-                  <Text class="text-[11.5px]">{formClearKey() ? "保存时将清除已存密钥" : "清除已存密钥"}</Text>
+                <Btn variant="pill" style={{ height: 26 }} onPress={() => void refresh()} testID="provider-refresh-after-error">
+                  <Text class="text-[11.5px] text-foreground">重新加载</Text>
                 </Btn>
-                <Text class="text-[11px] text-faint">清除后该 Provider 会变为未配置凭据</Text>
+                <Btn variant="pill" style={{ height: 26 }} onPress={() => void s.openPath(s.piDir())} testID="provider-open-pi-dir">
+                  <Text class="text-[11.5px] text-foreground">打开配置目录</Text>
+                </Btn>
               </View>
-            </If>
-            <Field label="模型列表（每行一个 ID，可用 `id | 名称`）">
-              <Input
-                value={formModels()}
-                onChange={(e) => formModels.set(e.value)}
-                placeholder={"model-a\nmodel-b | Model B"}
-                accessibilityLabel="模型列表"
-                testID="provider-models"
-                multiline
-                class={inputClass}
-                style={{ minHeight: 76, maxHeight: 160, paddingVertical: 8 }}
-              />
-            </Field>
-            <If when={formError() !== ""}>
-              <Text class="text-[11.5px] text-danger" style={{ lineHeight: 17 }}>{formError()}</Text>
-            </If>
-            <View class="flex-row items-center justify-end gap-2">
-              <Btn variant="primary" disabled={saving()} onPress={() => void submitProvider()} testID="provider-save">
-                <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>
-                  {saving() ? "保存中…" : "保存 Provider"}
-                </Text>
-              </Btn>
+            </InlineAlert>
+          </If>
+          <If when={modelHint() !== ""}>
+            <Text class="text-[11.5px] text-muted-foreground">{modelHint()}</Text>
+          </If>
+          <If when={detailError() !== "" && !editorOpen()}>
+            <InlineAlert tone="danger" text={detailError()} onDismiss={() => detailError.set("")} />
+          </If>
+
+          <View class="flex-row items-start gap-3" style={{ minHeight: 0 }}>
+            <View
+              class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden"
+              style={{ width: 176, flexShrink: 0 }}
+            >
+              <If when={s.providers().length === 0}>
+                <View class="p-3">
+                  <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 17 }}>还没有供应商。点击上方「新增供应商」添加，或从旧 Pi 配置导入。</Text>
+                </View>
+              </If>
+              <Each of={s.providers()} key={(p) => p.id}>
+                {(p, i) => (
+                  <ListRow
+                    active={resolvedSelectedId() === p().id}
+                    divided={i() > 0}
+                    onPress={() => selectProvider(p().id)}
+                    accessibilityLabel={p().name || p().id}
+                    testID={"provider-row-" + p().id}
+                  >
+                    <View class="flex-row items-center gap-1.5 w-full" style={{ minWidth: 0 }}>
+                      <View
+                        class="rounded-full"
+                        style={{
+                          width: 6,
+                          height: 6,
+                          flexShrink: 0,
+                          backgroundColor: p().configured ? token("success") : token("border-strong"),
+                        }}
+                      />
+                      <Text class={"text-[12.5px] flex-1 truncate " + (resolvedSelectedId() === p().id ? "text-accent" : "text-foreground")} style={{ fontWeight: 600 }}>
+                        {p().name || p().id}
+                      </Text>
+                    </View>
+                    <Text class="text-[11px] text-muted-foreground">{p().modelCount} 个模型 · {p().configured ? "已配凭据" : "无凭据"}</Text>
+                  </ListRow>
+                )}
+              </Each>
+            </View>
+
+            <View class="flex-1" style={{ minWidth: 0 }}>
+              <If when={editorOpen()}>
+                <View class="flex-col gap-2.5 rounded-[10px] border border-border bg-surface px-3.5 py-3">
+                  <View class="flex-row items-center justify-between">
+                    <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>
+                      {editingExisting() ? `编辑供应商：${formId()}` : "新增供应商"}
+                    </Text>
+                    <Btn variant="pill" onPress={() => editorOpen.set(false)} disabled={saving()} testID="provider-cancel">
+                      <Text class="text-[11.5px]">取消</Text>
+                    </Btn>
+                  </View>
+                  <View class="flex-row gap-2">
+                    <View class="flex-1">
+                      <Field label="Provider ID">
+                        <Input
+                          value={formId()}
+                          onChange={(e) => formId.set(e.value)}
+                          readonly={editingExisting()}
+                          placeholder="例如 my-provider"
+                          accessibilityLabel="Provider ID"
+                          testID="provider-id"
+                          class={inputClass}
+                          style={{ height: 32 }}
+                        />
+                      </Field>
+                    </View>
+                    <View class="flex-1">
+                      <Field label="显示名称（可选）">
+                        <Input
+                          value={formName()}
+                          onChange={(e) => formName.set(e.value)}
+                          placeholder="例如 My Provider"
+                          accessibilityLabel="供应商显示名称"
+                          testID="provider-name"
+                          class={inputClass}
+                          style={{ height: 32 }}
+                        />
+                      </Field>
+                    </View>
+                  </View>
+                  <Field label="Base URL">
+                    <Input
+                      value={formBaseUrl()}
+                      onChange={(e) => formBaseUrl.set(e.value)}
+                      placeholder="https://api.example.com/v1"
+                      accessibilityLabel="Base URL"
+                      testID="provider-base-url"
+                      class={inputClass}
+                      style={{ height: 32 }}
+                    />
+                  </Field>
+                  <Field label="API 类型">
+                    <FormSelect
+                      value={formApi()}
+                      items={API_OPTIONS}
+                      onChange={(v) => formApi.set(v)}
+                      accessibilityLabel="API 类型"
+                      testID="provider-api"
+                    />
+                  </Field>
+                  <Field label="API Key（存于私有 auth.json；留空保持现有）">
+                    <Input
+                      value={formApiKey()}
+                      onChange={(e) => formApiKey.set(e.value)}
+                      masked
+                      placeholder={providerInfo()?.configured && !editingExisting() ? "" : editingExisting() && providerInfo()?.configured ? "已配置，留空保持不变" : "sk-...（留空则用环境变量）"}
+                      accessibilityLabel="API Key"
+                      testID="provider-api-key"
+                      class={inputClass}
+                      style={{ height: 32 }}
+                    />
+                  </Field>
+                  <If when={editingExisting() && providerInfo()?.configured}>
+                    <Btn variant="pill" active={formClearKey()} onPress={() => formClearKey.set(!formClearKey())} testID="provider-clear-key">
+                      <Text class="text-[11.5px]">{formClearKey() ? "保存时将清除已存密钥" : "清除已保存的密钥"}</Text>
+                    </Btn>
+                  </If>
+                  <Field label="模型列表（每行一个 ID，可用 id | 名称）">
+                    <Input
+                      value={formModels()}
+                      onChange={(e) => formModels.set(e.value)}
+                      placeholder={"model-a\nmodel-b | Model B"}
+                      accessibilityLabel="模型列表"
+                      testID="provider-models"
+                      multiline
+                      class={inputClass}
+                      style={{ minHeight: 68, maxHeight: 140, paddingVertical: 6 }}
+                    />
+                  </Field>
+                  <If when={formError() !== ""}>
+                    <Text class="text-[12px] text-danger" style={{ lineHeight: 17 }}>{formError()}</Text>
+                  </If>
+                  <View class="flex-row items-center justify-end gap-2">
+                    <Btn variant="pill" onPress={() => editorOpen.set(false)} disabled={saving()} testID="provider-cancel-bottom">
+                      <Text class="text-[12px]">取消</Text>
+                    </Btn>
+                    <Btn variant="primary" disabled={saving()} onPress={() => void submitProvider()} testID="provider-save">
+                      <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>
+                        {saving() ? "保存中…" : "保存供应商"}
+                      </Text>
+                    </Btn>
+                  </View>
+                </View>
+              </If>
+
+              <If when={!editorOpen()}>
+                <If
+                  when={!!providerInfo()}
+                  else={
+                    <View class="rounded-[10px] border border-border bg-surface p-4">
+                      <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
+                        配置保存在 <Text class="font-mono">~/.forge/pi/</Text>（models.json 与私有 auth.json），不会写入项目仓库。支持 OpenAI 兼容或 Pi 支持的 API 端点。
+                      </Text>
+                    </View>
+                  }
+                >
+                  <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
+                    <View class="flex-row items-center justify-between gap-3 px-3.5 py-3">
+                      <View class="flex-1 flex-col gap-1" style={{ minWidth: 0 }}>
+                        <View class="flex-row items-center gap-2">
+                          <Text class="text-[13.5px] text-foreground" style={{ fontWeight: 600 }}>{providerInfo()!.name || providerInfo()!.id}</Text>
+                          <Chip label={providerInfo()!.configured ? "已配置凭据" : "未配置凭据"} tone={providerInfo()!.configured ? "success" : "warning"} />
+                        </View>
+                        <Text class="font-mono text-[11.5px] text-muted-foreground">{providerInfo()!.id}</Text>
+                      </View>
+                      <View class="flex-row items-center gap-2">
+                        <Btn variant="pill" onPress={openEdit} testID="provider-edit">
+                          <Text class="text-[12px] text-foreground">编辑</Text>
+                        </Btn>
+                        <If when={!confirmDelete()}>
+                          <Btn variant="pill" onPress={() => confirmDelete.set(true)} testID="provider-delete">
+                            <Text class="text-[12px] text-danger">删除</Text>
+                          </Btn>
+                        </If>
+                      </View>
+                    </View>
+                    <View class="flex-col border-t border-border">
+                      <View class="flex-row items-center justify-between gap-3 px-3 py-2">
+                        <Text class="text-[12px] text-muted-foreground" style={{ width: 68, flexShrink: 0 }}>Base URL</Text>
+                        <Text class="font-mono text-[11.5px] text-foreground flex-1 text-right truncate">{providerInfo()!.baseUrl || "Pi 默认地址"}</Text>
+                      </View>
+                      <View class="flex-row items-center justify-between gap-3 px-3 py-2 border-t border-border">
+                        <Text class="text-[12px] text-muted-foreground" style={{ width: 68, flexShrink: 0 }}>API 类型</Text>
+                        <Text class="font-mono text-[11.5px] text-foreground flex-1 text-right truncate">{providerInfo()!.api || "openai-completions"}</Text>
+                      </View>
+                    </View>
+                    <View class="flex-col gap-2 px-3 py-2.5 border-t border-border">
+                      <Text class="text-[11.5px] text-muted-foreground">模型（{String(providerModels().length)}）</Text>
+                      <View class="flex-row flex-wrap gap-1.5">
+                        <Each of={providerModels()} key={(m) => m.id}>
+                          {(m) => (
+                            <View class="rounded-[6px] border border-border bg-surface-2 px-1.5 py-[2px]">
+                              <Text class="font-mono text-[11px] text-foreground">{m().id}</Text>
+                            </View>
+                          )}
+                        </Each>
+                      </View>
+                    </View>
+                    <If when={confirmDelete()}>
+                      <View class="border-t border-border px-3 py-2.5">
+                        <InlineConfirm
+                          prompt={`删除供应商「${providerInfo()!.id}」及其凭据？若它是默认模型将重置为 Auto。`}
+                          confirmLabel="确认删除"
+                          busy={deleting()}
+                          onCancel={() => confirmDelete.set(false)}
+                          onConfirm={() => void removeProvider()}
+                          testIDPrefix="provider-delete"
+                        />
+                      </View>
+                    </If>
+                  </View>
+                </If>
+              </If>
             </View>
           </View>
-        </If>
-        <If when={!editorOpen() && formError() !== ""}>
-          <Text class="text-[11.5px] text-danger" style={{ lineHeight: 17 }}>{formError()}</Text>
-        </If>
-        <If when={d.modelHint() !== ""}>
-          <Text class="text-[11.5px] text-muted-foreground">{d.modelHint()}</Text>
-        </If>
-      </Section>
-      <Divider />
-      <Section title="默认模型" description="新对话和新团队任务默认使用这里的模型与思考程度；当前对话可在输入框底部单独切换。">
-        <Field label="模型">
-          <FormSelect
-            value={d.defaultModel()}
-            items={modelItems()}
-            onChange={(v) => d.defaultModel.set(v)}
-            accessibilityLabel="默认模型"
-            testID="settings-default-model"
-          />
-        </Field>
-        <Field label="思考程度（Reasoning Effort）">
-          <FormSelect
-            value={d.thinkingLevel()}
-            items={THINKING_LEVEL_OPTIONS}
-            onChange={(v) => d.thinkingLevel.set(v)}
-            accessibilityLabel="思考程度"
-            testID="settings-thinking-level"
-          />
-        </Field>
-        <InfoBox>
-          <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
-            {authHint()}
-          </Text>
-        </InfoBox>
-        <InfoBox>
-          <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
-            默认是「中（medium）」（Pi SDK 默认值），作为新对话与团队任务的默认值；当前对话可在输入框底部单独切换，不会改写这里。模型不支持所选档位时由 Pi 按模型能力自动调整到可用档位（例如只声明 low / high / off 的模型，中会落到高）。
-          </Text>
-        </InfoBox>
-      </Section>
-    </View>
+        </View>
+      </View>
+    </SettingsPage>
   );
 }

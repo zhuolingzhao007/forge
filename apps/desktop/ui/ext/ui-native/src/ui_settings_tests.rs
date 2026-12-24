@@ -81,6 +81,99 @@ fn custom_provider_save_load_update_delete_roundtrip() {
 }
 
 #[test]
+fn ui_settings_new_fields_roundtrip_and_validation() {
+    let base = temp_dir("defaults-new");
+    let data_dir = base.join("data");
+
+    // Defaults when file/fields are absent.
+    let empty = load_ui_settings(&data_dir);
+    assert_eq!(empty.default_approval_policy, None);
+    assert_eq!(empty.default_max_agents, None);
+    let json = settings_json(&empty);
+    assert_eq!(json["defaultApprovalPolicy"], "allow");
+    assert_eq!(json["defaultMaxAgents"], 3);
+    for key in [
+        "model", "projectId", "theme", "contextMode", "showShortcutHints", "thinkingLevel",
+        "sandboxTier", "defaultApprovalPolicy", "defaultMaxAgents", "missionConfirmMode", "onboardingDone",
+    ] {
+        assert!(json.get(key).is_some(), "missing settings_json key {key}");
+    }
+
+    let settings = UiSettings {
+        theme: Some("system".into()),
+        default_approval_policy: Some("ask".into()),
+        default_max_agents: Some(7),
+        ..UiSettings::default()
+    };
+    save_ui_settings(&data_dir, &settings).unwrap();
+    let loaded = load_ui_settings(&data_dir);
+    assert_eq!(loaded.theme.as_deref(), Some("system"));
+    assert_eq!(loaded.default_approval_policy.as_deref(), Some("ask"));
+    assert_eq!(loaded.default_max_agents, Some(7));
+    let json = settings_json(&loaded);
+    assert_eq!(json["theme"], "system");
+    assert_eq!(json["defaultApprovalPolicy"], "ask");
+    assert_eq!(json["defaultMaxAgents"], 7);
+
+    // Invalid persisted values are ignored on load and fall back in settings_json.
+    for bad in [
+        json!({"theme": "neon", "defaultApprovalPolicy": "yolo", "defaultMaxAgents": 0}),
+        json!({"defaultMaxAgents": 17}),
+        json!({"defaultMaxAgents": "5", "defaultApprovalPolicy": 42}),
+    ] {
+        std::fs::write(settings_path(&data_dir), bad.to_string()).unwrap();
+        let loaded = load_ui_settings(&data_dir);
+        assert_eq!(loaded.default_approval_policy, None);
+        assert_eq!(loaded.default_max_agents, None);
+        assert_eq!(loaded.theme, None);
+        let json = settings_json(&loaded);
+        assert_eq!(json["defaultApprovalPolicy"], "allow");
+        assert_eq!(json["defaultMaxAgents"], 3);
+        assert_eq!(json["theme"], Value::Null);
+    }
+
+    // Boundary values 1 and 16 accepted; 16 written survives roundtrip.
+    std::fs::write(settings_path(&data_dir), json!({"defaultMaxAgents": 16, "defaultApprovalPolicy": "readonly", "theme": "light"}).to_string()).unwrap();
+    let loaded = load_ui_settings(&data_dir);
+    assert_eq!(loaded.default_max_agents, Some(16));
+    assert_eq!(loaded.default_approval_policy.as_deref(), Some("readonly"));
+    assert_eq!(loaded.theme.as_deref(), Some("light"));
+    std::fs::write(settings_path(&data_dir), json!({"defaultMaxAgents": 1}).to_string()).unwrap();
+    assert_eq!(load_ui_settings(&data_dir).default_max_agents, Some(1));
+
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn thread_policy_falls_back_to_global_default_only_when_file_absent() {
+    let base = temp_dir("thread-policy-default");
+    let data_dir = base.join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+
+    assert!(!has_thread_policy(&data_dir, "thread-a"));
+    assert_eq!(default_or_thread_policy(&data_dir, "thread-a"), "allow");
+
+    let mut settings = load_ui_settings(&data_dir);
+    settings.default_approval_policy = Some("ask".into());
+    save_ui_settings(&data_dir, &settings).unwrap();
+
+    assert!(!has_thread_policy(&data_dir, "thread-a"));
+    assert_eq!(default_or_thread_policy(&data_dir, "thread-a"), "ask");
+
+    save_thread_policy(&data_dir, "thread-a", "readonly").unwrap();
+    assert!(has_thread_policy(&data_dir, "thread-a"));
+    assert_eq!(default_or_thread_policy(&data_dir, "thread-a"), "readonly");
+    // Other threads still use the default.
+    assert_eq!(default_or_thread_policy(&data_dir, "thread-b"), "ask");
+
+    // Unsafe thread ids never count as having a policy file.
+    assert!(!has_thread_policy(&data_dir, "../escape"));
+    assert_eq!(default_or_thread_policy(&data_dir, "../escape"), "ask");
+
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
 fn legacy_import_merges_and_skips_existing_providers() {
     let base = temp_dir("import");
     let data_dir = base.join("data");

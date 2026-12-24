@@ -1,59 +1,47 @@
-import { colorScheme, effect, Scroll, signal, Text, View } from "nsh";
-import { Dialog } from "nsh/base";
+import { effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { Dialog, Input } from "nsh/base";
 import { Icon } from "ui-native";
-import { resolveProviderId } from "../lib/models";
+import { filterSettingsSections, groupSettingsSections } from "../lib/settings";
 import type { AppState } from "../store";
-import { Btn, IconBtn } from "../ui/primitives";
+import { Btn, IconBtn, inputClass } from "../ui/primitives";
+import { ContextTab } from "./settings/ContextTab";
 import { DataTab } from "./settings/DataTab";
-import { createSettingsDraft, type SettingsTab } from "./settings/draft";
 import { GeneralTab } from "./settings/GeneralTab";
+import { McpTab } from "./settings/McpTab";
 import { ModelsTab } from "./settings/ModelsTab";
-
-const TABS: { id: SettingsTab; label: string; icon: string }[] = [
-  { id: "general", label: "通用", icon: "sliders-horizontal" },
-  { id: "models", label: "模型与供应商", icon: "cpu" },
-  { id: "data", label: "数据与关于", icon: "database" },
-];
+import { PermissionsTab } from "./settings/PermissionsTab";
+import { TeamTab } from "./settings/TeamTab";
 
 export function SettingsDialog(props: { state: AppState }) {
   const s = props.state;
-  const tab = signal<SettingsTab>("general");
-  const draft = createSettingsDraft();
+  const navQuery = signal("");
 
-  let wasOpen = false;
-  effect(() => {
-    if (!s.settingsOpen()) {
-      wasOpen = false;
-      return;
-    }
-    if (wasOpen) return;
-    wasOpen = true;
-    const mv = s.settings().model || s.model() || "auto";
-    draft.provider.set(resolveProviderId(mv, s.providers()));
-    draft.defaultModel.set(mv);
-    draft.thinkingLevel.set(s.settings().thinkingLevel || "medium");
-    draft.sandboxTier.set(s.settings().sandboxTier || "workspace");
-    draft.contextMode.set(s.settings().contextMode);
-    draft.shortcutHints.set(s.settings().showShortcutHints);
-    const savedTheme = s.settings().theme;
-    draft.theme.set(savedTheme === "dark" || (savedTheme !== "light" && colorScheme() === "dark") ? "dark" : "light");
-    tab.set("general");
-    draft.openErr.set("");
-    draft.modelHint.set("");
-    void s.loadMcpServers();
-  });
+  // SettingsDialog stays mounted in App.tsx, so Cmd+, / Ctrl+, works even while closed.
+  // Bound in component body with scope:"app" (per nsh keymap docs, window-scoped bindings need window focus).
+  keymap.bind("mod+,", () => {
+    s.clearSettingsSaveError();
+    s.settingsOpen.set(true);
+  }, { scope: "app", when: "always" });
 
-  const save = () => {
-    void s.saveSettings({
-      model: draft.defaultModel(),
-      thinkingLevel: draft.thinkingLevel(),
-      sandboxTier: draft.sandboxTier(),
-      contextMode: draft.contextMode(),
-      showShortcutHints: draft.shortcutHints(),
-      theme: draft.theme(),
-    });
+  const closeSettings = () => {
+    navQuery.set("");
+    s.clearSettingsSaveError();
     s.settingsOpen.set(false);
   };
+
+  // Lazy per-section data loading whenever a data-backed section becomes visible.
+  effect(() => {
+    if (!s.settingsOpen()) return;
+    const sec = s.settingsSection();
+    // Defer signal-writing async loads outside the effect graph run.
+    setTimeout(() => {
+      if (!s.settingsOpen() || s.settingsSection() !== sec) return;
+      if (sec === "mcp") void s.loadMcpServers();
+      else if (sec === "permissions") void s.loadApprovalOverview();
+      else if (sec === "context") void s.loadContextIndexStats();
+      else if (sec === "data") void s.loadSystemInfo();
+    }, 0);
+  });
 
   return (
     <Dialog
@@ -63,77 +51,99 @@ export function SettingsDialog(props: { state: AppState }) {
       accessibilityLabel="设置"
       style={{ flex: 1 }}
       onOpenChange={(e) => {
-        if (!e.open) s.settingsOpen.set(false);
+        if (!e.open) closeSettings();
       }}
-      onCancel={() => s.settingsOpen.set(false)}
+      onCancel={closeSettings}
     >
       <View
         class="fixed inset-0"
         style={{ backgroundColor: "rgba(16,24,40,0.35)" }}
-        onPress={() => s.settingsOpen.set(false)}
+        onPress={closeSettings}
       />
       <View class="fixed inset-0 items-center justify-center p-4" style={{ pointerEvents: "box-none" }}>
         <View
           class="flex-col overflow-hidden rounded-[14px] border border-border bg-surface"
+          testID="settings-modal"
           style={{
-            width: 760,
-            maxWidth: "94%",
-            height: 560,
-            maxHeight: "86%",
+            width: 880,
+            maxWidth: "96%",
+            height: 624,
+            maxHeight: "88%",
             boxShadow: "0 8px 24px rgba(16,24,40,0.16), 0 2px 6px rgba(16,24,40,0.08)",
           }}
         >
-          <View class="flex-row items-center justify-between border-b border-border px-4 py-3.5" style={{ flexShrink: 0 }}>
-            <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>设置</Text>
-            <IconBtn name="x" label="关闭" size={15} onPress={() => s.settingsOpen.set(false)} testID="settings-close" />
+          <View class="flex-row items-center justify-between border-b border-border px-4" style={{ height: 52, flexShrink: 0 }}>
+            <Text class="text-[14px] text-foreground" style={{ fontWeight: 650 }}>设置</Text>
+            <IconBtn name="x" label="关闭设置" size={15} onPress={closeSettings} testID="settings-close" />
           </View>
 
           <View class="flex-1 flex-row" style={{ minHeight: 0 }}>
-            <View class="flex-col gap-0.5 border-r border-border bg-surface-2 p-2" style={{ width: 172, flexShrink: 0 }}>
-              <Each of={TABS} key={(t) => t.id}>
-                {(t) => (
-                  <Btn
-                    variant="nav"
-                    active={tab() === t().id}
-                    onPress={() => tab.set(t().id)}
-                    class="w-full justify-start"
-                    testID={"settings-tab-" + t().id}
-                  >
-                    <Icon name={t().icon} size={15} />
-                    <Text class="text-[12.5px]" style={{ fontWeight: tab() === t().id ? 550 : 400 }}>{t().label}</Text>
-                  </Btn>
-                )}
-              </Each>
-              <View class="flex-1" />
-              <View class="px-2 pb-1">
-                <Text class="text-[10.5px] text-faint" style={{ lineHeight: 15 }}>{"设置保存在\n"}{s.dataDir() ? s.dataDir() + "/ui-settings.json" : "~/.forge/ui-settings.json"}</Text>
+            <View class="flex-col border-r border-border bg-surface-2 px-2 py-2.5" style={{ width: 200, flexShrink: 0 }}>
+              <View class="px-0.5 pb-2">
+                <View style={{ position: "relative" }}>
+                  <View class="text-faint" style={{ position: "absolute", left: 9, top: 8 }}>
+                    <Icon name="search" size={13} />
+                  </View>
+                  <Input
+                    value={navQuery()}
+                    onChange={(e) => navQuery.set(e.value)}
+                    placeholder="搜索设置…"
+                    accessibilityLabel="搜索设置"
+                    testID="settings-search"
+                    class={inputClass + " pl-7 text-[12px]"}
+                    style={{ height: 30 }}
+                  />
+                </View>
+              </View>
+
+              <Scroll class="flex-1" style={{ minHeight: 0 }}>
+                <View class="flex-col gap-1">
+                  <Each of={groupSettingsSections(filterSettingsSections(navQuery()))} key={(g) => g.group}>
+                    {(g) => (
+                      <View class="flex-col gap-[2px]">
+                        <View class="px-2 pt-1.5 pb-[2px]">
+                          <Text class="text-[11px] text-faint" style={{ fontWeight: 600 }}>{g().group}</Text>
+                        </View>
+                        <Each of={g().items} key={(item) => item.id}>
+                          {(item) => (
+                            <Btn
+                              variant="nav"
+                              active={s.settingsSection() === item().id}
+                              onPress={() => s.settingsSection.set(item().id)}
+                              class="w-full justify-start"
+                              testID={"settings-tab-" + item().id}
+                            >
+                              <Icon name={item().icon} size={14} />
+                              <Text class="text-[12.5px]" style={{ fontWeight: s.settingsSection() === item().id ? 550 : 400 }}>
+                                {item().label}
+                              </Text>
+                            </Btn>
+                          )}
+                        </Each>
+                      </View>
+                    )}
+                  </Each>
+                  <If when={filterSettingsSections(navQuery()).length === 0}>
+                    <Text class="px-2.5 py-3 text-[12px] text-faint">没有匹配「{navQuery().trim()}」的设置项。</Text>
+                  </If>
+                </View>
+              </Scroll>
+
+              <View class="px-2 pt-2.5 mt-1.5 border-t border-border">
+                <Text class="font-mono text-[10.5px] text-faint truncate" style={{ minWidth: 0 }}>
+                  {(s.dataDir() || "~/.forge") + "/ui-settings.json"}
+                </Text>
               </View>
             </View>
 
-            <Scroll class="flex-1" style={{ minHeight: 0 }}>
-              <View class="flex-col px-4 py-4">
-                <If when={tab() === "general"}>
-                  <GeneralTab s={s} draft={draft} />
-                </If>
-                <If when={tab() === "models"}>
-                  <ModelsTab s={s} draft={draft} />
-                </If>
-                <If when={tab() === "data"}>
-                  <DataTab s={s} draft={draft} />
-                </If>
-              </View>
-            </Scroll>
-          </View>
-
-          <View class="flex-row items-center justify-between gap-2 border-t border-border px-4 py-3" style={{ flexShrink: 0 }}>
-            <Text class="text-[11px] text-faint">修改不会自动保存</Text>
-            <View class="flex-row items-center gap-2">
-              <Btn onPress={() => s.settingsOpen.set(false)} testID="settings-cancel">
-                <Text class="text-[13px] text-foreground" style={{ fontWeight: 550 }}>取消</Text>
-              </Btn>
-              <Btn variant="primary" onPress={save} testID="settings-save">
-                <Text class="text-[13px] text-primary-foreground" style={{ fontWeight: 550 }}>保存</Text>
-              </Btn>
+            <View class="flex-1" style={{ minWidth: 0, minHeight: 0 }}>
+              <If when={s.settingsSection() === "general"}><GeneralTab s={s} /></If>
+              <If when={s.settingsSection() === "models"}><ModelsTab s={s} /></If>
+              <If when={s.settingsSection() === "permissions"}><PermissionsTab s={s} /></If>
+              <If when={s.settingsSection() === "context"}><ContextTab s={s} /></If>
+              <If when={s.settingsSection() === "mcp"}><McpTab s={s} /></If>
+              <If when={s.settingsSection() === "team"}><TeamTab s={s} /></If>
+              <If when={s.settingsSection() === "data"}><DataTab s={s} /></If>
             </View>
           </View>
         </View>
