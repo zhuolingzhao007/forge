@@ -101,10 +101,21 @@ export function CodeBootstrapPanel(props: { state: AppState }) {
           <Text class="font-mono text-[10.5px] text-faint truncate">
             binary: {String(s.codeActiveBundle()!.manifest?.binary?.path || s.codeActiveBundle()!.manifest?.slot_path || "")}
           </Text>
+          <If when={s.codeActiveBundle()!.manifest?.desktop_ui?.built === true}>
+            <Text class="text-[10.5px] text-faint">
+              桌面 UI：bundle.nshc 已打包 · 热更新文件{" "}
+              {String((s.codeActiveBundle()!.manifest?.desktop_ui?.files as unknown[] | undefined)?.length || 0)} 个
+            </Text>
+          </If>
+          <If when={s.codeDesktopUiActive() !== null}>
+            <Text class="text-[10.5px] text-accent">
+              桌面 UI 热更新已应用：{String((s.codeDesktopUiActive()!.files as string[] | undefined)?.length || 0)} 个文件（旧文件已备份，可随回滚还原）
+            </Text>
+          </If>
         </If>
       </View>
       <Text class="text-[10.5px] text-muted-foreground" style={{ lineHeight: 15.5 }}>
-        生效时机说明：激活/回滚后，① 新启动的 forge CLI 进程立即执行激活二进制（BLAKE3 校验后切换）；② 新创建的 Pi 会话立即使用激活 bundle 的 runtime/pi；③ 当前桌面 UI 主进程中的 Rust 核心不会热替换，需重启 Forge 桌面端后才在 UI 主进程生效。全程不直接改写你的工作区文件。
+        生效时机说明：激活/回滚后，① 新启动的 forge CLI 进程立即执行激活二进制（BLAKE3 校验后切换）；② 新创建的 Pi 会话立即使用激活 bundle 的 runtime/pi；③ 桌面 UI：bundle 携带的桌面 UI 源文件会写入 apps/desktop/ui（旧文件已备份，回滚可还原），nsh run 开发服务器自动重建并热重载界面（TSX 原地热更新；ext/ui-native Rust 改动自动重建宿主并重启应用）；④ 当前桌面宿主进程的 Rust 核心不会热替换，需重启 Forge 桌面端后才在宿主进程中生效。候选补丁全程在隔离层，不直接改写你的工作区文件。
       </Text>
 
       <If when={s.codeNotice() !== ""}>

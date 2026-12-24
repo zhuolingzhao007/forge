@@ -681,6 +681,7 @@ export function createEngineering(core: StoreCore) {
   const evolutionLevelFilter = signal<string>("all");
   const codeActiveBundle = signal<RuntimeBundle | null>(null);
   const codeBundles = signal<RuntimeBundle[]>([]);
+  const codeDesktopUiActive = signal<Record<string, unknown> | null>(null);
   const defaultForgeRepo = signal<string>("");
   const defaultReplayFixtureDir = signal<string>("");
   const codeNotice = signal<string>("");
@@ -694,6 +695,7 @@ export function createEngineering(core: StoreCore) {
       ]);
       codeActiveBundle.set(activeRes.activeBundle || null);
       codeBundles.set(activeRes.bundles || []);
+      codeDesktopUiActive.set(activeRes.desktopUiActive || null);
       if (activeRes.defaultRepo) defaultForgeRepo.set(String(activeRes.defaultRepo));
       if (fixRes.defaultFixtureDir) defaultReplayFixtureDir.set(String(fixRes.defaultFixtureDir));
     } catch {
@@ -945,7 +947,7 @@ export function createEngineering(core: StoreCore) {
     createEvolutionExperiment, beginEvolutionSample, updateEvolutionSampleDraft, cancelEvolutionSample,
     recordEvolutionSample, compareEvolutionExperiment,
     loadLab, createLabCandidate, promoteBundle, rollbackBundle,
-    evolutionJobs, evolutionLevelFilter, codeActiveBundle, codeBundles, defaultForgeRepo, defaultReplayFixtureDir, codeNotice,
+    evolutionJobs, evolutionLevelFilter, codeActiveBundle, codeBundles, codeDesktopUiActive, defaultForgeRepo, defaultReplayFixtureDir, codeNotice,
     loadCodeBootstrap, trackEvolutionJob, startReplayExperiment, draftCodePatch, proposeCodePatch,
     startCodeBuildEval, startCodeAgentReplay, promoteCodeBundle, rollbackCodeBundle, proposeRuntimeConfig,
     setEvolutionLevelFilter: (value: string) => evolutionLevelFilter.set(value),

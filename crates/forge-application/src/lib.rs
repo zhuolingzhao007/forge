@@ -19,9 +19,9 @@ pub use attachments::{base64_encode, AttachmentService};
 pub use collaboration::{AskOptions, AskOutcome, TeamCollaborationService};
 pub use conversations::ConversationService;
 pub use evolution::{
-    replay_promotion_decision, variant_spec_for_proposal, workflow_policy_from_config,
-    EvolutionService, ExperimentVariantSpec, KnowledgeScopeOverride, WorkflowPolicy,
-    REPROPOSE_COOLDOWN_MS,
+    desktop_ui_active_marker, replay_promotion_decision, variant_spec_for_proposal,
+    workflow_policy_from_config, EvolutionService, ExperimentVariantSpec, KnowledgeScopeOverride,
+    WorkflowPolicy, REPROPOSE_COOLDOWN_MS,
 };
 pub use execution_manifest::{policy_fingerprint, ExecutionManifestService};
 pub use lab::{bundle_pi_runtime_dir, BuildSpec, LabService};

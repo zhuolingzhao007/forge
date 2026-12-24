@@ -151,9 +151,11 @@ reject|rollback|active|promotions|effectiveness|send_to_lab|experiment/create|sa
 3. **隔离应用**：补丁只写 `VirtualWorkspace` 隔离层并 `materialize` 到 `<data_dir>/evolution-code-build/...-slot`，**绝不写入用户实时工作区**。应用前若提供了 `expected_blake3` 会核对工作区基线未漂移。
 4. **Seatbelt 沙箱编译**：`LabService::build_candidate` 在 macOS Seatbelt（`allow_network=false`、`--offline`）中编译，使用 slot 内隔离可写 `CARGO_HOME`（用户 registry 软链只读）与 slot 内 `CARGO_TARGET_DIR`，禁用外部 `RUSTC_WRAPPER`。基线二进制按基线 `snapshot_id` 编译一次后永久缓存复用（`evolution-baselines/`），候选在固定编译槽增量重编。
 5. **真实对照评测**：`BinaryContractSubject` 分别运行基线与候选二进制的 `--help` / `doctor` / `snapshot` 并产出绑定二进制 BLAKE3 的报告，由独立目录中的 `check.py` 验收（`LabHarness.evaluate` → `record_sample` → `compare_experiment`）。零质量回归但未达默认 5% 提速阈值时转 `RequireHumanReview`（不会误拒好规则）。也可选跑真实 LLM 编程任务回放（`BinaryAgentReplaySubject` 调 `<binary> run` 消耗模型 token，结果单独标记）。
-6. **打包、人工激活与回滚**：沙箱构建成功且 BLAKE3 匹配后打包为 `candidate` 状态的 `RuntimeBundle`；用户在卡片上审阅 diff、构建日志与对照结果后两段确认激活（`promote_code_bundle` 校验 `approved_by`、最近构建成功，若有回归或未评测需非空 override reason）。回滚调用 `rollback_bundle` 切回 `previous_revision`。
+6. **桌面 UI 构建与打包（nsh build）**：候选 CLI 沙箱编译通过后，`LabService::build_candidate_desktop_ui` 在同一 slot 内用 `nsh build`（Seatbelt 沙箱、离线、`~/.nsh` 与 `~/Library/Caches/nsh` 只读）把候选桌面 UI 编译为 QuickJS 字节码（`bundle.nshc` / `bundle.js` / `app.json` + assets）；失败则整次 build-eval 失败（TSX 编译门禁）。`create_runtime_bundle` 把 UI 构建产物与补丁修改的 `apps/desktop/ui/**` 源文件复制进 bundle 自有目录 `<data_dir>/evolution-ui-bundles/<bundle_id>/`，manifest 增加 `desktop_ui: { built, out_artifacts, files: [{path, blake3, bundle_path}], hot_update: true }`。
+7. **打包、人工激活与回滚**：沙箱构建成功且 BLAKE3 匹配后打包为 `candidate` 状态的 `RuntimeBundle`；用户在卡片上审阅 diff、构建日志与对照结果后两段确认激活（`promote_code_bundle` 校验 `approved_by`、最近构建成功，若有回归或未评测需非空 override reason）。回滚调用 `rollback_bundle` 切回 `previous_revision`。
 
-**激活生效时机（诚实约定，不宣称热替换当前 UI 进程）**：
+**激活生效时机（诚实约定）**：
 - **新启动的 `forge` CLI 进程**：`apps/cli/src/self_boot.rs` 在启动时读取 `active_bundle("forge", "global", "*")` 的二进制路径并核对 BLAKE3，匹配且非当前 exe 时 `exec` 切换到激活二进制（可用 `FORGE_NO_BUNDLE_REEXEC=1` 关闭）；`default_runtime_dir` 同样优先读激活 bundle 的 `pi_runtime_dist`。
 - **新创建的 Pi agent 会话**：桌面 `shared_runtime` 检测激活 bundle 的 `pi_runtime_dist` 路径变化，自动为新会话创建使用新 runtime 的 `PiRuntime`（旧会话所在 runtime 保留至跑完，不会被杀）。
-- **当前桌面 UI 主进程中的 Rust 核心**：运行中的机器码无法热替换，需重启 Forge 桌面宿主后生效。
+- **桌面 UI 热更新**：`promote_bundle` / `rollback_bundle` 调 `evolution::desktop_ui` 把 bundle 携带的 `apps/desktop/ui/**` 源文件写入实时桌面应用目录（写入前把旧文件备份到 `<data_dir>/evolution-ui-backups/<bundle_id>/`，并写 `evolution-ui-active.json` 标记；只允许 `apps/desktop/ui/` 下的源码且逐个核对 BLAKE3）。正在运行的 `nsh run` 开发服务器监听该目录：TSX 改动自动重建 `App.tsx` 并推送到宿主**原地热重载**（不重启宿主）；`ext/ui-native` Rust 改动由 dev server 自动重建宿主并重启应用。回滚按备份还原/移除新增文件，dev server 再热重载回旧界面。
+- **当前桌面宿主进程中的 Rust 核心**：运行中的机器码无法热替换（bundle 热更新的是 UI 源文件与 dev server 重建），宿主进程自身的 Rust 变更仍需重启宿主后生效。

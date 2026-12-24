@@ -107,6 +107,12 @@ describe("Evolution L1-L5 closed loop UI", () => {
       files: [{ path: "apps/cli/src/misc_cli.rs", content: "fn doctor() {}\n" }],
       diffs: [{ path: "apps/cli/src/misc_cli.rs", isNew: false, addedLines: 1, removedLines: 1, diff: "-fn old\n+fn doctor() {}\n" }],
       last_build: { success: true, exit_code: 0, duration_ms: 42000, stderr_tail: "Finished dev profile", sandboxed: true },
+      desktop_ui_build: {
+        success: true,
+        exit_code: 0,
+        duration_ms: 1200,
+        artifacts: [{ name: "bundle.nshc", bytes: 4300000 }],
+      },
       active_bundle_revision: undefined as number | undefined,
     };
     const baseProposal = proposal("p-code", "runtime_component", { code_patch: codePatchPayload });
@@ -118,7 +124,18 @@ describe("Evolution L1-L5 closed loop UI", () => {
             ? {
                 ...baseProposal,
                 status: "promoted",
-                proposed_change: { ...baseProposal.proposed_change, code_patch: { ...codePatchPayload, active_bundle_revision: 1 } },
+                proposed_change: {
+                  ...baseProposal.proposed_change,
+                  code_patch: {
+                    ...codePatchPayload,
+                    active_bundle_revision: 1,
+                    desktop_ui_hot_update: {
+                      bundleId: "b-1",
+                      revision: 1,
+                      files: ["apps/desktop/ui/src/foo.tsx"],
+                    },
+                  },
+                },
               }
             : baseProposal,
         ],
@@ -152,6 +169,9 @@ describe("Evolution L1-L5 closed loop UI", () => {
     await app.waitFor("id:code-build-eval-p-code");
     // Generic promote must not exist for code patches.
     expect(app.shows("id:promote-p-code")).toBe(false);
+    // Desktop UI build evidence is shown alongside the CLI sandbox build.
+    expect(app.shows("id:code-ui-build-row-p-code")).toBe(true);
+    expect(textIncludes(app, "nsh build 通过")).toBe(true);
 
     // Build & eval button calls /evolution/code/build-eval.
     await app.press("id:code-build-eval-p-code");
@@ -165,6 +185,7 @@ describe("Evolution L1-L5 closed loop UI", () => {
     expect(mock.last("/evolution/code/promote")?.body.proposalId).toBe("p-code");
     expect(typeof mock.last("/evolution/code/promote")?.body.overrideReason).toBe("string");
     await waitText(app, "新启动的 forge CLI 进程立即生效");
+    await waitText(app, "已热更新桌面 UI · 1 文件");
 
     // Once promoted, the card offers rollback through /evolution/code/rollback.
     await app.waitFor("id:code-rollback-btn-p-code", { timeout: 5000 });

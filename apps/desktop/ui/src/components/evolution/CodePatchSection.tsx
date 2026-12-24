@@ -41,6 +41,27 @@ export function CodePatchSection(props: { state: AppState; proposal: () => Evolu
   };
 
   const buildOk = () => lastBuild()?.success === true;
+  const uiBuild = (): Record<string, unknown> | null => {
+    const b = patch().desktop_ui_build;
+    return b && typeof b === "object" ? (b as Record<string, unknown>) : null;
+  };
+  const uiBuildOk = () => uiBuild()?.success === true;
+  const uiBundleKb = (): number => {
+    const arts = uiBuild()?.artifacts;
+    if (!Array.isArray(arts)) return 0;
+    const nshc = arts.find(
+      (a) => a && typeof a === "object" && (a as Record<string, unknown>).name === "bundle.nshc",
+    ) as Record<string, unknown> | undefined;
+    return Math.max(1, Math.round(Number(nshc?.bytes || 0) / 1024));
+  };
+  const uiHotUpdate = (): Record<string, unknown> | null => {
+    const u = patch().desktop_ui_hot_update;
+    return u && typeof u === "object" ? (u as Record<string, unknown>) : null;
+  };
+  const uiRollback = (): Record<string, unknown> | null => {
+    const u = patch().desktop_ui_rollback;
+    return u && typeof u === "object" ? (u as Record<string, unknown>) : null;
+  };
   const isPromoted = () => props.proposal().status === "promoted";
   const isClosed = () => props.proposal().status === "rejected" || props.proposal().status === "rolled_back";
 
@@ -125,6 +146,22 @@ export function CodePatchSection(props: { state: AppState; proposal: () => Evolu
             {String(lastBuild()!.stderr_tail || lastBuild()!.stdout_tail || "(无日志摘要)").slice(0, 4000)}
           </Text>
         </If>
+        <View class="flex-row items-center gap-2" testID={"code-ui-build-row-" + pid()}>
+          <Text class="text-[11px] text-muted-foreground">桌面 UI</Text>
+          <If
+            when={uiBuild() !== null}
+            else={<Chip label="未构建" tone="default" />}
+          >
+            <Chip
+              label={uiBuildOk() ? "nsh build 通过" : "桌面 UI 构建失败"}
+              tone={uiBuildOk() ? "success" : "warning"}
+            />
+            <Text class="text-[10.5px] text-faint">
+              exit={String(uiBuild()!.exit_code ?? "-")} · {Math.round(Number(uiBuild()!.duration_ms || 0) / 1000)}s
+              {uiBuildOk() ? " · bundle.nshc " + uiBundleKb() + " KB" : ""}
+            </Text>
+          </If>
+        </View>
       </View>
 
       {/* Evaluation evidence */}
@@ -198,9 +235,29 @@ export function CodePatchSection(props: { state: AppState; proposal: () => Evolu
             tone="success"
           />
           <Text class="text-[10.5px] text-muted-foreground flex-1">新 forge CLI 进程与新 Pi 会话正在使用该版本</Text>
+          <If when={uiHotUpdate() !== null}>
+            <Chip
+              label={"已热更新桌面 UI · " + String((uiHotUpdate()!.files as string[] | undefined)?.length || 0) + " 文件"}
+              tone="accent"
+            />
+          </If>
           <Btn variant="pill" onPress={() => void s.rollbackCodeBundle(pid())} testID={"code-rollback-btn-" + pid()}>
             <Text class="text-[11px]">一键回滚</Text>
           </Btn>
+        </View>
+      </If>
+      <If when={isPromoted() && uiHotUpdate() !== null}>
+        <Text class="text-[10.5px] text-muted-foreground" style={{ lineHeight: 15 }}>
+          桌面 UI 源文件已写入 apps/desktop/ui（旧文件已备份）；nsh run 开发服务器会自动重建并热重载界面（TSX 原地热更新；ext/ui-native Rust 改动会自动重建宿主并重启应用）。
+        </Text>
+      </If>
+      <If when={uiRollback() !== null}>
+        <View class="flex-row items-center gap-2 flex-wrap rounded-[6px] bg-surface-2 px-2 py-1.5 border border-border">
+          <Chip label="桌面 UI 已回滚" tone="default" />
+          <Text class="text-[10.5px] text-muted-foreground flex-1">
+            已还原 {String((uiRollback()!.restored as string[] | undefined)?.length || 0)} 个文件，移除{" "}
+            {String((uiRollback()!.removed as string[] | undefined)?.length || 0)} 个新增文件
+          </Text>
         </View>
       </If>
 

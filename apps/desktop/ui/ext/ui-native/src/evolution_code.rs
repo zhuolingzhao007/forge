@@ -479,6 +479,46 @@ pub(crate) fn start_build_eval_job(
             candidate_bin.display()
         ));
 
+        log("步骤 2b/5：在 macOS Seatbelt 沙箱内用 nsh build 构建候选桌面 UI（输出到隔离 slot）…");
+        let ui_built = lab
+            .build_candidate_desktop_ui(candidate.id.as_str())
+            .await
+            .map_err(|e| format!("候选桌面 UI 构建失败: {e}"))?;
+        let ui_build = ui_built
+            .manifest
+            .get("desktop_ui_build")
+            .cloned()
+            .unwrap_or(Value::Null);
+        evo.record_code_ui_build(&proposal_id, candidate.id.as_str(), ui_build.clone())
+            .map_err(|e| e.to_string())?;
+        if ui_build.get("success").and_then(Value::as_bool) != Some(true) {
+            let stderr = ui_build
+                .get("stderr_tail")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            return Err(format!(
+                "候选桌面 UI 构建未通过（exit_code={}），未生成可激活 bundle。错误摘要：\n{}",
+                ui_build
+                    .get("exit_code")
+                    .and_then(|v| v.as_i64())
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "-".into()),
+                tail(stderr, 1600)
+            ));
+        }
+        log(&format!(
+            "候选桌面 UI 构建成功（耗时 {}ms，产物 {} 个）",
+            ui_build
+                .get("duration_ms")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+            ui_build
+                .get("artifacts")
+                .and_then(|v| v.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0)
+        ));
+
         log("步骤 3/5：用 LabHarness + 独立检查脚本跑基线 vs 候选二进制自举契约对照评测…");
         let fixture = evo
             .forge_selftest_fixture()
@@ -570,6 +610,7 @@ pub(crate) fn start_build_eval_job(
             "binaryPath": candidate_bin.to_string_lossy(),
             "binaryBlake3": build_manifest["artifacts"],
             "build": build_manifest,
+            "desktopUi": ui_build,
             "diffs": diffs,
             "experimentId": experiment_id,
             "decision": decision,
@@ -857,6 +898,7 @@ pub(crate) fn dispatch_code_route(
             Ok(json!({
                 "activeBundle": active,
                 "bundles": bundles,
+                "desktopUiActive": forge_application::desktop_ui_active_marker(&data_dir),
                 "defaultRepo": find_forge_repo_root(&data_dir, None).ok().map(|p| p.to_string_lossy().into_owned()),
                 "defaultFixtureDir": crate::evolution_eval::default_fixture_display_dir(&data_dir),
             }))
@@ -896,9 +938,21 @@ pub(crate) fn dispatch_code_route(
 }
 
 fn activation_notice(bundle: &forge_domain::RuntimeBundle) -> String {
+    let ui = bundle
+        .manifest
+        .get("desktop_ui")
+        .and_then(|v| v.get("files"))
+        .and_then(|v| v.as_array())
+        .map(|a| a.len())
+        .unwrap_or(0);
+    let ui_note = if ui > 0 {
+        format!("④ 桌面 UI：bundle 携带的 {ui} 个桌面 UI 源文件已写入 apps/desktop/ui（旧文件已备份），nsh run 开发服务器会自动重建并热重载界面（TSX 原地热更新；ext/ui-native Rust 改动会自动重建宿主并重启应用）。")
+    } else {
+        "④ 桌面 UI：该 bundle 未改动桌面 UI 源文件，无需热更新。".to_string()
+    };
     format!(
-        "已激活 Forge bundle rev {}（label={}）。生效时机：① 新启动的 `forge` CLI 子进程立即切换到该版本的 Rust 二进制（经 BLAKE3 校验后 exec）；② 新创建的 Pi agent 会话立即使用该 bundle 的 runtime/pi；③ 当前桌面 UI 主进程的 Rust 核心不会热替换，需重启 Forge 桌面端后才在 UI 主进程生效。回滚同样切回上一版本。",
-        bundle.revision, bundle.label
+        "已激活 Forge bundle rev {}（label={}）。生效时机：① 新启动的 `forge` CLI 子进程立即切换到该版本的 Rust 二进制（经 BLAKE3 校验后 exec）；② 新创建的 Pi agent 会话立即使用该 bundle 的 runtime/pi；③ 当前桌面 UI 主进程的 Rust 核心不会热替换，需重启 Forge 桌面端后才在 UI 主进程生效；{} 回滚同样切回上一版本。",
+        bundle.revision, bundle.label, ui_note
     )
 }
 

@@ -553,6 +553,26 @@ impl EvolutionService {
         Ok(())
     }
 
+    /// Record the desktop-UI (`nsh build`) result onto the proposal for UI inspection.
+    pub fn record_code_ui_build(
+        &self,
+        proposal_id: &str,
+        candidate_id: &str,
+        ui_build: Value,
+    ) -> Result<(), ForgeError> {
+        self.persist_patch_state(proposal_id, |change| {
+            if let Some(p) = change
+                .as_object_mut()
+                .and_then(|o| o.get_mut("code_patch"))
+                .and_then(Value::as_object_mut)
+            {
+                p.insert("lab_candidate_id".into(), json!(candidate_id));
+                p.insert("desktop_ui_build".into(), ui_build);
+            }
+        })?;
+        Ok(())
+    }
+
     /// Dedicated deterministic self-test fixture (external evaluator directory separate
     /// from the workspace) used to compare baseline vs candidate Forge binaries without LLM.
     pub fn forge_selftest_fixture(&self) -> Result<IndependentFixture, ForgeError> {
@@ -775,6 +795,9 @@ print("forge selftest passed; snapshot sequence=", snap.get("sequence"))
                 p.insert("active_bundle_id".into(), json!(bundle.id.as_str()));
                 p.insert("active_bundle_revision".into(), json!(bundle.revision));
                 p.insert("activated_at".into(), json!(now_millis()));
+                if let Some(ui) = promotion.evidence_json.get("desktop_ui_hot_update") {
+                    p.insert("desktop_ui_hot_update".into(), ui.clone());
+                }
                 if let Some(r) = override_note {
                     p.insert("promote_override_reason".into(), json!(r));
                 }
@@ -817,6 +840,9 @@ print("forge selftest passed; snapshot sequence=", snap.get("sequence"))
                     "rolled_back_to_revision".into(),
                     json!(pointer.active_revision),
                 );
+                if let Some(ui) = rec.evidence_json.get("desktop_ui_rollback") {
+                    p.insert("desktop_ui_rollback".into(), ui.clone());
+                }
             }
         })?;
         Ok((rec, pointer))

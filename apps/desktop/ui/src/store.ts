@@ -485,6 +485,7 @@ export function createAppState() {
     promoteBundle: engineering.promoteBundle, rollbackBundle: engineering.rollbackBundle,
     evolutionJobs: engineering.evolutionJobs, evolutionLevelFilter: engineering.evolutionLevelFilter,
     codeActiveBundle: engineering.codeActiveBundle, codeBundles: engineering.codeBundles,
+    codeDesktopUiActive: engineering.codeDesktopUiActive,
     defaultForgeRepo: engineering.defaultForgeRepo, defaultReplayFixtureDir: engineering.defaultReplayFixtureDir,
     codeNotice: engineering.codeNotice,
     loadCodeBootstrap: engineering.loadCodeBootstrap, trackEvolutionJob: engineering.trackEvolutionJob,

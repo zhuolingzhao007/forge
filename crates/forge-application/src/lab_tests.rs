@@ -353,3 +353,121 @@ fn bundle_pi_runtime_dir_requires_node_modules() {
     assert_eq!(bundle_pi_runtime_dir(&missing), None);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn bundle_carries_desktop_ui_and_promotion_hot_updates_it() {
+    let dir = temp_dir("desktop-ui-bundle");
+    let data_dir = dir.join("data");
+    let repo_root = dir.join("repo");
+    std::fs::create_dir_all(repo_root.join("apps/desktop/ui/src")).unwrap();
+    std::fs::write(
+        repo_root.join("apps/desktop/ui/src/foo.tsx"),
+        "export const foo = 'old';\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let storage = Arc::new(Storage::open(data_dir.join("forge.db")).unwrap());
+    let snapshot = seed_snapshot(storage.clone(), &data_dir);
+    let service = LabService::new(storage.clone(), &data_dir).with_desktop_ui_repo_root(&repo_root);
+
+    let candidate = service
+        .create_candidate(Some("p1"), snapshot.id.as_str(), None)
+        .unwrap();
+    service
+        .write_candidate_file(
+            candidate.id.as_str(),
+            "apps/desktop/ui/src/foo.tsx",
+            b"export const foo = 'new';\n",
+        )
+        .unwrap();
+    service
+        .materialize_candidate(candidate.id.as_str())
+        .unwrap();
+    let built = service
+        .build_candidate(
+            candidate.id.as_str(),
+            BuildSpec {
+                program: "sh".into(),
+                args: vec![
+                    "-c".into(),
+                    "mkdir -p target/debug && printf '#!/bin/sh\\necho candidate-ok\\n' > target/debug/forge && chmod +x target/debug/forge".into(),
+                ],
+                binary_rel: Some("target/debug/forge".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(built.status, "built", "manifest: {}", built.manifest);
+
+    // Simulate the sandboxed `nsh build` output inside the candidate slot.
+    let slot = PathBuf::from(&built.slot_path);
+    let out_dir = slot.join(".forge-desktop-ui-out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    std::fs::write(out_dir.join("bundle.nshc"), b"nshc-bytes").unwrap();
+    std::fs::write(out_dir.join("bundle.js"), b"js-bytes").unwrap();
+    std::fs::write(out_dir.join("app.json"), b"{\"name\":\"ui\"}").unwrap();
+    let mut candidate = service.get_candidate(candidate.id.as_str()).unwrap();
+    candidate.manifest["desktop_ui_build"] = json!({
+        "success": true,
+        "exit_code": 0,
+        "duration_ms": 150,
+        "out_dir": out_dir.to_string_lossy(),
+        "artifacts": [{"name": "bundle.nshc", "bytes": 10}],
+        "assets_count": 0,
+        "sandboxed": true,
+    });
+    service.storage.update_lab_candidate(&candidate).unwrap();
+
+    let bundle = service
+        .create_runtime_bundle(candidate.id.as_str(), "forge", "ui-bundle", "0.1.2")
+        .unwrap();
+    let ui = &bundle.manifest["desktop_ui"];
+    assert_eq!(ui["built"], true);
+    assert_eq!(ui["files"].as_array().unwrap().len(), 1);
+    assert_eq!(ui["files"][0]["path"], "apps/desktop/ui/src/foo.tsx");
+    assert!(ui["files"][0]["bundle_path"]
+        .as_str()
+        .unwrap()
+        .contains("evolution-ui-bundles"));
+    let out_artifacts = ui["out_artifacts"].as_array().unwrap();
+    assert_eq!(out_artifacts.len(), 3);
+    assert!(PathBuf::from(out_artifacts[0]["path"].as_str().unwrap()).is_file());
+
+    let (_promo, pointer) = service
+        .promote_bundle(
+            bundle.id.as_str(),
+            Some("tester"),
+            GLOBAL_SCOPE_KIND,
+            GLOBAL_SCOPE_ID,
+        )
+        .unwrap();
+    assert_eq!(pointer.active_revision, 1);
+    // Hot update wrote the live UI file and backed up the old content.
+    assert_eq!(
+        std::fs::read_to_string(repo_root.join("apps/desktop/ui/src/foo.tsx")).unwrap(),
+        "export const foo = 'new';\n"
+    );
+    let marker = crate::evolution::desktop_ui_active_marker(&data_dir).unwrap();
+    assert_eq!(marker["bundleId"], bundle.id.as_str());
+    assert_eq!(marker["files"].as_array().unwrap().len(), 1);
+    let backup = data_dir
+        .join("evolution-ui-backups")
+        .join(bundle.id.as_str())
+        .join("files/src/foo.tsx");
+    assert_eq!(
+        std::fs::read_to_string(&backup).unwrap(),
+        "export const foo = 'old';\n"
+    );
+
+    let (_rec, pointer2) = service
+        .rollback_bundle("forge", GLOBAL_SCOPE_KIND, GLOBAL_SCOPE_ID, Some("tester"))
+        .unwrap();
+    assert_eq!(pointer2.active_revision, 0);
+    assert_eq!(
+        std::fs::read_to_string(repo_root.join("apps/desktop/ui/src/foo.tsx")).unwrap(),
+        "export const foo = 'old';\n"
+    );
+    assert!(crate::evolution::desktop_ui_active_marker(&data_dir).is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}

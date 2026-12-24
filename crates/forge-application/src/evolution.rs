@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 mod auto;
 mod code_patch;
+mod desktop_ui;
 mod effectiveness;
 mod lab_bridge;
 mod lifecycle;
@@ -29,6 +30,10 @@ pub use code_patch::{
     find_forge_repo_root, is_security_sensitive_path, parse_code_patch, sandbox_code_build_spec,
     validate_code_patch_spec, validate_patch_path, BinaryAgentReplaySubject, BinaryContractSubject,
     CodePatchFile, CodePatchSpec, FileDiffSummary, CODE_PATCH_KIND, CODE_PATCH_TARGET_ID,
+};
+pub use desktop_ui::{
+    apply_bundle_desktop_ui, apply_bundle_desktop_ui_in, desktop_ui_active_marker,
+    desktop_ui_bundle_dir, rollback_bundle_desktop_ui, DESKTOP_UI_APP_REL,
 };
 pub use lifecycle::KnowledgeScopeOverride;
 pub use replay::{
