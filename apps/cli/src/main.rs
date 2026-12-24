@@ -7,6 +7,7 @@ mod fabric_cli;
 mod fabric_layer_cli;
 mod foundation_cli;
 mod lab_cli;
+mod self_boot;
 mod team_cli;
 
 pub(crate) const USAGE: &str = "usage:
@@ -86,6 +87,7 @@ use team_run::*;
 
 #[tokio::main]
 async fn main() {
+    self_boot::maybe_reexec_active_bundle();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match args.first().map(|s| s.as_str()) {
         Some("-h") | Some("--help") | None => {
@@ -111,8 +113,12 @@ async fn main() {
         Some("providers") => cmd_providers(args[1..].to_vec()),
         Some("serve") => cmd_serve(args[1..].to_vec()).await,
         Some("agent") => agent_cli::cmd_agent(args[1..].to_vec()).await,
-        Some("conversation") | Some("conv") => conversation_cli::cmd_conversation(args[1..].to_vec()),
-        Some("attachment") | Some("attachments") => conversation_cli::cmd_attachment(args[1..].to_vec()),
+        Some("conversation") | Some("conv") => {
+            conversation_cli::cmd_conversation(args[1..].to_vec())
+        }
+        Some("attachment") | Some("attachments") => {
+            conversation_cli::cmd_attachment(args[1..].to_vec())
+        }
         Some("codegraph") => codegraph_cli::cmd_codegraph(args[1..].to_vec()),
         Some("fabric") => fabric_cli::cmd_fabric(args[1..].to_vec()),
         Some("manifest") => foundation_cli::cmd_manifest(args[1..].to_vec()),

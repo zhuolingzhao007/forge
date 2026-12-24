@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 mod auto;
+mod code_patch;
 mod effectiveness;
 mod lab_bridge;
 mod lifecycle;
@@ -24,6 +25,11 @@ mod replay;
 mod runtime_policy;
 
 pub use auto::REPROPOSE_COOLDOWN_MS;
+pub use code_patch::{
+    find_forge_repo_root, is_security_sensitive_path, parse_code_patch, sandbox_code_build_spec,
+    validate_code_patch_spec, validate_patch_path, BinaryAgentReplaySubject, BinaryContractSubject,
+    CodePatchFile, CodePatchSpec, FileDiffSummary, CODE_PATCH_KIND, CODE_PATCH_TARGET_ID,
+};
 pub use lifecycle::KnowledgeScopeOverride;
 pub use replay::{
     replay_promotion_decision, variant_spec_for_proposal, workflow_policy_from_config,

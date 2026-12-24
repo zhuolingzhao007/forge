@@ -112,3 +112,42 @@ forge evolution active|active-config|promotions
 
 UI 路由：`/evolution/opportunities|scan|draft_inputs|auto_evolve|proposals|promote|
 reject|rollback|active|promotions|effectiveness|send_to_lab|experiment/create|sample|samples|compare`。
+
+## L1–L5 全层级正向反馈闭环（2026-12-24 升级）
+
+进化中心位于 **设置 → 进化中心**（左侧栏不再单挂入口；底部「设置 / MCP」可直达 MCP 服务器管理）。
+页面按 **L1–L5 五个进化层级**组织，每层卡片标明「改什么、真实生效位置、怎么验证」，点击层级卡筛选下方提案。
+
+### 各层实际改什么、生效位置与验证方式
+
+| 层级 | 目标类型（target_kind） | 真实生效位置（消费者） | 验证与门禁 |
+| --- | --- | --- | --- |
+| **L1 经验 / 知识 / Playbook** | `knowledge`、`playbook` | `context_brief` 注入到下一轮对话与团队 planner/worker；Knowledge 默认 `project_id` 项目级 scope（可显式选全局），相同规则去重 | 真实回放对照 / 采纳后「实际注入运行」数与观测率对比，可一键回滚 |
+| **L2 技能 / SOP / 上下文策略** | `skill`、`workflow`、`context_policy` | Skill 按阶段/Agent 注入（显式 `phases` 优先于 `phases=[]` 通配，`default_chat_skill_ids` 按 id 去重）；`workflow.pipeline` 为新建 Mission 默认流程模板、`workflow.min_verify_level` 作用于合并前验证（只升不降）；`context_policy.max_total_tokens` 作用于 `context_budget` | 详情卡「运行真实回放对照」：隔离 fixture 跑真实 Pi 会话 + 独立 `check.py` 写样本并 `compare_experiment` |
+| **L3 Agent / 模型路由 / 团队拓扑** | `agent`、`provider`、`team` | `agent` 晋升调 `AgentRegistry.activate_revision` 激活候选 `AgentRevision`（mutation 支持 `instructions`、`skills`、`tools`（`set_tools`）、`model_policy`、`context_policy`）；`provider.preferred_model` 在未显式指定模型且属于已配置模型列表时作为默认模型偏好 | 真实回放对照；`set_tools` 与 `model_policy` 已有激活单测 |
+| **L4 工具 / 运行时参数** | `tool`、`runtime_component` | `tool.max_read_chars`（2k–32k）与 `default_command_timeout_secs`（10–300s）作用于所有会话 `ToolGateway`；`runtime_component.max_concurrency` 收紧新建 Mission `maxAgents` 与 CLI `WorkerPool` 并发 | 只读非安全参数并 clamp；严禁改动 `WritePolicy` / `SandboxTier` / 审批 / 凭据（有单测覆盖） |
+| **L5 自举代码改造（Forge 更新 Forge）** | 任意带 `proposed_change.code_patch` 的提案（`target_kind = runtime_component`，`target_id = forge`） | `VirtualWorkspace` 隔离层应用补丁 → 物化到独立 slot → macOS Seatbelt 沙箱离线编译 `forge` → `LabHarness` + 独立检查脚本跑 baseline vs candidate → 人工确认后 `LabService::promote_bundle` 切 bundle 指针 | 见下文「L5 自举代码闭环」 |
+
+> `workflow`、`tool`、`provider`、`runtime_component` 已接入真实消费者，UI 不再显示「仅记录，暂不改变运行」。
+> `code_patch` 提案在普通 `/evolution/promote` 中被硬拦截，必须走沙箱构建与 `promote_bundle` 激活。
+
+### 自动观测 → 提案 → 采纳 → 反馈闭环
+
+- **自动观测（去重幂等）**：桌面单聊 `chat_run.rs`、CLI `forge run` 与 Mission 任务结束（`mission/runner.rs::observe_terminal_attempt`）统一调用 `observe_run` 或 `observe_mission_attempt`（稳定 `run_id = mission:<id>:attempt:<id>` + `(run_id, subject_key, kind)` 指纹去重，重复采集不会翻倍计数）。
+- **自动起草**：`ui-settings.json` 的 `autoEvolve`（默认开启，进化中心可关）在运行后后台触发 `auto_propose`（`draft_proposals_with_model` 用 LLM 读真实证据起草，失败回退带真实样本证据的规则起草）。
+- **去重与冷却（不再永久封禁）**：仅对 `proposed/candidate/experimenting/eligible/awaiting_approval` 活跃提案去重；`rejected` / `inconclusive` / 回滚的 `auto_key` 在 24h 冷却期后或出现新增观测（`occurrence_count` 超过被拒时记录值）可再次提案。`auto_propose` 返回 `skip_reasons`（`active_proposal` / `cooldown` / `below_threshold` / `batch_limit`）并在 UI 摘要说明跳过原因。
+- **晋升与回滚安全护栏**：普通提案仍需人工确认（可预填可编辑的 override reason）；知识晋升区分项目/全局；回滚恢复备份技能、停用派生知识或切回上一个激活修订。所有改动均不绕过 `ToolGateway` 审批与沙箱。
+
+### L5 自举代码闭环（Forge 更新 Forge）
+
+1. **生成真实补丁**：在「Forge 更新 Forge（代码级自举工作台）」输入需求，可指定源码文件或留空让模型从 `git ls-files` 挑选。后端先读真实源码全文与 BLAKE3，再让模型产出完整替换文件内容（`code_patch.files: [{path, content}]`），避免上下文 diff 错位。
+2. **严格路径校验**：拒绝绝对路径、`..`、隐藏目录、`.git`、`migrations/`、`target/`、`Cargo.toml`/`Cargo.lock`、凭据与 `.env*`；只允许 `crates/**/*.rs`、`apps/cli/**/*.rs`、`runtime/pi/src/*.{ts,tsx}`、`apps/desktop/ui/src/*.{ts,tsx}` 与 `ext/ui-native/src/**/*.rs`。安全敏感文件（gateway/approval/sandbox/auth 等）在 UI 标记提醒。
+3. **隔离应用**：补丁只写 `VirtualWorkspace` 隔离层并 `materialize` 到 `<data_dir>/evolution-code-build/...-slot`，**绝不写入用户实时工作区**。应用前若提供了 `expected_blake3` 会核对工作区基线未漂移。
+4. **Seatbelt 沙箱编译**：`LabService::build_candidate` 在 macOS Seatbelt（`allow_network=false`、`--offline`）中编译，使用 slot 内隔离可写 `CARGO_HOME`（用户 registry 软链只读）与 slot 内 `CARGO_TARGET_DIR`，禁用外部 `RUSTC_WRAPPER`。基线二进制按基线 `snapshot_id` 编译一次后永久缓存复用（`evolution-baselines/`），候选在固定编译槽增量重编。
+5. **真实对照评测**：`BinaryContractSubject` 分别运行基线与候选二进制的 `--help` / `doctor` / `snapshot` 并产出绑定二进制 BLAKE3 的报告，由独立目录中的 `check.py` 验收（`LabHarness.evaluate` → `record_sample` → `compare_experiment`）。零质量回归但未达默认 5% 提速阈值时转 `RequireHumanReview`（不会误拒好规则）。也可选跑真实 LLM 编程任务回放（`BinaryAgentReplaySubject` 调 `<binary> run` 消耗模型 token，结果单独标记）。
+6. **打包、人工激活与回滚**：沙箱构建成功且 BLAKE3 匹配后打包为 `candidate` 状态的 `RuntimeBundle`；用户在卡片上审阅 diff、构建日志与对照结果后两段确认激活（`promote_code_bundle` 校验 `approved_by`、最近构建成功，若有回归或未评测需非空 override reason）。回滚调用 `rollback_bundle` 切回 `previous_revision`。
+
+**激活生效时机（诚实约定，不宣称热替换当前 UI 进程）**：
+- **新启动的 `forge` CLI 进程**：`apps/cli/src/self_boot.rs` 在启动时读取 `active_bundle("forge", "global", "*")` 的二进制路径并核对 BLAKE3，匹配且非当前 exe 时 `exec` 切换到激活二进制（可用 `FORGE_NO_BUNDLE_REEXEC=1` 关闭）；`default_runtime_dir` 同样优先读激活 bundle 的 `pi_runtime_dist`。
+- **新创建的 Pi agent 会话**：桌面 `shared_runtime` 检测激活 bundle 的 `pi_runtime_dist` 路径变化，自动为新会话创建使用新 runtime 的 `PiRuntime`（旧会话所在 runtime 保留至跑完，不会被杀）。
+- **当前桌面 UI 主进程中的 Rust 核心**：运行中的机器码无法热替换，需重启 Forge 桌面宿主后生效。

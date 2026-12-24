@@ -5,6 +5,8 @@ import { relativeTime } from "../ui/format";
 import { Btn, Chip, Switch } from "../ui/primitives";
 import { InlineNotice, SettingsPage } from "./settings/parts";
 import { EffectivenessList } from "./evolution/EffectivenessList";
+import { LevelOverview } from "./evolution/LevelOverview";
+import { CodeBootstrapPanel } from "./evolution/CodeBootstrapPanel";
 import { ProposalList } from "./evolution/ProposalList";
 import {
   formatMs,
@@ -179,6 +181,11 @@ export function EvolutionView(props: { state: AppState }) {
           />
         </View>
 
+        <LevelOverview state={s} />
+        <CodeBootstrapPanel state={s} />
+        <ProposalList state={s} />
+        <EffectivenessList state={s} />
+
         <View class="flex-col gap-2">
           <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>
             改进机会 (Opportunities)
@@ -204,9 +211,6 @@ export function EvolutionView(props: { state: AppState }) {
             )}
           </Each>
         </View>
-
-        <ProposalList state={s} />
-        <EffectivenessList state={s} />
 
         <View class="flex-col gap-2">
           <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>

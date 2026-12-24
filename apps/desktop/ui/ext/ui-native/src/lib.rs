@@ -29,6 +29,7 @@ mod compact;
 mod engineering;
 mod evolution_ai;
 mod evolution_auto;
+mod evolution_code;
 mod evolution_eval;
 mod export;
 mod files;
@@ -213,18 +214,26 @@ pub(crate) async fn shared_runtime(data_dir: &Path) -> Result<Arc<PiRuntime>, St
     if let Some(rt) = test_runtimes().lock().unwrap().get(data_dir).cloned() {
         return Ok(rt);
     }
-    static RT: OnceLock<tokio::sync::Mutex<Option<(PathBuf, Arc<PiRuntime>)>>> = OnceLock::new();
+    static RT: OnceLock<tokio::sync::Mutex<Option<(PathBuf, PathBuf, Arc<PiRuntime>)>>> = OnceLock::new();
+    static RETIRED_RTS: OnceLock<std::sync::Mutex<Vec<Arc<PiRuntime>>>> = OnceLock::new();
     let lock = RT.get_or_init(|| tokio::sync::Mutex::new(None));
     let mut guard = lock.lock().await;
-    if let Some((dir, rt)) = guard.as_ref() {
-        if dir == data_dir && rt.health().await.is_ok() {
+    let effective_runtime_dir = active_pi_runtime_dir(data_dir);
+    if let Some((dir, rdir, rt)) = guard.as_ref() {
+        if dir == data_dir && rdir == &effective_runtime_dir && rt.health().await.is_ok() {
             return Ok(rt.clone());
         }
     }
-    *guard = None;
+    if let Some((_, _, old_rt)) = guard.take() {
+        RETIRED_RTS
+            .get_or_init(|| std::sync::Mutex::new(Vec::new()))
+            .lock()
+            .unwrap()
+            .push(old_rt);
+    }
     let runtime = Arc::new(
         PiRuntime::new(RuntimeOptions {
-            runtime_dir: runtime_dir(),
+            runtime_dir: effective_runtime_dir.clone(),
             agent_dir: forge_pi_dir(data_dir),
             tool_handler: tool_router().clone(),
             stderr_prefix: "pi".into(),
@@ -232,8 +241,30 @@ pub(crate) async fn shared_runtime(data_dir: &Path) -> Result<Arc<PiRuntime>, St
         .map_err(|e| e.to_string())?,
     );
     runtime.initialize(env!("CARGO_PKG_VERSION")).await.map_err(|e| e.to_string())?;
-    *guard = Some((data_dir.to_path_buf(), runtime.clone()));
+    *guard = Some((data_dir.to_path_buf(), effective_runtime_dir, runtime.clone()));
     Ok(runtime)
+}
+
+/// Pi runtime directory from the promoted Forge bundle (`pi_runtime_dist.path`), falling back
+/// to the built-in runtime directory. New Pi sessions pick up bundle switches without killing old ones.
+fn active_pi_runtime_dir(data_dir: &Path) -> PathBuf {
+    if let Ok(forge) = Forge::open(data_dir) {
+        if let Ok(Some(bundle)) = forge.evolution().active_forge_bundle() {
+            if let Some(p) = bundle
+                .manifest
+                .pointer("/pi_runtime_dist/path")
+                .and_then(|v| v.as_str())
+            {
+                let main_js = PathBuf::from(p);
+                if main_js.is_file() {
+                    if let Some(pi_root) = main_js.parent().and_then(Path::parent) {
+                        return pi_root.to_path_buf();
+                    }
+                }
+            }
+        }
+    }
+    runtime_dir()
 }
 
 #[cfg(test)]
@@ -859,6 +890,11 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                 }
             }
             result.map(|value| value.to_string())
+        }
+        other if other.starts_with("/evolution/code/") => {
+            let forge = forge_for(&data_dir)?;
+            evolution_code::dispatch_code_route(&forge, other, &params)
+                .map(|v| v.to_string())
         }
         other if other.starts_with("/fabric/") || other.starts_with("/graph/") || other.starts_with("/evolution/") || other.starts_with("/lab/") => {
             engineering::handle(other, &params, &data_dir)

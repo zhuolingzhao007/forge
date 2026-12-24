@@ -831,6 +831,7 @@ export type EvolutionExperiment = {
   status: string;
   baseline_fingerprint: string;
   evaluator_fingerprint: string;
+  specification?: Record<string, unknown>;
   created_at: number;
   updated_at: number;
 };

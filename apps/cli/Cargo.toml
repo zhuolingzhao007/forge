@@ -28,6 +28,7 @@ forge-domain = { path = "../../crates/forge-domain" }
 forge-protocol = { path = "../../crates/forge-protocol" }
 forge-runtime = { path = "../../crates/forge-runtime" }
 forge-store = { path = "../../crates/forge-store" }
+blake3.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true

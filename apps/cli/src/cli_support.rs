@@ -235,14 +235,35 @@ pub(crate) fn resolve_active_runtime_dir(
 }
 
 pub(crate) fn default_runtime_dir() -> PathBuf {
-    std::env::var_os("FORGE_RUNTIME_DIR")
+    if let Some(forced) = std::env::var_os("FORGE_RUNTIME_DIR") {
+        return PathBuf::from(forced);
+    }
+    let data_dir = std::env::var_os("FORGE_DATA_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../runtime/pi")
-                .canonicalize()
-                .unwrap_or_else(|_| PathBuf::from("runtime/pi"))
-        })
+        .unwrap_or_else(forge_application::default_data_dir);
+    if data_dir.join("forge.db").is_file() {
+        if let Ok(storage) = forge_store::Storage::open(&data_dir) {
+            let lab = forge_application::LabService::new(std::sync::Arc::new(storage), &data_dir);
+            if let Ok(Some(bundle)) = lab.active_bundle("forge", "global", "*") {
+                if let Some(p) = bundle
+                    .manifest
+                    .pointer("/pi_runtime_dist/path")
+                    .and_then(|v| v.as_str())
+                {
+                    let main_js = PathBuf::from(p);
+                    if main_js.is_file() {
+                        if let Some(pi_root) = main_js.parent().and_then(Path::parent) {
+                            return pi_root.to_path_buf();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/pi")
+        .canonicalize()
+        .unwrap_or_else(|_| PathBuf::from("runtime/pi"))
 }
 
 pub(crate) fn remembered_model(data_dir: &Path) -> Option<(String, String)> {

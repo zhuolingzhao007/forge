@@ -24,6 +24,19 @@ import type {
 /** Local-first app: the person at the machine is the approver of every promotion. */
 const LOCAL_APPROVER = "本地用户";
 
+export interface EvolutionJobState {
+  id: string;
+  kind: string;
+  proposalId: string;
+  status: "running" | "completed" | "failed" | string;
+  stage: string;
+  progressLog: string[];
+  result?: Record<string, unknown> | null;
+  error?: string | null;
+  startedAt: number;
+  finishedAt?: number | null;
+}
+
 /** State and actions for Fabric workspace, Graph, Evolution Center and Lab. */
 export function createEngineering(core: StoreCore) {
   const snapshots = signal<FabricSnapshot[]>([]);
@@ -308,6 +321,7 @@ export function createEngineering(core: StoreCore) {
       promotions.set(promos.promotions || []);
       effectiveness.set(eff.rows || []);
       experimentSamples.set(sampleMap);
+      void loadCodeBootstrap();
     } catch (err) {
       core.setNotice("读取进化中心失败: " + String(err));
     }
@@ -420,7 +434,7 @@ export function createEngineering(core: StoreCore) {
         workspace: project.root,
       });
       const candidateId = String(res.candidate?.id || "");
-      core.setNotice("已创建 Lab 候选 " + candidateId.slice(0, 8) + "，可在「实验室」中继续编辑、构建与评测");
+      core.setNotice("已创建 Lab 候选 " + candidateId.slice(0, 8) + "，可在提案详情中构建与评测");
       await loadEvolution();
     } catch (err) {
       core.setNotice("送入实验室失败: " + String(err));
@@ -563,6 +577,209 @@ export function createEngineering(core: StoreCore) {
     }
   };
 
+  // -------------------------------------------------------------------------
+  // L2 real replay + L5 self-bootstrap jobs (polled via /evolution/job/status)
+  // -------------------------------------------------------------------------
+  const evolutionJobs = signal<Record<string, EvolutionJobState>>({});
+  const evolutionLevelFilter = signal<string>("all");
+  const codeActiveBundle = signal<RuntimeBundle | null>(null);
+  const codeBundles = signal<RuntimeBundle[]>([]);
+  const defaultForgeRepo = signal<string>("");
+  const defaultReplayFixtureDir = signal<string>("");
+  const codeNotice = signal<string>("");
+  const jobTimers = new Map<string, ReturnType<typeof setInterval>>();
+
+  const loadCodeBootstrap = async () => {
+    try {
+      const [activeRes, fixRes] = await Promise.all([
+        api("/evolution/code/active", {}),
+        api("/evolution/fixtures/default", {}).catch(() => ({ defaultFixtureDir: "" })),
+      ]);
+      codeActiveBundle.set(activeRes.activeBundle || null);
+      codeBundles.set(activeRes.bundles || []);
+      if (activeRes.defaultRepo) defaultForgeRepo.set(String(activeRes.defaultRepo));
+      if (fixRes.defaultFixtureDir) defaultReplayFixtureDir.set(String(fixRes.defaultFixtureDir));
+    } catch {
+      // non-fatal
+    }
+  };
+
+  const trackEvolutionJob = (jobId: string, label: string) => {
+    if (!jobId) return;
+    const poll = async () => {
+      try {
+        const job: EvolutionJobState = await api("/evolution/job/status", { jobId });
+        evolutionJobs.set({ ...evolutionJobs(), [jobId]: job });
+        if (job.status !== "running") {
+          clearInterval(jobTimers.get(jobId));
+          jobTimers.delete(jobId);
+          await loadEvolution();
+          if (String(job.kind || "").startsWith("code_")) {
+            await loadCodeBootstrap();
+          }
+          const createdPid = job.result && typeof job.result === "object" ? (job.result as Record<string, unknown>).proposalId : undefined;
+          if (job.status === "completed" && typeof createdPid === "string" && createdPid) {
+            evolutionLevelFilter.set("all");
+            evolutionSelectedId.set(createdPid);
+          }
+          if (job.status === "completed") {
+            core.setNotice(label + " 完成");
+          } else {
+            core.setNotice(label + " 失败：" + String(job.error || "").slice(0, 200));
+          }
+        }
+      } catch {
+        clearInterval(jobTimers.get(jobId));
+        jobTimers.delete(jobId);
+      }
+    };
+    void poll();
+    const t = setInterval(() => void poll(), 1500);
+    jobTimers.set(jobId, t);
+  };
+
+  const startReplayExperiment = async (proposalId: string, fixtureDir?: string, repetitions?: number) => {
+    try {
+      const res = await api("/evolution/experiment/replay", {
+        proposal_id: proposalId,
+        fixtureDir: fixtureDir && fixtureDir.trim() ? fixtureDir.trim() : undefined,
+        repetitions: repetitions || 1,
+      });
+      core.setNotice("已启动真实回放对照实验（后台执行，结果自动写入样本账本）");
+      trackEvolutionJob(String(res.jobId || ""), "真实回放对照实验");
+    } catch (err) {
+      core.setNotice("启动回放实验失败：" + String(err));
+    }
+  };
+
+  const draftCodePatch = async (input: {
+    instruction: string;
+    proposalId?: string;
+    targetPaths?: string[];
+    forgeRepo?: string;
+    modelRef?: string;
+  }) => {
+    try {
+      const res = await api("/evolution/code/draft", {
+        instruction: input.instruction,
+        proposalId: input.proposalId,
+        targetPaths: input.targetPaths && input.targetPaths.length ? input.targetPaths : undefined,
+        forgeRepo: input.forgeRepo || undefined,
+        modelRef: input.modelRef || undefined,
+      });
+      codeNotice.set("代码补丁草稿已启动：模型将先选文件、读取真实源码后生成完整替换补丁");
+      trackEvolutionJob(String(res.jobId || ""), "生成代码补丁");
+    } catch (err) {
+      codeNotice.set("启动代码补丁草稿失败：" + String(err));
+    }
+  };
+
+  const proposeCodePatch = async (input: {
+    summary: string;
+    hypothesis?: string;
+    forgeRepo?: string;
+    codePatchText?: string;
+    files?: Array<{ path: string; content: string }>;
+  }) => {
+    try {
+      let files = input.files;
+      if (!files && input.codePatchText && input.codePatchText.trim()) {
+        const parsed = JSON.parse(input.codePatchText);
+        files = parsed.files || parsed.code_patch?.files || (Array.isArray(parsed) ? parsed : undefined);
+      }
+      const res = await api("/evolution/code/propose", {
+        summary: input.summary,
+        hypothesis: input.hypothesis || input.summary,
+        forgeRepo: input.forgeRepo || undefined,
+        files,
+      });
+      const pid = String(res.proposalId || "");
+      if (pid) evolutionSelectedId.set(pid);
+      codeNotice.set("已创建代码补丁提案，可在下方查看 diff 并执行沙箱构建与评测");
+      await loadEvolution();
+      return pid;
+    } catch (err) {
+      codeNotice.set("创建代码补丁提案失败：" + String(err));
+      return null;
+    }
+  };
+
+  const startCodeBuildEval = async (proposalId: string, forgeRepo?: string) => {
+    try {
+      const res = await api("/evolution/code/build-eval", {
+        proposalId,
+        forgeRepo: forgeRepo || undefined,
+      });
+      trackEvolutionJob(String(res.jobId || ""), "沙箱构建与自举评测");
+    } catch (err) {
+      codeNotice.set("启动沙箱构建失败：" + String(err));
+    }
+  };
+
+  const startCodeAgentReplay = async (proposalId: string, fixtureDir?: string) => {
+    try {
+      const res = await api("/evolution/code/agent-replay", {
+        proposalId,
+        fixtureDir: fixtureDir || undefined,
+      });
+      trackEvolutionJob(String(res.jobId || ""), "真实编程任务回放");
+    } catch (err) {
+      codeNotice.set("启动编程回放失败：" + String(err));
+    }
+  };
+
+  const promoteCodeBundle = async (proposalId: string, overrideReason?: string, approvedBy?: string) => {
+    try {
+      const res = await api("/evolution/code/promote", {
+        proposalId,
+        approvedBy: approvedBy || LOCAL_APPROVER,
+        overrideReason: overrideReason || undefined,
+      });
+      const notice = String(res.activationNotice || "已激活 bundle");
+      codeNotice.set(notice);
+      core.setNotice("Forge 自举 bundle 已激活（新 forge 子进程与新 Pi 会话立即生效）");
+      await loadEvolution();
+      await loadCodeBootstrap();
+    } catch (err) {
+      codeNotice.set("激活失败：" + String(err));
+    }
+  };
+
+  const rollbackCodeBundle = async (proposalId?: string) => {
+    try {
+      const res = await api(
+        proposalId ? "/evolution/code/rollback" : "/evolution/code/bundle/rollback",
+        proposalId ? { proposalId, approvedBy: LOCAL_APPROVER } : { approvedBy: LOCAL_APPROVER },
+      );
+      codeNotice.set(String(res.activationNotice || "已回滚到上一个 Forge bundle"));
+      core.setNotice("已回滚 Forge bundle 指针");
+      await loadEvolution();
+      await loadCodeBootstrap();
+    } catch (err) {
+      codeNotice.set("回滚失败：" + String(err));
+    }
+  };
+
+  const proposeRuntimeConfig = async (input: {
+    targetKind: string;
+    config: Record<string, unknown>;
+    hypothesis: string;
+  }) => {
+    try {
+      const res = await api("/evolution/propose_config", {
+        target_kind: input.targetKind,
+        target_id: input.targetKind === "runtime_component" ? "runtime" : "global",
+        hypothesis: input.hypothesis || "人工提出的运行时配置改进",
+        config: input.config,
+      });
+      if (res.proposalId) evolutionSelectedId.set(String(res.proposalId));
+      core.setNotice("已创建配置提案，可审阅 diff 后采纳生效");
+      await loadEvolution();
+    } catch (err) {
+      core.setNotice("创建配置提案失败：" + String(err));
+    }
+  };
+
   const createLabCandidate = async () => {
     if (labBusy()) return;
     labBusy.set(true);
@@ -629,6 +846,10 @@ export function createEngineering(core: StoreCore) {
     createEvolutionExperiment, beginEvolutionSample, updateEvolutionSampleDraft, cancelEvolutionSample,
     recordEvolutionSample, compareEvolutionExperiment,
     loadLab, createLabCandidate, promoteBundle, rollbackBundle,
+    evolutionJobs, evolutionLevelFilter, codeActiveBundle, codeBundles, defaultForgeRepo, defaultReplayFixtureDir, codeNotice,
+    loadCodeBootstrap, trackEvolutionJob, startReplayExperiment, draftCodePatch, proposeCodePatch,
+    startCodeBuildEval, startCodeAgentReplay, promoteCodeBundle, rollbackCodeBundle, proposeRuntimeConfig,
+    setEvolutionLevelFilter: (value: string) => evolutionLevelFilter.set(value),
   };
 }
 

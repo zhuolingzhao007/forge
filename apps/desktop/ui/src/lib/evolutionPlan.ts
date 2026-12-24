@@ -32,6 +32,15 @@ export function promotionImpact(
   proposal: { target_kind: string; target_id?: string | null; proposed_change?: any },
   currentProjectName?: string | null,
 ): PromotionImpact {
+  if (proposal.proposed_change?.code_patch) {
+    return {
+      consumer: "Forge 自举代码补丁（promote_bundle 切换）",
+      where: "隔离层编译产物与激活的 Forge RuntimeBundle（不是普通配置指针）",
+      detail:
+        "在隔离层应用源码补丁 → macOS Seatbelt 沙箱离线编译 → LabHarness 对照评测 → 人工确认激活 bundle。新 forge 子进程与新 Pi 会话立即生效；桌面主进程 Rust 需重启宿主。",
+      live: true,
+    };
+  }
   switch (proposal.target_kind) {
     case "knowledge": {
       const pid = proposal.proposed_change?.scope?.projectId;
@@ -82,19 +91,35 @@ export function promotionImpact(
       };
     case "workflow":
       return {
-        consumer: "流程 / 阶段模板配置",
-        where: "（流程消费者接入中）",
-        detail: "当前版本 workflow 采纳仅记录配置版本；下一阶段接入团队流程/阶段模板消费。",
-        live: false,
+        consumer: "团队 Mission 流程模板与验证等级",
+        where: "新建团队任务未指定 pipeline 时的默认流程模板；合并前验证等级门禁",
+        detail:
+          "pipeline 作为团队任务默认流程模板生效（显式指定仍优先）；min_verify_level 作用于合并前验证等级，只能升高不能降低。",
+        live: true,
       };
     case "tool":
+      return {
+        consumer: "ToolGateway 工具参数",
+        where: "所有新会话（单聊 / 团队 worker / CLI）的 ToolGateway",
+        detail:
+          "max_read_chars 调整 read_file 字符上限（2k–32k）；default_command_timeout_secs 调整命令默认超时（10–300s）。不改动 WritePolicy / 沙箱 / 审批策略。",
+        live: true,
+      };
     case "provider":
+      return {
+        consumer: "默认模型路由偏好",
+        where: "未显式指定模型的对话与 Mission 执行选模型逻辑",
+        detail:
+          "preferred_model（provider::model）仅在属于设置中已配置模型时生效；显式选择的模型与 Agent model_policy 仍然优先。",
+        live: true,
+      };
     case "runtime_component":
       return {
-        consumer: "运行时策略配置",
-        where: "（消费者接入中）",
-        detail: "当前版本该目标采纳仅记录配置版本，不改变模型运行行为。",
-        live: false,
+        consumer: "团队并发执行参数",
+        where: "Mission 调度循环与 CLI 团队 WorkerPool",
+        detail:
+          "max_concurrency 收紧同时运行的子 agent 数量（限制在 1–16 且不超过团队 maxAgents 上限），只能收紧不放宽。",
+        live: true,
       };
     default:
       return {

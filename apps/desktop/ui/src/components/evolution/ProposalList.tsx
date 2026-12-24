@@ -8,6 +8,9 @@ import { Btn, Chip, inputClass } from "../../ui/primitives";
 import { statusLabel, statusTone, targetLabel, truncateText } from "./labels";
 import { generatedLabel, proposalBody, proposalTitle } from "./model";
 import { ProposalDetailContent } from "./ProposalDetail";
+import { CodePatchSection } from "./CodePatchSection";
+import { ReplayExperimentBox } from "./ReplayExperimentBox";
+import { isCodePatchProposal, levelForProposal, proposalMatchesLevel, type EvolutionLevelId } from "../../lib/evolutionLevels";
 
 const FILTERS: { id: "all" | "pending" | "promoted" | "closed"; label: string }[] = [
   { id: "all", label: "全部" },
@@ -33,6 +36,7 @@ export function ProposalList(props: { state: AppState }) {
   const filtered = computed(() => {
     const filter = s.evolutionFilter();
     return s.proposals().filter((p) => {
+      if (!proposalMatchesLevel(p, (s.evolutionLevelFilter() || "all") as EvolutionLevelId | "all")) return false;
       if (filter === "all") return true;
       if (filter === "pending") return PENDING_STATUSES.includes(p.status);
       if (filter === "promoted") return p.status === "promoted";
@@ -96,6 +100,7 @@ export function ProposalList(props: { state: AppState }) {
             >
               <View class="flex-row items-center gap-1.5 flex-wrap">
                 <Chip label={statusLabel(proposal().status)} tone={statusTone(proposal().status)} />
+                <Chip label={levelForProposal(proposal())} tone="default" />
                 <Chip label={targetLabel(proposal().target_kind)} tone="accent" />
                 <If when={!!proposal().proposed_change?.revised_from}>
                   <Chip label="迭代重提" tone="warning" />
@@ -106,7 +111,10 @@ export function ProposalList(props: { state: AppState }) {
                 <Text class="text-[11px] text-faint">{relativeTime(proposal().updated_at)}</Text>
               </View>
 
-              <If when={proposalBody(proposal()) !== ""}>
+              <If when={isCodePatchProposal(proposal())}>
+                <CodePatchSection state={s} proposal={proposal} />
+              </If>
+              <If when={!isCodePatchProposal(proposal()) && proposalBody(proposal()) !== ""}>
                 <View class="rounded-[8px] border border-border bg-surface-2 px-2.5 py-2">
                   <Text class="font-mono text-[11.5px] text-foreground" style={{ lineHeight: 17 }}>
                     {truncateText(proposalBody(proposal()), 900)}
@@ -125,9 +133,6 @@ export function ProposalList(props: { state: AppState }) {
                   <Text class="text-[11.5px] text-accent" style={{ fontWeight: 600 }}>
                     采纳后改什么：{impact().consumer}
                   </Text>
-                  <If when={!impact().live}>
-                    <Chip label="仅记录，暂不改变运行" tone="warning" />
-                  </If>
                 </View>
                 <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16.5 }}>
                   生效位置：{impact().where}
@@ -188,7 +193,7 @@ export function ProposalList(props: { state: AppState }) {
                   </Btn>
                 </If>
                 <View style={{ flex: 1 }} />
-                <If when={action().mode !== "none"}>
+                <If when={!isCodePatchProposal(proposal()) && action().mode !== "none"}>
                   <If
                     when={action().mode === "direct"}
                     else={
@@ -268,6 +273,10 @@ export function ProposalList(props: { state: AppState }) {
                     </Btn>
                   </View>
                 </View>
+              </If>
+
+              <If when={!isCodePatchProposal(proposal())}>
+                <ReplayExperimentBox state={s} proposal={proposal} />
               </If>
 
               <View class="flex-row items-center gap-2 pt-0.5">

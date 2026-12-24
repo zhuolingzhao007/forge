@@ -53,6 +53,12 @@ impl EvolutionService {
         scope_override: Option<KnowledgeScopeOverride>,
     ) -> Result<(PromotionRecord, ActiveRevisionPointer), ForgeError> {
         let proposal = self.get_proposal(proposal_id)?;
+        if proposal.proposed_change.get("code_patch").is_some() {
+            return Err(ForgeError::InvalidInput(
+                "代码补丁提案（code_patch）不能走普通配置晋升；必须经隔离层构建、沙箱编译与独立评测后通过 promote_bundle 激活"
+                    .into(),
+            ));
+        }
         if proposal.status == "promoted" {
             return Err(ForgeError::InvalidInput(format!(
                 "proposal {} is already promoted",

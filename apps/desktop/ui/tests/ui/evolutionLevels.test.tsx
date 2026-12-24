@@ -1,0 +1,175 @@
+import { describe, expect, test } from "nsh/test";
+import { createForgeMock, openForge, textIncludes, waitText } from "../support/forgeMock";
+
+function proposal(id: string, kind: string, extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    opportunity_id: null,
+    target_kind: kind,
+    target_id: kind === "skill" ? "my-skill" : null,
+    baseline_revision: null,
+    candidate_revision: null,
+    hypothesis: "依据：" + id,
+    proposed_change: { rule: "规则 " + id, ...extra },
+    risk: "low",
+    status: "candidate",
+    revision: 1,
+    created_at: 100,
+    updated_at: 100,
+  };
+}
+
+async function openEvolutionWith(routes: Record<string, any>) {
+  const mock = createForgeMock({
+    bootstrap: { settings: { onboardingDone: true, projects: [], projectId: null } },
+    routes: {
+      "/evolution/opportunities": { opportunities: [] },
+      "/evolution/scan": { opportunities: [] },
+      "/evolution/experiments": { experiments: [] },
+      "/evolution/experiment/samples": { samples: [] },
+      "/evolution/active": { active: [] },
+      "/evolution/promotions": { promotions: [] },
+      "/evolution/effectiveness": { rows: [] },
+      "/evolution/code/active": { activeBundle: null, bundles: [], defaultRepo: "/tmp/forge-repo", defaultFixtureDir: "/tmp/fixture" },
+      ...routes,
+    },
+  });
+  const app = await openForge(mock);
+  await waitText(app, "今天想让 Forge 做什么？");
+  await app.press("id:settings-open");
+  await app.waitFor("id:settings-tab-evolution");
+  await app.press("id:settings-tab-evolution");
+  await app.waitFor("id:evolution-level-overview");
+  await app.waitFor("id:code-bootstrap-panel");
+  return { mock, app };
+}
+
+describe("Evolution L1-L5 closed loop UI", () => {
+  test("level cards filter proposals and quick workflow config creates a proposal", async () => {
+    let proposals = [
+      proposal("p-l1", "knowledge"),
+      proposal("p-l2", "workflow", { config: { pipeline: "quick" } }),
+      proposal("p-l5", "runtime_component", {
+        code_patch: {
+          summary: "改进 doctor",
+          files: [{ path: "apps/cli/src/misc_cli.rs", content: "fn x() {}\n" }],
+        },
+      }),
+    ];
+    const { mock, app } = await openEvolutionWith({
+      "/evolution/proposals": () => ({ proposals }),
+      "/evolution/propose_config": (body: any) => {
+        const p = proposal("p-new-wf", body.target_kind, { config: body.config });
+        proposals = [...proposals, p];
+        return { proposal: p, proposalId: p.id };
+      },
+    });
+
+    await app.waitFor("id:proposal-card-p-l1");
+    await app.press("id:level-card-L2");
+    await app.waitFor("id:level-detail-box");
+    expect(textIncludes(app, "L2 · 技能 / 流程 SOP / 上下文策略")).toBe(true);
+    // L5 card is filtered out under L2.
+    await app.waitUntil(() => !app.shows("id:proposal-card-p-l5"), { timeout: 2000 });
+    expect(app.shows("id:proposal-card-p-l5")).toBe(false);
+    expect(app.shows("id:proposal-card-p-l2")).toBe(true);
+
+    await app.press("id:level-quick-workflow");
+    await app.waitUntil(() => mock.count("/evolution/propose_config") >= 1);
+    expect(mock.last("/evolution/propose_config")?.body.target_kind).toBe("workflow");
+    await app.press("id:level-filter-clear");
+    await app.waitFor("id:proposal-card-p-new-wf");
+  });
+
+  test("normal proposal runs real replay endpoint and tracks background job", async () => {
+    const p = proposal("p-replay", "skill", { skill_id: "my-skill", content: "# 检查\n先跑测试" });
+    let completed = false;
+    const { mock, app } = await openEvolutionWith({
+      "/evolution/proposals": { proposals: [p] },
+      "/evolution/experiment/replay": () => ({ jobId: "job-replay-1", status: "running" }),
+      "/evolution/job/status": () =>
+        completed
+          ? { id: "job-replay-1", kind: "replay", proposalId: "p-replay", status: "completed", stage: "完成", progressLog: ["done"], result: {}, startedAt: 1, finishedAt: 2 }
+          : { id: "job-replay-1", kind: "replay", proposalId: "p-replay", status: "running", stage: "运行 Pi 会话", progressLog: ["running"], startedAt: 1 },
+    });
+    await app.waitFor("id:replay-run-p-replay");
+    completed = true;
+    await app.press("id:replay-run-p-replay");
+    await app.waitUntil(() => mock.count("/evolution/experiment/replay") === 1);
+    expect(mock.last("/evolution/experiment/replay")?.body.proposal_id).toBe("p-replay");
+    // Poller runs immediately and then every 1.5s; terminal completion triggers a refresh of proposals.
+    await app.waitUntil(() => mock.count("/evolution/proposals") >= 2, { timeout: 6000 });
+  });
+
+  test("code patch proposal hides generic promote and runs build/promote/rollback via bundle routes", async () => {
+    const codePatchPayload = {
+      summary: "让 doctor 显示 bundle 版本",
+      files: [{ path: "apps/cli/src/misc_cli.rs", content: "fn doctor() {}\n" }],
+      diffs: [{ path: "apps/cli/src/misc_cli.rs", isNew: false, addedLines: 1, removedLines: 1, diff: "-fn old\n+fn doctor() {}\n" }],
+      last_build: { success: true, exit_code: 0, duration_ms: 42000, stderr_tail: "Finished dev profile", sandboxed: true },
+      active_bundle_revision: undefined as number | undefined,
+    };
+    const baseProposal = proposal("p-code", "runtime_component", { code_patch: codePatchPayload });
+    let promoted = false;
+    const { mock, app } = await openEvolutionWith({
+      "/evolution/proposals": () => ({
+        proposals: [
+          promoted
+            ? {
+                ...baseProposal,
+                status: "promoted",
+                proposed_change: { ...baseProposal.proposed_change, code_patch: { ...codePatchPayload, active_bundle_revision: 1 } },
+              }
+            : baseProposal,
+        ],
+      }),
+      "/evolution/code/build-eval": () => ({ jobId: "job-b1", status: "running" }),
+      "/evolution/code/promote": () => {
+        promoted = true;
+        return {
+          promotion: { id: "promo-1" },
+          bundle: { id: "b-1", revision: 1, label: "自举" },
+          activationNotice: "已激活 Forge bundle rev 1。新启动的 forge CLI 进程立即生效。",
+        };
+      },
+      "/evolution/code/rollback": () => {
+        promoted = false;
+        return { activationNotice: "已回滚到上一个 Forge bundle 版本" };
+      },
+      "/evolution/job/status": () => ({
+        id: "job-b1",
+        kind: "code_build_eval",
+        proposalId: "p-code",
+        status: "completed",
+        stage: "完成",
+        progressLog: ["编译通过", "评测通过"],
+        result: { bundleId: "b-1" },
+        startedAt: 1,
+        finishedAt: 2,
+      }),
+    });
+
+    await app.waitFor("id:code-build-eval-p-code");
+    // Generic promote must not exist for code patches.
+    expect(app.shows("id:promote-p-code")).toBe(false);
+
+    // Build & eval button calls /evolution/code/build-eval.
+    await app.press("id:code-build-eval-p-code");
+    await app.waitUntil(() => mock.count("/evolution/code/build-eval") === 1);
+
+    // Build is marked successful so promote button becomes enabled.
+    await app.press("id:code-promote-btn-p-code");
+    await app.waitFor("id:code-promote-confirm-p-code");
+    await app.press("id:code-promote-confirm-p-code");
+    await app.waitUntil(() => mock.count("/evolution/code/promote") === 1);
+    expect(mock.last("/evolution/code/promote")?.body.proposalId).toBe("p-code");
+    expect(typeof mock.last("/evolution/code/promote")?.body.overrideReason).toBe("string");
+    await waitText(app, "新启动的 forge CLI 进程立即生效");
+
+    // Once promoted, the card offers rollback through /evolution/code/rollback.
+    await app.waitFor("id:code-rollback-btn-p-code", { timeout: 5000 });
+    await app.press("id:code-rollback-btn-p-code");
+    await app.waitUntil(() => mock.count("/evolution/code/rollback") === 1);
+    await waitText(app, "已回滚到上一个 Forge bundle 版本");
+  });
+});

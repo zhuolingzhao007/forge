@@ -18,13 +18,14 @@ describe("evolution presentation plan helpers", () => {
     expect(proposalActionState("inconclusive", true).label).toContain("实验无定论");
   });
 
-  test("promotionImpact reports real consumers and current non-live targets honestly", () => {
+  test("promotionImpact reports real consumers for all wired targets", () => {
     expect(promotionImpact({ target_kind: "knowledge" }).live).toBe(true);
     expect(promotionImpact({ target_kind: "skill" }).where).toContain("phases");
     const ctx = promotionImpact({ target_kind: "context_policy", proposed_change: { config: { max_total_tokens: 4500 } } });
     expect(ctx.detail).toContain("4500");
     expect(ctx.detail).toContain("不放宽审批");
-    expect(promotionImpact({ target_kind: "tool" }).live).toBe(false);
+    expect(promotionImpact({ target_kind: "tool" }).live).toBe(true);
+    expect(promotionImpact({ target_kind: "tool" }).where).toContain("ToolGateway");
     expect(DEFAULT_OVERRIDE_REASON).toContain("未做对照实验");
   });
 
