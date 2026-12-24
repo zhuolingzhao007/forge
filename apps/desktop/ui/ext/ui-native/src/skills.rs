@@ -56,11 +56,15 @@ fn clean_list(value: Option<&Value>, pattern: fn(&str) -> bool) -> Vec<String> {
 }
 
 fn valid_phase(text: &str) -> bool {
-    text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && text.len() <= 40
+    text.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && text.len() <= 40
 }
 
 fn valid_tool(text: &str) -> bool {
-    text.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && text.len() <= 64
+    text.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && text.len() <= 64
 }
 
 /// Effective registry: built-ins merged with the data-dir overlay.
@@ -123,10 +127,20 @@ pub(crate) fn list_route(data_dir: &Path) -> Result<String, String> {
 }
 
 /// `/skills/save { id, description, content, phases?, requiresTools?, maxContextTokens?, manual? }`
+/// Omitted fields keep the current effective skill's values (so editing content never
+/// silently wipes phases/tools/budget or downgrades version); explicit `[]` clears lists.
 pub(crate) fn save_route(data_dir: &Path, params: &Value) -> Result<String, String> {
-    let id = safe_skill_id(params.get("id").and_then(|v| v.as_str()).ok_or("missing id")?)?;
+    let id = safe_skill_id(
+        params
+            .get("id")
+            .and_then(|v| v.as_str())
+            .ok_or("missing id")?,
+    )?;
     let description = single_line(
-        params.get("description").and_then(|v| v.as_str()).unwrap_or(""),
+        params
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or(""),
         300,
     );
     let content = params
@@ -139,14 +153,38 @@ pub(crate) fn save_route(data_dir: &Path, params: &Value) -> Result<String, Stri
     if content.chars().count() > 50_000 {
         return Err("技能内容不能超过 50000 个字符".into());
     }
-    let phases = clean_list(params.get("phases"), valid_phase);
-    let requires_tools = clean_list(params.get("requiresTools"), valid_tool);
+    let existing = load_registry(data_dir)
+        .ok()
+        .and_then(|reg| reg.get(&id).cloned());
+    let phases = match params.get("phases").filter(|v| v.is_array()) {
+        Some(_) => clean_list(params.get("phases"), valid_phase),
+        None => existing
+            .as_ref()
+            .map(|s| s.phases.clone())
+            .unwrap_or_default(),
+    };
+    let requires_tools = match params.get("requiresTools").filter(|v| v.is_array()) {
+        Some(_) => clean_list(params.get("requiresTools"), valid_tool),
+        None => existing
+            .as_ref()
+            .map(|s| s.requires_tools.clone())
+            .unwrap_or_default(),
+    };
     let max_tokens = params
         .get("maxContextTokens")
         .and_then(|v| v.as_u64())
         .map(|n| n.clamp(100, 8000) as usize)
+        .or_else(|| existing.as_ref().map(|s| s.max_context_tokens))
         .unwrap_or(1500);
-    let manual = params.get("manual").and_then(|v| v.as_bool()).unwrap_or(false);
+    let manual = params
+        .get("manual")
+        .and_then(|v| v.as_bool())
+        .or_else(|| existing.as_ref().map(|s| s.manual))
+        .unwrap_or(false);
+    let version = existing
+        .as_ref()
+        .map(|s| s.version.clone())
+        .unwrap_or_else(|| "1.0.0".to_string());
 
     let dir = data_dir.join("skills").join(&id);
     std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建技能目录: {e}"))?;
@@ -158,8 +196,9 @@ pub(crate) fn save_route(data_dir: &Path, params: &Value) -> Result<String, Stri
     );
     std::fs::write(dir.join("SKILL.md"), frontmatter).map_err(|e| e.to_string())?;
     let manifest = format!(
-        "id = {}\nversion = \"1.0.0\"\ncategory = \"\"\nphases = [{}]\nrequires_tools = [{}]\nmax_context_tokens = {}\nmanual = {}\n",
+        "id = {}\nversion = {}\ncategory = \"\"\nphases = [{}]\nrequires_tools = [{}]\nmax_context_tokens = {}\nmanual = {}\n",
         toml_string(&id),
+        toml_string(&version),
         phases.iter().map(|p| toml_string(p)).collect::<Vec<_>>().join(", "),
         requires_tools.iter().map(|t| toml_string(t)).collect::<Vec<_>>().join(", "),
         max_tokens,
@@ -178,7 +217,12 @@ pub(crate) fn save_route(data_dir: &Path, params: &Value) -> Result<String, Stri
 
 /// `/skills/delete { id }` → remove the data-dir overlay (restoring any builtin).
 pub(crate) fn delete_route(data_dir: &Path, params: &Value) -> Result<String, String> {
-    let id = safe_skill_id(params.get("id").and_then(|v| v.as_str()).ok_or("missing id")?)?;
+    let id = safe_skill_id(
+        params
+            .get("id")
+            .and_then(|v| v.as_str())
+            .ok_or("missing id")?,
+    )?;
     let dir = data_dir.join("skills").join(&id);
     if !dir.exists() {
         return Err("没有可删除的自定义技能（内置技能不可删除）".into());

@@ -30,35 +30,34 @@ export function createSkills(core: StoreCore) {
     }
   };
 
-  const saveSkill = async (input: SkillInput): Promise<boolean> => {
-    if (skillsBusy()) return false;
+  const saveSkill = async (input: SkillInput): Promise<{ ok: boolean; error?: string }> => {
+    if (skillsBusy()) return { ok: false, error: "正在保存技能，请稍候" };
     skillsBusy.set(true);
     try {
       await api("/skills/save", input);
       skillsBusy.set(false);
       await loadSkills();
+      skillsSelectedId.set(input.id.trim());
       core.setNotice(`已保存技能 ${input.id}`);
-      return true;
+      return { ok: true };
     } catch (err) {
-      core.setNotice("保存技能失败: " + String(err));
-      return false;
+      return { ok: false, error: String(err) };
     } finally {
       skillsBusy.set(false);
     }
   };
 
-  const deleteSkill = async (id: string): Promise<boolean> => {
-    if (skillsBusy()) return false;
+  const deleteSkill = async (id: string): Promise<{ ok: boolean; error?: string }> => {
+    if (skillsBusy()) return { ok: false, error: "正在处理技能操作，请稍候" };
     skillsBusy.set(true);
     try {
       const res = await api("/skills/delete", { id });
       skillsBusy.set(false);
       await loadSkills();
       core.setNotice(res.restoredBuiltin ? `已删除覆盖，恢复内置技能 ${id}` : `已删除技能 ${id}`);
-      return true;
+      return { ok: true };
     } catch (err) {
-      core.setNotice("删除技能失败: " + String(err));
-      return false;
+      return { ok: false, error: String(err) };
     } finally {
       skillsBusy.set(false);
     }

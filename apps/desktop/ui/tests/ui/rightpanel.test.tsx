@@ -342,7 +342,7 @@ describe("page-scoped right panels", () => {
     await app.press("id:settings-open");
     await app.waitFor("id:settings-tab-skills");
     await app.press("id:settings-tab-skills");
-    await waitText(app, "技能内容");
+    await app.waitFor("id:skill-detail-review-changes");
     expect(textIncludes(app, "阶段：review")).toBe(true);
     expect(textIncludes(app, "依赖工具：read_file")).toBe(true);
     expect(textIncludes(app, "上下文上限：500 tokens")).toBe(true);
