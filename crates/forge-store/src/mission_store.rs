@@ -362,6 +362,26 @@ impl Storage {
         Ok(())
     }
 
+    pub fn mission_delete(&self, mission_id: &str) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let tx = conn.unchecked_transaction()?;
+        for table in [
+            "mission_events",
+            "mission_snapshots",
+            "mission_attempt_trace",
+            "p_stages",
+            "p_tasks",
+            "p_attempts",
+            "p_gates",
+            "p_inbox",
+        ] {
+            tx.execute(&format!("DELETE FROM {table} WHERE mission_id=?1"), params![mission_id])?;
+        }
+        let changed = tx.execute("DELETE FROM missions WHERE id=?1", params![mission_id])?;
+        tx.commit()?;
+        Ok(changed > 0)
+    }
+
     pub fn mission_archive(&self, mission_id: &str, now: i64) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(

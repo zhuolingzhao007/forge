@@ -143,7 +143,15 @@ impl ToolGateway {
             let remembered = matches!(&self.policy, WritePolicy::Ask(_))
                 && self.command_allowlisted(&program, &args);
             if !remembered {
-                self.approve_write(tool, approval_path, approval_summary)
+                let full_cmd = format!(
+                    "$ {}\n工作目录：{}",
+                    std::iter::once(program.as_str())
+                        .chain(args.iter().map(|s| s.as_str()))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    cwd.display()
+                );
+                self.approve_write(tool, approval_path, &format!("执行命令 {}", &full_cmd[2..full_cmd.find('\n').unwrap_or(full_cmd.len())]), Some(full_cmd))
                     .await?;
             }
         }

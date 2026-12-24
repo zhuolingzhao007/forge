@@ -186,10 +186,11 @@ describe("Mission Control", () => {
     await waitText(app, "执行中");
     expect(app.shows("id:mission-pause")).toBe(true);
     expect(app.shows("id:mission-start")).toBe(false);
-    expect(textIncludes(app, "T1-a1")).toBe(true);
+
+    // Low-frequency controls live in the diagnostics drawer instead of cluttering the main page.
+    await app.press("id:mission-diagnostics");
+    await app.waitUntil(() => textIncludes(app, "团队共享约定"));
     expect(textIncludes(app, "RefundService.create")).toBe(true);
-    expect(textIncludes(app, "pc-1")).toBe(true);
-    expect(textIncludes(app, "policy")).toBe(true);
   });
 
   test("creates a mission from the empty team page and posts the objective", async () => {
@@ -262,9 +263,10 @@ describe("Mission Control", () => {
     await app.press("id:nav-team");
     await waitText(app, "给退款服务加对账");
     await app.press("id:mission-open-m1");
-    await waitText(app, "计划审批");
-    expect(app.shows("id:inbox-pass-inbox-1")).toBe(true);
-    await app.press("id:inbox-pass-inbox-1");
+    await waitText(app, "计划待确认");
+    expect(app.shows("id:mission-plan-approve")).toBe(true);
+    expect(app.shows("id:mission-msg-composer-input")).toBe(true);
+    await app.press("id:mission-plan-approve");
     await app.waitUntil(() => mock.count("/mission/inbox/answer") >= 1);
     expect(mock.last("/mission/inbox/answer")!.body).toEqual({ id: "m1", inboxId: "inbox-1", decision: "pass" });
   });
@@ -286,7 +288,9 @@ describe("Mission Control", () => {
     await app.press("id:nav-team");
     await waitText(app, "给退款服务加对账");
     await app.press("id:mission-open-m1");
-    await waitText(app, "概览");
+    await waitText(app, "给退款服务加对账并补测试");
+    await app.press("id:mission-diagnostics");
+    await app.waitUntil(() => app.shows("id:mission-fork"));
     await app.press("id:mission-fork");
     await waitText(app, "分叉变体：plan_override");
     expect(app.shows("id:mission-adopt-fork")).toBe(true);
@@ -352,13 +356,9 @@ describe("Mission Control", () => {
     await app.press("id:nav-team");
     await waitText(app, "给退款服务加对账");
     await app.press("id:mission-open-m1");
-    await waitText(app, "执行尝试（1）");
-
-    await app.press("id:mission-tab-graph");
-    await waitText(app, "无依赖（可并行）");
-    await app.press("id:mission-tab-timeline");
-    await waitText(app, "mission.created");
-    await app.press("id:mission-tab-overview");
+    await waitText(app, "给退款服务加对账并补测试");
+    if (!app.shows("id:steer-input-T1-a1")) await app.press("id:worker-T1");
+    await app.waitUntil(() => app.shows("id:steer-input-T1-a1"));
     await app.type("id:steer-input-T1-a1", "先写测试");
     await app.press("id:steer-send-T1-a1");
     await app.waitUntil(() => mock.count("/mission/attempt/steer") >= 1);
@@ -368,6 +368,8 @@ describe("Mission Control", () => {
     await waitText(app, "交还");
     await app.press("id:handback-T1-a1");
     await app.waitUntil(() => mock.count("/mission/attempt/handback") >= 1);
+    await app.press("id:mission-diagnostics");
+    await app.waitUntil(() => app.shows("id:mission-rollback-standard:implement"));
     await app.press("id:mission-rollback-standard:implement");
     await app.waitUntil(() => mock.count("/mission/rollback") >= 1);
     expect(mock.last("/mission/rollback")!.body.targetStageId).toBe("standard:implement");
@@ -398,5 +400,231 @@ describe("Mission Control", () => {
     expect(body.text).toBe("继续并优先写最小实现");
     expect(body.model).toBeTruthy();
     expect(body.thinkingLevel).toBeTruthy();
+  });
+});
+
+describe("Mission confirmation and follow-up UX", () => {
+  test("plan approval stays above composer, reject passes feedback, auto mode releases gates", async () => {
+    const pending = detail("running", {
+      gates: [
+        {
+          id: "standard:plan:i0:g3",
+          stageId: "standard:plan",
+          seq: 3,
+          kind: "human",
+          name: "plan_approval",
+          status: "waiting_human",
+          attempt: 0,
+          result: null,
+          decidedBy: null,
+        },
+      ],
+      inbox: [
+        {
+          id: "inbox-pa",
+          kind: "approval",
+          blocking: true,
+          payload: { gateId: "standard:plan:i0:g3", name: "plan_approval" },
+          status: "open",
+          answer: null,
+          createdAt: 1_700_000_000_000,
+          answeredAt: null,
+        },
+      ],
+    });
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], missions: [summary({ status: "running" })], settings: { projectId: "proj-1" } },
+      routes: {
+        "/mission/list": { missions: [summary({ status: "running" })] },
+        "/mission/detail": () => ({ mission: pending }),
+        "/mission/inbox/answer": () => ({ mission: detail("running", { inbox: [] }) }),
+        "/mission/confirm-mode": () => ({ mission: detail("running", { inbox: [], policy: { confirmMode: "auto" } }) }),
+      },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:nav-team");
+    await waitText(app, "给退款服务加对账");
+    await app.press("id:mission-open-m1");
+    await waitText(app, "计划待确认");
+
+    // Diagnostics drawer is closed by default (must not overlay or cover buttons).
+    expect(textIncludes(app, "详情与诊断")).toBe(false);
+    expect(app.shows("id:mission-msg-composer-input")).toBe(true);
+
+    // Clicking "switch to auto" updates confirmation mode via API and releases gates.
+    await app.press("id:mission-plan-auto");
+    await app.waitUntil(() => mock.count("/mission/confirm-mode") >= 1);
+    expect(mock.last("/mission/confirm-mode")!.body).toEqual({ id: "m1", mode: "auto" });
+  });
+
+  test("sending feedback while waiting for plan approval posts mission message instead of restarting whole mission", async () => {
+    const pending = detail("running", {
+      inbox: [
+        {
+          id: "inbox-pa",
+          kind: "approval",
+          blocking: true,
+          payload: { gateId: "standard:plan:i0:g3", name: "plan_approval" },
+          status: "open",
+          answer: null,
+          createdAt: 1_700_000_000_000,
+          answeredAt: null,
+        },
+      ],
+      stages: [
+        { id: "standard:plan", kind: "plan", seq: 0, status: "gating", iteration: 0, checkpoint: null },
+        { id: "standard:implement", kind: "implement", seq: 1, status: "pending", iteration: 0, checkpoint: null },
+      ],
+    });
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], missions: [summary({ status: "running" })], settings: { projectId: "proj-1" } },
+      routes: {
+        "/mission/list": { missions: [summary({ status: "running" })] },
+        "/mission/detail": () => ({ mission: pending }),
+        "/mission/inbox/answer": () => ({ mission: detail("running", { inbox: [] }) }),
+      },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:nav-team");
+    await waitText(app, "给退款服务加对账");
+    await app.press("id:mission-open-m1");
+    await waitText(app, "计划待确认");
+    // Approval overlay covers the composer and provides its own feedback input.
+    expect(app.shows("id:approval-review-panel")).toBe(true);
+    await app.type("id:approval-panel-feedback", "不用写 README");
+    await app.press("id:mission-plan-reject");
+    await app.waitUntil(() => mock.count("/mission/inbox/answer") >= 1);
+    expect(mock.last("/mission/inbox/answer")!.body.id).toBe("m1");
+    expect(mock.last("/mission/inbox/answer")!.body.decision).toBe("fail");
+    expect(mock.last("/mission/inbox/answer")!.body.feedback).toBe("不用写 README");
+  });
+});
+
+describe("Approval detail review UX", () => {
+  test("approval covers composer, details render in right side panel, and panel follows task lifecycle", async () => {
+    let currentStatus = "running";
+    let inboxOpen = true;
+    const detailText = "完整实现要求：" + "这一段是模型的完整任务要求，不能被省略号截断。".repeat(2);
+    const makeDetail = () => detail(currentStatus, {
+      tasks: [
+        {
+          id: "T1", planVersion: 1, status: "ready", risk: "low", verifyLevel: 2, attempts: 0, branch: null, est: {},
+          card: { id: "T1", objective: detailText, kind: "feature", acIds: [], dependsOn: [], readScope: [], writeScope: ["src/a.ts"], contracts: {}, risk: "low", verifyLevel: 2, profile: "worker", est: {} },
+        },
+        {
+          id: "T2", planVersion: 1, status: "blocked", risk: "medium", verifyLevel: 3, attempts: 0, branch: null, est: {},
+          card: { id: "T2", objective: "第二条任务的完整说明", kind: "feature", acIds: [], dependsOn: ["T1"], readScope: [], writeScope: ["tests/a.test.ts"], contracts: {}, risk: "medium", verifyLevel: 3, profile: "worker", est: {} },
+        },
+      ],
+      inbox: inboxOpen
+        ? [{ id: "inbox-side", kind: "approval", blocking: true, payload: { gateId: "standard:plan:i0:g3", name: "plan_approval" }, status: "open", answer: null, createdAt: 1, answeredAt: null }]
+        : [],
+    });
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], missions: [summary({ status: "running" })], settings: { projectId: "proj-1" } },
+      routes: {
+        "/mission/list": { missions: [summary({ status: "running" })] },
+        "/mission/detail": () => ({ mission: makeDetail() }),
+        "/mission/inbox/answer": () => {
+          inboxOpen = false;
+          return { mission: makeDetail() };
+        },
+      },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:nav-team");
+    await waitText(app, "给退款服务加对账");
+    await app.press("id:mission-open-m1");
+
+    // Bottom approval panel + right side detail panel both open automatically.
+    await waitText(app, "计划待确认");
+    await app.waitUntil(() => app.shows("id:approval-detail-panel"));
+    expect(app.shows("id:approval-review-panel")).toBe(true);
+    expect(app.shows("id:mission-msg-composer-input")).toBe(true);
+
+    // Right panel contains full untruncated first task detail
+    await waitText(app, detailText);
+    expect(textIncludes(app, "src/a.ts")).toBe(true);
+
+    // Click second item in bottom list -> right panel updates
+    await app.press("id:approval-select-task-T2");
+    await waitText(app, "第二条任务的完整说明");
+    expect(textIncludes(app, "需在 T1 完成后执行")).toBe(true);
+    expect(textIncludes(app, "tests/a.test.ts")).toBe(true);
+
+    // Approve -> pending inbox clears -> side detail panel automatically closes (does NOT stay open).
+    await app.press("id:mission-plan-approve");
+    await app.waitUntil(() => !app.shows("id:approval-detail-panel"));
+    await app.waitUntil(() => !app.shows("id:approval-review-panel"));
+    expect(app.shows("id:approval-detail-panel")).toBe(false);
+  });
+
+  test("tool approval shows full command detail in the right side panel", async () => {
+    const longCmd = "python3 scripts/migrate.py --env=production --apply && echo done";
+    const pending = detail("running", {
+      inbox: [
+        {
+          id: "inbox-tool-1", kind: "tool_approval", blocking: true,
+          payload: { tool: "run_command", path: ".", summary: "执行命令 " + longCmd, detail: "$ " + longCmd + "\n工作目录：/tmp/work", attemptId: "T1-a1" },
+          status: "open", answer: null, createdAt: 1, answeredAt: null,
+        },
+      ],
+    });
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], missions: [summary({ status: "running" })], settings: { projectId: "proj-1" } },
+      routes: {
+        "/mission/list": { missions: [summary({ status: "running" })] },
+        "/mission/detail": () => ({ mission: pending }),
+      },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:nav-team");
+    await waitText(app, "给退款服务加对账");
+    await app.press("id:mission-open-m1");
+    await waitText(app, "审批详情");
+    await app.waitUntil(() => app.shows("id:approval-detail-panel"));
+    expect(textIncludes(app, "$ " + longCmd)).toBe(true);
+    expect(textIncludes(app, "工作目录：/tmp/work")).toBe(true);
+  });
+});
+
+describe("Mission deletion", () => {
+  test("deletes a non-running mission from sidebar with confirmation dialog and backend call", async () => {
+    const list = [
+      summary({ id: "done-m1", title: "已完成团队任务", status: "completed" }),
+      summary({ id: "done-m2", title: "另一个已完成任务", status: "failed" }),
+    ];
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], missions: list, settings: { projectId: "proj-1" } },
+      routes: {
+        "/mission/list": { missions: list },
+        "/mission/delete": { ok: true, deleted: true },
+      },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:nav-team");
+    await app.waitUntil(() => app.shows("id:mission-delete-done-m1"));
+    await app.press("id:mission-delete-done-m1");
+    await app.waitUntil(() => app.shows("id:delete-confirm"));
+    await app.press("id:delete-confirm");
+    await app.waitUntil(() => mock.count("/mission/delete") >= 1);
+    expect(mock.last("/mission/delete")!.body).toEqual({ id: "done-m1" });
+  });
+
+  test("blocks deleting a running mission and shows a notice instead", async () => {
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], missions: [summary({ id: "m-run", status: "running" })], settings: { projectId: "proj-1" } },
+      routes: { "/mission/list": { missions: [summary({ id: "m-run", status: "running" })] } },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:nav-team");
+    await app.waitUntil(() => textIncludes(app, "给退款服务加对账"));
+    expect(app.shows("id:mission-delete-m-run")).toBe(false);
   });
 });

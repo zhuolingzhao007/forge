@@ -1,9 +1,10 @@
-import { View } from "nsh";
+import { View, signal } from "nsh";
 import type { AppState } from "../../store";
 import type { PendingApproval, PendingPlan, PendingQuestion } from "../../types";
-import { ApprovalCard } from "./ApprovalCard";
-import { PlanApprovalCard } from "./PlanApprovalCard";
-import { QuestionCard } from "./QuestionCard";
+import { ApprovalReviewPanel } from "../timeline/ApprovalReviewPanel";
+import { Btn } from "../../ui/primitives";
+import { Text } from "nsh";
+import { Icon } from "ui-native";
 
 /**
  * Pending chat interactions (approval / ask_user question / plan approval) docked
@@ -12,6 +13,7 @@ import { QuestionCard } from "./QuestionCard";
  */
 export function PendingInteractionDock(props: { s: AppState }) {
   const s = props.s;
+  const collapsed = signal(false);
   const live = () => (s.live() ? s.live()! : null);
   const approval = () => (live()?.pendingApproval ?? null) as PendingApproval | null;
   const question = () => (live()?.pendingQuestion ?? null) as PendingQuestion | null;
@@ -19,37 +21,37 @@ export function PendingInteractionDock(props: { s: AppState }) {
   const any = () => approval() !== null || question() !== null || plan() !== null;
   return (
     <If when={any()}>
-      <View
-        class="absolute left-0 right-0 bottom-0 items-center"
-        style={{
-          paddingLeft: 16,
-          paddingRight: 16,
-          paddingBottom: 8,
-          pointerEvents: "box-none",
-          zIndex: 20,
-        }}
-      >
-        <View class="flex-col" style={{ width: "100%", maxWidth: 840, pointerEvents: "auto" }}>
-          <If when={approval() !== null}>
-            <ApprovalCard
-              pending={() => approval() as PendingApproval}
-              onDecide={(id, allow, remember) => void s.approve(id, allow, remember)}
-            />
-          </If>
-          <If when={question() !== null}>
-            <QuestionCard
-              question={() => question() as PendingQuestion}
-              onAnswer={(answer) => void s.answerQuestion((question() as PendingQuestion).id, answer)}
-            />
-          </If>
-          <If when={plan() !== null}>
-            <PlanApprovalCard
-              pending={() => plan() as PendingPlan}
-              onDecide={(id, approved, feedback) => void s.decidePlan(id, approved, feedback)}
-            />
-          </If>
+      <If when={collapsed()}>
+        <View class="flex-row justify-center py-2" style={{ flexShrink: 0 }}>
+          <Btn variant="primary" onPress={() => collapsed.set(false)} testID="chat-approval-reopen">
+            <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>有待确认操作 · 点击展开查看详情</Text>
+          </Btn>
         </View>
-      </View>
+      </If>
+      <If when={!collapsed()}>
+        <View
+          class="absolute left-0 right-0 bottom-0 items-center"
+          style={{
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingBottom: 10,
+            zIndex: 40,
+            pointerEvents: "auto",
+          }}
+          testID="chat-pending-overlay"
+        >
+          <View style={{ width: "100%", maxWidth: 880, minWidth: 0 }}>
+            <ApprovalReviewPanel
+              s={s}
+              chatPlan={() => ((s.live()?.pendingPlan ?? null) as PendingPlan | null)}
+              chatApproval={() => ((s.live()?.pendingApproval ?? null) as PendingApproval | null)}
+              chatQuestion={() => ((s.live()?.pendingQuestion ?? null) as import("../../types").PendingQuestion | null)}
+              onClose={() => collapsed.set(true)}
+              onSetConfirmMode={() => {}}
+            />
+          </View>
+        </View>
+      </If>
     </If>
   );
 }

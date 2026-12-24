@@ -14,6 +14,7 @@ pub(crate) struct UiSettings {
     pub(crate) thinking_level: Option<String>,
     pub(crate) sandbox_tier: Option<String>,
     pub(crate) onboarding_done: Option<bool>,
+    pub(crate) mission_confirm_mode: Option<String>,
 }
 
 pub(crate) fn settings_path(data_dir: &Path) -> PathBuf {
@@ -51,6 +52,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
     let thinking_level = s("thinkingLevel").filter(|v| valid_thinking_level(v));
     let sandbox_tier = s("sandboxTier").filter(|v| valid_sandbox_tier(v));
     let onboarding_done = v.get("onboardingDone").and_then(|x| x.as_bool());
+    let mission_confirm_mode = s("missionConfirmMode").filter(|m| matches!(m.as_str(), "auto" | "key" | "strict"));
     UiSettings {
         model: s("model"),
         project_id: s("projectId"),
@@ -60,6 +62,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
         thinking_level,
         sandbox_tier,
         onboarding_done,
+        mission_confirm_mode,
     }
 }
 
@@ -90,6 +93,9 @@ pub(crate) fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result
     if let Some(done) = settings.onboarding_done {
         obj.insert("onboardingDone".into(), json!(done));
     }
+    if let Some(mode) = &settings.mission_confirm_mode {
+        obj.insert("missionConfirmMode".into(), Value::String(mode.clone()));
+    }
     let path = settings_path(data_dir);
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, Value::Object(obj).to_string()).map_err(|e| e.to_string())?;
@@ -106,6 +112,7 @@ pub(crate) fn settings_json(settings: &UiSettings) -> Value {
         "thinkingLevel": settings.thinking_level.clone().filter(|v| valid_thinking_level(v)).unwrap_or_else(|| "medium".into()),
         "sandboxTier": settings.sandbox_tier.clone().filter(|v| valid_sandbox_tier(v)).unwrap_or_else(|| "workspace".into()),
         "onboardingDone": settings.onboarding_done.unwrap_or(false),
+        "missionConfirmMode": settings.mission_confirm_mode.clone().filter(|m| matches!(m.as_str(), "auto" | "key" | "strict")).unwrap_or_else(|| "key".into()),
     })
 }
 

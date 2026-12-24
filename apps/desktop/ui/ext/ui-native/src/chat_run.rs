@@ -222,6 +222,10 @@ pub(crate) async fn run_agent_background(
                                 state: "running".into(),
                                 duration_ms: 0,
                                 started_at_ms: now_ms(),
+                                output: String::new(),
+                                error: String::new(),
+                                diff: String::new(),
+                                path: String::new(),
                             });
                             l.status = format!("正在执行工具 {name}");
                         });
@@ -243,6 +247,11 @@ pub(crate) async fn run_agent_background(
                         let name = event_field(params, "name").to_string();
                         let ok = !params.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
                         let now = now_ms();
+                        let stored_result = forge
+                            .storage
+                            .tool_call_result_json(&run_id, &id)
+                            .ok()
+                            .flatten();
                         update_live(&run_id, |l| {
                             let idx = l
                                 .tools
@@ -253,6 +262,35 @@ pub(crate) async fn run_agent_background(
                                 let started = l.tools[idx].started_at_ms;
                                 l.tools[idx].state = if ok { "done" } else { "failed" }.into();
                                 l.tools[idx].duration_ms = (now - started).max(0) as u64;
+                                if let Some(raw) = &stored_result {
+                                    let parsed: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
+                                    let text = parsed
+                                        .get("content")
+                                        .and_then(|c| c.as_array())
+                                        .and_then(|a| a.iter().filter_map(|x| x.get("text").and_then(|t| t.as_str())).next())
+                                        .unwrap_or("");
+                                    l.tools[idx].output = truncate_chars(text, 1500);
+                                    l.tools[idx].error = parsed
+                                        .get("error")
+                                        .and_then(|e| e.get("message"))
+                                        .and_then(|m| m.as_str())
+                                        .unwrap_or("")
+                                        .to_string();
+                                    l.tools[idx].diff = parsed
+                                        .get("metadata")
+                                        .and_then(|m| m.get("diff"))
+                                        .and_then(|d| d.as_str())
+                                        .unwrap_or("")
+                                        .chars()
+                                        .take(4000)
+                                        .collect();
+                                    l.tools[idx].path = parsed
+                                        .get("metadata")
+                                        .and_then(|m| m.get("path"))
+                                        .and_then(|p| p.as_str())
+                                        .unwrap_or("")
+                                        .to_string();
+                                }
                             }
                             l.status = "模型正在处理…".into();
                         });

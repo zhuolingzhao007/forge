@@ -11,6 +11,7 @@ export type SettingsPatch = {
   showShortcutHints?: boolean;
   thinkingLevel?: string;
   sandboxTier?: string;
+  missionConfirmMode?: string;
   onboardingDone?: boolean;
 };
 
@@ -19,7 +20,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
   const {
     projects, runs, models, providers, settings, project, model, thinkingLevel, dataDir, appVersion, piDir, legacyPiDir,
     modelConfigError, backendOk, live, activeRuns, liveRuns, currentRun, turns, threadId, busy,
-    onboardingOpen, setNotice, resetThread,
+    onboardingOpen, setNotice, resetThread, missionConfirmMode,
   } = core;
   const mcpServers = signal<McpServerInfo[]>([]);
   const mcpError = signal("");
@@ -71,6 +72,8 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
         bootstrapped = true;
         model.set(nextSettings.model || "auto");
         thinkingLevel.set(nextSettings.thinkingLevel || "medium");
+        const cm = (nextSettings as Record<string, unknown>).missionConfirmMode;
+        if (cm === "auto" || cm === "strict" || cm === "key") missionConfirmMode.set(cm);
         if (nextSettings.theme === "light" || nextSettings.theme === "dark") {
           setColorScheme(nextSettings.theme);
         }

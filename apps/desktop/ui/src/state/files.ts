@@ -36,9 +36,12 @@ export function createFiles(core: StoreCore) {
     treeExpanded.set({});
   };
 
-  const selectInspectorTab = (tab: "overview" | "tree") => {
+  const selectInspectorTab = (tab: "overview" | "tree" | "approval") => {
     inspectorTab.set(tab);
     inspectorTabChosen.set(true);
+    if (tab === "approval") {
+      core.rightPanelClosed.update((m) => ({ ...m, chat: false }));
+    }
     if (tab === "tree") void loadProjectTree();
   };
 

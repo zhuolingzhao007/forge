@@ -350,6 +350,15 @@ pub enum MissionEvent {
         #[serde(default)]
         reason: Option<String>,
     },
+    MissionFollowUpStarted {
+        objective: String,
+    },
+    MissionFollowUpFailed {
+        reason: String,
+    },
+    PolicyUpdated {
+        policy: Value,
+    },
     AttemptTakeoverStarted {
         attempt_id: String,
     },
@@ -409,6 +418,9 @@ impl MissionEvent {
             MissionEvent::AttemptSteered { .. } => "human.steer",
             MissionEvent::MissionMessage { .. } => "mission.message",
             MissionEvent::MissionReopened { .. } => "mission.reopened",
+            MissionEvent::MissionFollowUpStarted { .. } => "mission.follow_up",
+            MissionEvent::MissionFollowUpFailed { .. } => "mission.follow_up_failed",
+            MissionEvent::PolicyUpdated { .. } => "mission.policy_updated",
             MissionEvent::AttemptTakeoverStarted { .. } => "human.takeover_started",
             MissionEvent::AttemptTakeoverEnded { .. } => "human.takeover_ended",
             MissionEvent::StageStarted { .. } => "stage.started",

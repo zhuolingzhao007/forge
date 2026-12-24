@@ -213,6 +213,11 @@ pub struct MissionState {
     pub findings: Vec<FindingState>,
     #[serde(default)]
     pub regression_tests: Vec<RegressionTestState>,
+    /// Set while an incremental follow-up is waiting for its planner to append new tasks.
+    #[serde(default)]
+    pub pending_followup: Option<String>,
+    #[serde(default)]
+    pub has_user_approved_plan: bool,
     #[serde(default)]
     pub fork_variant: Option<String>,
     #[serde(default)]
@@ -351,6 +356,21 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                 if let Some(a) = approval_policy { policy.insert("approvalPolicy".into(), serde_json::json!(a)); }
             }
         }
+        MissionEvent::MissionFollowUpStarted { objective } => {
+            state.status = STATUS_RUNNING.to_string();
+            state.pause_reason = None;
+            state.finished_at = None;
+            state.plan_version += 1;
+            state.pending_followup = Some(objective.clone());
+            // Keep the approved plan stage and merged tasks intact. Re-open implementation
+            // and subsequent stages in a fresh iteration once delta tasks are appended.
+            for stage in &mut state.stages {
+                if matches!(stage.kind.as_str(), "implement" | "verify" | "deliver") {
+                    stage.status = "pending".to_string();
+                    stage.iteration += 1;
+                }
+            }
+        }
         MissionEvent::MissionReopened { .. } => {
             state.status = STATUS_RUNNING.to_string();
             state.pause_reason = None;
@@ -364,6 +384,15 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
                     task.status = "stale".to_string();
                 }
             }
+        }
+        MissionEvent::PolicyUpdated { policy } => {
+            state.policy = policy.clone();
+        }
+        MissionEvent::MissionFollowUpFailed { reason } => {
+            state.status = "failed".to_string();
+            state.pause_reason = Some(reason.clone());
+            state.finished_at = Some(state.updated_at);
+            state.pending_followup = None;
         }
         MissionEvent::MissionCancelled { .. } => {
             state.status = STATUS_CANCELLED.to_string();
@@ -505,6 +534,18 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
             result,
             decided_by,
         } => {
+            if status == "passed" {
+                if let Some(gate) = state.gates.iter().find(|g| &g.id == gate_id) {
+                    if gate.name == "plan_approval" {
+                        let auto = result.as_ref().and_then(|r| r.get("autoApproved")).and_then(|v| v.as_bool()).unwrap_or(false)
+                            || result.as_ref().and_then(|r| r.get("autoApprovedByPolicy")).is_some()
+                            || result.as_ref().and_then(|r| r.get("revised")).and_then(|v| v.as_bool()).unwrap_or(false);
+                        if !auto {
+                            state.has_user_approved_plan = true;
+                        }
+                    }
+                }
+            }
             if let Some(gate) = state.gates.iter_mut().find(|g| &g.id == gate_id) {
                 if gate.status == "failed" {
                     gate.attempt += 1;
@@ -537,6 +578,10 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
             }
         }
         MissionEvent::TaskAdded { plan_version, task } => {
+            state.plan_version = (*plan_version).max(state.plan_version);
+            if state.pending_followup.is_some() && *plan_version >= state.plan_version {
+                state.pending_followup = None;
+            }
             let prior_attempts =
                 state.attempts.iter().filter(|a| a.task_id.as_deref() == Some(task.id.as_str())).count() as i64;
             if let Some(pos) = state.tasks.iter().position(|t| t.id == task.id) {

@@ -8,6 +8,7 @@ import { Btn, Chip } from "../../ui/primitives";
 import { PanelSection, RightPanel } from "./RightPanel";
 import { buildInspectorModel, type AcceptanceItem, type AttentionItem, type FileRow } from "./presenter";
 import { ProjectTree } from "./ProjectTree";
+import { ApprovalDetailPanel } from "./ApprovalDetailPanel";
 
 function FileRowView(props: { file: () => FileRow; selected: () => boolean; onPress: () => void }) {
   return (
@@ -159,10 +160,16 @@ export function TaskCockpit(props: { state: AppState }) {
     }
   });
 
-  const tabs = [
-    { id: "overview", label: "任务", testID: "inspector-tab-overview" },
-    { id: "tree", label: "项目目录", icon: "folder", testID: "inspector-tab-tree" },
-  ];
+  const tabs = () => {
+    const list = [
+      { id: "overview", label: "任务", testID: "inspector-tab-overview" },
+      { id: "tree", label: "项目目录", icon: "folder", testID: "inspector-tab-tree" },
+    ];
+    if (s.approvalDetailOpen() || s.inspectorTab() === "approval") {
+      list.push({ id: "approval", label: "审批", testID: "inspector-tab-approval" } as { id: string; label: string; testID: string; icon?: string });
+    }
+    return list;
+  };
   const page = () => "chat";
   const runIdForCost = () => s.selectedRun() || s.currentRun() || null;
   const totalsLine = () => {
@@ -184,15 +191,25 @@ export function TaskCockpit(props: { state: AppState }) {
   return (
     <RightPanel
       testID="right-panel-task"
-      tabs={tabs}
+      tabs={tabs()}
       activeTab={() => effectiveTab()}
       onTab={(id) => {
-        if (id === "overview" || id === "tree") s.selectInspectorTab(id);
+        if (id === "overview" || id === "tree" || id === "approval") s.selectInspectorTab(id as "overview" | "tree" | "approval");
       }}
       onClose={() => s.toggleRightPanel(page())}
       closeTestID="right-panel-close"
     >
-      <If when={effectiveTab() === "overview"}>
+      <If when={effectiveTab() === "approval"}>
+        <ApprovalDetailPanel
+          s={s}
+          onClose={() => {
+            s.approvalSideDismissed.set(true);
+            s.approvalDetailOpen.set(false);
+            s.selectInspectorTab("overview");
+          }}
+        />
+      </If>
+      <If when={effectiveTab() !== "approval" && effectiveTab() === "overview"}>
         <View class="flex-col">
           <If when={!model().hasRun}>
             <View class="flex-col items-center gap-2 px-4 py-8">

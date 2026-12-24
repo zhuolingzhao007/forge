@@ -97,6 +97,13 @@ impl PiRuntime {
             .map(|_| ())
     }
 
+    pub async fn steer(&self, session_id: &str, message: &str) -> Result<bool, RuntimeError> {
+        let value: serde_json::Value = self
+            .call("session.steer", serde_json::json!({"sessionId": session_id, "message": message}))
+            .await?;
+        Ok(value.get("steered").and_then(|v| v.as_bool()).unwrap_or(false))
+    }
+
     pub async fn close_session(&self, session_id: &str) -> Result<(), RuntimeError> {
         let params = SessionIdParams { session_id: session_id.into() };
         self.call::<serde_json::Value>("session.close", serde_json::to_value(params).unwrap())

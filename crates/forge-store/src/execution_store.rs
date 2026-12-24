@@ -401,12 +401,38 @@ impl Storage {
     }
 
     pub fn list_tool_calls(&self, run_id: &str) -> Result<Vec<ToolCallRecord>, StorageError> {
+        self.query_tool_calls("WHERE run_id=?1 ORDER BY created_at", params![run_id])
+    }
+
+    pub fn tool_calls_for_session(&self, session_id: &str) -> Result<Vec<ToolCallRecord>, StorageError> {
+        self.query_tool_calls(
+            "WHERE session_id=?1 ORDER BY created_at LIMIT 500",
+            params![session_id],
+        )
+    }
+
+    pub fn tool_call_result_json(&self, run_id: &str, tool_call_id: &str) -> Result<Option<String>, StorageError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT id, session_id, run_id, invocation_id, tool_call_id, name, arguments_json, result_json, success, duration_ms, created_at
-             FROM tool_calls WHERE run_id=?1 ORDER BY created_at",
-        )?;
-        let mapped = stmt.query_map(params![run_id], |row| {
+        conn.query_row(
+            "SELECT result_json FROM tool_calls WHERE run_id=?1 AND tool_call_id=?2 ORDER BY created_at DESC LIMIT 1",
+            params![run_id, tool_call_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    fn query_tool_calls(
+        &self,
+        clause: &str,
+        params_val: impl rusqlite::Params,
+    ) -> Result<Vec<ToolCallRecord>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let sql = format!(
+            "SELECT id, session_id, run_id, invocation_id, tool_call_id, name, arguments_json, result_json, success, duration_ms, created_at FROM tool_calls {clause}"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let mapped = stmt.query_map(params_val, |row| {
             Ok(ToolCallRecord {
                 id: row.get(0)?,
                 session_id: row.get(1)?,

@@ -93,9 +93,12 @@ export function createCore() {
   /** Right panels closed by the person, per page (absent = open). */
   const rightPanelClosed = signal<Record<string, boolean>>({});
   /** Right panel tab on chat/team: task cockpit or project file tree. */
-  const inspectorTab = signal<"overview" | "tree">("overview");
+  const inspectorTab = signal<"overview" | "tree" | "approval">("overview");
   /** Whether the person picked a tab explicitly (otherwise the default follows the state). */
   const inspectorTabChosen = signal(false);
+  const approvalDetailOpen = signal(false);
+  const approvalSideDismissed = signal(false);
+  const approvalDetailItem = signal<import("../lib/approvalReview").ReviewItem | null>(null);
   /** Workspace-relative file list for the project tree tab (null = not loaded yet). */
   const projectTree = signal<string[] | null>(null);
   const projectTreeBusy = signal(false);
@@ -122,6 +125,7 @@ export function createCore() {
   const verifyResult = signal<VerificationItem | null>(null);
   const expandedTools = signal<Record<string, boolean>>({});
   const pendingDelete = signal<TaskRow | null>(null);
+  const pendingDeleteMission = signal<MissionSummary | null>(null);
   const deleteBusy = signal(false);
   const deleteError = signal("");
   // Mission Control state (Mission 2.0)
@@ -130,6 +134,9 @@ export function createCore() {
   const missionDetail = signal<MissionDetail | null>(null);
   const missionEvents = signal<MissionEventItem[]>([]);
   const missionTrace = signal<MissionTraceItem[]>([]);
+  const missionConfirmMode = signal<"auto" | "key" | "strict">("key");
+  const missionAttemptTools = signal<Record<string, import("../types").UiTool[]>>({});
+  const missionAttemptToolsLoading = signal<Record<string, boolean>>({});
 
   let noticeTimer: number | undefined = undefined;
   const setNotice = (msg: string) => {
@@ -202,16 +209,17 @@ export function createCore() {
   };
 
 
+
   return {
     projects, runs, models, providers, settings, project, model, approvalPolicy, thinkingLevel, agent, draft, busy, currentRun, selectedRun,
     threadId, currentPrompt, turns, followUps, live, activeRuns, liveRuns, events, toolCalls, files, report, verification, plan, runMeta, usage, contextUsage,
     settingsOpen, onboardingOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav,
     rightPanelClosed, toggleRightPanel,
-    inspectorTab, inspectorTabChosen, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
+    inspectorTab, inspectorTabChosen, approvalDetailOpen, approvalSideDismissed, approvalDetailItem, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
     reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, taskAlerts, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
-    pendingDelete, deleteBusy, deleteError,
-    missions, selectedMissionId, missionDetail, missionEvents, missionTrace,
+    pendingDelete, pendingDeleteMission, deleteBusy, deleteError,
+    missions, selectedMissionId, missionDetail, missionEvents, missionTrace, missionConfirmMode, missionAttemptTools, missionAttemptToolsLoading,
     setNotice, anyBusy, modelSpec, filteredTasks, unifiedTasks, clearRunDetail, clearRunState, resetThread, applyDetail,
   };
 }

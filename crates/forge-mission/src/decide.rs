@@ -110,6 +110,12 @@ pub enum Command {
         thinking_level: Option<String>,
         approval_policy: Option<String>,
     },
+    FailFollowUp {
+        reason: String,
+    },
+    SetConfirmMode {
+        mode: String,
+    },
     PostBlackboard {
         kind: String,
         key: String,
@@ -156,6 +162,20 @@ fn non_null(v: Value) -> Value {
 
 pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<MissionEvent>, String> {
     match cmd {
+        Command::FailFollowUp { reason } => Ok(vec![MissionEvent::MissionFollowUpFailed {
+            reason: reason.clone(),
+        }]),
+        Command::SetConfirmMode { mode } => {
+            if !matches!(mode.as_str(), "auto" | "key" | "strict") {
+                return Err(format!("invalid confirm mode: {mode}"));
+            }
+            let s = state.ok_or_else(|| "mission not found".to_string())?;
+            let mut policy = s.policy.clone();
+            if let Some(obj) = policy.as_object_mut() {
+                obj.insert("confirmMode".into(), json!(mode));
+            }
+            Ok(vec![MissionEvent::PolicyUpdated { policy }])
+        }
         Command::Create {
             project_id,
             title,
@@ -321,10 +341,54 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                     }
                 }
                 "paused" | "cancelled" => events.push(MissionEvent::MissionResumed),
-                "completed" | "failed" => events.push(MissionEvent::MissionReopened {
-                    reason: Some("user follow-up".into()),
+                "running" if s.stages.iter().any(|st| st.kind == "plan" && (st.status == "gating" || st.status == "running")) =>
+                {
+                    let in_human_plan_gate = s.gates.iter().any(|g| {
+                        matches!(g.status.as_str(), "waiting_human" | "waiting_review")
+                            && s.stages.iter().any(|st| st.id == g.stage_id && st.kind == "plan")
+                    });
+                    if in_human_plan_gate {
+                        // User gave plan revision feedback during approval: answer that gate
+                        // and reopen planning with the feedback included.
+                        for item in &s.inbox {
+                            if item.status == "open" {
+                                if let Some(gid) = item.payload.get("gateId").and_then(|v| v.as_str()) {
+                                    if let Some(g) = s.gates.iter().find(|g| g.id == gid && g.status == "waiting_human") {
+                                        events.push(MissionEvent::GateFinished {
+                                            gate_id: g.id.clone(),
+                                            status: "passed".to_string(),
+                                            result: Some(json!({"revisedByMessage": true})),
+                                            decided_by: Some("user".into()),
+                                        });
+                                    }
+                                }
+                            }
+                            if item.status == "open" {
+                                events.push(MissionEvent::InboxAnswered {
+                                    item_id: item.id.clone(),
+                                    answer: json!({"decision": "feedback", "feedback": text}),
+                                });
+                            }
+                        }
+                        if let Some(pstage) = s.stages.iter().find(|st| st.kind == "plan") {
+                            events.push(MissionEvent::MissionRolledBack {
+                                target_stage_id: pstage.id.clone(),
+                                reason: Some(format!("根据补充意见调整计划：{text}")),
+                            });
+                        }
+                    }
+                }
+                "completed" | "failed" => events.push(MissionEvent::MissionFollowUpStarted {
+                    objective: text.to_string(),
                 }),
-                "running" => {}
+                "running" => {
+                    for a in s.attempts.iter().filter(|a| matches!(a.status.as_str(), "queued" | "running")) {
+                        events.push(MissionEvent::AttemptSteered {
+                            attempt_id: a.id.clone(),
+                            message: text.to_string(),
+                        });
+                    }
+                }
                 other => return Err(format!("cannot send message in status {other}")),
             }
             Ok(events)
@@ -367,10 +431,87 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
                     gate_id, gate.status
                 ));
             }
+            let decision_lower = decision.to_ascii_lowercase();
+            let is_revise_feedback = decision_lower.starts_with("feedback");
+            if is_revise_feedback && gate.name == "plan_approval" {
+                // Rejecting a plan with feedback revises it instead of failing the mission.
+                let feedback = result
+                    .as_ref()
+                    .and_then(|r| r.get("feedback").and_then(|v| v.as_str()))
+                    .unwrap_or("请调整计划")
+                    .trim()
+                    .to_string();
+                let mut events = vec![
+                    MissionEvent::GateFinished {
+                        gate_id: gate_id.to_string(),
+                        status: "passed".to_string(),
+                        result: Some(json!({"revised": true, "feedback": feedback})),
+                        decided_by: Some(decided_by.clone()),
+                    },
+                    MissionEvent::MissionMessage {
+                        text: format!("对计划方案的修改意见：{feedback}"),
+                        model: None,
+                        thinking_level: None,
+                        approval_policy: None,
+                    },
+                    MissionEvent::MissionRolledBack {
+                        target_stage_id: gate.stage_id.clone(),
+                        reason: Some(format!("用户调整计划：{feedback}")),
+                    },
+                ];
+                for item in &s.inbox {
+                    if item.status == "open"
+                        && item.payload.get("gateId").and_then(|v| v.as_str()) == Some(gate_id.as_str())
+                    {
+                        events.push(MissionEvent::InboxAnswered {
+                            item_id: item.id.clone(),
+                            answer: json!({"decision": "feedback", "feedback": feedback}),
+                        });
+                    }
+                }
+                // Rollback marks gates of this stage stale and reopens plan with iteration + 1.
+                return Ok(events);
+            }
             let passed = matches!(
                 decision.as_str(),
                 "pass" | "passed" | "approve" | "approved"
             );
+            if !passed && gate.name == "plan_approval" {
+                let feedback = result
+                    .as_ref()
+                    .and_then(|r| r.get("feedback").and_then(|v| v.as_str()))
+                    .filter(|f| !f.trim().is_empty())
+                    .unwrap_or("用户希望调整计划");
+                let mut events = vec![
+                    MissionEvent::GateFinished {
+                        gate_id: gate_id.to_string(),
+                        status: "passed".to_string(),
+                        result: Some(json!({"revised": true, "feedback": feedback})),
+                        decided_by: Some(decided_by.clone()),
+                    },
+                    MissionEvent::MissionMessage {
+                        text: format!("对计划方案的修改意见：{feedback}"),
+                        model: None,
+                        thinking_level: None,
+                        approval_policy: None,
+                    },
+                    MissionEvent::MissionRolledBack {
+                        target_stage_id: gate.stage_id.clone(),
+                        reason: Some(format!("用户调整计划：{feedback}")),
+                    },
+                ];
+                for item in &s.inbox {
+                    if item.status == "open"
+                        && item.payload.get("gateId").and_then(|v| v.as_str()) == Some(gate_id.as_str())
+                    {
+                        events.push(MissionEvent::InboxAnswered {
+                            item_id: item.id.clone(),
+                            answer: json!({"decision": "feedback", "feedback": feedback}),
+                        });
+                    }
+                }
+                return Ok(events);
+            }
             let mut events = vec![MissionEvent::GateFinished {
                 gate_id: gate_id.clone(),
                 status: if passed { "passed" } else { "failed" }.to_string(),
@@ -502,12 +643,73 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
             if is_terminal(&s.status) {
                 return Err(format!("mission already {}", s.status));
             }
+            let is_delta = s.pending_followup.is_some()
+                || (!s.tasks.is_empty()
+                    && s.tasks.iter().all(|t| t.status == "merged")
+                    && s.tasks.iter().any(|t| t.plan_version < *plan_version));
             let existing: Vec<String> = s
                 .tasks
                 .iter()
                 .filter(|t| t.status != "stale")
                 .map(|t| t.id.clone())
                 .collect();
+            if is_delta {
+                // Remap model-generated ids (T1, T2...) to fresh ids so existing merged
+                // tasks are never overwritten by an incremental follow-up.
+                let max_num = existing
+                    .iter()
+                    .filter_map(|id| id.trim_start_matches('T').parse::<i64>().ok())
+                    .max()
+                    .unwrap_or(0);
+                let mut next_num = max_num.max(0) + 1;
+                let mut map = std::collections::HashMap::new();
+                for task in tasks.iter() {
+                    while existing.iter().any(|id| id == &format!("T{next_num}"))
+                        || map.values().any(|id| id == &format!("T{next_num}"))
+                    {
+                        next_num += 1;
+                    }
+                    let fresh = format!("T{next_num}");
+                    next_num += 1;
+                    map.insert(task.id.clone(), fresh);
+                }
+                let merged_ids: Vec<String> = s
+                    .tasks
+                    .iter()
+                    .filter(|t| t.status == "merged")
+                    .map(|t| t.id.clone())
+                    .collect();
+                let remapped: Vec<TaskCard> = tasks
+                    .iter()
+                    .map(|t| {
+                        let mut c = t.clone();
+                        let old_id = c.id.clone();
+                        c.id = map.get(&old_id).cloned().unwrap_or(old_id);
+                        let mut deps = Vec::new();
+                        for d in t.depends_on.iter() {
+                            if let Some(nd) = map.get(d) {
+                                if nd != &c.id && !deps.contains(nd) {
+                                    deps.push(nd.clone());
+                                }
+                            } else if merged_ids.contains(d) && !deps.contains(d) {
+                                deps.push(d.clone());
+                            }
+                        }
+                        c.depends_on = deps;
+                        c
+                    })
+                    .collect();
+                let locked = scheduler::locked_patterns(s);
+                scheduler::validate_plan(&remapped, &existing, &locked)?;
+                let effective_version = (*plan_version).max(s.plan_version).max(1);
+                return Ok(remapped
+                    .into_iter()
+                    .map(|task| MissionEvent::TaskAdded {
+                        plan_version: effective_version,
+                        task,
+                    })
+                    .collect());
+            }
             let locked = scheduler::locked_patterns(s);
             scheduler::validate_plan(tasks, &existing, &locked)?;
             Ok(tasks

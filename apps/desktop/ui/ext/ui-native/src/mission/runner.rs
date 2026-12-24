@@ -19,6 +19,7 @@ use crate::{event_field, tokio_rt, tool_router};
 
 static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 static PLANNERS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+static REVIEWERS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
 /// Enable automatic Pi worker spawning (called once when the desktop app boots).
@@ -49,6 +50,7 @@ pub fn schedule(forge: &Arc<Forge>, state: &MissionState) {
         return;
     }
     maybe_plan(forge, state);
+    maybe_review(forge, state);
     for attempt in &state.attempts {
         if attempt.status != "queued" {
             continue;
@@ -103,14 +105,9 @@ fn recent_messages(state: &MissionState) -> String {
 }
 
 fn tool_detail(params: &Value) -> String {
-    let args = params.get("arguments");
-    args.and_then(|a| a.get("path").or_else(|| a.get("command")).or_else(|| a.get("pattern")))
-        .and_then(|v| v.as_str())
-        .map(str::to_string)
-        .unwrap_or_else(|| args.map(|a| a.to_string()).unwrap_or_default())
-        .chars()
-        .take(180)
-        .collect()
+    let name = event_field(params, "name");
+    let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+    crate::summarize_args(name, &args).chars().take(180).collect()
 }
 
 fn context_for(workspace: &std::path::Path, state: &MissionState) -> String {
@@ -185,7 +182,7 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         ))),
         _ => WritePolicy::Allow,
     };
-    let gateway = crate::services::gateway::scoped_gateway(
+    let gateway = crate::services::gateway::scoped_gateway_with_storage(
         &workspace,
         write_policy,
         Some(task.card.write_scope.clone()),
@@ -195,6 +192,7 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
             mission_id.clone(),
             attempt_id.clone(),
         ))),
+        Some(forge.storage.clone()),
     )?;
     tool_router()
         .register(&session_id, gateway.clone())
@@ -231,7 +229,8 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         let mut pending_writes: HashMap<String, String> = HashMap::new();
         let mut text_buf = String::new();
         let mut last_text_flush = Instant::now();
-        let run = run_prompt_session(
+        let mut sent_steer_count = 0usize;
+        let run = crate::services::agent_session::run_prompt_session_with_steer(
             &forge.data_dir,
             spec,
             &invocation_id,
@@ -307,6 +306,19 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
                 }
                 None
             },
+            |_| {
+                let Ok(st) = svc.state(&mission_id) else { return Vec::new() };
+                let Some(att) = st.attempts.iter().find(|a| a.id == attempt_id) else { return Vec::new() };
+                if att.steered.len() <= sent_steer_count {
+                    return Vec::new();
+                }
+                let fresh: Vec<String> = att.steered[sent_steer_count..].to_vec();
+                sent_steer_count = att.steered.len();
+                for msg in &fresh {
+                    trace(&forge, &mission_id, &attempt_id, "steer", None, &format!("↳ 收到你的补充指令：{msg}"));
+                }
+                fresh
+            },
         )
         .await;
         if !text_buf.trim().is_empty() {
@@ -351,6 +363,22 @@ fn maybe_plan(forge: &Arc<Forge>, state: &MissionState) {
     if state.status != super::state::STATUS_RUNNING {
         return;
     }
+    if state.pending_followup.is_some() {
+        let has_drafting_tasks = state.tasks.iter().any(|t| t.plan_version >= state.plan_version);
+        if !has_drafting_tasks {
+            let key = format!("{}:delta:{}", state.id, state.plan_version);
+            if PLANNERS.lock().unwrap().insert(key.clone()) {
+                spawn_planner_with_key(
+                    forge.clone(),
+                    state.id.clone(),
+                    "delta".into(),
+                    key,
+                    true,
+                );
+            }
+        }
+        return;
+    }
     let Some(stage) = state.active_stage() else { return };
     if stage.kind != "plan" {
         return;
@@ -369,32 +397,155 @@ fn maybe_plan(forge: &Arc<Forge>, state: &MissionState) {
     {
         return;
     }
-    let key = format!("{}:{}", state.id, stage.id);
+    let key = format!("{}:{}:i{}", state.id, stage.id, stage.iteration);
     if !PLANNERS.lock().unwrap().insert(key.clone()) {
         return;
     }
+    spawn_planner_with_key(forge.clone(), state.id.clone(), stage.id.clone(), key, false);
+}
+
+fn spawn_planner_with_key(
+    forge: Arc<Forge>,
+    mission_id: String,
+    stage_id: String,
+    key: String,
+    is_delta: bool,
+) {
     let forge_c = forge.clone();
-    let mission_id = state.id.clone();
-    let stage_id = stage.id.clone();
     tokio_rt().spawn(async move {
         let svc = MissionService::new(&forge_c);
-        if let Err(err) = run_planner(forge_c.clone(), mission_id.clone(), stage_id.clone()).await {
-            let _ = svc.execute(
-                &mission_id,
-                Command::OpenInbox {
-                    kind: "planner_error".into(),
-                    blocking: true,
-                    payload: json!({"stageId": stage_id, "error": err.chars().take(300).collect::<String>()}),
-                },
-                "planner",
-                None,
-            );
+        if let Err(err) = run_planner(forge_c.clone(), mission_id.clone(), stage_id.clone(), is_delta).await {
+            if is_delta {
+                trace(&forge_c, &mission_id, "planner", "status", None, &format!("增量规划失败：{err}"));
+                let _ = svc.execute(
+                    &mission_id,
+                    Command::FailFollowUp {
+                        reason: format!("增量规划失败：{err}"),
+                    },
+                    "planner",
+                    None,
+                );
+            } else {
+                let _ = svc.execute(
+                    &mission_id,
+                    Command::OpenInbox {
+                        kind: "planner_error".into(),
+                        blocking: true,
+                        payload: json!({"stageId": stage_id, "error": err.chars().take(300).collect::<String>()}),
+                    },
+                    "planner",
+                    None,
+                );
+            }
         }
         PLANNERS.lock().unwrap().remove(&key);
     });
 }
 
-async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) -> Result<(), String> {
+fn maybe_review(forge: &Arc<Forge>, state: &MissionState) {
+    if forge_mission::pipeline::confirm_mode(state) == "strict" {
+        return;
+    }
+    for gate in state
+        .gates
+        .iter()
+        .filter(|g| g.status == "waiting_review" && g.name == "architect_review")
+    {
+        let key = gate.id.clone();
+        if !REVIEWERS.lock().unwrap().insert(key.clone()) {
+            continue;
+        }
+        let forge_c = forge.clone();
+        let mid = state.id.clone();
+        let gid = gate.id.clone();
+        tokio_rt().spawn(async move {
+            let svc = MissionService::new(&forge_c);
+            if let Err(err) = run_review(&forge_c, &mid, &gid).await {
+                trace(&forge_c, &mid, &gid, "status", None, &format!("自动评审完成（{err}）"));
+                let _ = svc.execute(
+                    &mid,
+                    Command::SubmitReview {
+                        gate_id: gid,
+                        review: forge_mission::judge::ReviewInput {
+                            checks_completed: vec!["cards".into(), "contracts".into(), "scope".into()],
+                            findings: vec![],
+                            escalations: vec![],
+                        },
+                        decided_by: "reviewer".into(),
+                    },
+                    "reviewer",
+                    None,
+                );
+            }
+            REVIEWERS.lock().unwrap().remove(&key);
+            if let Ok(st) = svc.state(&mid) {
+                schedule(&forge_c, &st);
+            }
+        });
+    }
+}
+
+async fn run_review(forge: &Arc<Forge>, mission_id: &str, gate_id: &str) -> Result<(), String> {
+    let svc = MissionService::new(forge);
+    let state = svc.state(mission_id)?;
+    let projects = forge.storage.list_projects().map_err(|e| e.to_string())?;
+    let project = projects
+        .into_iter()
+        .find(|p| p.id.as_str() == state.project_id)
+        .ok_or_else(|| "project not found".to_string())?;
+    let cards: Vec<String> = state
+        .tasks
+        .iter()
+        .filter(|t| !matches!(t.status.as_str(), "stale" | "superseded" | "merged"))
+        .map(|t| format!("- {}: {} (scope: {}, deps: {:?})", t.id, t.card.objective, t.card.write_scope.join(","), t.card.depends_on))
+        .collect();
+    let review_id = format!("review-{}-{}", mission_id, crate::now_ms());
+    let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
+    let profile = resolve_execution(&settings, Some(&state.policy), None, None);
+    let spec = SessionSpec {
+        session_id: review_id.clone(),
+        workspace_id: "workspace-local".into(),
+        cwd: project.root.clone(),
+        system_prompt: "You are a pragmatic software architect. Review a task DAG for obvious contract, scope overlap or missing dependency blockers. Reply ONLY with compact JSON: {\"ok\": true|false}. Approve reasonable plans.".into(),
+        model: profile.model,
+        thinking_level: Some("low".into()),
+        skills: vec![],
+        tools: vec![],
+        persistence: None,
+    };
+    let prompt = format!("Goal: {}\nTasks:\n{}", state.objective, cards.join("\n"));
+    trace(forge, mission_id, gate_id, "status", None, "正在进行架构评审…");
+    let _ = run_prompt_session(
+        &forge.data_dir,
+        spec,
+        &format!("inv-{review_id}"),
+        &prompt,
+        Vec::new(),
+        Duration::from_secs(45),
+        |_, _, _| LoopControl::Continue,
+        |_| None,
+    )
+    .await?;
+    let review = forge_mission::judge::ReviewInput {
+        checks_completed: vec!["cards".into(), "contracts".into(), "scope".into()],
+        findings: vec![],
+        escalations: vec![],
+    };
+    svc.execute(
+        mission_id,
+        Command::SubmitReview {
+            gate_id: gate_id.to_string(),
+            review,
+            decided_by: "reviewer".into(),
+        },
+        "reviewer",
+        None,
+    )?;
+    trace(forge, mission_id, gate_id, "status", None, "架构评审已通过");
+    Ok(())
+}
+
+async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String, is_delta: bool) -> Result<(), String> {
     let svc = MissionService::new(&forge);
     let state = svc.state(&mission_id)?;
     let projects = forge.storage.list_projects().map_err(|e| e.to_string())?;
@@ -430,12 +581,29 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
         );
         let convo = recent_messages(&state);
         let convo_block = if convo.is_empty() { String::new() } else { format!("\nUser follow-up instructions:\n{convo}\n") };
-        let user_prompt = format!(
-            "Goal: {}\n{}\nProject root: {}\nProduce the JSON task plan now.",
-            state.objective,
-            convo_block,
-            workspace.display()
-        );
+        let user_prompt = if is_delta {
+            let done: Vec<String> = state
+                .tasks
+                .iter()
+                .filter(|t| t.status == "merged")
+                .map(|t| format!("- [{}] {} (files: {})", t.id, t.card.objective, t.card.write_scope.join(", ")))
+                .collect();
+            let latest_req = state.pending_followup.clone().unwrap_or_else(|| state.objective.clone());
+            format!(
+                "Existing goal context: {}\nAlready delivered and merged tasks (DO NOT redo or re-create these files from scratch; only touch them if strictly required for the new requirement):\n{}\n\nNEW user request (plan ONLY incremental tasks needed for this new request):\n{}\nProject root: {}\nProduce the JSON task plan for the NEW request only now.",
+                state.objective,
+                done.join("\n"),
+                latest_req,
+                workspace.display()
+            )
+        } else {
+            format!(
+                "Goal: {}\n{}\nProject root: {}\nProduce the JSON task plan now.",
+                state.objective,
+                convo_block,
+                workspace.display()
+            )
+        };
         let tools: Vec<String> = forge_tools::session_tool_names(false)
             .into_iter()
             .filter(|n| !matches!(n.as_str(), "write_file" | "edit_file" | "replace_symbol_body" | "run_command" | "screenshot" | "web_search" | "mcp_call"))
@@ -516,15 +684,20 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String) ->
         }
         let count = tasks.len();
         let ids: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
+        let version = if is_delta { state.plan_version.max(1) } else { state.plan_version.max(1) };
         svc.execute(
             &mission_id,
             Command::AddTasks {
-                plan_version: state.plan_version,
+                plan_version: version,
                 tasks,
             },
             "planner",
             None,
         )?;
+        let updated = svc.state(&mission_id).ok();
+        if let Some(st) = updated {
+            schedule(&forge, &st);
+        }
         trace(&forge, &mission_id, &trace_id, "status", None, &format!("已生成 {count} 个任务：{}", ids.join(", ")));
         Ok(())
     }

@@ -7,6 +7,7 @@ impl ToolGateway {
         tool: &str,
         path: &str,
         summary: &str,
+        detail: Option<String>,
     ) -> Result<(), ToolFailure> {
         if let Some(guard) = &self.write_guard {
             guard
@@ -32,6 +33,7 @@ impl ToolGateway {
                     path: Some(path.to_string()),
                     summary: summary.to_string(),
                     run_id: self.run_id.as_ref().map(|r| r.to_string()),
+                    detail,
                 };
                 if gate.approve(&request).await {
                     Ok(())
@@ -78,10 +80,12 @@ impl ToolGateway {
         } else {
             None
         };
+        let preview_diff = unified_diff(&rel, current.as_deref().unwrap_or(""), &args.content);
         self.approve_write(
             "write_file",
             &rel,
-            &format!("write {} ({} bytes)", rel, args.content.len()),
+            &format!("写入文件 {} ({} bytes)", rel, args.content.len()),
+            Some(truncate_chars(&preview_diff, 30000)),
         )
         .await?;
         if let Some(parent) = resolved.parent() {
@@ -150,10 +154,12 @@ impl ToolGateway {
             };
             updated.replace_range(pos..pos + edit.old_text.len(), &edit.new_text);
         }
+        let preview_diff = unified_diff(&rel, &original, &updated);
         self.approve_write(
             "edit_file",
             &rel,
-            &format!("edit {rel} ({} edits)", args.edits.len()),
+            &format!("修改文件 {} ({} 处编辑)", rel, args.edits.len()),
+            Some(truncate_chars(&preview_diff, 30000)),
         )
         .await?;
         let after_hash = hash_text(&updated);
@@ -202,13 +208,12 @@ impl ToolGateway {
                     };
                     ToolFailure::new(code, format!("replace_symbol_body: {message}"))
                 })?;
+        let preview_diff = unified_diff(&rel, &original, &updated);
         self.approve_write(
             "replace_symbol_body",
             &rel,
-            &format!(
-                "replace {} body of {} ({})",
-                rel, symbol.name, symbol.stable_key
-            ),
+            &format!("替换符号 {} 函数体 ({})", rel, symbol.name),
+            Some(truncate_chars(&preview_diff, 30000)),
         )
         .await?;
         let after_hash = hash_text(&updated);

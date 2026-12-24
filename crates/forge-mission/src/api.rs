@@ -125,6 +125,50 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             Ok(json!({ "events": events }))
         }
         "/mission/start" => run_command(&svc, p, Command::Start),
+        "/mission/confirm-mode" => {
+            let mode = str_field(p, "mode")?;
+            let id = id_field(p)?;
+            let mut state = run_command(&svc, p, Command::SetConfirmMode { mode: mode.clone() })?;
+            if mode != "strict" {
+                let current_state = svc.state(&id)?;
+                let to_pass: Vec<String> = current_state
+                    .gates
+                    .iter()
+                    .filter(|g| g.status == "waiting_human")
+                    .filter(|g| {
+                        let stage_kind = current_state
+                            .stages
+                            .iter()
+                            .find(|st| st.id == g.stage_id)
+                            .map(|st| st.kind.as_str())
+                            .unwrap_or("");
+                        super::pipeline::auto_pass_human_gate(&current_state, stage_kind, &g.name)
+                    })
+                    .map(|g| g.id.clone())
+                    .collect();
+                if !to_pass.is_empty() {
+                    for gid in to_pass {
+                        if let Ok(next) = svc.execute(
+                            &id,
+                            Command::DecideGate {
+                                gate_id: gid,
+                                decision: "pass".to_string(),
+                                result: Some(json!({"autoApprovedByPolicy": mode})),
+                                decided_by: "policy".to_string(),
+                            },
+                            "policy",
+                            None,
+                        ) {
+                            state = json!({ "mission": next });
+                        }
+                    }
+                    let next_state = svc.state(&id)?;
+                    super::auto_schedule(svc.forge(), &next_state);
+                    state = json!({ "mission": next_state });
+                }
+            }
+            Ok(state)
+        }
         "/mission/pause" => {
             let reason = p.get("reason").and_then(|v| v.as_str()).map(str::to_string);
             run_command(&svc, p, Command::Pause { reason })
@@ -606,13 +650,18 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
                     .and_then(|v| v.as_str())
                     .unwrap_or("user")
                     .to_string();
+                let result = p
+                    .get("feedback")
+                    .and_then(|v| v.as_str())
+                    .filter(|f| !f.trim().is_empty())
+                    .map(|f| json!({"feedback": f}));
                 return run_command(
                     &svc,
                     p,
                     Command::DecideGate {
                         gate_id: gate_id.to_string(),
                         decision,
-                        result: None,
+                        result,
                         decided_by,
                     },
                 );

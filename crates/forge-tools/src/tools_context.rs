@@ -432,7 +432,7 @@ impl ToolGateway {
         } else {
             format!("purge context source \"{}\" in {scope}", source.unwrap_or(""))
         };
-        self.approve_write("ctx_purge", ".", &summary).await?;
+        self.approve_write("ctx_purge", ".", &summary, None).await?;
         let (sources, chunks) = storage
             .purge_context_sources(&scope, source, all)
             .map_err(|e| ToolFailure::new("STORE_ERROR", e.to_string()))?;
@@ -576,7 +576,7 @@ impl ToolGateway {
             total_bytes,
             truncate_chars(&command_preview, 240)
         );
-        self.approve_write("ctx_batch", ".", &summary).await?;
+        self.approve_write("ctx_batch", ".", &summary, None).await?;
 
         let mut sources: Vec<ContextSourceRecord> = Vec::new();
         let mut exit_summary: Vec<Value> = Vec::new();

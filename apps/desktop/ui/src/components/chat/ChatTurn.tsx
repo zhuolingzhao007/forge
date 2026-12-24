@@ -15,7 +15,7 @@ import { DiffCard, VerificationCard } from "../../ui/cards";
 import { CopyButton } from "../../ui/copy";
 import { Btn, Chip, inputClass } from "../../ui/primitives";
 import { PlanCard } from "./PlanCard";
-import { TurnBlockView } from "./TurnBlock";
+import { FlowBlocks } from "../timeline/FlowBlocks";
 
 /** One user/agent turn in the conversation thread. */
 export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
@@ -170,25 +170,31 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
             </View>
           </If>
 
-          <Each of={blocks()} key={(block, index) => t().id + ":block:" + index}>
-            {(block, index) => (
-              <TurnBlockView
-                turnId={() => t().id}
-                block={block}
-                index={index}
-                last={() => index() === blocks().length - 1}
-                running={running}
-                expanded={expanded}
-                onExpandedChange={setExpanded}
-              />
-            )}
-          </Each>
+          <FlowBlocks
+            scope={() => t().id}
+            blocks={blocks}
+            running={running}
+            expanded={expanded}
+            onExpandedChange={setExpanded}
+          />
 
           <If when={t().plan !== null}>
             <PlanCard
               plan={() => t().plan as RunPlan}
               onRunTeam={() => s.createMissionFromPlan((t().plan as RunPlan)?.plan?.objective || t().prompt || "")}
             />
+          </If>
+
+          <If when={!running() && !error() && (t().changes.length > 0 || t().verification !== null)}>
+            <View class="flex-row items-center gap-2 pt-1 mt-1">
+              <View class="text-success">
+                <Icon name="circle-check" size={14} />
+              </View>
+              <Text class="text-[13px] text-foreground" style={{ fontWeight: 650 }}>交付成果</Text>
+              <Text class="text-[11.5px] text-muted-foreground flex-1">
+                {t().changes.length > 0 ? `${t().changes.length} 个文件已修改` : "已完成"}
+              </Text>
+            </View>
           </If>
 
           <If when={t().changes.length > 0}>

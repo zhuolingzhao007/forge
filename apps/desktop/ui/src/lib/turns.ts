@@ -92,12 +92,12 @@ export function uiToolFromLive(tool: LiveTool, index: number): UiTool {
     key: tool.id || tool.name + "-" + index,
     name: tool.name,
     arg: tool.arg,
-    path: "",
+    path: tool.path || "",
     state: tool.state,
     durationMs: tool.durationMs,
-    output: "",
-    diff: "",
-    error: "",
+    output: tool.output || "",
+    diff: tool.diff || "",
+    error: tool.error || "",
   };
 }
 

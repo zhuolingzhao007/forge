@@ -8,3 +8,6 @@ pub mod runner;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod live_e2e_tests;

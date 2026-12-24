@@ -89,6 +89,7 @@ export function Composer(props: {
   locked: () => boolean;
   attachments: ComposerAttachmentSource;
   idPrefix?: string;
+  extraFooterActions?: () => import("nsh").JSX.Element;
 }) {
   const s = props.s;
   const prefix = () => props.idPrefix || "";
@@ -540,6 +541,9 @@ export function Composer(props: {
               <Text class="text-[11px] text-faint whitespace-nowrap">
                 {props.busy() && props.onQueue ? "Enter 追问排队 · Shift+Enter 换行" : "Enter 发送 · Shift+Enter 换行"}
               </Text>
+            </If>
+            <If when={!!props.extraFooterActions}>
+              {props.extraFooterActions ? props.extraFooterActions() : null}
             </If>
             <If when={props.busy()}>
               <If when={canQueue()}>

@@ -12,6 +12,7 @@ Transport: UTF-8 NDJSON, one JSON-RPC 2.0 message per line. stdout is protocol-o
 | `models.list` | `{}` | `[{provider, id}]` |
 | `session.create` | `{sessionId, workspaceId, cwd, systemPrompt, model?, thinkingLevel?, skills?, tools}` | `{sessionId, model}` |
 | `session.prompt` | `{sessionId, invocationId, message, images?: [{data, mimeType}]}` | `{accepted, invocationId}` (events follow; `images` are base64 image inputs) |
+| `session.steer` | `{sessionId, message}` | `{steered: true}` (injects a user instruction into a currently streaming session via Pi `session.steer`; events keep the active `invocationId`) |
 | `session.abort` | `{sessionId}` | `{}` |
 | `session.compact` | `{sessionId, customInstructions?}` | `{summary, firstKeptEntryId, tokensBefore, contextUsage}` (summarizes older history via Pi compaction; session must be idle) |
 | `session.close` | `{sessionId}` | `{closed}` |

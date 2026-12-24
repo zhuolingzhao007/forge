@@ -6,14 +6,37 @@ use super::scheduler;
 use super::state::TaskState;
 
 fn is_meta_task(kind: &str) -> bool {
-    matches!(kind, "verify" | "audit" | "review" | "docs" | "spec")
+    matches!(kind, "verify" | "test" | "audit" | "review" | "docs" | "spec")
 }
 
 /// Full plan-lint rule set (subset of PL001-PL013 that can be evaluated without an LLM).
 /// Returns `{passed, errors: [{code, message, task?}], warnings: [...], infos: [...]}`.
 pub fn lint_tasks(tasks: &[TaskState], locked: &[String]) -> Value {
-    let live: Vec<&TaskState> = tasks.iter().filter(|t| t.status != "stale").collect();
+    lint_tasks_for_plan(tasks, locked, None)
+}
+
+pub fn lint_tasks_for_plan(tasks: &[TaskState], locked: &[String], active_plan_version: Option<i64>) -> Value {
+    let current: Vec<&TaskState> = tasks
+        .iter()
+        .filter(|t| {
+            !matches!(t.status.as_str(), "stale" | "superseded" | "merged")
+                && active_plan_version.map(|v| t.plan_version >= v).unwrap_or(true)
+        })
+        .collect();
+    let live: Vec<&TaskState> = if current.is_empty() {
+        tasks
+            .iter()
+            .filter(|t| !matches!(t.status.as_str(), "stale" | "superseded" | "merged"))
+            .collect()
+    } else {
+        current
+    };
     let cards: Vec<&TaskCard> = live.iter().map(|t| &t.card).collect();
+    let merged_ids: std::collections::HashSet<&str> = tasks
+        .iter()
+        .filter(|t| t.status == "merged")
+        .map(|t| t.id.as_str())
+        .collect();
     let mut errors: Vec<Value> = Vec::new();
     let mut warnings: Vec<Value> = Vec::new();
     let mut infos: Vec<Value> = Vec::new();
@@ -37,7 +60,7 @@ pub fn lint_tasks(tasks: &[TaskState], locked: &[String]) -> Value {
             errors.push(json!({"code": "PL001", "task": c.id, "message": format!("未知 profile: {}", c.profile)}));
         }
         for d in &c.depends_on {
-            if !map.contains_key(d.as_str()) {
+            if !map.contains_key(d.as_str()) && !merged_ids.contains(d.as_str()) {
                 errors.push(json!({"code": "PL001", "task": c.id, "message": format!("依赖不存在的任务: {d}")}));
             }
         }
@@ -77,14 +100,14 @@ pub fn lint_tasks(tasks: &[TaskState], locked: &[String]) -> Value {
         if c.risk == "high" && c.verify_level < 3 {
             errors.push(json!({"code": "PL007", "task": c.id, "message": "高风险任务 verifyLevel 必须 >= 3"}));
         }
-        if !is_meta_task(&c.kind) && c.write_scope.is_empty() {
+        if !is_meta_task(&c.kind) && !guard::is_verification_only(c) && c.write_scope.is_empty() {
             errors.push(json!({"code": "PL009", "task": c.id, "message": "任务缺少 write_scope"}));
         }
         let est_tokens = c.est.get("tokens").and_then(|v| v.as_i64()).unwrap_or(0);
         if est_tokens > 300_000 {
             warnings.push(json!({"code": "PL010", "task": c.id, "message": format!("任务过大（估算 tokens={est_tokens}）")}));
         }
-        if c.ac_ids.is_empty() && !is_meta_task(&c.kind) {
+        if c.ac_ids.is_empty() && !is_meta_task(&c.kind) && !guard::is_verification_only(c) {
             warnings.push(json!({"code": "PL011", "task": c.id, "message": "任务未映射任何 AC"}));
         }
     }
@@ -126,4 +149,86 @@ fn chain_len<'a>(id: &'a str, map: &HashMap<&'a str, &'a TaskCard>, memo: &mut H
     }).unwrap_or(1);
     memo.insert(id, v);
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_state(card: &TaskCard, status: &str) -> TaskState {
+        TaskState {
+            id: card.id.clone(),
+            plan_version: 1,
+            card: card.clone(),
+            status: status.into(),
+            risk: card.risk.clone(),
+            verify_level: card.verify_level as i64,
+            attempts: 0,
+            branch: None,
+            est: Value::Null,
+        }
+    }
+
+    #[test]
+    fn lint_ignores_already_merged_tasks_when_checking_new_scopes() {
+        let mut old = sample_card("T1");
+        old.write_scope = vec!["todo.py".into()];
+        let mut new_card = sample_card("T2");
+        new_card.write_scope = vec!["todo.py".into()];
+        let out = lint_tasks(&[mk_state(&old, "merged"), mk_state(&new_card, "ready")], &[]);
+        assert_eq!(out["passed"], true, "merged tasks must not collide with new tasks: {out}");
+    }
+
+    fn sample_card(id: &str) -> TaskCard {
+        TaskCard {
+            id: id.into(),
+            objective: "实现功能".into(),
+            kind: "feature".into(),
+            ac_ids: vec![],
+            depends_on: vec![],
+            read_scope: vec![],
+            write_scope: vec![],
+            contracts: Value::Null,
+            risk: "low".into(),
+            verify_level: 2,
+            profile: "worker".into(),
+            est: Value::Null,
+        }
+    }
+
+    #[test]
+    fn verification_only_objective_without_write_scope_passes_pl009() {
+        let verify = TaskCard {
+            id: "T5".into(),
+            objective: "不修改文件。运行单元测试验证交付".into(),
+            kind: "feature".into(),
+            ac_ids: vec![],
+            depends_on: vec!["T1".into()],
+            read_scope: vec![],
+            write_scope: vec![],
+            contracts: Value::Null,
+            risk: "low".into(),
+            verify_level: 3,
+            profile: "worker".into(),
+            est: Value::Null,
+        };
+        let mut impl_task = verify.clone();
+        impl_task.id = "T1".into();
+        impl_task.objective = "实现 todo.py".into();
+        impl_task.depends_on = vec![];
+        impl_task.write_scope = vec!["todo.py".into()];
+        let mk = |c: &TaskCard| TaskState {
+            id: c.id.clone(),
+            plan_version: 1,
+            card: c.clone(),
+            status: "ready".into(),
+            risk: c.risk.clone(),
+            verify_level: c.verify_level as i64,
+            attempts: 0,
+            branch: None,
+            est: Value::Null,
+        };
+        let out = lint_tasks(&[mk(&impl_task), mk(&verify)], &[]);
+        assert_eq!(out["passed"], true, "unexpected lint errors: {out}");
+    }
 }

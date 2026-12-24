@@ -43,11 +43,19 @@ pub fn evaluate_spec(state: &MissionState, stage: &StageState, spec: &GateSpec, 
     match spec.kind {
         "mechanical" => match spec.name {
             "plan_lint" => {
-                if state.tasks.iter().all(|t| t.status == "stale") {
+                if !state
+                    .tasks
+                    .iter()
+                    .any(|t| !matches!(t.status.as_str(), "stale" | "superseded" | "merged"))
+                {
                     return GateOutcome::Pending;
                 }
                 let locked = super::scheduler::locked_patterns(state);
-                let result = super::plan_lint::lint_tasks(&state.tasks, &locked);
+                let result = super::plan_lint::lint_tasks_for_plan(
+                    &state.tasks,
+                    &locked,
+                    Some(state.plan_version),
+                );
                 if result["passed"].as_bool().unwrap_or(false) {
                     GateOutcome::Pass(result)
                 } else {
@@ -81,6 +89,13 @@ pub fn evaluate_spec(state: &MissionState, stage: &StageState, spec: &GateSpec, 
         }),
         other => GateOutcome::Fail(format!("unknown gate kind: {other}"), json!({})),
     }
+}
+
+fn auto_pass_gate(state: &MissionState, stage: &StageState, spec: &GateSpec) -> Option<GateOutcome> {
+    if spec.kind == "human" && pipeline::auto_pass_human_gate(state, &stage.kind, spec.name) {
+        return Some(GateOutcome::Pass(json!({"autoApproved": true})));
+    }
+    None
 }
 
 fn outcome_events(gate_id: &str, stage_id: &str, outcome: GateOutcome) -> Vec<MissionEvent> {
@@ -121,6 +136,11 @@ pub fn reconcile_events(state: &MissionState) -> Vec<MissionEvent> {
     if state.status != super::state::STATUS_RUNNING {
         return Vec::new();
     }
+    // During an incremental follow-up, do not evaluate plan gates until the planner
+    // has produced the new delta tasks. go straight to the next implement iteration once ready.
+    if state.pending_followup.is_some() {
+        return Vec::new();
+    }
     let Some(stage) = state.active_stage() else {
         if let Some(next) = state.stages.iter().find(|s| s.status == "pending") {
             return vec![MissionEvent::StageStarted { stage_id: next.id.clone() }];
@@ -149,7 +169,8 @@ pub fn reconcile_events(state: &MissionState) -> Vec<MissionEvent> {
                         name: spec.name.to_string(),
                     },
                 });
-                let outcome = evaluate_spec(state, stage, spec, &gate_id);
+                let outcome = auto_pass_gate(state, stage, spec)
+                    .unwrap_or_else(|| evaluate_spec(state, stage, spec, &gate_id));
                 events.extend(outcome_events(&gate_id, &stage.id, outcome));
                 return events;
             }

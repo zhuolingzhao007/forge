@@ -8,6 +8,7 @@ fn approvals_route_and_remember_round_trip() {
         path: Some(String::new()),
         summary: "run cargo test --workspace".into(),
         run_id: Some("r".into()),
+        detail: None,
     };
     remember(&dir, "thread-1", &req);
     let write_req = ApprovalRequest {
@@ -15,6 +16,7 @@ fn approvals_route_and_remember_round_trip() {
         path: Some("src/lib.rs".into()),
         summary: "write src/lib.rs".into(),
         run_id: Some("r".into()),
+        detail: None,
     };
     remember(&dir, "thread-1", &write_req);
     let loaded = load(&dir, "thread-1");

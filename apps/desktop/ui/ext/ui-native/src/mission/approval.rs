@@ -99,6 +99,7 @@ impl ApprovalGate for MissionApprovalGate {
             "tool": request.tool,
             "path": request.path,
             "summary": request.summary,
+            "detail": request.detail.clone().unwrap_or_default(),
         });
         let svc = MissionService::new(&self.forge);
         let state = match svc.execute(

@@ -90,7 +90,11 @@ export function createAppState() {
       if (selectedRunning) {
         const lv = runsMap[rid as string];
         if (lv) {
+          const hadPending = !!(core.live()?.pendingApproval || core.live()?.pendingPlan || core.live()?.pendingQuestion);
+          const hasPendingNow = !!(lv.pendingApproval || lv.pendingPlan || lv.pendingQuestion);
+          if (hasPendingNow && !hadPending) core.approvalSideDismissed.set(false);
           core.live.set(lv);
+          syncChatApprovalSidePanel(lv, hasPendingNow && !hadPending);
           if (!lv.running) {
             if (lv.status.includes("保存失败") || (lv.error || "").includes("结果保存失败")) {
               await chat.finishSaveFailure(rid as string, lv);
@@ -126,11 +130,39 @@ export function createAppState() {
     }
   }
 
+  const syncChatApprovalSidePanel = (live?: LiveRun | null, forceOpen = false) => {
+    const lv = live !== undefined ? live : core.live();
+    if (core.nav() !== "chat" || !lv) {
+      core.approvalDetailOpen.set(false);
+      core.approvalDetailItem.set(null);
+      if (core.inspectorTab() === "approval") files.selectInspectorTab("overview");
+      return;
+    }
+    const hasPending = !!(lv.pendingApproval || lv.pendingPlan || lv.pendingQuestion);
+    if (!hasPending) {
+      core.approvalDetailOpen.set(false);
+      core.approvalDetailItem.set(null);
+      core.approvalSideDismissed.set(false);
+      if (core.inspectorTab() === "approval") {
+        files.selectInspectorTab("overview");
+      }
+      return;
+    }
+    if (forceOpen) {
+      core.approvalSideDismissed.set(false);
+      core.approvalDetailOpen.set(true);
+      files.selectInspectorTab("approval");
+    } else if (!core.approvalSideDismissed() && core.approvalDetailOpen()) {
+      files.selectInspectorTab("approval");
+    }
+  };
+
   const approve = async (id: string, allow: boolean, remember = false) => {
     try {
       await api("/approve", { id, allow, remember });
       if (allow && remember) core.setNotice("已批准并记住，本次对话后续同类操作将自动允许");
       core.live.update((lv) => (lv && lv.pendingApproval && lv.pendingApproval.id === id ? { ...lv, pendingApproval: null } : lv));
+      syncChatApprovalSidePanel();
     } catch (err) {
       core.setNotice("审批失败: " + String(err));
     }
@@ -140,6 +172,7 @@ export function createAppState() {
     try {
       await api("/plan/decide", { id, approved, feedback });
       core.live.update((lv) => (lv && lv.pendingPlan && lv.pendingPlan.id === id ? { ...lv, pendingPlan: null } : lv));
+      syncChatApprovalSidePanel();
     } catch (err) {
       core.setNotice("提交计划审批失败: " + String(err));
     }
@@ -175,6 +208,7 @@ export function createAppState() {
     try {
       await api("/answer", { id, answer });
       core.live.update((lv) => (lv && lv.pendingQuestion && lv.pendingQuestion.id === id ? { ...lv, pendingQuestion: null } : lv));
+      syncChatApprovalSidePanel();
     } catch (err) {
       core.setNotice("回答失败: " + String(err));
     }
@@ -182,6 +216,12 @@ export function createAppState() {
 
   const selectNav = (id: NavPage) => {
     core.nav.set(id);
+    if (id !== "team") {
+      core.approvalDetailOpen.set(false);
+      core.approvalDetailItem.set(null);
+    } else {
+      mission.syncSideApprovalPanel();
+    }
     if (id === "knowledge") void knowledge.loadKnowledge();
     if (id === "graph") void engineering.loadGraphSymbols();
     if (id === "fabric") void engineering.loadFabric();
@@ -269,9 +309,17 @@ export function createAppState() {
     pollRuns: pollLive,
     missionEveryTicks: 8,
     pollMission: () => {
-      if (core.missionDetail()?.status === "running") return mission.refreshActiveMission();
+      if (core.selectedMissionId()) return mission.refreshActiveMission();
     },
   });
+
+  const newTaskOrMission = () => {
+    if (core.nav() === "team") {
+      mission.newMission();
+      return;
+    }
+    chat.newTask();
+  };
 
   return {
     // signals
@@ -288,7 +336,10 @@ export function createAppState() {
     appVersion: core.appVersion, piDir: core.piDir, legacyPiDir: core.legacyPiDir,
     modelConfigError: core.modelConfigError, attachments: core.attachments, nav: core.nav,
     rightPanelClosed: core.rightPanelClosed, toggleRightPanel: core.toggleRightPanel,
+
     inspectorTab: core.inspectorTab, inspectorTabChosen: core.inspectorTabChosen,
+    approvalDetailOpen: core.approvalDetailOpen, approvalSideDismissed: core.approvalSideDismissed, approvalDetailItem: core.approvalDetailItem,
+    pendingDeleteMission: core.pendingDeleteMission,
     projectTree: core.projectTree, projectTreeBusy: core.projectTreeBusy, projectTreeError: core.projectTreeError,
     projectTreeTruncated: core.projectTreeTruncated, treeExpanded: core.treeExpanded,
     reviewPath: core.reviewPath, reviewContent: core.reviewContent, reviewBinary: core.reviewBinary,
@@ -299,12 +350,18 @@ export function createAppState() {
     verifyBusy: core.verifyBusy, verifyResult: core.verifyResult, expandedTools: core.expandedTools,
     pendingDelete: core.pendingDelete, deleteBusy: core.deleteBusy, deleteError: core.deleteError,
     missions: core.missions, selectedMissionId: core.selectedMissionId, missionDetail: core.missionDetail, missionTrace: core.missionTrace, missionEvents: core.missionEvents,
+    missionConfirmMode: core.missionConfirmMode, missionAttemptTools: core.missionAttemptTools,
     // mission control
     refreshMissions: mission.refreshMissions, createMission: mission.createMission,
+    askDeleteMission: mission.askDeleteMission, cancelDeleteMission: mission.cancelDeleteMission,
+    confirmDeleteMission: mission.confirmDeleteMission, syncSideApprovalPanel: mission.syncSideApprovalPanel,
+    syncChatApprovalSidePanel,
     createMissionFromPlan: mission.createMissionFromPlan, openMission: mission.openMission,
     refreshActiveMission: mission.refreshActiveMission, startMission: mission.startMission,
     pauseMission: mission.pauseMission, resumeMission: mission.resumeMission,
     cancelMission: mission.cancelMission, sendMissionMessage: mission.sendMessage, answerInbox: mission.answerInbox,
+    answerPlanChange: mission.answerPlanChange, setMissionConfirmMode: mission.setConfirmMode,
+    loadMissionAttemptTools: mission.loadAttemptTools,
     steerAttempt: mission.steerAttempt, takeoverAttempt: mission.takeoverAttempt, handbackAttempt: mission.handbackAttempt, rollbackMission: mission.rollbackMission,
     archiveMission: mission.archiveMission, forkMission: mission.forkMission, adoptFork: mission.adoptFork, newMission: mission.newMission,
     // selectors
@@ -323,7 +380,7 @@ export function createAppState() {
     toggleTheme: settings.toggleTheme,
     mcpServers: settings.mcpServers, mcpError: settings.mcpError, loadMcpServers: settings.loadMcpServers,
     // chat
-    loadRun: chat.loadRun, send: chat.send, retry: chat.retry, cancel: chat.cancel, newTask: chat.newTask,
+    loadRun: chat.loadRun, send: chat.send, retry: chat.retry, cancel: chat.cancel, newTask: newTaskOrMission,
     queueFollowUp: chat.queueFollowUp, removeFollowUp: chat.removeFollowUp,
     setApprovalPolicy: chat.setApprovalPolicy, compactContext: chat.compactContext,
     resumeInterrupted: chat.resumeInterrupted,

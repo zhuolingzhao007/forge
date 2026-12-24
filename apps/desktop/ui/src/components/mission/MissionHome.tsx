@@ -5,6 +5,7 @@ import type { AppState } from "../../store";
 import { pipelineLabel, relativeTime, statusLabel, statusTone } from "../../ui/format";
 import { PageScroll } from "../../ui/page";
 import { Btn, Chip } from "../../ui/primitives";
+import { ConfirmModePopover } from "../timeline/ConfirmModePopover";
 import { Composer } from "../Composer";
 
 const PIPELINES = ["quick", "standard", "full", "bugfix", "refactor"];
@@ -15,7 +16,6 @@ export function MissionHome(props: { s: AppState }) {
   const draft = signal("");
   const inputRef = signal<InputRef | undefined>(undefined);
   const pipeline = signal("standard");
-  const autonomy = signal("1");
   const list = () => s.missions();
   const submit = () => {
     const text = draft().trim();
@@ -25,9 +25,7 @@ export function MissionHome(props: { s: AppState }) {
     }
     draft.set("");
     creating.set(false);
-    const raw = Number(autonomy());
-    const level = Number.isInteger(raw) && raw >= 0 && raw <= 4 ? raw : 1;
-    void s.createMission(text, pipeline(), level);
+    void s.createMission(text, pipeline(), undefined, s.missionConfirmMode());
   };
   return (
 <View class="flex-col flex-1" style={{ minHeight: 0 }}>
@@ -60,14 +58,10 @@ export function MissionHome(props: { s: AppState }) {
                     )}
                   </Each>
                   <View class="flex-1" />
-                  <Text class="text-[11.5px] text-muted-foreground pr-1">自治度</Text>
-                  <Each of={["0", "1", "2", "3", "4"]} key={(a) => a}>
-                    {(a) => (
-                      <Btn variant="pill" active={autonomy() === a()} onPress={() => autonomy.set(a())} testID={"mission-autonomy-" + a()}>
-                        <Text class="text-[11.5px] text-foreground">L{a()}</Text>
-                      </Btn>
-                    )}
-                  </Each>
+                  <ConfirmModePopover
+                    value={s.missionConfirmMode}
+                    onChange={(m) => void s.setMissionConfirmMode(m)}
+                  />
                 </View>
               </View>
             </If>

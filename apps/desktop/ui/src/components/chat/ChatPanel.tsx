@@ -266,8 +266,7 @@ export function ChatPanel(props: { state: AppState }) {
         </PageContent>
       </Scroll>
 
-      <View class="relative" style={{ flexShrink: 0, overflow: "visible" }}>
-        <PendingInteractionDock s={s} />
+      <View class="relative" style={{ flexShrink: 0, overflow: "visible", zIndex: 15 }}>
         <Composer
           s={s}
           draft={s.draft}
@@ -298,6 +297,7 @@ export function ChatPanel(props: { state: AppState }) {
             handlePaste: s.handlePaste,
           }}
         />
+        <PendingInteractionDock s={s} />
       </View>
     </PageView>
   );

@@ -74,6 +74,7 @@
             thinking_level: Some("high".into()),
             sandbox_tier: Some("strict".into()),
             onboarding_done: Some(true),
+            mission_confirm_mode: None,
         };
         save_ui_settings(&dir, &settings).unwrap();
         let loaded = load_ui_settings(&dir);
@@ -200,6 +201,7 @@
                 path: Some("src/main.rs".into()),
                 summary: "write src/main.rs".into(),
                 run_id: Some(run_id.clone()),
+                detail: None,
             };
             let handle = tokio::spawn(async move { gate.approve(&req).await });
             let mut id = None;
@@ -246,6 +248,10 @@
             state: "running".into(),
             duration_ms: 0,
             started_at_ms: 0,
+            output: String::new(),
+            error: String::new(),
+            diff: String::new(),
+            path: String::new(),
         });
         live.push_text("second");
         let segments = live.segments_json();

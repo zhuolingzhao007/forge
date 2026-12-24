@@ -123,6 +123,28 @@ where
     F: FnMut(&str, &Value, &mut SessionRunState) -> LoopControl,
     T: FnMut(&SessionRunState) -> Option<LoopControl>,
 {
+    run_prompt_session_with_steer(
+        data_dir, spec, invocation_id, prompt, images, timeout, on_event, on_tick, |_| Vec::new(),
+    )
+    .await
+}
+
+pub(crate) async fn run_prompt_session_with_steer<F, T, S>(
+    data_dir: &Path,
+    spec: SessionSpec,
+    invocation_id: &str,
+    prompt: &str,
+    images: Vec<PromptImage>,
+    timeout: Duration,
+    mut on_event: F,
+    mut on_tick: T,
+    mut poll_steer: S,
+) -> Result<SessionRunState, String>
+where
+    F: FnMut(&str, &Value, &mut SessionRunState) -> LoopControl,
+    T: FnMut(&SessionRunState) -> Option<LoopControl>,
+    S: FnMut(&SessionRunState) -> Vec<String>,
+{
     let runtime = shared_runtime(data_dir).await?;
     let session_id = spec.session_id.clone();
     if let Err(err) = runtime.create_session(spec.into_params()).await {
@@ -147,6 +169,11 @@ where
                 }
                 if last_tick.elapsed() >= Duration::from_millis(800) {
                     last_tick = Instant::now();
+                    for message in poll_steer(&state) {
+                        if let Err(err) = runtime.steer(&session_id, &message).await {
+                            eprintln!("[forge] session.steer failed for {session_id}: {err}");
+                        }
+                    }
                     if let Some(control) = on_tick(&state) {
                         match control {
                             LoopControl::Continue => {}

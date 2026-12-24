@@ -107,7 +107,7 @@ impl ToolGateway {
                 "sandbox tier strict blocks network access (web_search)",
             ));
         }
-        self.approve_write("web_search", "web", &format!("web search: {query}")).await?;
+        self.approve_write("web_search", "web", &format!("搜索网页：{query}"), Some(format!("搜索关键词：{query}"))).await?;
         let mut command = tokio::process::Command::new("curl");
         command
             .arg("-sS")
@@ -205,7 +205,7 @@ impl ToolGateway {
             Some(id) => format!("capture window {id} screenshot to {rel}"),
             None => format!("capture screen screenshot to {rel}"),
         };
-        self.approve_write("screenshot", &rel, &summary).await?;
+        self.approve_write("screenshot", &rel, &summary, None).await?;
         if let Some(parent) = resolved.parent() {
             std::fs::create_dir_all(parent).map_err(|e| ToolFailure::new("IO_ERROR", e.to_string()))?;
         }

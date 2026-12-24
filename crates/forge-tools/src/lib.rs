@@ -276,6 +276,7 @@ pub struct ApprovalRequest {
     pub path: Option<String>,
     pub summary: String,
     pub run_id: Option<String>,
+    pub detail: Option<String>,
 }
 
 #[async_trait]

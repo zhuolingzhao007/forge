@@ -51,6 +51,81 @@ fn migrations_apply_once_and_roundtrip_run_and_events() {
 }
 
 #[test]
+fn migration_0032_repairs_legacy_single_column_projection_pk() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage
+        .conn
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "DROP TABLE p_stages;
+             DROP TABLE p_tasks;
+             DROP TABLE p_attempts;
+             DROP TABLE p_gates;
+             DROP TABLE p_inbox;
+             CREATE TABLE p_stages (id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, kind TEXT NOT NULL, seq INTEGER NOT NULL, status TEXT NOT NULL, iteration INTEGER NOT NULL DEFAULT 0, checkpoint TEXT);
+             CREATE TABLE p_tasks (id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, plan_version INTEGER NOT NULL, card TEXT NOT NULL, status TEXT NOT NULL, risk TEXT NOT NULL, verify_level INTEGER NOT NULL DEFAULT 2, attempts INTEGER NOT NULL DEFAULT 0, branch TEXT, est TEXT);
+             CREATE TABLE p_attempts (id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, task_id TEXT, stage_id TEXT, role TEXT NOT NULL, profile TEXT NOT NULL, model TEXT, variant TEXT, status TEXT NOT NULL, run_id TEXT, snap_start TEXT, snap_end TEXT, tokens INTEGER NOT NULL DEFAULT 0, cost REAL NOT NULL DEFAULT 0, started_at INTEGER, ended_at INTEGER);
+             CREATE TABLE p_gates (id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, stage_id TEXT NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0, result TEXT, decided_by TEXT);
+             CREATE TABLE p_inbox (id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, kind TEXT NOT NULL, blocking INTEGER NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL, answer TEXT, created_at INTEGER NOT NULL, answered_at INTEGER);
+             INSERT INTO p_stages (id, mission_id, kind, seq, status) VALUES ('standard:plan', 'm-old', 'plan', 0, 'passed');
+             DELETE FROM schema_migrations WHERE version = '0032_mission_projection_pk';",
+        )
+        .unwrap();
+    storage.migrate().unwrap();
+
+    let make_mission = |id: &str| crate::mission_store::MissionRow {
+        id: id.into(),
+        project_id: "p1".into(),
+        parent_id: None,
+        fork_seq: None,
+        title: "t".into(),
+        objective: "o".into(),
+        pipeline: "standard".into(),
+        autonomy: 1,
+        status: "draft".into(),
+        pause_reason: None,
+        priority: 0,
+        policy_json: "{}".into(),
+        budget_json: "{}".into(),
+        playbook_id: None,
+        trigger_id: None,
+        created_at: 1,
+        updated_at: 1,
+        finished_at: None,
+        archived_at: None,
+    };
+    for id in ["m-old", "m-new"] {
+        let projections = crate::mission_store::MissionProjections {
+            stages: vec![crate::mission_store::StageRow {
+                id: "standard:plan".into(),
+                mission_id: id.into(),
+                kind: "plan".into(),
+                seq: 0,
+                status: "pending".into(),
+                iteration: 0,
+                checkpoint: None,
+            }],
+            ..Default::default()
+        };
+        storage
+            .mission_commit(&make_mission(id), &[], &projections)
+            .unwrap();
+    }
+    let count: i64 = storage
+        .conn
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM p_stages WHERE id = 'standard:plan'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 2);
+}
+
+#[test]
 fn agent_session_roundtrip() {
     let storage = Storage::open_in_memory().unwrap();
     let record = AgentSessionRecord {
@@ -159,4 +234,32 @@ fn migration_detaches_team_runs_from_conversation_threads() {
             .as_deref(),
         Some(chat.id.as_str())
     );
+}
+
+#[test]
+fn mission_delete_removes_mission_projections_and_events_only_for_target() {
+    let storage = Storage::open_in_memory().unwrap();
+    let make_mission = |id: &str| crate::mission_store::MissionRow {
+        id: id.into(), project_id: "p1".into(), parent_id: None, fork_seq: None,
+        title: "t".into(), objective: "o".into(), pipeline: "quick".into(), autonomy: 1,
+        status: "completed".into(), pause_reason: None, priority: 0, policy_json: "{}".into(),
+        budget_json: "{}".into(), playbook_id: None, trigger_id: None, created_at: 1, updated_at: 1,
+        finished_at: Some(2), archived_at: None,
+    };
+    for id in ["md-1", "md-2"] {
+        let projections = crate::mission_store::MissionProjections {
+            stages: vec![crate::mission_store::StageRow {
+                id: "quick:plan".into(), mission_id: id.into(), kind: "plan".into(), seq: 0,
+                status: "passed".into(), iteration: 0, checkpoint: None,
+            }],
+            ..Default::default()
+        };
+        storage.mission_commit(&make_mission(id), &[], &projections).unwrap();
+        storage.mission_trace_append(id, "T1-a1", 10, "text", None, "hi").unwrap();
+    }
+    assert!(storage.mission_delete("md-1").unwrap());
+    assert!(!storage.mission_delete("md-1").unwrap());
+    assert!(storage.mission_get("md-1").unwrap().is_none());
+    assert!(storage.mission_get("md-2").unwrap().is_some());
+    assert_eq!(storage.mission_trace_list("md-2", 0, 10).unwrap().len(), 1);
 }

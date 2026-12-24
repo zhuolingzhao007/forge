@@ -459,6 +459,8 @@ export class PiRuntimeAdapter {
         return this.createSession({ ...params, persistence: { ...(params.persistence ?? {}), mode: "persistent", restore: true } });
       case "session.prompt":
         return this.prompt(params);
+      case "session.steer":
+        return this.steer(params);
       case "session.abort":
         return this.abort(params);
       case "session.compact":
@@ -478,7 +480,7 @@ export class PiRuntimeAdapter {
       protocolVersion: "1.0",
       runtime: "pi",
       sdkVersion,
-      capabilities: ["sessions", "streaming", "custom-tools", "abort", "usage"],
+      capabilities: ["sessions", "streaming", "custom-tools", "abort", "usage", "steer"],
     };
   }
 
@@ -615,6 +617,17 @@ export class PiRuntimeAdapter {
     })();
 
     return { accepted: true, invocationId };
+  }
+
+  private async steer(params: any): Promise<unknown> {
+    const sessionId = requireString(params, "sessionId");
+    const message = requireString(params, "message");
+    const record = this.sessions.get(sessionId);
+    if (!record) throw new RpcError(-32002, `session not found: ${sessionId}`);
+    if (!record.streaming) throw new RpcError(-32001, `session is not streaming: ${sessionId}`);
+    await record.session.steer(message);
+    record.watchdog.touch();
+    return { steered: true };
   }
 
   private finishInvocation(record: SessionRecord, invocationId: string | undefined, failed?: string): void {

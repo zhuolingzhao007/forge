@@ -396,7 +396,7 @@ impl ToolGateway {
             return Err(ToolFailure::new("INVALID_ARGS", "mcp_call arguments must be an object"));
         }
         let summary = format!("MCP {server}/{tool} {}", truncate_chars(&arguments.to_string(), 200));
-        self.approve_write("mcp_call", &format!("{server}/{tool}"), &summary).await?;
+        self.approve_write("mcp_call", &format!("{server}/{tool}"), &summary, Some(serde_json::to_string_pretty(&arguments).unwrap_or_else(|_| arguments.to_string()))).await?;
 
         let output = {
             let mut runtime = self.mcp.lock().map_err(|_| ToolFailure::new("MCP_ERROR", "MCP state lock poisoned"))?;

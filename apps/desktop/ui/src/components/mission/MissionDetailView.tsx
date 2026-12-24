@@ -1,525 +1,583 @@
-import { Text, View, signal } from "nsh";
-import type { InputRef } from "nsh";
-import { Input } from "nsh/base";
+import { Scroll, Text, View, signal } from "nsh";
+import type { InputRef, ScrollRef } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
-import type { MissionAttempt, MissionDetail, MissionInboxItem, MissionTask } from "../../types";
-import { gateNameLabel, inboxKindLabel, pipelineLabel, relativeTime, stageKindLabel, statusLabel, statusTone } from "../../ui/format";
-import { PageScroll } from "../../ui/page";
+import type { MissionDetail, MissionTraceItem } from "../../types";
+import {
+  activeTasks,
+  buildTeamSegments,
+  changedFilesOf,
+  confirmModeLabel,
+  confirmModeOf,
+  formatCostUsd,
+  formatTokens,
+  mergedTasks,
+  progressText,
+  traceToSteps,
+  type ConfirmMode,
+  type TeamSegment,
+} from "../../lib/timeline";
+import { gateNameLabel, pipelineLabel, relativeTime, stageKindLabel, statusLabel } from "../../ui/format";
+import { MarkdownText } from "../../ui/markdown";
 import { Btn, Chip } from "../../ui/primitives";
 import { Composer } from "../Composer";
-import { ApprovalCard } from "../chat/ApprovalCard";
-import { TraceList } from "../task/TraceList";
+import { ConfirmModePopover } from "../timeline/ConfirmModePopover";
+import { FlowBlocks } from "../timeline/FlowBlocks";
+import { ApprovalReviewPanel } from "../timeline/ApprovalReviewPanel";
+import { OutcomeCard } from "../timeline/OutcomeCard";
+import { WorkerPanel } from "../timeline/WorkerPanel";
 
-function inboxSummary(item: MissionInboxItem): string {
-  const payload = (item.payload || {}) as Record<string, unknown>;
-  const proposal = payload.proposal as Record<string, unknown> | undefined;
-  const reason = (typeof payload.reason === "string" && payload.reason) || (proposal && typeof proposal.reason === "string" ? proposal.reason : "");
-  if (typeof payload.tool === "string") {
-    const path = typeof payload.path === "string" && payload.path ? ` ${payload.path}` : "";
-    const summary = typeof payload.summary === "string" && payload.summary ? ` — ${payload.summary}` : "";
-    return `${inboxKindLabel(item.kind)}：${payload.tool}${path}${summary}`;
-  }
-  const rawName = typeof payload.name === "string" ? payload.name : "";
-  const gateName = rawName ? gateNameLabel(rawName) : (typeof payload.gateId === "string" ? payload.gateId : "");
-  const detail = reason || gateName;
-  return detail ? `${inboxKindLabel(item.kind)}：${detail}` : inboxKindLabel(item.kind);
-}
-
-export function MissionDetailView(props: { s: AppState; mission: MissionDetail }) {
+export function MissionDetailView(props: { s: AppState; mission: MissionDetail; onCloseDiagnostics?: () => void; diagnosticsOpen?: boolean }) {
   const s = props.s;
   const m = () => props.mission;
   const status = () => m().status;
-  const tab = signal("overview");
-  const steerDraft = signal("");
   const messageDraft = signal("");
   const messageInputRef = signal<InputRef | undefined>(undefined);
+  const approvalCollapsed = signal(false);
+  const expanded = signal<Record<string, boolean>>({});
+  const drawerOpen = () => props.diagnosticsOpen === true;
+  const diagnosticsTab = signal<"events" | "gates">("events");
+  const scrollRef = signal<ScrollRef | undefined>(undefined);
+  let lastScrollKey = "";
+  const autoFollow = () => {
+    const sig = m().id + ":" + s.missionTrace().length + ":" + (m().tasks.length) + ":" + (m().attempts.map((a) => a.status).join(","));
+    if (sig !== lastScrollKey) {
+      lastScrollKey = sig;
+      setTimeout(() => scrollRef()?.scrollToEnd({ animated: false }), 20);
+    }
+  };
+
+  const getExpanded = (key: string) => expanded()[key];
+  const setExpanded = (key: string, value: boolean) => expanded.update((map) => ({ ...map, [key]: value }));
+
   const sendMessage = () => {
     const text = messageDraft().trim();
     if (!text) return;
     messageDraft.set("");
     void s.sendMissionMessage(text);
   };
-  const tabs: [string, string][] = [["overview", "概览"], ["output", "实时输出"], ["graph", "任务图"], ["timeline", "时间线"], ["cost", "成本"]];
-  const summary = () => {
-    const x = m();
-    const done = x.tasks.filter((t) => t.status === "merged").length;
-    const active = x.stages.find((st) => st.status === "running" || st.status === "gating");
-    const stageName = active ? stageKindLabel(active.kind) : "";
-    const openInbox = x.inbox.filter((i) => i.status === "open");
-    if (x.status === "draft") return "草稿：点击「启动执行」，规划 Agent 会阅读项目并拆分任务";
-    if (x.status === "running") {
-      if (openInbox.length > 0) {
-        return `需要你处理 ${openInbox.length} 项：${openInbox.map((i) => inboxKindLabel(i.kind)).join("、")}`;
-      }
-      const tasksPart = x.tasks.length > 0 ? ` · 任务 ${done}/${x.tasks.length} 完成` : "";
-      return `执行中${stageName ? " · " + stageName + "阶段" : ""}${tasksPart}`;
-    }
-    if (x.status === "paused") return `已暂停${x.pauseReason ? "（" + x.pauseReason + "）" : ""}`;
-    if (x.status === "completed") return `已完成 · ${x.tasks.length} 个任务全部合并`;
-    if (x.status === "failed") return "执行失败，请查看下方失败分诊与时间线";
-    if (x.status === "cancelled") return "已取消";
-    return x.status;
+
+  const answerInbox = (inboxId: string, pass: boolean, feedback?: string) =>
+    void s.answerInbox(inboxId, pass ? "pass" : "fail", feedback);
+
+  const stagesView = () => {
+    // Only stages for the current flow (not stale)
+    return m().stages.filter((st) => st.status !== "stale");
   };
+
+  const mergedCount = () => mergedTasks(activeTasks(m())).length;
+  const totalTasks = () => activeTasks(m()).length;
+
+  const elapsedText = () => {
+    const start = m().createdAt;
+    if (!start) return "";
+    let end = m().status === "running" ? Date.now() : (m().finishedAt || m().updatedAt || start);
+    if (end < start) end = start;
+    const sec = Math.max(0, Math.round((end - start) / 1000));
+    if (sec < 60) return `${sec}s`;
+    if (sec < 3600) return `${Math.floor(sec / 60)}m ${sec % 60}s`;
+    return `${(sec / 3600).toFixed(1)}h`;
+  };
+
+  const spentTokens = () => {
+    const ledger = m().budgetLedger;
+    if (ledger && ledger.spentTokens) return ledger.spentTokens;
+    return m().attempts.reduce((sum, a) => sum + (a.tokens || 0), 0);
+  };
+  const spentCost = () => {
+    const ledger = m().budgetLedger;
+    if (ledger && ledger.spentCostUsd) return ledger.spentCostUsd;
+    return m().attempts.reduce((sum, a) => sum + (a.cost || 0), 0);
+  };
+
+  const composerPlaceholder = () => {
+    if (status() === "running") {
+      if (m().stages.some((st) => st.kind === "plan" && st.status === "gating")) {
+        return "修改计划直接输入意见发送；输入「批准」或点上方按钮开始执行…";
+      }
+      return "补充要求会立即发给正在执行的成员…（Enter 发送）";
+    }
+    if (status() === "completed" || status() === "failed" || status() === "cancelled") {
+      return "基于已有成果继续提新要求（只增量修改，不重做已完成的任务）…";
+    }
+    if (status() === "paused") return "输入调整要求发送，或点上方「继续」恢复执行…";
+    return "描述团队目标，自动拆分并行任务…";
+  };
+
+  autoFollow();
+
+  const hasPendingApprovals = () => {
+    if (status() !== "running") return false;
+    return m().inbox.some((i) => {
+      if (i.status !== "open") return false;
+      const p = (i.payload || {}) as Record<string, unknown>;
+      return i.kind === "tool_approval" || i.kind === "plan_change" || !!p.gateId || !!p.proposalId;
+    });
+  };
+  const pendingCount = () => m().inbox.filter((i) => i.status === "open").length;
+
+  const segments = () => buildTeamSegments(m(), s.missionTrace(), s.missionAttemptTools());
+
+  const outcomeSummary = () => {
+    const done = activeTasks(m()).filter((t) => t.status === "merged");
+    const files = changedFilesOf(m().attempts, done);
+    const lines = done
+      .map((t) => {
+        const att = m().attempts.filter((a) => a.taskId === t.id).slice(-1)[0];
+        return att?.summary ? `- ${t.card.objective.slice(0, 28)}：${att.summary.slice(0, 110).replace(/\n/g, " ")}` : "";
+      })
+      .filter(Boolean)
+      .slice(-3);
+    if (status() === "completed") {
+      return files.length > 0 ? `${files.length} 个文件已就绪。\n${lines.join("\n")}`.trim() : `所有任务已合并完成。`;
+    }
+    if (status() === "failed") {
+      const lastEventReason = m().gates.find((g) => g.status === "failed" && g.result);
+      const triage = (m().triage || []).slice(-1)[0];
+      return triage?.action || m().pauseReason || (lastEventReason ? gateFailureText(lastEventReason.result) : "请查看执行记录中的失败原因，或直接补充要求继续。");
+    }
+    if (status() === "cancelled") return "任务已停止。已写入的文件保留在目录中，可在下方继续发指令接着做。";
+    return m().pauseReason || "";
+  };
+
   return (
-    <View class="flex-col flex-1" style={{ minHeight: 0 }}>
-    <PageScroll gap={12}>
-      <View class="flex-row flex-wrap items-center gap-2">
-        <If when={status() === "draft"}>
-          <Btn variant="primary" onPress={() => void s.startMission()} testID="mission-start">
-            <Icon name="play" size={11} />
-            <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>启动执行</Text>
-          </Btn>
-        </If>
-        <If when={status() === "running"}>
-          <Btn variant="pill" onPress={() => void s.pauseMission()} testID="mission-pause">
-            <Icon name="square" size={11} />
-            <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>暂停</Text>
-          </Btn>
-        </If>
-        <If when={status() === "paused" || status() === "cancelled"}>
-          <Btn variant="primary" onPress={() => void s.resumeMission()} testID="mission-resume">
-            <Icon name="play" size={11} />
-            <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>继续</Text>
-          </Btn>
-        </If>
-        <If when={status() === "running" || status() === "paused"}>
-          <Btn variant="danger" onPress={() => void s.cancelMission()} testID="mission-cancel">
-            <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>取消任务</Text>
-          </Btn>
-        </If>
-        <If when={status() === "completed" || status() === "failed" || status() === "cancelled"}>
-          <Btn variant="pill" onPress={() => void s.archiveMission()} testID="mission-archive">
-            <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>归档</Text>
-          </Btn>
-        </If>
-        <Btn variant="pill" onPress={() => void s.forkMission()} testID="mission-fork">
-          <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>分叉</Text>
-        </Btn>
-        <If when={!!m().parentId}>
-          <Btn variant="pill" onPress={() => void s.adoptFork(m().id)} testID="mission-adopt-fork">
-            <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>采纳回父任务</Text>
-          </Btn>
-        </If>
-        <Btn variant="pill" onPress={() => void s.refreshActiveMission()} testID="mission-refresh">
-          <Icon name="refresh-cw" size={11} />
-          <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>刷新</Text>
-        </Btn>
+    <View class="flex-col flex-1 bg-background" style={{ minHeight: 0, minWidth: 0, position: "relative" }}>
+      {/* Top status strip */}
+      <View class="flex-row flex-wrap items-center gap-2 px-4 py-2 border-b border-border bg-surface" style={{ flexShrink: 0 }}>
+        <Text
+          class={
+            "text-[12px] " +
+            (status() === "completed"
+              ? "text-success"
+              : status() === "failed"
+              ? "text-danger"
+              : status() === "running"
+              ? "text-accent"
+              : "text-muted-foreground")
+          }
+          style={{ fontWeight: 600 }}
+        >
+          {status() === "running" ? "● " : status() === "completed" ? "✓ " : ""}
+          {progressText(m())}
+        </Text>
+        <View class="flex-row items-center gap-1">
+          <Each of={stagesView()} key={(st) => st.id}>
+            {(st, idx) => {
+              const cls = () =>
+                st().status === "passed"
+                  ? "rounded-[6px] px-2 py-[2px] bg-success-weak text-success text-[11px]"
+                  : st().status === "running" || st().status === "gating"
+                  ? "rounded-[6px] px-2 py-[2px] bg-accent-weak text-accent text-[11px]"
+                  : "rounded-[6px] px-2 py-[2px] text-faint text-[11px]";
+              const label = () => {
+                const base = stageKindLabel(st().kind);
+                if (st().kind === "implement" && totalTasks() > 0 && st().status !== "passed") {
+                  return `${base} ${mergedCount()}/${totalTasks()}`;
+                }
+                if (st().status === "passed") return base + " ✓";
+                return base;
+              };
+              return (
+                <View class="flex-row items-center gap-1">
+                  <If when={idx() > 0}>
+                    <Text class="text-[10px] text-faint">→</Text>
+                  </If>
+                  <Text class={cls()}>{label()}</Text>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+        <View class="flex-1" />
+        <Text class="text-[11px] text-muted-foreground" style={{ flexShrink: 0 }}>
+          {status() === "completed" ? "用时 " + elapsedText() : elapsedText()}
+          {spentTokens() > 0 ? " · " + formatTokens(spentTokens()) : ""}
+          {spentCost() > 0 ? " · " + formatCostUsd(spentCost()) : ""}
+        </Text>
       </View>
 
-      <View class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface-2 px-3 py-2.5">
-        <Chip label={statusLabel(status())} tone={statusTone(status())} />
-        <Text class="text-[12.5px] text-foreground flex-1" style={{ fontWeight: 550 }}>{summary()}</Text>
-        <Text class="text-[11px] text-faint">计划 v{m().planVersion || 0}</Text>
+      {/* Scrollable conversation stream */}
+      <View class="flex-1 flex-col" style={{ minHeight: 0 }}>
+        <Scroll ref={scrollRef} class="flex-1" style={{ minHeight: 0 }}>
+          <View class="flex-col gap-5" style={{ width: "100%", maxWidth: 840, alignSelf: "center", paddingLeft: 20, paddingRight: 20, paddingTop: 20, paddingBottom: 24 }}>
+            <If when={!!m().forkVariant && !!m().parentId}>
+              <View class="flex-row items-center gap-2 flex-wrap">
+                <Chip label={`分叉变体：${m().forkVariant}`} tone="accent" />
+                <Btn variant="pill" onPress={() => void s.adoptFork(m().id)} testID="mission-adopt-fork">
+                  <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>采纳回父任务</Text>
+                </Btn>
+              </View>
+            </If>
+
+            <Each of={segments()} key={(seg) => seg.key}>
+              {(seg) => <TeamSegmentView seg={seg()} m={m} s={s} getExpanded={getExpanded} setExpanded={setExpanded} />}
+            </Each>
+
+            {/* Status banners for cancelled / paused / failed */}
+            <If when={status() === "cancelled" || status() === "paused"}>
+              <OutcomeCard
+                status={status() === "cancelled" ? "cancelled" : "paused"}
+                title={() => (status() === "cancelled" ? "已取消" : "已暂停")}
+                summary={outcomeSummary}
+                files={() => []}
+              />
+            </If>
+
+            <If when={status() === "failed"}>
+              <OutcomeCard
+                status="failed"
+                title={() => "任务未能完成"}
+                summary={outcomeSummary}
+                files={() => []}
+              />
+            </If>
+
+            <If when={status() === "completed"}>
+              <OutcomeCard
+                status="completed"
+                title={() => "已完成交付"}
+                summary={outcomeSummary}
+                files={() => changedFilesOf(m().attempts, activeTasks(m()))}
+                onOpenFile={(path) => void s.openFileReview(path)}
+                extraAction={() => {}}
+                extraActionLabel="继续提要求"
+                testID="mission-outcome"
+              />
+            </If>
+          </View>
+        </Scroll>
       </View>
 
-      <View class="flex-row items-center gap-1.5">
-        <Each of={tabs} key={(t) => t[0]}>
-          {(t) => (
-            <Btn variant="pill" active={tab() === t()[0]} onPress={() => tab.set(t()[0])} testID={"mission-tab-" + t()[0]}>
-              <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{t()[1]}</Text>
-            </Btn>
+      {/* Bottom zone: Composer always mounted, approval overlay covers it at bottom */}
+      <View class="relative" style={{ flexShrink: 0, overflow: "visible", zIndex: 20 }}>
+        <Composer
+          s={s}
+          draft={messageDraft}
+          inputRef={messageInputRef}
+          placeholder={composerPlaceholder()}
+          submitLabel="发送"
+          submitIcon="send"
+          busy={() => false}
+          onSend={sendMessage}
+          model={s.model}
+          onModelChange={s.setModel}
+          agent={s.agent}
+          onAgentChange={s.setAgent}
+          thinking={s.thinkingLevel}
+          onThinkingChange={s.setThinkingLevel}
+          policy={s.approvalPolicy}
+          onPolicyChange={(v) => void s.setApprovalPolicy(v)}
+          locked={() => false}
+          attachments={{
+            list: s.attachments,
+            remove: s.removeAttachment,
+            pickFiles: s.pickFiles,
+            pickImages: s.pickImages,
+            pasteClipboard: s.pasteClipboard,
+            handlePaste: s.handlePaste,
+          }}
+          idPrefix="mission-msg-"
+          extraFooterActions={() => (
+            <ConfirmModePopover
+              value={() => confirmModeOf(m(), s.missionConfirmMode())}
+              onChange={(mode: ConfirmMode) => void s.setMissionConfirmMode(mode)}
+            />
           )}
-        </Each>
-      </View>
+        />
 
-      <If when={tab() === "overview"}>
-        <If when={s.missionTrace().length > 0}>
-          <View class="flex-col gap-1.5">
-            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>实时输出</Text>
-            <TraceList items={() => s.missionTrace()} limit={30} maxHeight={200} showAttempt={false} />
+        <If when={hasPendingApprovals() && approvalCollapsed()}>
+          <View class="absolute left-0 right-0 items-center" style={{ bottom: 16, pointerEvents: "box-none" }}>
+            <View style={{ pointerEvents: "auto" }}>
+              <Btn variant="primary" onPress={() => approvalCollapsed.set(false)} testID="mission-approval-reopen">
+                <Icon name="shield-check" size={13} />
+                <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>
+                  有 {pendingCount()} 项待你确认 · 点击展开审批
+                </Text>
+              </Btn>
+            </View>
           </View>
         </If>
 
-        <View class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface p-3">
-          <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>目标</Text>
-          <Text class="text-[13px] text-foreground" style={{ lineHeight: 21 }}>{m().objective}</Text>
-          <If when={!!m().pauseReason}>
-            <Text class="text-[11.5px] text-warning">暂停原因：{m().pauseReason || ""}</Text>
-          </If>
-          <If when={(m().messages || []).length > 0}>
-            <View class="flex-col gap-1 pt-1">
-              <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>对话指令</Text>
-              <Each of={(m().messages || []).slice(-6)} key={(msg, index) => String(index)}>
-                {(msg) => <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>· {msg().text}</Text>}
-              </Each>
+        <If when={hasPendingApprovals() && !approvalCollapsed()}>
+          <View
+            class="absolute left-0 right-0 bottom-0 items-center"
+            style={{
+              paddingLeft: 12,
+              paddingRight: 12,
+              paddingBottom: 8,
+              zIndex: 30,
+              pointerEvents: "auto",
+            }}
+          >
+            <View style={{ width: "100%", maxWidth: 880, minWidth: 0 }}>
+              <ApprovalReviewPanel
+                s={s}
+                mission={m}
+                onClose={() => approvalCollapsed.set(true)}
+                onSetConfirmMode={(mode) => void s.setMissionConfirmMode(mode)}
+              />
             </View>
-          </If>
-        </View>
+          </View>
+        </If>
+      </View>
 
-        <View class="flex-col gap-1.5">
-          <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>阶段（{pipelineLabel(m().pipeline)}）</Text>
-          <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
-            <Each of={m().stages} key={(st) => st.id}>
-              {(st, index) => (
-                <View class="flex-row items-center gap-2 px-3 py-2.5 border-b border-border">
-                  <Text class="text-[11px] text-faint" style={{ width: 18 }}>{String(index() + 1)}</Text>
-                  <Text class="text-[12.5px] text-foreground flex-1" style={{ fontWeight: 550 }}>{stageKindLabel(st().kind)}</Text>
-                  <Chip label={statusLabel(st().status)} tone={statusTone(st().status)} />
-                  <If when={st().status === "passed"}>
-                    <Btn variant="pill" onPress={() => void s.rollbackMission(st().id)} testID={"mission-rollback-" + st().id}>
-                      <Text class="text-[11px] text-muted-foreground">回滚到此阶段</Text>
+      {/* Diagnostics / secondary actions drawer */}
+      <If when={drawerOpen()}>
+        <View
+          class="flex-col bg-surface border-l border-border"
+          style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: 360, zIndex: 30 }}
+        >
+          <View class="flex-row items-center justify-between px-4 py-3 border-b border-border" style={{ flexShrink: 0 }}>
+            <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>详情与诊断</Text>
+            <Btn variant="icon-sm" onPress={() => props.onCloseDiagnostics && props.onCloseDiagnostics()} accessibilityLabel="关闭详情与诊断">
+              <Icon name="x" size={14} />
+            </Btn>
+          </View>
+          <Scroll class="flex-1" style={{ minHeight: 0 }}>
+            <View class="flex-col gap-4 p-4">
+              <View class="flex-col gap-2">
+                <Text class="text-[11.5px] text-faint" style={{ fontWeight: 600 }}>常用操作</Text>
+                <View class="flex-row flex-wrap gap-2">
+                  <Btn variant="pill" onPress={() => void s.refreshActiveMission()} testID="mission-refresh">
+                    <Text class="text-[11.5px] text-foreground">刷新</Text>
+                  </Btn>
+                  <Btn variant="pill" onPress={() => void s.forkMission()} testID="mission-fork">
+                    <Text class="text-[11.5px] text-foreground">分叉对比</Text>
+                  </Btn>
+                  <If when={status() !== "running"}>
+                    <Btn variant="pill" onPress={() => void s.askDeleteMission(m())} testID="mission-delete-drawer">
+                      <Text class="text-[11.5px] text-danger">删除任务</Text>
+                    </Btn>
+                  </If>
+                  <If when={status() === "completed" || status() === "failed" || status() === "cancelled"}>
+                    <Btn variant="pill" onPress={() => void s.archiveMission()} testID="mission-archive">
+                      <Text class="text-[11.5px] text-foreground">归档任务</Text>
                     </Btn>
                   </If>
                 </View>
-              )}
-            </Each>
-          </View>
-        </View>
+              </View>
 
-        <If when={m().tasks.length > 0}>
-          <View class="flex-col gap-1.5">
-            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>任务（{m().tasks.length}）</Text>
-            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
-              <Each of={m().tasks} key={(t) => t.id}>
-                {(t) => (
-                  <View class="flex-col gap-1 px-3 py-2.5 border-b border-border">
-                    <View class="flex-row items-center gap-2">
-                      <Text class="font-mono text-[11px] text-muted-foreground">{t().id}</Text>
-                      <Text class="text-[12.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>{t().card.objective}</Text>
-                      <Chip label={statusLabel(t().status)} tone={statusTone(t().status)} />
-                    </View>
-                    <View class="flex-row flex-wrap items-center gap-1.5">
-                      <Text class="text-[11px] text-faint">{t().card.profile} · V{t().verifyLevel} · {t().attempts} 次尝试</Text>
-                      <If when={t().card.dependsOn.length > 0}>
-                        <Text class="text-[11px] text-muted-foreground">依赖 {t().card.dependsOn.join(", ")}</Text>
+              <View class="flex-col gap-2">
+                <Text class="text-[11.5px] text-faint" style={{ fontWeight: 600 }}>阶段与回滚（仅当前轮次）</Text>
+                <Each of={m().stages} key={(st) => st.id}>
+                  {(st) => (
+                    <View class="flex-row items-center gap-2 py-1">
+                      <Text class="text-[12px] text-foreground flex-1">{stageKindLabel(st().kind)}</Text>
+                      <Chip label={statusLabel(st().status)} />
+                      <If when={st().status === "passed"}>
+                        <Btn variant="pill" onPress={() => void s.rollbackMission(st().id)} testID={"mission-rollback-" + st().id} style={{ height: 26 }}>
+                          <Text class="text-[11px] text-muted-foreground">回滚到此</Text>
+                        </Btn>
                       </If>
-                      <Text class="font-mono text-[10.5px] text-muted-foreground">{t().card.writeScope.join(", ")}</Text>
                     </View>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </View>
-        </If>
+                  )}
+                </Each>
+              </View>
 
-        <If when={m().attempts.length > 0}>
-          <View class="flex-col gap-1.5">
-            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>执行尝试（{m().attempts.length}）</Text>
-            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
-              <Each of={m().attempts} key={(a) => a.id}>
-                {(a) => (
-                  <View class="flex-col gap-1.5 px-3 py-2 border-b border-border">
-                    <View class="flex-row items-center gap-2">
-                      <Text class="font-mono text-[11px] text-muted-foreground">{a().id}</Text>
-                      <Text class="text-[11.5px] text-muted-foreground flex-1">{a().profile} · {a().taskId || ""}</Text>
-                      <If when={a().tokens > 0}>
-                        <Text class="text-[11px] text-faint">{a().tokens} tokens</Text>
-                      </If>
-                      <Chip label={statusLabel(a().status)} tone={statusTone(a().status)} />
-                    </View>
-                    <If when={a().status === "running" || a().status === "queued" || a().status === "takeover"}>
-                      <View class="flex-row items-center gap-1.5">
-                        <View class="flex-1 rounded-[7px] border border-border-strong bg-surface px-2">
-                          <Input
-                            value={steerDraft()}
-                            onChange={(e) => steerDraft.set(e.value)}
-                            placeholder="Steer 指令 / 交还摘要…"
-                            accessibilityLabel={"Steer " + a().id}
-                            testID={"steer-input-" + a().id}
-                            style={{ height: 28, fontSize: 11.5 }}
-                          />
-                        </View>
-                        <If when={a().status === "running" || a().status === "queued"}>
-                          <Btn variant="pill" onPress={() => void s.steerAttempt(a().id, steerDraft())} testID={"steer-send-" + a().id}>
-                            <Text class="text-[11px] text-foreground" style={{ fontWeight: 550 }}>Steer</Text>
-                          </Btn>
-                          <Btn variant="pill" onPress={() => void s.takeoverAttempt(a().id)} testID={"takeover-" + a().id}>
-                            <Text class="text-[11px] text-foreground" style={{ fontWeight: 550 }}>接管</Text>
-                          </Btn>
-                        </If>
-                        <If when={a().status === "takeover"}>
-                          <Btn variant="primary" onPress={() => void s.handbackAttempt(a().id, steerDraft())} testID={"handback-" + a().id}>
-                            <Text class="text-[11px] text-primary-foreground" style={{ fontWeight: 550 }}>交还</Text>
-                          </Btn>
-                        </If>
+              <If when={(m().blackboard || []).length > 0}>
+                <View class="flex-col gap-1.5">
+                  <Text class="text-[11.5px] text-faint" style={{ fontWeight: 600 }}>团队共享约定</Text>
+                  <Each of={(m().blackboard || []).slice(-6)} key={(b) => b.id}>
+                    {(b) => (
+                      <View class="rounded-[8px] border border-border bg-surface-2 px-2.5 py-2">
+                        <Text class="font-mono text-[11px] text-accent">{b().key}</Text>
+                        <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>
+                          {blackboardSummary(b().value)}
+                        </Text>
                       </View>
-                    </If>
-                    <If when={(a().steered || []).length > 0}>
-                      <Text class="text-[10.5px] text-muted-foreground" style={{ lineHeight: 16 }}>指令：{(a().steered || []).join(" · ")}</Text>
-                    </If>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </View>
-        </If>
-
-        <If when={m().gates.length > 0}>
-          <View class="flex-col gap-1.5">
-            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>门禁</Text>
-            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
-              <Each of={m().gates} key={(g) => g.id}>
-                {(g) => (
-                  <View class="flex-row items-center gap-2 px-3 py-2.5 border-b border-border">
-                    <Text class="text-[12.5px] text-foreground flex-1">{gateNameLabel(g().name)}</Text>
-                    <Chip label={g().kind} />
-                    <Chip label={statusLabel(g().status)} tone={statusTone(g().status)} />
-                  </View>
-                )}
-              </Each>
-            </View>
-          </View>
-        </If>
-
-        <If when={m().inbox.length > 0}>
-          <View class="flex-col gap-1.5">
-            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>待处理</Text>
-            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
-              <Each of={m().inbox} key={(i) => i.id}>
-                {(i) => {
-                  const p = () => (i().payload || {}) as Record<string, unknown>;
-                  const actionable = () => i().status === "open" && !!(p().gateId || p().proposalId || i().kind === "tool_approval");
-                  return (
-                    <View class="flex-col">
-                      <If when={actionable()}>
-                        <ApprovalCard
-                          pending={() => ({ id: i().id, tool: i().kind, summary: inboxSummary(i()), path: "" })}
-                          heading="需要你确认"
-                          chipLabel="待处理"
-                          allowLabel="通过"
-                          denyLabel="拒绝"
-                          hideRemember={true}
-                          allowTestID={"inbox-pass-" + i().id}
-                          denyTestID={"inbox-fail-" + i().id}
-                          onDecide={(id, allow) => void s.answerInbox(id, allow ? "pass" : "fail")}
-                        />
-                      </If>
-                      <If when={!actionable()}>
-                        <View class="flex-row items-center gap-2 px-3 py-2.5 border-b border-border">
-                          <Text class="text-[12.5px] text-foreground flex-1">{inboxSummary(i())}</Text>
-                          <Chip label={i().status === "open" ? "待处理" : "已处理"} tone={i().status === "open" ? "warning" : undefined} />
-                        </View>
-                      </If>
-                    </View>
-                  );
-                }}
-              </Each>
-            </View>
-          </View>
-        </If>
-
-        <If when={(m().blackboard || []).length > 0}>
-          <View class="flex-col gap-1.5">
-            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>黑板</Text>
-            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
-              <Each of={m().blackboard || []} key={(b) => b.id}>
-                {(b) => (
-                  <View class="flex-col gap-1 px-3 py-2.5 border-b border-border">
-                    <View class="flex-row items-center gap-2">
-                      <Chip label={b().kind} />
-                      <Text class="font-mono text-[12px] text-foreground flex-1">{b().key}</Text>
-                      <Text class="text-[11px] text-muted-foreground">v{b().version}</Text>
-                      <Chip label={b().status === "active" ? "生效" : "已失效"} tone={b().status === "active" ? "success" : undefined} />
-                    </View>
-                    <Text class="text-[10.5px] text-muted-foreground" style={{ lineHeight: 16 }}>{JSON.stringify(b().value).slice(0, 180)}</Text>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </View>
-        </If>
-
-        <If when={(m().planProposals || []).length > 0}>
-          <View class="flex-col gap-1.5">
-            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>计划变更</Text>
-            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
-              <Each of={m().planProposals || []} key={(p) => p.id}>
-                {(p) => (
-                  <View class="flex-row items-center gap-2 px-3 py-2.5 border-b border-border">
-                    <Text class="font-mono text-[11px] text-muted-foreground">{p().id}</Text>
-                    <Text class="text-[12px] text-foreground flex-1">{p().proposal.kind} · {p().proposal.reason}</Text>
-                    <Chip label={statusLabel(p().status)} tone={statusTone(p().status)} />
-                  </View>
-                )}
-              </Each>
-            </View>
-          </View>
-        </If>
-
-        <If when={(m().triage || []).length > 0}>
-          <View class="flex-col gap-1.5">
-            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>失败分诊</Text>
-            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
-              <Each of={m().triage || []} key={(t) => t.id}>
-                {(t) => (
-                  <View class="flex-col gap-0.5 px-3 py-2.5 border-b border-border">
-                    <View class="flex-row items-center gap-2">
-                      <Text class="font-mono text-[11px] text-muted-foreground">{t().taskId || "-"}</Text>
-                      <Chip label={t().category} />
-                      <Text class="text-[11.5px] text-foreground flex-1">{t().action}</Text>
-                      <Text class="text-[10.5px] text-faint">{Math.round(t().confidence * 100)}%</Text>
-                    </View>
-                    <If when={!!t().repro}>
-                      <Text class="text-[10.5px] text-muted-foreground" style={{ lineHeight: 16 }}>{t().repro}</Text>
-                    </If>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </View>
-        </If>
-        <If when={!!m().forkVariant}>
-          <Text class="text-[11.5px] text-muted-foreground">分叉变体：{m().forkVariant}（父任务 {m().parentId}）</Text>
-        </If>
-        <If when={(m().findings || []).length > 0}>
-          <View class="flex-col gap-1.5">
-            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>发现项（{(m().findings || []).length}）</Text>
-            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
-              <Each of={m().findings || []} key={(f) => f.id}>
-                {(f) => (
-                  <View class="flex-col gap-1 px-3 py-2.5 border-b border-border">
-                    <View class="flex-row items-center gap-2">
-                      <Chip label={f().severity} tone={f().severity === "blocker" ? "danger" : "warning"} />
-                      <Text class="text-[12px] text-foreground flex-1">{f().message}</Text>
-                      <Text class="text-[10.5px] text-faint">{f().source} · {f().category}</Text>
-                    </View>
-                    <If when={!!f().evidence}>
-                      <Text class="font-mono text-[10.5px] text-muted-foreground" style={{ lineHeight: 16 }}>{f().evidence}</Text>
-                    </If>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </View>
-        </If>
-        <If when={(m().regressionTests || []).length > 0}>
-          <View class="flex-col gap-1.5">
-            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>红队回归（{(m().regressionTests || []).length}）</Text>
-            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
-              <Each of={m().regressionTests || []} key={(r) => r.id}>
-                {(r) => (
-                  <View class="flex-row items-center gap-2 px-3 py-2.5 border-b border-border">
-                    <Text class="font-mono text-[11px] text-muted-foreground">{r().id}</Text>
-                    <Text class="text-[12px] text-foreground flex-1">{r().kind} · {r().attackId || ""}</Text>
-                    <Text class="text-[10.5px] text-faint">{r().taskId || ""}</Text>
-                  </View>
-                )}
-              </Each>
-            </View>
-          </View>
-        </If>
-        <If when={(m().tournaments || []).length > 0}>
-          <View class="flex-col gap-1.5">
-            <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>竞赛（{(m().tournaments || []).length}）</Text>
-            <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
-              <Each of={m().tournaments || []} key={(tr) => tr.id}>
-                {(tr) => (
-                  <View class="flex-row items-center gap-2 px-3 py-2.5 border-b border-border">
-                    <Text class="font-mono text-[11px] text-muted-foreground">{tr().id}</Text>
-                    <Text class="text-[12px] text-foreground flex-1">{tr().taskId} · {tr().variants.map((v) => v.label).join(" / ")}</Text>
-                    <Text class="text-[10.5px] text-faint">{tr().winnerAttemptId ? "胜 " + tr().winnerAttemptId : ""}</Text>
-                    <Chip label={statusLabel(tr().status)} tone={statusTone(tr().status)} />
-                  </View>
-                )}
-              </Each>
-            </View>
-          </View>
-        </If>
-      </If>
-
-      <If when={tab() === "output"}>
-        <If when={s.missionTrace().length === 0}>
-          <Text class="text-[12px] text-muted-foreground">暂无输出；规划或执行开始后这里会实时显示工具调用与模型输出。</Text>
-        </If>
-        <TraceList items={() => s.missionTrace()} limit={300} maxHeight={520} />
-      </If>
-
-      <If when={tab() === "graph"}>
-        <If when={m().tasks.length === 0}>
-          <Text class="text-[12px] text-muted-foreground">暂无任务；计划阶段提交任务后会显示依赖关系。</Text>
-        </If>
-        <Each of={m().tasks} key={(t) => t.id}>
-          {(t) => (
-            <View class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3.5 py-3">
-              <View class="flex-row items-center gap-2">
-                <Text class="font-mono text-[11px] text-muted-foreground">{t().id}</Text>
-                <Text class="text-[12.5px] text-foreground flex-1" style={{ fontWeight: 550 }}>{t().card.objective}</Text>
-                <Chip label={statusLabel(t().status)} tone={statusTone(t().status)} />
-              </View>
-              <Text class="text-[11px] text-muted-foreground">
-                {t().card.dependsOn.length > 0 ? "依赖 ← " + t().card.dependsOn.join(", ") : "无依赖（可并行）"}
-              </Text>
-              <Text class="text-[11px] text-muted-foreground">{t().card.profile} · V{t().verifyLevel} · 尝试 {t().attempts}</Text>
-              <Text class="font-mono text-[10.5px] text-muted-foreground">{t().card.writeScope.join(", ")}</Text>
-            </View>
-          )}
-        </Each>
-      </If>
-
-      <If when={tab() === "timeline"}>
-        <If when={s.missionEvents().length === 0}>
-          <Text class="text-[12px] text-muted-foreground">暂无事件</Text>
-        </If>
-        <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
-          <Each of={s.missionEvents()} key={(e) => String(e.seq)}>
-            {(e) => (
-              <View class="flex-col gap-0.5 px-3 py-2 border-b border-border">
-                <View class="flex-row items-center gap-2">
-                  <Text class="font-mono text-[11px] text-faint" style={{ width: 34 }}>#{e().seq}</Text>
-                  <Text class="font-mono text-[11.5px] text-foreground flex-1">{e().type}</Text>
-                  <Text class="text-[10.5px] text-faint">{e().actor} · {relativeTime(e().ts)}</Text>
+                    )}
+                  </Each>
                 </View>
-                <Text class="text-[10.5px] text-muted-foreground" style={{ lineHeight: 16 }}>{JSON.stringify(e().payload).slice(0, 180)}</Text>
+              </If>
+
+              <View class="flex-row items-center gap-2">
+                <Btn variant="pill" active={diagnosticsTab() === "events"} onPress={() => diagnosticsTab.set("events")}>
+                  <Text class="text-[11.5px] text-foreground">原始事件（{s.missionEvents().length}）</Text>
+                </Btn>
+                <Btn variant="pill" active={diagnosticsTab() === "gates"} onPress={() => diagnosticsTab.set("gates")}>
+                  <Text class="text-[11.5px] text-foreground">历史门禁</Text>
+                </Btn>
               </View>
-            )}
-          </Each>
+
+              <If when={diagnosticsTab() === "events"}>
+                <View class="flex-col gap-1.5">
+                  <Each of={s.missionEvents().slice(-50)} key={(e) => String(e.seq)}>
+                    {(e) => (
+                      <View class="border-b border-border pb-1.5">
+                        <Text class="font-mono text-[10.5px] text-foreground">#{e().seq} {e().type}</Text>
+                        <Text class="text-[10px] text-faint">{e().actor} · {relativeTime(e().ts)}</Text>
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
+              <If when={diagnosticsTab() === "gates"}>
+                <View class="flex-col gap-1.5">
+                  <Each of={m().gates} key={(g) => g.id}>
+                    {(g) => (
+                      <View class="flex-row items-center gap-2 py-1">
+                        <Text class="text-[11.5px] text-foreground flex-1">{gateNameLabel(g().name)}</Text>
+                        <Chip label={statusLabel(g().status)} />
+                      </View>
+                    )}
+                  </Each>
+                </View>
+              </If>
+
+              <Text class="text-[10.5px] text-faint" style={{ lineHeight: 16 }}>
+                {`任务 ID：${m().id}\n计划 v${m().planVersion || 0} · 模板 ${pipelineLabel(m().pipeline)} · ${confirmModeLabel(confirmModeOf(m(), s.missionConfirmMode()))}`}
+              </Text>
+            </View>
+          </Scroll>
         </View>
       </If>
-
-      <If when={tab() === "cost"}>
-        <View class="flex-row flex-wrap items-center gap-2 rounded-[10px] border border-border bg-surface px-3 py-2">
-          <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 600 }}>预算</Text>
-          <Text class="text-[11.5px] text-muted-foreground">
-            已用 {((m().budgetLedger as { spentCostUsd: number }).spentCostUsd).toFixed(2)} · 预留 {((m().budgetLedger as { reservedCostUsd: number }).reservedCostUsd).toFixed(2)} · {(m().budgetLedger as { spentTokens: number }).spentTokens} tokens
-          </Text>
-          <Text class="text-[11px] text-faint">
-            上限 {(m().budgetLedger as { maxTokens?: number | null }).maxTokens ?? "—"} tokens / {(m().budgetLedger as { maxCostUsd?: number | null }).maxCostUsd ?? "—"}
-          </Text>
-        </View>
-        <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
-          <Each of={m().attempts} key={(a) => a.id}>
-            {(a) => (
-              <View class="flex-row items-center gap-2 px-3 py-2 border-b border-border">
-                <Text class="font-mono text-[11px] text-muted-foreground flex-1">{a().id}</Text>
-                <Text class="text-[11px] text-muted-foreground">{a().tokens} tokens · {a().cost.toFixed(2)}</Text>
-                <Chip label={statusLabel(a().status)} tone={statusTone(a().status)} />
-              </View>
-            )}
-          </Each>
-        </View>
-      </If>
-
-      <Text class="text-[11px] text-faint">任务 ID：{m().id} · 计划 v{m().planVersion || 0} · 事件 {m().eventCount} 条 · 更新于 {relativeTime(m().updatedAt)}</Text>
-    </PageScroll>
-          <Composer
-            s={s}
-            draft={messageDraft}
-            inputRef={messageInputRef}
-            placeholder="继续对话 / 补充要求… 取消或完成后可发送消息自动继续；输入 @ 引用文件或符号"
-            submitLabel="发送指令"
-            submitIcon="send"
-            busy={() => false}
-            onSend={sendMessage}
-            model={s.model}
-            onModelChange={s.setModel}
-            agent={s.agent}
-            onAgentChange={s.setAgent}
-            thinking={s.thinkingLevel}
-            onThinkingChange={s.setThinkingLevel}
-            policy={s.approvalPolicy}
-            onPolicyChange={(v) => void s.setApprovalPolicy(v)}
-            locked={() => false}
-            attachments={{
-              list: s.attachments,
-              remove: s.removeAttachment,
-              pickFiles: s.pickFiles,
-              pickImages: s.pickImages,
-              pasteClipboard: s.pasteClipboard,
-              handlePaste: s.handlePaste,
-            }}
-            idPrefix="mission-msg-"
-          />
     </View>
+  );
+}
+
+function stepsToBlocks(steps: ReturnType<typeof traceToSteps>) {
+  return steps
+    .filter((s) => s.kind === "text" || s.kind === "tools")
+    .map((s) =>
+      s.kind === "text" ? { kind: "text" as const, text: s.text } : { kind: "tools" as const, tools: s.kind === "tools" ? s.tools : [] }
+    );
+}
+
+function blackboardSummary(v: unknown): string {
+  if (!v) return "";
+  if (typeof v === "string") return v.slice(0, 160);
+  if (typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    if (typeof o.message === "string") return o.message.slice(0, 160);
+  }
+  try {
+    return JSON.stringify(v).slice(0, 140);
+  } catch {
+    return String(v);
+  }
+}
+
+function gateFailureText(result: unknown): string {
+  if (!result || typeof result !== "object") return "";
+  const r = result as Record<string, unknown>;
+  if (Array.isArray(r.errors) && r.errors.length > 0) {
+    const first = r.errors[0] as Record<string, unknown>;
+    return String(first.message || "计划检查未通过");
+  }
+  return "";
+}
+
+function UserBubble(props: { text: string }) {
+  return (
+    <View class="flex-col items-end gap-1" style={{ minWidth: 0 }}>
+      <Text class="text-[11px] text-faint pr-1">你</Text>
+      <View
+        class="rounded-[14px] border border-border bg-surface px-3.5 py-2.5"
+        style={{ maxWidth: "85%", minWidth: 0 }}
+      >
+        <MarkdownText text={() => props.text} />
+      </View>
+    </View>
+  );
+}
+
+
+function TeamSegmentView(props: {
+  seg: TeamSegment;
+  m: () => MissionDetail;
+  s: AppState;
+  getExpanded: (k: string) => boolean | undefined;
+  setExpanded: (k: string, v: boolean) => void;
+}) {
+  const seg = () => props.seg;
+  return (
+    <View class="flex-col" style={{ minWidth: 0 }}>
+      <If when={seg().kind === "user"}>
+        <UserBubble text={(seg() as Extract<TeamSegment, { kind: "user" }>).text} />
+      </If>
+      <If when={seg().kind === "planner"}>
+        <PlannerBlock
+          seg={(seg() as Extract<TeamSegment, { kind: "planner" }>)}
+          m={props.m}
+          s={props.s}
+          getExpanded={props.getExpanded}
+          setExpanded={props.setExpanded}
+        />
+      </If>
+      <If when={seg().kind === "workers"}>
+        <WorkerSegment
+          seg={(seg() as Extract<TeamSegment, { kind: "workers" }>)}
+          s={props.s}
+          getExpanded={props.getExpanded}
+          setExpanded={props.setExpanded}
+        />
+      </If>
+    </View>
+  );
+}
+
+function PlannerBlock(props: {
+  seg: Extract<TeamSegment, { kind: "planner" }>;
+  m: () => MissionDetail;
+  s: AppState;
+  getExpanded: (k: string) => boolean | undefined;
+  setExpanded: (k: string, v: boolean) => void;
+}) {
+  const open = () => props.getExpanded(props.seg.key + ":open") === true;
+  return (
+    <View class="flex-col rounded-[10px] border border-border bg-surface px-3.5 py-2.5 gap-2">
+      <View
+        class="flex-row items-center gap-2"
+        role="button"
+        accessibilityLabel={open() ? "收起规划过程" : "展开规划过程"}
+        onPress={() => props.setExpanded(props.seg.key + ":open", !open())}
+      >
+        <View class={props.seg.running ? "animate-spin text-accent" : "text-muted-foreground"}>
+          <Icon name={props.seg.running ? "loader-circle" : "list"} size={13} />
+        </View>
+        <Text class="text-[12px] text-foreground flex-1" style={{ fontWeight: 550 }}>
+          {props.seg.running
+            ? "规划成员正在阅读项目并拆分任务…"
+            : activeTasks(props.m()).length > 0
+            ? `已生成 ${activeTasks(props.m()).length} 个任务`
+            : "规划过程"}
+        </Text>
+        <Text class="text-[11px] text-muted-foreground">{open() ? "收起详情" : "查看详情"}</Text>
+      </View>
+      <If when={open()}>
+        <FlowBlocks
+          scope={() => props.seg.key}
+          blocks={() => stepsToBlocks(props.seg.steps)}
+          running={() => props.seg.running}
+          expanded={props.getExpanded}
+          onExpandedChange={props.setExpanded}
+        />
+      </If>
+    </View>
+  );
+}
+
+function WorkerSegment(props: {
+  seg: Extract<TeamSegment, { kind: "workers" }>;
+  s: AppState;
+  getExpanded: (k: string) => boolean | undefined;
+  setExpanded: (k: string, v: boolean) => void;
+}) {
+  return (
+    <WorkerPanel
+      title={() => props.seg.title}
+      sub={() => props.seg.sub}
+      entries={() => props.seg.entries}
+      trace={() => props.s.missionTrace()}
+      toolsFor={(id) => props.s.missionAttemptTools()[id]}
+      onLoadTools={(id) => void props.s.loadMissionAttemptTools(id)}
+      expanded={props.getExpanded}
+      onExpandedChange={props.setExpanded}
+      expandedShared={(key) => props.s.expandedTools()[key]}
+      onExpandedShared={(k, v) => props.s.expandedTools.update((map) => ({ ...map, [k]: v }))}
+      onSteer={(id, msg) => void props.s.steerAttempt(id, msg)}
+      onTakeover={(id) => void props.s.takeoverAttempt(id)}
+      onHandback={(id, sum) => void props.s.handbackAttempt(id, sum)}
+    />
   );
 }

@@ -115,6 +115,10 @@ export type LiveTool = {
   arg: string;
   state: string;
   durationMs: number;
+  output?: string;
+  error?: string;
+  diff?: string;
+  path?: string;
 };
 
 /** Chronological piece of one assistant turn: reply text, reasoning, a tool call, or compaction. */
@@ -137,6 +141,7 @@ export type PendingApproval = {
   tool: string;
   path: string;
   summary: string;
+  detail?: string;
 };
 
 export type PendingQuestion = {
@@ -374,6 +379,8 @@ export type MissionAttempt = {
   changedFiles?: string[];
   summary?: string;
   reason?: string | null;
+  startedAt?: number | null;
+  endedAt?: number | null;
 };
 
 export type MissionBudgetLedger = {
@@ -477,6 +484,7 @@ export type MissionDetail = {
   lastSeq: number;
   eventCount: number;
   blockingInbox?: number;
+  pendingFollowup?: string | null;
   activeStageId?: string | null;
   budgetLedger?: MissionBudgetLedger;
   planVersion?: number;

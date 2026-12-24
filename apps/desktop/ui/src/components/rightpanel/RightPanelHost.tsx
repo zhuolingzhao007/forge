@@ -5,6 +5,7 @@ import { EvolutionDetailPanel } from "./EvolutionDetailPanel";
 import { GitCommitPanel } from "./GitCommitPanel";
 import { SkillPreviewPanel } from "./SkillPreviewPanel";
 import { TaskCockpit } from "./TaskCockpit";
+import { ApprovalDetailPanel } from "./ApprovalDetailPanel";
 
 /**
  * Unified right-panel slot, switched by the current page: chat/team task
@@ -26,10 +27,20 @@ export function RightPanelHost(props: { state: AppState }) {
         when={
           s.nav() === "chat" &&
           isOpen(s.nav()) &&
-          (hasTask() || s.project() !== null)
+          (hasTask() || s.project() !== null || s.approvalDetailOpen())
         }
       >
         <TaskCockpit state={s} />
+      </If>
+      <If when={s.nav() === "team" && isOpen("team") && s.approvalDetailOpen() && s.approvalDetailItem() !== null}>
+        <ApprovalDetailPanel
+          s={s}
+          onClose={() => {
+            s.approvalSideDismissed.set(true);
+            s.approvalDetailOpen.set(false);
+            s.rightPanelClosed.update((m) => ({ ...m, team: true }));
+          }}
+        />
       </If>
       <If when={s.nav() === "evolution" && isOpen("evolution")}>
         <EvolutionDetailPanel state={s} />

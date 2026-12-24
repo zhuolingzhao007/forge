@@ -59,6 +59,46 @@ pub fn advise(objective: &str) -> Value {
     })
 }
 
+/// Confirmation policy for human gates:
+/// - `policy.confirmMode` ("auto" | "key" | "strict") takes precedence, else `autonomy` maps
+///   0-1 -> key, 2-3 -> auto, 4 -> strict.
+/// - `key`: confirm the first plan approval once; later rounds / incremental tasks run automatically.
+/// - `auto`: confirm nothing by default.
+/// - `strict`: confirm every human gate.
+pub fn confirm_mode(state: &super::state::MissionState) -> &'static str {
+    match state
+        .policy
+        .get("confirmMode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+    {
+        "auto" => "auto",
+        "strict" => "strict",
+        "key" => "key",
+        // Legacy callers without an explicit confirmMode (kernel tests, CLI, triggers)
+        // keep strict gate semantics; the desktop UI writes confirmMode explicitly.
+        _ => "legacy",
+    }
+}
+
+pub fn auto_pass_human_gate(state: &super::state::MissionState, stage_kind: &str, gate_name: &str) -> bool {
+    match confirm_mode(state) {
+        "auto" => true,
+        "strict" | "legacy" => false,
+        _ => {
+            if gate_name == "plan_approval" && stage_kind == "plan" {
+                // In `key` mode: stop asking once the user has personally approved a plan once.
+                // Rejected/revised plans keep surfacing the new proposal for review until approved.
+                let user_approved_once = state.has_user_approved_plan;
+                user_approved_once
+            } else {
+                // Acceptance / spec confirmations are summarized in the delivery view.
+                true
+            }
+        }
+    }
+}
+
 pub fn default_title(objective: &str) -> String {
     let trimmed = objective.trim();
     let mut title: String = trimmed.chars().take(48).collect();

@@ -12,6 +12,10 @@ pub(crate) struct LiveTool {
     pub(crate) state: String,
     pub(crate) duration_ms: u64,
     pub(crate) started_at_ms: i64,
+    pub(crate) output: String,
+    pub(crate) error: String,
+    pub(crate) diff: String,
+    pub(crate) path: String,
 }
 
 impl LiveTool {
@@ -19,6 +23,7 @@ impl LiveTool {
         json!({
             "id": self.id, "name": self.name, "arg": self.arg,
             "state": self.state, "durationMs": self.duration_ms,
+            "output": self.output, "error": self.error, "diff": self.diff, "path": self.path,
         })
     }
 }
@@ -141,11 +146,12 @@ pub(crate) struct PendingApproval {
     pub(crate) tool: String,
     pub(crate) path: String,
     pub(crate) summary: String,
+    pub(crate) detail: String,
 }
 
 impl PendingApproval {
     pub(crate) fn json(&self) -> Value {
-        json!({"id": self.id, "tool": self.tool, "path": self.path, "summary": self.summary})
+        json!({"id": self.id, "tool": self.tool, "path": self.path, "summary": self.summary, "detail": self.detail})
     }
 }
 
@@ -407,6 +413,7 @@ impl ApprovalGate for UiApprovalGate {
             tool: request.tool.clone(),
             path: request.path.clone().unwrap_or_default(),
             summary: request.summary.clone(),
+            detail: request.detail.clone().unwrap_or_default(),
         };
         update_live(&self.run_id, |l| l.pending_approval = Some(pending));
         let decision = match tokio::time::timeout(Duration::from_secs(600), rx).await {

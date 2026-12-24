@@ -3220,3 +3220,282 @@ fn crash_recovery_keeps_l1_paused_without_new_attempt() {
     assert!(types.contains(&"mission.paused".to_string()));
     assert!(!types.contains(&"mission.resumed".to_string()));
 }
+
+#[test]
+fn confirm_modes_control_human_gates_without_deadlocks() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    for (mode, first_approval_waits) in [("auto", false), ("key", true), ("strict", true)] {
+        let id = svc
+            .create(
+                "proj-1".into(),
+                "".into(),
+                "测试确认策略".into(),
+                Some("standard".into()),
+                Some(1),
+                json!({"confirmMode": mode}),
+                json!({}),
+                "user",
+                None,
+            )
+            .unwrap()
+            .id;
+        svc.execute(
+            &id,
+            Command::AddTasks {
+                plan_version: 1,
+                tasks: vec![task_card("T1", &[], &["a.txt"], est(1000, 0.1))],
+            },
+            "planner",
+            None,
+        )
+        .unwrap();
+        let st = svc.execute(&id, Command::Start, "user", None).unwrap();
+        let plan_gate = st.gates.iter().find(|g| g.name == "plan_approval").unwrap();
+        assert_eq!(plan_gate.status == "waiting_human", first_approval_waits, "mode={mode}");
+        if first_approval_waits {
+            pass_gate(&svc, &id, "plan_approval");
+        }
+        let running = svc.state(&id).unwrap();
+        assert!(running.tasks.iter().any(|t| t.status == "running"));
+        settle_attempt(&svc, &id, "T1-a1", &["a.txt"]);
+        let after = svc.state(&id).unwrap();
+        if mode == "strict" {
+            assert_eq!(after.status, STATUS_RUNNING);
+        } else {
+            assert_eq!(after.status, "completed");
+        }
+    }
+}
+
+#[test]
+fn follow_up_after_completion_adds_delta_tasks_without_resetting_merged_work() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = svc
+        .create(
+            "proj-1".into(),
+            "".into(),
+            "做一个工具".into(),
+            Some("quick".into()),
+            Some(1),
+            json!({"confirmMode": "key"}),
+            json!({}),
+            "user",
+            None,
+        )
+        .unwrap()
+        .id;
+    svc.execute(
+        &id,
+        Command::AddTasks {
+            plan_version: 1,
+            tasks: vec![task_card("T1", &[], &["todo.py"], est(1000, 0.1))],
+        },
+        "planner",
+        None,
+    )
+    .unwrap();
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    pass_gate(&svc, &id, "plan_approval");
+    settle_attempt(&svc, &id, "T1-a1", &["todo.py"]);
+    assert_eq!(svc.state(&id).unwrap().status, "completed");
+
+    let reopened = svc
+        .execute(
+            &id,
+            Command::SendMessage {
+                text: "再加一个 export 子命令".into(),
+                model: None,
+                thinking_level: None,
+                approval_policy: None,
+            },
+            "user",
+            None,
+        )
+        .unwrap();
+    assert_eq!(reopened.status, STATUS_RUNNING);
+    assert_eq!(reopened.tasks.iter().find(|t| t.id == "T1").unwrap().status, "merged");
+    assert!(reopened.pending_followup.is_some());
+    assert_eq!(super::scheduler::reconcile_events(&reopened).len(), 0);
+
+    svc.execute(
+        &id,
+        Command::AddTasks {
+            plan_version: reopened.plan_version,
+            tasks: vec![task_card("T1", &[], &["todo.py", "test_todo.py"], est(1000, 0.1))],
+        },
+        "planner",
+        None,
+    )
+    .unwrap();
+    let after = svc.state(&id).unwrap();
+    assert!(after.pending_followup.is_none());
+    assert_eq!(after.tasks.iter().find(|t| t.id == "T1").unwrap().status, "merged");
+    let new_task = after.tasks.iter().find(|t| t.id != "T1" && t.status == "running");
+    assert!(new_task.is_some(), "expected a new delta task dispatched: {:?}", after.tasks.iter().map(|t| (&t.id, &t.status)).collect::<Vec<_>>());
+    assert_ne!(new_task.unwrap().id, "T1");
+}
+
+#[test]
+fn message_while_running_steers_active_attempts() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = create(&svc, 1, None);
+    svc.execute(
+        &id,
+        Command::AddTasks {
+            plan_version: 1,
+            tasks: vec![task_card("T1", &[], &["src/a.rs"], est(1000, 0.1))],
+        },
+        "kernel",
+        None,
+    )
+    .unwrap();
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    pass_gate(&svc, &id, "plan_approval");
+    svc.execute(
+        &id,
+        Command::StartAttempt {
+            attempt_id: "T1-a1".into(),
+            run_id: None,
+            snap_start: None,
+        },
+        "runner",
+        None,
+    )
+    .unwrap();
+    let s = svc
+        .execute(
+            &id,
+            Command::SendMessage {
+                text: "优先保证向后兼容".into(),
+                model: None,
+                thinking_level: None,
+                approval_policy: None,
+            },
+            "user",
+            None,
+        )
+        .unwrap();
+    let a = s.attempts.iter().find(|a| a.id == "T1-a1").unwrap();
+    assert!(a.steered.iter().any(|m| m.contains("向后兼容")));
+}
+
+#[test]
+fn key_mode_keeps_replanning_review_until_user_approves_once() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = svc
+        .create(
+            "proj-1".into(),
+            "".into(),
+            "写脚本".into(),
+            Some("quick".into()),
+            Some(1),
+            json!({"confirmMode": "key"}),
+            json!({}),
+            "user",
+            None,
+        )
+        .unwrap()
+        .id;
+    svc.execute(
+        &id,
+        Command::AddTasks {
+            plan_version: 1,
+            tasks: vec![task_card("T1", &[], &["a.py"], est(1000, 0.1))],
+        },
+        "planner",
+        None,
+    )
+    .unwrap();
+    let st1 = svc.execute(&id, Command::Start, "user", None).unwrap();
+    let g1 = st1.gates.iter().find(|g| g.name == "plan_approval" && g.status == "waiting_human").unwrap().clone();
+
+    // Reject with feedback: must NOT fail the mission; plan stage reopens at iteration 1.
+    let after_reject = svc
+        .execute(
+            &id,
+            Command::DecideGate {
+                gate_id: g1.id.clone(),
+                decision: "fail".into(),
+                result: Some(json!({"feedback": "不要 README，改成写 extra.md"})),
+                decided_by: "user".into(),
+            },
+            "user",
+            None,
+        )
+        .unwrap();
+    assert_eq!(after_reject.status, STATUS_RUNNING);
+    assert!(after_reject.tasks.iter().all(|t| t.status == "stale"));
+    assert!(after_reject.messages.iter().any(|m| m.text.contains("不要 README")));
+
+    // Planner adds revised plan -> plan_approval must ask AGAIN because user hasn't approved yet.
+    svc.execute(
+        &id,
+        Command::AddTasks {
+            plan_version: 1,
+            tasks: vec![task_card("T1", &[], &["extra.md"], est(1000, 0.1))],
+        },
+        "planner",
+        None,
+    )
+    .unwrap();
+    let st2 = svc.state(&id).unwrap();
+    let g2 = st2.gates.iter().find(|g| g.name == "plan_approval" && g.status == "waiting_human");
+    assert!(g2.is_some(), "revised plan must still require approval before first user sign-off: {:?}", st2.gates);
+
+    // User approves this time (decided_by="user" via actor "user" in runner/API).
+    svc.execute(
+        &id,
+        Command::DecideGate {
+            gate_id: g2.unwrap().id.clone(),
+            decision: "pass".into(),
+            result: None,
+            decided_by: "user".into(),
+        },
+        "user",
+        None,
+    )
+    .unwrap();
+
+    // Worker starts after the first approval (mission now has a running attempt).
+    svc.execute(
+        &id,
+        Command::StartAttempt {
+            attempt_id: "T1-a1".into(),
+            run_id: None,
+            snap_start: None,
+        },
+        "runner",
+        None,
+    )
+    .unwrap();
+    // Rollback later (after user approved once) -> auto mode for future plan approvals in key mode.
+    let rolled = svc
+        .execute(
+            &id,
+            Command::Rollback {
+                target_stage_id: "quick:plan".into(),
+                reason: Some("again".into()),
+            },
+            "user",
+            None,
+        )
+        .unwrap();
+    let _ = rolled;
+    svc.execute(
+        &id,
+        Command::AddTasks {
+            plan_version: 2,
+            tasks: vec![task_card("T1", &[], &["b.py"], est(1000, 0.1))],
+        },
+        "planner",
+        None,
+    )
+    .unwrap();
+    let st3 = svc.state(&id).unwrap();
+    let g3 = st3.gates.iter().find(|g| g.name == "plan_approval" && g.id.contains(":i2:"));
+    assert!(g3.map(|g| g.status.as_str() != "waiting_human").unwrap_or(false), "after first user approval key mode must not ask again: {:?}", st3.gates.iter().map(|g| (&g.id, &g.status)).collect::<Vec<_>>());
+}

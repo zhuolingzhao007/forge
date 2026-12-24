@@ -101,7 +101,7 @@ pub fn validate_plan(
     }
     for t in tasks {
         for dep in &t.depends_on {
-            if !cards.contains_key(dep.as_str()) {
+            if !cards.contains_key(dep.as_str()) && !existing_ids.iter().any(|id| id == dep) {
                 return Err(format!("PL001 task {} depends on unknown task {}", t.id, dep));
             }
         }
@@ -172,6 +172,11 @@ pub fn validate_plan(
 /// events for ready tasks that fit concurrency, ownership and budget limits.
 pub fn reconcile_events(state: &MissionState) -> Vec<MissionEvent> {
     if state.status != STATUS_RUNNING {
+        return Vec::new();
+    }
+    // Hold scheduling while an incremental follow-up is still being planned so stale
+    // tasks are never re-dispatched prematurely.
+    if state.pending_followup.is_some() {
         return Vec::new();
     }
     // Only the implement stage dispatches workers; plan/spec/verify are gated.
