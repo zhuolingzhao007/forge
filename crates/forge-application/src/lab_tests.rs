@@ -332,3 +332,24 @@ async fn runtime_bundle_requires_sandboxed_build_and_unchanged_binary() {
     assert!(err.to_string().contains("changed after build"), "{err}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn bundle_pi_runtime_dir_requires_node_modules() {
+    let dir = temp_dir("pi-runtime-dir");
+    let pi = dir.join("slot/runtime/pi");
+    std::fs::create_dir_all(pi.join("dist")).unwrap();
+    std::fs::write(pi.join("dist/main.js"), "console.log('hi')").unwrap();
+    let manifest = json!({
+        "pi_runtime_dist": { "path": pi.join("dist/main.js").to_string_lossy() }
+    });
+    // Snapshot excludes gitignored node_modules: bundle runtime is unusable.
+    assert_eq!(bundle_pi_runtime_dir(&manifest), None);
+    std::fs::create_dir_all(pi.join("node_modules")).unwrap();
+    assert_eq!(bundle_pi_runtime_dir(&manifest), Some(pi.clone()));
+    // Missing dist/main.js also yields None.
+    let missing = json!({
+        "pi_runtime_dist": { "path": dir.join("nope/dist/main.js").to_string_lossy() }
+    });
+    assert_eq!(bundle_pi_runtime_dir(&missing), None);
+    let _ = std::fs::remove_dir_all(dir);
+}

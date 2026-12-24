@@ -24,7 +24,7 @@ pub use evolution::{
     REPROPOSE_COOLDOWN_MS,
 };
 pub use execution_manifest::{policy_fingerprint, ExecutionManifestService};
-pub use lab::{BuildSpec, LabService};
+pub use lab::{bundle_pi_runtime_dir, BuildSpec, LabService};
 pub use lab_harness::{
     CandidateForgeSubject, CommandSubject, InstalledForgeSubject, LabHarness, MockSubject,
     ReplaySubject, SubjectEvaluation, SubjectExecution, SubjectKind, SubjectRequest,

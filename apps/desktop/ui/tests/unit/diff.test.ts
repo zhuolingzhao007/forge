@@ -3,6 +3,7 @@ import {
   addedLineNumbers,
   diffHunkCount,
   diffLineClass,
+  diffStats,
   isDiffUsable,
   isNewFileDiff,
   parseDiffLines,
@@ -44,6 +45,11 @@ describe("diff helpers", () => {
   test("diffHunkCount counts @@ headers", () => {
     expect(diffHunkCount(SAMPLE)).toBe(2);
     expect(diffHunkCount("no hunks here")).toBe(0);
+  });
+
+  test("diffStats counts added and deleted lines", () => {
+    expect(diffStats(SAMPLE)).toEqual({ additions: 2, deletions: 1 });
+    expect(diffStats("")).toEqual({ additions: 0, deletions: 0 });
   });
 
   test("isNewFileDiff detects creation from an empty file only", () => {

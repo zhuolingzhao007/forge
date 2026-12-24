@@ -211,24 +211,15 @@ pub(crate) fn resolve_active_runtime_dir(
 ) -> PathBuf {
     let target = std::env::var("FORGE_RUNTIME_TARGET").unwrap_or_else(|_| "forge".into());
     if let Ok(Some(bundle)) = forge.lab().active_bundle(&target, "global", "*") {
-        if let Some(path) = bundle
-            .manifest
-            .pointer("/pi_runtime_dist/path")
-            .and_then(|v| v.as_str())
-        {
-            let dist = Path::new(path);
-            if dist.is_file() {
-                if let Some(runtime_dir) = dist.parent().and_then(|d| d.parent()) {
-                    eprintln!(
-                        "[forge] active runtime bundle target={} bundle={} version={} dir={}",
-                        target,
-                        bundle.id,
-                        bundle.version,
-                        runtime_dir.display()
-                    );
-                    return runtime_dir.to_path_buf();
-                }
-            }
+        if let Some(runtime_dir) = forge_application::bundle_pi_runtime_dir(&bundle.manifest) {
+            eprintln!(
+                "[forge] active runtime bundle target={} bundle={} version={} dir={}",
+                target,
+                bundle.id,
+                bundle.version,
+                runtime_dir.display()
+            );
+            return runtime_dir;
         }
     }
     fallback.to_path_buf()
@@ -245,17 +236,8 @@ pub(crate) fn default_runtime_dir() -> PathBuf {
         if let Ok(storage) = forge_store::Storage::open(data_dir.join("forge.db")) {
             let lab = forge_application::LabService::new(std::sync::Arc::new(storage), &data_dir);
             if let Ok(Some(bundle)) = lab.active_bundle("forge", "global", "*") {
-                if let Some(p) = bundle
-                    .manifest
-                    .pointer("/pi_runtime_dist/path")
-                    .and_then(|v| v.as_str())
-                {
-                    let main_js = PathBuf::from(p);
-                    if main_js.is_file() {
-                        if let Some(pi_root) = main_js.parent().and_then(Path::parent) {
-                            return pi_root.to_path_buf();
-                        }
-                    }
+                if let Some(pi_root) = forge_application::bundle_pi_runtime_dir(&bundle.manifest) {
+                    return pi_root;
                 }
             }
         }

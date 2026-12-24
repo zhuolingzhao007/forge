@@ -31,6 +31,17 @@ export function diffHunkCount(diff: string): number {
   return n;
 }
 
+/** Added and removed line counts in a unified diff. */
+export function diffStats(diff: string): { additions: number; deletions: number } {
+  let additions = 0;
+  let deletions = 0;
+  for (const line of parseDiffLines(diff)) {
+    if (line.kind === "add") additions += 1;
+    else if (line.kind === "del") deletions += 1;
+  }
+  return { additions, deletions };
+}
+
 /** A unified diff created from an empty file (`@@ -0,0 +1,N @@`). */
 export function isNewFileDiff(diff: string): boolean {
   return /^@@ -0,0 \+/m.test(diff);

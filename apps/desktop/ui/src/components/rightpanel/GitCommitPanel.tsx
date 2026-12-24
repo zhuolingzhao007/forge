@@ -1,5 +1,6 @@
 import { computed, Text, View } from "nsh";
 import { Input } from "nsh/base";
+import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import { inputClass, Btn } from "../../ui/primitives";
 import { PanelSection, RightPanel } from "./RightPanel";
@@ -42,6 +43,17 @@ export function GitCommitPanel(props: { state: AppState }) {
 
         <PanelSection title="提交信息">
           <View class="flex-col gap-2">
+            <Btn
+              variant="pill"
+              disabled={s.gitAiBusy() !== "" || staged().length === 0}
+              onPress={() => void s.generateGitCommitMessage()}
+              testID="git-ai-message"
+            >
+              <Icon name="sparkles" size={11} />
+              <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>
+                {s.gitAiBusy() === "message" ? "生成中…" : "AI 生成提交信息"}
+              </Text>
+            </Btn>
             <Input
               value={s.gitCommitMessage()}
               onChange={(e) => s.gitCommitMessage.set(e.value)}

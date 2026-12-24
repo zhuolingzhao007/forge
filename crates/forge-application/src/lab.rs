@@ -38,6 +38,23 @@ pub struct BuildSpec {
     pub allow_network: bool,
 }
 
+/// Resolves the Pi runtime directory recorded in a runtime bundle manifest,
+/// only when the bundled runtime is actually runnable: `dist/main.js` exists and
+/// `node_modules` is installed. Snapshots exclude gitignored `node_modules`, so
+/// bundles built from a plain snapshot fall back to the built-in runtime.
+pub fn bundle_pi_runtime_dir(manifest: &Value) -> Option<PathBuf> {
+    let path = manifest.pointer("/pi_runtime_dist/path")?.as_str()?;
+    let main_js = PathBuf::from(path);
+    if !main_js.is_file() {
+        return None;
+    }
+    let pi_root = main_js.parent()?.parent()?;
+    if !pi_root.join("node_modules").is_dir() {
+        return None;
+    }
+    Some(pi_root.to_path_buf())
+}
+
 fn default_build_timeout() -> u64 {
     1800
 }
@@ -509,6 +526,11 @@ impl LabService {
                 "path": pi_runtime.to_string_lossy(),
                 "exists": pi_runtime.is_file(),
                 "source": pi_runtime_source,
+                "node_modules": pi_runtime
+                    .parent()
+                    .and_then(Path::parent)
+                    .map(|root| root.join("node_modules").is_dir())
+                    .unwrap_or(false),
             },
             "resources_dir": {
                 "path": resources.to_string_lossy(),

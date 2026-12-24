@@ -34,6 +34,7 @@ mod evolution_eval;
 mod export;
 mod files;
 mod git;
+mod git_ai;
 mod history;
 mod mentions;
 mod memory;
@@ -119,6 +120,10 @@ fn icon_body(name: &str) -> &'static str {
         "message-square" => r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#,
         "play" => r#"<polygon points="6 4 20 12 6 20 6 4"/>"#,
         "git-branch" => r#"<circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v6a3 3 0 0 0 3 3h6"/>"#,
+        "git-commit-horizontal" => r#"<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>"#,
+        "download" => r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>"#,
+        "upload" => r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>"#,
+        "undo-2" => r#"<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>"#,
         "circle-check" => r#"<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>"#,
         "book-open" => r#"<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>"#,
         "plus" => r#"<path d="M12 5v14M5 12h14"/>"#,
@@ -250,17 +255,8 @@ pub(crate) async fn shared_runtime(data_dir: &Path) -> Result<Arc<PiRuntime>, St
 fn active_pi_runtime_dir(data_dir: &Path) -> PathBuf {
     if let Ok(forge) = Forge::open(data_dir) {
         if let Ok(Some(bundle)) = forge.evolution().active_forge_bundle() {
-            if let Some(p) = bundle
-                .manifest
-                .pointer("/pi_runtime_dist/path")
-                .and_then(|v| v.as_str())
-            {
-                let main_js = PathBuf::from(p);
-                if main_js.is_file() {
-                    if let Some(pi_root) = main_js.parent().and_then(Path::parent) {
-                        return pi_root.to_path_buf();
-                    }
-                }
+            if let Some(pi_root) = forge_application::bundle_pi_runtime_dir(&bundle.manifest) {
+                return pi_root;
             }
         }
     }

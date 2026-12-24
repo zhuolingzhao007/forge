@@ -1,9 +1,21 @@
 import { signal } from "nsh";
 import { api } from "../api";
 import type { StoreCore } from "./core";
-import type { GitDiff, GitStatus } from "../types";
+import type {
+  GitAiReview,
+  GitBranches,
+  GitCommitDetail,
+  GitDiff,
+  GitLog,
+  GitStatus,
+  GitSyncOp,
+} from "../types";
 
-/** Git panel state: working tree status, selected file diff, stage/unstage and commit. */
+export type GitTab = "changes" | "branches" | "history";
+
+const SYNC_LABELS: Record<GitSyncOp, string> = { fetch: "获取", pull: "拉取", push: "推送" };
+
+/** Git panel state: working tree, diffs, branches, commit history and remote sync. */
 export function createGit(core: StoreCore) {
   const gitStatus = signal<GitStatus | null>(null);
   const gitBusy = signal(false);
@@ -13,12 +25,37 @@ export function createGit(core: StoreCore) {
   const gitDiffBusy = signal(false);
   const gitCommitMessage = signal("");
   const gitCommitBusy = signal(false);
+  const gitTab = signal<GitTab>("changes");
+  const gitBranches = signal<GitBranches | null>(null);
+  const gitBranchesBusy = signal(false);
+  const gitLog = signal<GitLog | null>(null);
+  const gitLogBusy = signal(false);
+  const gitSelectedCommit = signal<string | null>(null);
+  const gitCommitDetail = signal<GitCommitDetail | null>(null);
+  const gitCommitDetailBusy = signal(false);
+  const gitSelectedBranch = signal<string | null>(null);
+  const gitNewBranch = signal("");
+  const gitBranchBusy = signal(false);
+  const gitDiscardConfirm = signal<string | null>(null);
+  const gitDiscardBusy = signal(false);
+  const gitSyncBusy = signal<GitSyncOp | "">("");
+  const gitAiBusy = signal<"" | "message" | "review" | "explain">("");
+  const gitAiReview = signal<GitAiReview | null>(null);
+  const gitAiReviewScope = signal<"all" | "staged">("all");
+  const gitAiExplanation = signal<string | null>(null);
+  const gitAiExplainKind = signal<"" | "file" | "commit">("");
   let statusSeq = 0;
   let diffSeq = 0;
+  let branchesSeq = 0;
+  let logSeq = 0;
+  let detailSeq = 0;
 
   const resetGit = () => {
     statusSeq += 1;
     diffSeq += 1;
+    branchesSeq += 1;
+    logSeq += 1;
+    detailSeq += 1;
     gitStatus.set(null);
     gitError.set("");
     gitSelectedPath.set(null);
@@ -27,6 +64,25 @@ export function createGit(core: StoreCore) {
     gitBusy.set(false);
     gitCommitMessage.set("");
     gitCommitBusy.set(false);
+    gitTab.set("changes");
+    gitBranches.set(null);
+    gitBranchesBusy.set(false);
+    gitLog.set(null);
+    gitLogBusy.set(false);
+    gitSelectedCommit.set(null);
+    gitCommitDetail.set(null);
+    gitCommitDetailBusy.set(false);
+    gitSelectedBranch.set(null);
+    gitNewBranch.set("");
+    gitBranchBusy.set(false);
+    gitDiscardConfirm.set(null);
+    gitDiscardBusy.set(false);
+    gitSyncBusy.set("");
+    gitAiBusy.set("");
+    gitAiReview.set(null);
+    gitAiReviewScope.set("all");
+    gitAiExplanation.set(null);
+    gitAiExplainKind.set("");
   };
 
   const loadGitDiff = async (path: string | null): Promise<void> => {
@@ -49,6 +105,68 @@ export function createGit(core: StoreCore) {
     } finally {
       if (seq === diffSeq) gitDiffBusy.set(false);
     }
+  };
+
+  const loadGitBranches = async (): Promise<void> => {
+    const p = core.project();
+    const seq = ++branchesSeq;
+    if (!p) {
+      gitBranches.set(null);
+      gitBranchesBusy.set(false);
+      return;
+    }
+    gitBranchesBusy.set(true);
+    try {
+      const res = await api("/git/branches", { workspace: p.root });
+      if (seq !== branchesSeq || core.project()?.id !== p.id) return;
+      const data = res as GitBranches;
+      const list = data.branches || [];
+      gitBranches.set({ current: data.current || "", branches: list });
+      const selected = gitSelectedBranch();
+      if (!selected || !list.some((b) => b.name === selected)) {
+        gitSelectedBranch.set(data.current || (list.length > 0 ? list[0].name : null));
+      }
+    } catch (err) {
+      if (seq !== branchesSeq) return;
+      gitBranches.set(null);
+      core.setNotice("读取分支失败: " + String(err));
+    } finally {
+      if (seq === branchesSeq) gitBranchesBusy.set(false);
+    }
+  };
+
+  const loadGitLog = async (): Promise<void> => {
+    const p = core.project();
+    const seq = ++logSeq;
+    if (!p) {
+      gitLog.set(null);
+      gitLogBusy.set(false);
+      return;
+    }
+    gitLogBusy.set(true);
+    try {
+      const res = await api("/git/log", { workspace: p.root, limit: 40 });
+      if (seq !== logSeq || core.project()?.id !== p.id) return;
+      gitLog.set(res as GitLog);
+    } catch (err) {
+      if (seq !== logSeq) return;
+      gitLog.set(null);
+      core.setNotice("读取提交历史失败: " + String(err));
+    } finally {
+      if (seq === logSeq) gitLogBusy.set(false);
+    }
+  };
+
+  const loadGitTabData = async (): Promise<void> => {
+    const tab = gitTab();
+    if (tab === "branches") await loadGitBranches();
+    else if (tab === "history") await loadGitLog();
+  };
+
+  const openGitTab = async (tab: GitTab): Promise<void> => {
+    gitTab.set(tab);
+    if (tab === "branches") await loadGitBranches();
+    else if (tab === "history") await loadGitLog();
   };
 
   const loadGitStatus = async (): Promise<void> => {
@@ -74,6 +192,7 @@ export function createGit(core: StoreCore) {
           gitDiff.set(null);
         }
       }
+      await loadGitTabData();
     } catch (err) {
       if (seq !== statusSeq) return;
       gitStatus.set(null);
@@ -87,6 +206,9 @@ export function createGit(core: StoreCore) {
 
   const selectGitFile = async (path: string | null): Promise<void> => {
     gitSelectedPath.set(path);
+    gitDiscardConfirm.set(null);
+    gitAiExplanation.set(null);
+    gitAiExplainKind.set("");
     if (path) {
       await loadGitDiff(path);
     } else {
@@ -102,6 +224,23 @@ export function createGit(core: StoreCore) {
     gitBusy.set(true);
     try {
       await api("/git/stage", { workspace: p.root, path, stage });
+      await loadGitStatus();
+    } catch (err) {
+      core.setNotice((stage ? "暂存失败: " : "取消暂存失败: ") + String(err));
+    } finally {
+      gitBusy.set(false);
+    }
+  };
+
+  const stageAllGit = async (stage: boolean): Promise<void> => {
+    const p = core.project();
+    if (!p || gitBusy()) return;
+    const files = gitStatus()?.files || [];
+    const paths = files.filter((f) => (stage ? f.unstaged : f.staged)).map((f) => f.path);
+    if (paths.length === 0) return;
+    gitBusy.set(true);
+    try {
+      await api("/git/stage", { workspace: p.root, paths, stage });
       await loadGitStatus();
     } catch (err) {
       core.setNotice((stage ? "暂存失败: " : "取消暂存失败: ") + String(err));
@@ -127,6 +266,7 @@ export function createGit(core: StoreCore) {
         .filter(Boolean)[0];
       core.setNotice(first ? "已提交：" + first : "已提交");
       gitCommitMessage.set("");
+      gitAiReview.set(null);
       await loadGitStatus();
     } catch (err) {
       core.setNotice("提交失败: " + String(err));
@@ -135,10 +275,242 @@ export function createGit(core: StoreCore) {
     }
   };
 
+  const selectGitCommit = async (sha: string | null): Promise<void> => {
+    gitSelectedCommit.set(sha);
+    gitAiExplanation.set(null);
+    gitAiExplainKind.set("");
+    const seq = ++detailSeq;
+    const p = core.project();
+    if (!p || !sha) {
+      gitCommitDetail.set(null);
+      gitCommitDetailBusy.set(false);
+      return;
+    }
+    gitCommitDetailBusy.set(true);
+    try {
+      const res = await api("/git/show", { workspace: p.root, sha });
+      if (seq !== detailSeq || gitSelectedCommit() !== sha) return;
+      gitCommitDetail.set(res as GitCommitDetail);
+    } catch (err) {
+      if (seq !== detailSeq) return;
+      gitCommitDetail.set(null);
+      core.setNotice("读取提交详情失败: " + String(err));
+    } finally {
+      if (seq === detailSeq) gitCommitDetailBusy.set(false);
+    }
+  };
+
+  const switchGitBranch = async (name: string): Promise<void> => {
+    const p = core.project();
+    if (!p || gitBranchBusy() || !name) return;
+    gitBranchBusy.set(true);
+    try {
+      await api("/git/branch/switch", { workspace: p.root, name });
+      core.setNotice("已切换到分支 " + name);
+      gitSelectedBranch.set(name);
+      gitSelectedPath.set(null);
+      gitDiff.set(null);
+      await loadGitStatus();
+    } catch (err) {
+      core.setNotice("切换分支失败: " + String(err));
+    } finally {
+      gitBranchBusy.set(false);
+    }
+  };
+
+  const createGitBranch = async (): Promise<void> => {
+    const p = core.project();
+    const name = gitNewBranch().trim();
+    if (!p || gitBranchBusy()) return;
+    if (!name) {
+      core.setNotice("请输入新分支名");
+      return;
+    }
+    gitBranchBusy.set(true);
+    try {
+      await api("/git/branch/create", { workspace: p.root, name });
+      core.setNotice("已创建并切换到分支 " + name);
+      gitNewBranch.set("");
+      gitSelectedBranch.set(name);
+      gitSelectedPath.set(null);
+      gitDiff.set(null);
+      await loadGitStatus();
+    } catch (err) {
+      core.setNotice("新建分支失败: " + String(err));
+    } finally {
+      gitBranchBusy.set(false);
+    }
+  };
+
+  const requestDiscardGit = (path: string): void => {
+    gitDiscardConfirm.set(path);
+  };
+
+  const cancelDiscardGit = (): void => {
+    gitDiscardConfirm.set(null);
+  };
+
+  const discardGitPath = async (path: string): Promise<void> => {
+    const p = core.project();
+    if (!p || gitDiscardBusy()) return;
+    gitDiscardBusy.set(true);
+    try {
+      const res = (await api("/git/discard", { workspace: p.root, path })) as { untracked?: boolean };
+      core.setNotice(res && res.untracked ? "已删除未跟踪文件 " + path : "已还原 " + path);
+      gitDiscardConfirm.set(null);
+      if (gitSelectedPath() === path) {
+        gitSelectedPath.set(null);
+        gitDiff.set(null);
+      }
+      await loadGitStatus();
+    } catch (err) {
+      core.setNotice("还原失败: " + String(err));
+    } finally {
+      gitDiscardBusy.set(false);
+    }
+  };
+
+  const syncGit = async (op: GitSyncOp): Promise<void> => {
+    const p = core.project();
+    if (!p || gitSyncBusy() !== "") return;
+    gitSyncBusy.set(op);
+    try {
+      const res = (await api("/git/sync", { workspace: p.root, op })) as { output?: string };
+      const first = String((res && res.output) || "")
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)[0];
+      core.setNotice(SYNC_LABELS[op] + "完成" + (first ? "：" + first : ""));
+      await loadGitStatus();
+    } catch (err) {
+      core.setNotice(SYNC_LABELS[op] + "失败: " + String(err));
+    } finally {
+      gitSyncBusy.set("");
+    }
+  };
+
+  const generateGitCommitMessage = async (): Promise<void> => {
+    const p = core.project();
+    if (!p || gitAiBusy() !== "") return;
+    gitAiBusy.set("message");
+    try {
+      const res = (await api("/git/ai/commit-message", { workspace: p.root })) as {
+        message?: string;
+      };
+      const message = String((res && res.message) || "").trim();
+      if (!message) {
+        core.setNotice("生成提交信息失败: 模型没有返回内容");
+        return;
+      }
+      gitCommitMessage.set(message);
+      core.setNotice("已生成提交信息");
+    } catch (err) {
+      core.setNotice("生成提交信息失败: " + String(err));
+    } finally {
+      gitAiBusy.set("");
+    }
+  };
+
+  const reviewGitDiff = async (): Promise<void> => {
+    const p = core.project();
+    if (!p || gitAiBusy() !== "") return;
+    gitAiBusy.set("review");
+    try {
+      const res = (await api("/git/ai/review", {
+        workspace: p.root,
+        scope: gitAiReviewScope(),
+      })) as GitAiReview;
+      gitAiReview.set({
+        summary: String((res && res.summary) || ""),
+        issues: (res && res.issues) || [],
+        truncated: !!(res && res.truncated),
+      });
+    } catch (err) {
+      core.setNotice("AI 审查失败: " + String(err));
+    } finally {
+      gitAiBusy.set("");
+    }
+  };
+
+  const setGitReviewScope = (scope: "all" | "staged"): void => {
+    if (gitAiReviewScope() === scope) return;
+    gitAiReviewScope.set(scope);
+    gitAiReview.set(null);
+  };
+
+  const clearGitAiReview = (): void => {
+    gitAiReview.set(null);
+  };
+
+  const explainGitFile = async (path: string): Promise<void> => {
+    const p = core.project();
+    if (!p || gitAiBusy() !== "" || !path) return;
+    gitAiBusy.set("explain");
+    gitAiExplainKind.set("file");
+    gitAiExplanation.set(null);
+    try {
+      const res = (await api("/git/ai/explain", { workspace: p.root, path })) as {
+        explanation?: string;
+      };
+      const explanation = String((res && res.explanation) || "").trim();
+      if (!explanation) {
+        gitAiExplainKind.set("");
+        core.setNotice("AI 解释失败: 模型没有返回内容");
+        return;
+      }
+      gitAiExplanation.set(explanation);
+    } catch (err) {
+      gitAiExplainKind.set("");
+      core.setNotice("AI 解释失败: " + String(err));
+    } finally {
+      gitAiBusy.set("");
+    }
+  };
+
+  const explainGitCommit = async (sha: string): Promise<void> => {
+    const p = core.project();
+    if (!p || gitAiBusy() !== "" || !sha) return;
+    gitAiBusy.set("explain");
+    gitAiExplainKind.set("commit");
+    gitAiExplanation.set(null);
+    try {
+      const res = (await api("/git/ai/explain", { workspace: p.root, sha })) as {
+        explanation?: string;
+      };
+      const explanation = String((res && res.explanation) || "").trim();
+      if (!explanation) {
+        gitAiExplainKind.set("");
+        core.setNotice("AI 解释失败: 模型没有返回内容");
+        return;
+      }
+      gitAiExplanation.set(explanation);
+    } catch (err) {
+      gitAiExplainKind.set("");
+      core.setNotice("AI 解释失败: " + String(err));
+    } finally {
+      gitAiBusy.set("");
+    }
+  };
+
+  const clearGitAiExplanation = (): void => {
+    gitAiExplanation.set(null);
+    gitAiExplainKind.set("");
+  };
+
   return {
     gitStatus, gitBusy, gitError, gitSelectedPath, gitDiff, gitDiffBusy,
     gitCommitMessage, gitCommitBusy,
-    resetGit, loadGitStatus, selectGitFile, stageGitPath, commitGit,
+    gitTab, gitBranches, gitBranchesBusy, gitLog, gitLogBusy,
+    gitSelectedCommit, gitCommitDetail, gitCommitDetailBusy,
+    gitSelectedBranch, gitNewBranch, gitBranchBusy,
+    gitDiscardConfirm, gitDiscardBusy, gitSyncBusy,
+    gitAiBusy, gitAiReview, gitAiReviewScope, gitAiExplanation, gitAiExplainKind,
+    resetGit, loadGitStatus, loadGitBranches, loadGitLog, openGitTab,
+    selectGitFile, stageGitPath, stageAllGit, commitGit,
+    selectGitCommit, switchGitBranch, createGitBranch,
+    requestDiscardGit, cancelDiscardGit, discardGitPath, syncGit,
+    generateGitCommitMessage, reviewGitDiff, setGitReviewScope, clearGitAiReview,
+    explainGitFile, explainGitCommit, clearGitAiExplanation,
   };
 }
 
