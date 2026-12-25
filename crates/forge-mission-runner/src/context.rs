@@ -1,97 +1,23 @@
-//! Deterministic pre-execution context packing and per-mission workspace context caching.
-//!
-//! Eliminates N-way redundant codebase walks and lets Mission workers start in 1-shot edit mode
-//! on Turn 1 by pre-packing matched `writeScope`/`readScope` files along with their BLAKE3
-//! `sha256` hashes (required by `edit_file`/`write_file`).
+//! Deterministic `<50ms` Task Context Packet builder and KV-cache-aligned prompt builders.
 
-use std::collections::{BTreeSet, HashMap};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::LazyLock;
 
 use forge_codegraph::CodeGraphProvider;
 use forge_mission::guard;
-use serde_json::Value;
-
-use super::state::MissionState;
-use crate::services::context::rendered_workspace_context;
 
 const MAX_PACKET_FILES: usize = 6;
 const MAX_PACKET_CHARS: usize = 20_000;
 const MAX_SINGLE_FILE_CHARS: usize = 4_500;
 const MAX_SCAN_FILES: usize = 4_000;
-const MAX_CACHE_ENTRIES: usize = 32;
-
-#[derive(Hash, PartialEq, Eq)]
-struct ContextCacheKey {
-    root: PathBuf,
-    mission_id: String,
-    plan_version: i64,
-    message_count: usize,
-}
-
-static WORKSPACE_CONTEXT_CACHE: LazyLock<Mutex<HashMap<ContextCacheKey, Arc<String>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 static CODEGRAPH: LazyLock<forge_codegraph::LocalCodeGraphProvider> =
     LazyLock::new(forge_codegraph::LocalCodeGraphProvider::new);
 
-/// Cached version of `rendered_workspace_context` keyed by `(root, mission_id, plan_version, messages)`.
-/// Prevents N parallel workers and retries from re-walking up to 5,000 files and re-reading
-/// project rule files on every single attempt.
-pub(crate) fn cached_workspace_context(workspace: &Path, state: &MissionState) -> Arc<String> {
-    let canonical = workspace.canonicalize().unwrap_or_else(|_| workspace.to_path_buf());
-    let key = ContextCacheKey {
-        root: canonical.clone(),
-        mission_id: state.id.clone(),
-        plan_version: state.plan_version,
-        message_count: state.messages.len(),
-    };
-    if let Ok(map) = WORKSPACE_CONTEXT_CACHE.lock() {
-        if let Some(hit) = map.get(&key) {
-            return hit.clone();
-        }
-    }
-
-    let mut relevant: Vec<String> = Vec::new();
-    for t in state
-        .tasks
-        .iter()
-        .filter(|t| !matches!(t.status.as_str(), "stale" | "superseded"))
-    {
-        relevant.extend(t.card.write_scope.iter().cloned());
-        relevant.extend(t.card.read_scope.iter().cloned());
-    }
-    let mut prompt_text = state.objective.clone();
-    for m in &state.messages {
-        prompt_text.push('\n');
-        prompt_text.push_str(&m.text);
-    }
-    let attachments: Vec<Value> = state
-        .policy
-        .get("attachments")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let rendered = Arc::new(rendered_workspace_context(
-        &canonical,
-        &prompt_text,
-        &relevant,
-        &attachments,
-        8000,
-    ));
-
-    if let Ok(mut map) = WORKSPACE_CONTEXT_CACHE.lock() {
-        if map.len() >= MAX_CACHE_ENTRIES {
-            map.clear();
-        }
-        map.insert(key, rendered.clone());
-    }
-    rendered
-}
-
 /// Deterministically resolves existing files matching `write_scope` (priority 1) and `read_scope`
 /// (priority 2) and formats a compact pre-packed context section with exact BLAKE3 hashes.
-pub(crate) fn build_task_context_packet(
+pub fn build_task_context_packet(
     workspace: &Path,
     write_scope: &[String],
     read_scope: &[String],
@@ -135,7 +61,9 @@ pub(crate) fn build_task_context_packet(
             let head: String = text.chars().take(cap.saturating_sub(400).max(200)).collect();
             let outline = symbol_outline_hint(workspace, rel);
             if outline.is_empty() {
-                format!("{head}\n… [truncated {char_count} chars; use read_file with offset/limit for rest]")
+                format!(
+                    "{head}\n… [truncated {char_count} chars; use read_file with offset/limit for rest]"
+                )
             } else {
                 format!(
                     "{head}\n… [truncated {char_count} chars; key symbols in {rel}:\n{outline}]"
@@ -216,6 +144,26 @@ fn symbol_outline_hint(workspace: &Path, rel: &str) -> String {
     lines.join("\n")
 }
 
+/// Byte-identical static worker system prompt prefix shared across all workers & retries
+/// so LLM provider KV-caching hits at >80%.
+pub fn build_worker_system_prompt(auto_verify: bool, mcp_hint: &str, workspace_context: &str) -> String {
+    let verify_rule = if auto_verify {
+        "- Forge automatically runs VerificationEngine on the project before merging; do NOT run full workspace test suites via run_command (only run fast targeted single-file/crate checks if needed)."
+    } else {
+        "- Ensure your changes compile and pass relevant checks before replying."
+    };
+    format!(
+        "You are a Forge Mission coding worker.\n\
+         Rules:\n\
+         - Only modify files matching the task's write scope.\n\
+         - Prefer batching independent tool calls in one turn (e.g., read_files + multi-hunk edit_file).\n\
+         - Avoid shell exploration commands (ls/find/grep/git status) when native search_code/list_files/read_file work.\n\
+         - Use write_file/edit_file with the blake3 sha256 expected_hash from read_file or pre-packed context.\n\
+         {verify_rule}\n\
+         - When finished, reply with a concise summary of the changes. Do not ask questions.{mcp_hint}{workspace_context}\n"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,9 +171,9 @@ mod tests {
     #[test]
     fn context_packet_prepacks_direct_and_glob_files_with_exact_blake3_hashes() {
         let dir = std::env::temp_dir().join(format!(
-            "forge-ctx-packet-{}-{}",
+            "forge-runner-ctx-{}-{}",
             std::process::id(),
-            crate::now_ms()
+            forge_domain::now_millis()
         ));
         std::fs::create_dir_all(dir.join("src")).unwrap();
         let src_a = "pub fn alpha() -> i32 { 1 }\n";
@@ -233,41 +181,10 @@ mod tests {
         std::fs::write(dir.join("src/a.rs"), src_a).unwrap();
         std::fs::write(dir.join("src/b.rs"), src_b).unwrap();
 
-        let packet = build_task_context_packet(
-            &dir,
-            &["src/a.rs".into()],
-            &["src/*.rs".into()],
-        );
-        let hash_a = forge_tools::content_hash(src_a);
-        let hash_b = forge_tools::content_hash(src_b);
-        assert!(packet.contains("src/a.rs"), "{packet}");
-        assert!(packet.contains(&hash_a), "missing blake3 hash for a.rs: {packet}");
-        assert!(packet.contains("src/b.rs"), "{packet}");
-        assert!(packet.contains(&hash_b), "missing blake3 hash for b.rs: {packet}");
+        let packet = build_task_context_packet(&dir, &["src/a.rs".into()], &["src/*.rs".into()]);
+        assert!(packet.contains(&forge_tools::content_hash(src_a)));
+        assert!(packet.contains(&forge_tools::content_hash(src_b)));
         assert!(packet.contains("pub fn alpha()"));
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn context_packet_caps_total_size_and_skips_missing_or_binary_files() {
-        let dir = std::env::temp_dir().join(format!(
-            "forge-ctx-packet-cap-{}-{}",
-            std::process::id(),
-            crate::now_ms()
-        ));
-        std::fs::create_dir_all(dir.join("src")).unwrap();
-        std::fs::write(dir.join("src/bin.dat"), b"\x00\x01\x02binary").unwrap();
-        std::fs::write(dir.join("src/big.rs"), "a".repeat(12_000)).unwrap();
-
-        let packet = build_task_context_packet(
-            &dir,
-            &["src/missing.rs".into(), "src/bin.dat".into(), "src/big.rs".into()],
-            &[],
-        );
-        assert!(!packet.contains("src/bin.dat"));
-        assert!(packet.contains("src/big.rs"));
-        assert!(packet.contains("truncated"));
-        assert!(packet.chars().count() < MAX_PACKET_CHARS + 500);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

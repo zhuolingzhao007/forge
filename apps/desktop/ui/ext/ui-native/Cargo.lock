@@ -555,6 +555,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-mission-runner"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "forge-application",
+ "forge-codegraph",
+ "forge-domain",
+ "forge-mission",
+ "forge-observability",
+ "forge-protocol",
+ "forge-runtime",
+ "forge-store",
+ "forge-tools",
+ "forge-verification",
+ "forge-workspace",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "forge-observability"
 version = "0.1.0"
 dependencies = [
@@ -1703,6 +1724,7 @@ dependencies = [
  "forge-intelligence",
  "forge-knowledge",
  "forge-mission",
+ "forge-mission-runner",
  "forge-observability",
  "forge-protocol",
  "forge-runtime",

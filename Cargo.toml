@@ -24,6 +24,7 @@ members = [
     "crates/forge-observability",
     "crates/forge-host",
     "crates/forge-mission",
+    "crates/forge-mission-runner",
     "crates/forge-nsh",
 ]
 
