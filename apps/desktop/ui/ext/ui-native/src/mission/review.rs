@@ -25,15 +25,7 @@ use crate::services::gateway::scoped_gateway;
 use crate::{event_field, tool_router};
 
 pub(crate) fn readonly_tools() -> Vec<String> {
-    forge_tools::session_tool_names(false)
-        .into_iter()
-        .filter(|n| {
-            !matches!(
-                n.as_str(),
-                "write_file" | "edit_file" | "replace_symbol_body" | "run_command" | "screenshot" | "web_search" | "mcp_call"
-            )
-        })
-        .collect()
+    forge_tools::readonly_mission_tool_names()
 }
 
 /// Unregisters the tool gateway even when a helper returns early with `?`.
@@ -242,6 +234,9 @@ async fn run_readonly_session_text(
                     let name = event_field(params, "name");
                     trace(forge, mission_id, trace_label, "tool", Some(name), &tool_detail(params));
                 }
+                "agent.usage" => {
+                    crate::record_usage_span(&forge.storage, mission_id, Some(trace_label), params);
+                }
                 _ => {}
             }
             LoopControl::Continue
@@ -319,22 +314,22 @@ pub(crate) async fn run_review_gate(
                 )
             })
             .collect();
-        let system_prompt = format!(
-            "You are Forge's adversarial red-team reviewer inspecting implemented mission work.\n\
-             Goal: {}\nTasks:\n{}\nProject root: {}\n\
-             Use read-only tools to inspect the changed files and verify concrete behavior.\n\
-             Reply with ONLY a JSON object (no markdown, no prose):\n\
-             {{\"attacks\":[{{\"id\":\"A1\",\"kind\":\"boundary\",\"targetAc\":null,\"outcome\":\"held\",\"message\":\"what you checked\",\"repro\":\"optional repro\"}}]}}\n\
-             Rules:\n\
-             - Provide 2 to 10 concrete attack checks across kinds: property, boundary, fuzz, fake_impl, contract, concurrency, security, incident.\n\
-             - kind MUST be one of those 8 values. outcome MUST be one of held, breached, uncertain.\n\
-             - Use \"breached\" ONLY when you found a real, concrete bug in the code and explain it in message with evidence. Do not invent breaches.\n\
-             - Use \"uncertain\" only when a critical check cannot be verified from code alone. Use \"held\" for checks that held.",
+        let system_prompt = "\
+You are Forge's adversarial red-team reviewer inspecting implemented mission work.\n\
+Use read-only tools to inspect the changed files and verify concrete behavior.\n\
+Reply with ONLY a JSON object (no markdown, no prose):\n\
+{\"attacks\":[{\"id\":\"A1\",\"kind\":\"boundary\",\"targetAc\":null,\"outcome\":\"held\",\"message\":\"what you checked\",\"repro\":\"optional repro\"}]}\n\
+Rules:\n\
+- Provide 2 to 10 concrete attack checks across kinds: property, boundary, fuzz, fake_impl, contract, concurrency, security, incident.\n\
+- kind MUST be one of those 8 values. outcome MUST be one of held, breached, uncertain.\n\
+- Use \"breached\" ONLY when you found a real, concrete bug in the code and explain it in message with evidence. Do not invent breaches.\n\
+- Use \"uncertain\" only when a critical check cannot be verified from code alone. Use \"held\" for checks that held.".to_string();
+        let user_prompt = format!(
+            "Goal: {}\nProject root: {}\nTasks:\n{}\n\nRun red-team checks now for the implemented changes.",
             state.objective,
-            tasks_desc.join("\n"),
-            workspace.display()
+            workspace.display(),
+            tasks_desc.join("\n")
         );
-        let user_prompt = format!("Run red-team checks now for the implemented changes of goal: {}", state.objective);
         let mut last_err = String::new();
         for attempt_no in 1..=2 {
             let session_id = format!("mission-rt-{}-{}-{}", mission_id, &gate_id[gate_id.len().saturating_sub(24)..], attempt_no);
@@ -429,16 +424,16 @@ pub(crate) async fn run_review_gate(
         .filter(|t| !matches!(t.status.as_str(), "stale" | "superseded" | "merged"))
         .map(|t| format!("- {} [risk={}]: {} (scope: {}, deps: {:?})", t.id, t.risk, t.card.objective, t.card.write_scope.join(","), t.card.depends_on))
         .collect();
-    let system_prompt = format!(
-        "You are a pragmatic software architect reviewing a Mission task DAG before implementation.\n\
-         Goal: {}\nTasks:\n{}\n\
-         Check contract consistency (cards), file writeScope overlaps (scope), and missing dependency blockers (scope). \
-         Use read-only tools if you need to check existing files. Approve reasonable plans.\n\
-         Reply ONLY with compact JSON (no markdown): either {{\"ok\":true}} or {{\"ok\":false,\"issues\":[\"concrete blocker 1\"]}}.",
+    let system_prompt = "\
+You are a pragmatic software architect reviewing a Mission task DAG before implementation.\n\
+Check contract consistency (cards), file writeScope overlaps (scope), and missing dependency blockers (scope). \
+Use read-only tools if you need to check existing files. Approve reasonable plans.\n\
+Reply ONLY with compact JSON (no markdown): either {\"ok\":true} or {\"ok\":false,\"issues\":[\"concrete blocker 1\"]}.".to_string();
+    let user_prompt = format!(
+        "Goal: {}\nTasks:\n{}\n\nReview this task plan now and reply with the JSON verdict.",
         state.objective,
         cards.join("\n")
     );
-    let user_prompt = "Review this task plan now and reply with the JSON verdict.";
     let mut last_err = String::new();
     for attempt_no in 1..=2 {
         let session_id = format!("mission-arch-{}-{}", mission_id, crate::now_ms());
@@ -460,7 +455,7 @@ pub(crate) async fn run_review_gate(
             &session_id,
             &workspace,
             spec,
-            user_prompt,
+            &user_prompt,
             Duration::from_secs(120),
             gate_id,
             &sandbox_tier,

@@ -291,8 +291,18 @@ impl VerificationEngine {
         run_id: Option<&str>,
     ) -> Result<VerificationResult, ForgeError> {
         let root = project_root.canonicalize()?;
+        // Compute workspace state hash ONCE off the async executor thread and reuse it for
+        // both the plan fingerprint and every per-check cache key.
+        let state_fp = if self.cache_enabled {
+            let root_for_hash = root.clone();
+            tokio::task::spawn_blocking(move || workspace_state_hash(&root_for_hash))
+                .await
+                .unwrap_or_else(|_| workspace_state_hash(&root))
+        } else {
+            String::new()
+        };
         let cache_key = if self.cache_enabled {
-            Some(project_fingerprint(&root, plan))
+            Some(project_fingerprint_with_state(&state_fp, plan))
         } else {
             None
         };
@@ -330,7 +340,6 @@ impl VerificationEngine {
         let env_config = forge_environment::load_config(&root).map_err(ForgeError::InvalidInput)?;
         let coordinator = forge_environment::ResourceCoordinator::from_config(root.clone(), &env_config);
         let supervisor = forge_environment::ProcessSupervisor::new(self.data_dir.clone());
-        let state_fp = workspace_state_hash(&root);
         let mut results = Vec::new();
         for check in &plan.checks {
             let check_key = check_cache_key(check, &state_fp);
@@ -424,11 +433,11 @@ impl VerificationEngine {
 /// git revision/diff plus untracked file contents, or a deterministic tree hash
 /// outside git. Untracked contents matter because agents create files before the
 /// integrator commits them.
-fn project_fingerprint(root: &Path, plan: &VerificationPlan) -> String {
+fn project_fingerprint_with_state(state_fp: &str, plan: &VerificationPlan) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(plan.revision.as_bytes());
     hasher.update(plan.level.as_str().as_bytes());
-    hasher.update(workspace_state_hash(root).as_bytes());
+    hasher.update(state_fp.as_bytes());
     hasher.finalize().to_hex().to_string()
 }
 
@@ -506,7 +515,10 @@ fn hash_workspace_tree(hasher: &mut blake3::Hasher, root: &Path, dir: &Path) {
     for path in paths {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if path.is_dir() {
-            if matches!(name, ".git" | "node_modules" | "target" | "dist" | ".forge") {
+            if matches!(
+                name,
+                ".git" | "node_modules" | "target" | "dist" | ".forge" | ".nsh" | ".codegraph" | ".build" | "DerivedData" | ".venv" | ".cache"
+            ) {
                 continue;
             }
             hash_workspace_tree(hasher, root, &path);

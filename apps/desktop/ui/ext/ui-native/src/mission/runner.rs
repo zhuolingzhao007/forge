@@ -315,36 +315,52 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         let context = context_for(&workspace, &state);
         let convo = recent_messages(&state);
         let convo_block = if convo.is_empty() { String::new() } else { format!("\n\n[User conversation / follow-up instructions]\n{convo}") };
-        let mcp_hint = forge_tools::configured_servers(&workspace, Some(&forge.data_dir))
+        let mcp_servers: Vec<String> = forge_tools::configured_servers(&workspace, Some(&forge.data_dir))
             .ok()
             .map(|list| {
                 list.iter()
                     .filter_map(|s| s.get("name").and_then(|n| n.as_str()).map(str::to_string))
                     .collect::<Vec<_>>()
             })
-            .filter(|names| !names.is_empty())
-            .map(|names| {
-                format!(
-                    "\n- Configured external MCP servers: {}. Discover their schemas with mcp_list_tools (optionally filter by server) and call them with mcp_call / read resources with mcp_list_resources + mcp_read_resource.",
-                    names.join(", ")
-                )
-            })
             .unwrap_or_default();
+        let has_mcp = !mcp_servers.is_empty();
+        let mcp_hint = if has_mcp {
+            format!(
+                "\n- Configured external MCP servers: {}. Discover schemas with mcp_list_tools and call via mcp_call / mcp_read_resource.",
+                mcp_servers.join(", ")
+            )
+        } else {
+            String::new()
+        };
+        let auto_verify = super::verification::auto_verify_enabled(&state);
+        let verify_rule = if auto_verify {
+            "- Forge automatically runs VerificationEngine on the project before merging; do NOT run full workspace test suites via run_command (only run fast targeted single-file/crate checks if needed)."
+        } else {
+            "- Ensure your changes compile and pass relevant checks before replying."
+        };
+        // Keep system_prompt byte-identical across all sibling workers and retries so provider
+        // prefix KV-caching hits at >80%. Put ALL per-task dynamic payload in user_prompt.
         let system_prompt = format!(
-            "You are a Forge Mission worker executing task {}.\nObjective: {}\nTask card: {}\nRules:\n- Only modify files matching the write scope: {}.\n- Read files before editing; use write_file/edit_file to make changes.\n- Task verifyLevel is L{}: before merging, Forge automatically runs VerificationEngine at L{} on the project. If it fails, your attempt is rejected and retried. Ensure the code compiles and passes tests.\n- When finished, reply with a concise summary of the changes. Do not ask questions.{}{}\n",
-            task.id,
-            task.card.objective,
-            card_json,
-            scope,
-            super::verification::clamp_level(task.card.verify_level),
-            super::verification::clamp_level(task.card.verify_level),
-            context,
-            format!("{convo_block}{mcp_hint}")
+            "You are a Forge Mission coding worker.\n\
+             Rules:\n\
+             - Only modify files matching the task's write scope.\n\
+             - Prefer batching independent tool calls in one turn (e.g., read_files + multi-hunk edit_file).\n\
+             - Avoid shell exploration commands (ls/find/grep/git status) when native search_code/list_files/read_file work.\n\
+             - Use write_file/edit_file with the blake3 sha256 expected_hash from read_file or pre-packed context.\n\
+             {verify_rule}\n\
+             - When finished, reply with a concise summary of the changes. Do not ask questions.{mcp_hint}{context}\n"
         );
+        let verify_lvl = super::verification::clamp_level(task.card.verify_level);
         let prior_failures = super::verification::prior_failure_prompt(&state, &task.id, &attempt_id);
         let user_prompt = format!(
-            "Execute task {}: {}\nWrite scope: {}.{}",
-            task.id, task.card.objective, scope, prior_failures
+            "Execute task {}: {}\nWrite scope: {}\nVerify level: L{}\nTask card: {}{}{}",
+            task.id,
+            task.card.objective,
+            scope,
+            verify_lvl,
+            card_json,
+            convo_block,
+            prior_failures
         );
         let spec = SessionSpec {
             session_id: session_id.clone(),
@@ -354,7 +370,7 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
             model: profile_for_spec.model,
             thinking_level: Some(profile_for_spec.thinking_level),
             skills: vec![],
-            tools: forge_tools::session_tool_names(false),
+            tools: forge_tools::worker_tool_names(has_mcp, false),
             persistence: None,
         };
         let invocation_id = format!("mission-{}-{}", mission_id, attempt_id);
@@ -380,6 +396,12 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
                             text_buf.clear();
                             last_text_flush = Instant::now();
                         }
+                    }
+                    "agent.usage" => {
+                        crate::record_usage_span(&forge.storage, &mission_id, Some(&attempt_id), params);
+                    }
+                    "agent.compactionEnd" => {
+                        gateway.clear_read_ledger(&session_id);
                     }
                     "agent.toolStarted" => {
                         let name = event_field(params, "name");
@@ -755,7 +777,15 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String, is
     let result: Result<(), String> = async {
         let context = context_for(&workspace, &state);
         let system_prompt = format!(
-            "You are the Forge Mission planner. Analyze the goal and the workspace (read-only tools only) and produce a task DAG. Reply with ONLY a JSON object, no prose, no markdown fences:\n{{\"tasks\":[{{\"id\":\"T1\",\"objective\":\"...\",\"dependsOn\":[],\"writeScope\":[\"src/**\"],\"risk\":\"low\",\"verifyLevel\":2}}]}}\nRules: 1-5 tasks; unique ids T1..; dependsOn references only earlier ids; writeScope are concrete repo-relative globs (never '**' or .git/.agent); risk is low|medium|high (high requires verifyLevel>=3); verifyLevel 1-5. Verification-only tasks must say 不修改文件 in the objective. Use project rules and repository map below as context.{}",
+            "You are the Forge Mission planner. Analyze the goal and workspace (read-only tools only) and produce a maximally parallel task DAG. Reply with ONLY a JSON object, no prose, no markdown fences:\n\
+             {{\"tasks\":[{{\"id\":\"T1\",\"objective\":\"...\",\"dependsOn\":[],\"writeScope\":[\"src/**\"],\"readScope\":[],\"risk\":\"low\",\"verifyLevel\":2}}]}}\n\
+             Rules:\n\
+             - 1-5 tasks; unique ids T1..; dependsOn references ONLY genuine data/interface dependencies (NEVER chain independent files sequentially!).\n\
+             - Small goals touching 1-2 tightly coupled files should be 1 single task, NOT split into serial tasks.\n\
+             - Do NOT create separate verification-only or test-running LLM tasks — Forge runs deterministic VerificationEngine automatically.\n\
+             - writeScope are concrete repo-relative globs (never '**' or .git/.agent); readScope lists key context files workers should receive immediately.\n\
+             - risk is low|medium|high (high requires verifyLevel>=3); verifyLevel 1-5.\n\
+             Use project rules and repository map below as context.{}",
             context
         );
         let convo = recent_messages(&state);
@@ -819,6 +849,9 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String, is
                         let name = event_field(params, "name");
                         trace(&forge, &mission_id, &trace_id, "tool", Some(name), &tool_detail(params));
                     }
+                    "agent.usage" => {
+                        crate::record_usage_span(&forge.storage, &mission_id, Some(&trace_id), params);
+                    }
                     _ => {}
                 }
                 LoopControl::Continue
@@ -861,7 +894,11 @@ async fn run_planner(forge: Arc<Forge>, mission_id: String, stage_id: String, is
         }
         let count = tasks.len();
         let ids: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
-        let version = if is_delta { state.plan_version.max(1) } else { state.plan_version.max(1) };
+        let version = if is_delta {
+            state.plan_version.max(1) + 1
+        } else {
+            state.plan_version.max(1)
+        };
         svc.execute(
             &mission_id,
             Command::AddTasks {

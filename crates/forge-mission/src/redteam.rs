@@ -70,11 +70,8 @@ pub fn validate_report(report: &RedteamReport) -> Result<RedteamVerdict, String>
 }
 
 pub fn needs_redteam(state: &crate::state::MissionState) -> bool {
+    if let Some(explicit) = state.policy.get("redteam").and_then(|v| v.as_bool()) {
+        return explicit;
+    }
     state.tasks.iter().any(|t| t.risk == "high")
-        || state
-            .policy
-            .get("redteam")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-        || state.autonomy >= 3
 }

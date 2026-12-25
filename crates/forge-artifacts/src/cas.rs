@@ -178,7 +178,7 @@ impl ObjectStore {
     }
 
     pub fn put_blob_bytes(&self, bytes: &[u8]) -> Result<ContentId, ForgeError> {
-        self.put_object_reader(Cursor::new(bytes), "blob")
+        self.put_object_bytes(bytes, "blob")
     }
 
     pub fn put_blob_file(&self, path: impl AsRef<Path>) -> Result<ContentId, ForgeError> {
@@ -187,6 +187,17 @@ impl ObjectStore {
     }
 
     pub fn put_object_bytes(&self, bytes: &[u8], object_kind: &str) -> Result<ContentId, ForgeError> {
+        if bytes.len() as u64 > self.max_bytes {
+            return Err(ForgeError::InvalidInput(format!(
+                "object exceeds maximum size of {} bytes",
+                self.max_bytes
+            )));
+        }
+        // Hash in memory first so unchanged blobs/trees avoid staging temp files, fsync(), and SQLite touch writes.
+        let content_id = ContentId::from_raw(*blake3::hash(bytes).as_bytes());
+        if self.has_object(&content_id) && self.storage.get_cas_object(&content_id)?.is_some() {
+            return Ok(content_id);
+        }
         self.put_object_reader(Cursor::new(bytes), object_kind)
     }
 

@@ -729,10 +729,100 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
             if item.status != "open" {
                 return Err(format!("inbox item already {}", item.status));
             }
-            Ok(vec![MissionEvent::InboxAnswered {
+            let mut events = vec![MissionEvent::InboxAnswered {
                 item_id: item_id.clone(),
                 answer: answer.clone(),
-            }])
+            }];
+            if matches!(
+                item.kind.as_str(),
+                "triage" | "env" | "replan" | "planner_error"
+            ) {
+                let raw_action = answer
+                    .as_str()
+                    .or_else(|| answer.get("action").and_then(|v| v.as_str()))
+                    .or_else(|| answer.get("decision").and_then(|v| v.as_str()))
+                    .unwrap_or("")
+                    .trim();
+                let lower = raw_action.to_lowercase();
+                let note = answer
+                    .get("note")
+                    .or_else(|| answer.get("feedback"))
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .unwrap_or("");
+                let task_id = item
+                    .payload
+                    .get("taskId")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string);
+                if matches!(lower.as_str(), "pause" | "暂停") {
+                    if s.status == STATUS_RUNNING {
+                        events.push(MissionEvent::MissionPaused {
+                            reason: if note.is_empty() {
+                                "人工处理选择暂停任务".into()
+                            } else {
+                                note.to_string()
+                            },
+                        });
+                    }
+                } else if matches!(lower.as_str(), "abort" | "cancel" | "reject" | "取消" | "终止") {
+                    if !is_terminal(&s.status) {
+                        events.push(MissionEvent::MissionCancelled {
+                            reason: Some(if note.is_empty() {
+                                "人工处理选择终止任务".into()
+                            } else {
+                                note.to_string()
+                            }),
+                        });
+                    }
+                } else if matches!(lower.as_str(), "skip" | "跳过") {
+                    if let Some(tid) = task_id {
+                        if s.tasks.iter().any(|t| t.id == tid && t.status == "failed") {
+                            events.push(MissionEvent::TaskStaled {
+                                task_id: tid,
+                                reason: "人工选择跳过失败任务".into(),
+                            });
+                        }
+                    }
+                    if s.status == STATUS_PAUSED {
+                        events.push(MissionEvent::MissionResumed);
+                    }
+                } else {
+                    // Retry / continue / approve / free-form guidance text: attach guidance and re-queue failed task.
+                    let guidance = if !note.is_empty() {
+                        Some(note.to_string())
+                    } else if !raw_action.is_empty()
+                        && !matches!(
+                            lower.as_str(),
+                            "retry" | "continue" | "approve" | "pass" | "ok" | "yes" | "重试" | "继续" | "通过"
+                        )
+                    {
+                        Some(raw_action.to_string())
+                    } else {
+                        None
+                    };
+                    if let Some(text) = guidance {
+                        events.push(MissionEvent::MissionMessage {
+                            text,
+                            model: None,
+                            thinking_level: None,
+                            approval_policy: None,
+                        });
+                    }
+                    if let Some(tid) = task_id {
+                        if let Some(task) = s.tasks.iter().find(|t| t.id == tid && t.status == "failed") {
+                            events.push(MissionEvent::TaskAdded {
+                                plan_version: s.plan_version.max(1),
+                                task: task.card.clone(),
+                            });
+                        }
+                    }
+                    if s.status == STATUS_PAUSED {
+                        events.push(MissionEvent::MissionResumed);
+                    }
+                }
+            }
+            Ok(events)
         }
         Command::AddTasks {
             plan_version,

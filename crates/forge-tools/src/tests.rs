@@ -788,6 +788,73 @@ async fn checkpoint_dir_records_pre_edit_backups_once_per_file() {
     let _ = std::fs::remove_dir_all(store);
 }
 
+struct DelayedApproveGate;
+#[async_trait]
+impl ApprovalGate for DelayedApproveGate {
+    async fn approve(&self, _request: &ApprovalRequest) -> bool {
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        true
+    }
+}
+
+#[tokio::test]
+async fn parallel_same_file_edits_never_silently_overwrite_each_other() {
+    let root = temp_root("parallel-edit-lock");
+    std::fs::write(root.join("shared.txt"), "line-a\nline-b\n").unwrap();
+    let gateway = Arc::new(
+        ToolGateway::new(&root, WritePolicy::Ask(Arc::new(DelayedApproveGate))).unwrap(),
+    );
+    let read = gateway
+        .execute(params("read_file", json!({"path": "shared.txt"})))
+        .await;
+    let hash = read.metadata["sha256"].as_str().unwrap().to_string();
+
+    let g1 = gateway.clone();
+    let g2 = gateway.clone();
+    let h1 = hash.clone();
+    let h2 = hash.clone();
+    let (r1, r2) = tokio::join!(
+        g1.execute(params(
+            "edit_file",
+            json!({"path": "shared.txt", "expected_hash": h1, "edits": [{"old_text": "line-a", "new_text": "LINE-A"}]}),
+        )),
+        g2.execute(params(
+            "edit_file",
+            json!({"path": "shared.txt", "expected_hash": h2, "edits": [{"old_text": "line-b", "new_text": "LINE-B"}]}),
+        )),
+    );
+    assert_ne!(
+        r1.success, r2.success,
+        "exactly one concurrent edit with the same hash must succeed and the other must fail with EDIT_CONFLICT: r1={r1:?} r2={r2:?}"
+    );
+    let failed = if !r1.success { r1 } else { r2 };
+    assert_eq!(failed.error.unwrap().code, "EDIT_CONFLICT");
+
+    // clear_read_ledger forces fresh read after compaction.
+    gateway.clear_read_ledger("s1");
+    let reread = gateway
+        .execute(params("read_file", json!({"path": "shared.txt"})))
+        .await;
+    assert!(reread.success);
+    assert_ne!(reread.metadata["deduplicated"], json!(true));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn worker_tool_names_keeps_core_set_lean_and_excludes_forbidden_tools() {
+    let base = worker_tool_names(false, false);
+    assert!(base.len() <= 10, "worker toolset should stay lean: {base:?}");
+    for required in ["read_file", "edit_file", "write_file", "search_code", "list_files", "run_command"] {
+        assert!(base.iter().any(|t| t == required), "missing core tool {required}");
+    }
+    for forbidden in ["submit_plan", "ask_user", "screenshot", "web_search", "mcp_call", "team_publish"] {
+        assert!(!base.iter().any(|t| t == forbidden), "unexpected bloated tool {forbidden}");
+    }
+    let with_extras = worker_tool_names(true, true);
+    assert!(with_extras.iter().any(|t| t == "mcp_call"));
+    assert!(with_extras.iter().any(|t| t == "memory_search"));
+}
+
 struct PlanGate {
     approved: bool,
 }

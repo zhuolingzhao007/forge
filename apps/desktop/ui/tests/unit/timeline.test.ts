@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { missionApprovalItems } from "../../src/lib/approvalReview";
 import {
   activeTasks,
   autonomyForMode,
@@ -159,5 +160,37 @@ describe("verification badge helpers", () => {
     expect(formatVerifyDuration(450)).toBe("450ms");
     expect(formatVerifyDuration(2300)).toBe("2.3s");
     expect(formatVerifyDuration(0)).toBe("");
+  });
+});
+
+describe("missionApprovalItems triage visibility", () => {
+  test("surfaces open triage/env/replan/planner_error inbox items", () => {
+    const m = mission({
+      inbox: [
+        {
+          id: "inbox-triage-1",
+          kind: "triage",
+          blocking: true,
+          payload: { category: "unknown", reason: "worker produced no file changes", taskId: "T3" },
+          status: "open",
+          answer: null,
+          createdAt: 1,
+          answeredAt: null,
+        },
+        {
+          id: "inbox-env-1",
+          kind: "env",
+          blocking: true,
+          payload: { reason: "port busy", taskId: "T1" },
+          status: "open",
+          answer: null,
+          createdAt: 2,
+          answeredAt: null,
+        },
+      ],
+    });
+    const items = missionApprovalItems(m);
+    expect(items.map((i) => i.inboxId)).toEqual(["inbox-triage-1", "inbox-env-1"]);
+    expect(items.map((i) => i.inboxKind)).toEqual(["triage", "env"]);
   });
 });

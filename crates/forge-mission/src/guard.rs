@@ -254,6 +254,20 @@ mod tests {
 /// Verification-only tasks (or tasks whose objective explicitly says not to edit
 /// files) may complete with an empty change set.
 pub fn is_verification_only(card: &super::events::TaskCard) -> bool {
-    matches!(card.kind.as_str(), "verify" | "test" | "audit" | "review")
-        || ["不修改", "不要修改", "只读", "核验", "校验"].iter().any(|k| card.objective.contains(k))
+    if matches!(card.kind.as_str(), "verify" | "test" | "audit" | "review") {
+        return true;
+    }
+    if ["不修改", "不要修改", "只读", "核验", "校验"]
+        .iter()
+        .any(|k| card.objective.contains(k))
+    {
+        return true;
+    }
+    if card.write_scope.is_empty() {
+        let lower = card.objective.to_lowercase();
+        return ["验证", "检查", "测试", "核对", "verify", "validate", "check", "audit", "read-only"]
+            .iter()
+            .any(|k| lower.contains(k));
+    }
+    false
 }

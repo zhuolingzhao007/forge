@@ -13,6 +13,9 @@ pub enum GateOutcome {
 }
 
 fn any_medium_risk(state: &MissionState) -> bool {
+    if let Some(explicit) = state.policy.get("architectReview").and_then(|v| v.as_bool()) {
+        return explicit;
+    }
     state.tasks.iter().any(|t| t.risk == "medium" || t.risk == "high")
 }
 

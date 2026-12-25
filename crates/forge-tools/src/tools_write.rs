@@ -2,6 +2,16 @@ use super::*;
 use crate::helpers::*;
 
 impl ToolGateway {
+    fn path_write_lock(&self, rel: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut map = self
+            .file_write_locks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        map.entry(rel.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
     pub(crate) async fn approve_write(
         &self,
         tool: &str,
@@ -58,6 +68,8 @@ impl ToolGateway {
         self.ensure_not_reference(&resolved)?;
         let rel = self.relative(&resolved);
         self.ensure_write_scope(&rel)?;
+        let file_lock = self.path_write_lock(&rel);
+        let _file_guard = file_lock.lock().await;
         let current = if resolved.exists() {
             let text = read_text(&resolved)?;
             let current_hash = hash_text(&text);
@@ -131,6 +143,8 @@ impl ToolGateway {
         self.ensure_not_reference(&resolved)?;
         let rel = self.relative(&resolved);
         self.ensure_write_scope(&rel)?;
+        let file_lock = self.path_write_lock(&rel);
+        let _file_guard = file_lock.lock().await;
         let original = read_text(&resolved)?;
         if hash_text(&original) != args.expected_hash {
             return Err(ToolFailure::new(
@@ -190,6 +204,8 @@ impl ToolGateway {
         self.ensure_not_reference(&resolved)?;
         let rel = self.relative(&resolved);
         self.ensure_write_scope(&rel)?;
+        let file_lock = self.path_write_lock(&rel);
+        let _file_guard = file_lock.lock().await;
         let original = read_text(&resolved)?;
         if hash_text(&original) != args.expected_hash {
             return Err(ToolFailure::new(
@@ -252,6 +268,9 @@ impl ToolGateway {
             return;
         };
         let run_dir = base.join(run_id.as_str());
+        let Ok(_guard) = self.checkpoint_history_lock.lock() else {
+            return;
+        };
         let is_first = match self.checkpoint_paths.lock() {
             Ok(mut seen) => seen.insert(rel.to_string()),
             Err(_) => false,
@@ -279,9 +298,6 @@ impl ToolGateway {
                 let _ = std::fs::copy(&source, &backup);
             }
         }
-        let Ok(_guard) = self.checkpoint_history_lock.lock() else {
-            return;
-        };
         let history_path = run_dir.join("history.json");
         let mut history: Vec<Value> = std::fs::read_to_string(&history_path)
             .ok()

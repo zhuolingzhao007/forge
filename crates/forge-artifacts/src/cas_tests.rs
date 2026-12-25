@@ -157,3 +157,25 @@
         assert!(!f.exists());
         let _ = std::fs::remove_dir_all(base);
     }
+
+    #[test]
+    fn put_blob_bytes_fast_path_skips_staging_on_hit_and_repairs_missing_file() {
+        let (base, _storage, store) = setup("fast-hit");
+        let first = store.put_blob_bytes(b"unchanged-content").unwrap();
+        assert!(store.has_object(&first));
+        let staging = base.join("objects/staging");
+        let _ = std::fs::remove_dir_all(&staging);
+
+        // Repeat put hits memory-hash fast path without creating staging dir or temp files.
+        let second = store.put_blob_bytes(b"unchanged-content").unwrap();
+        assert_eq!(first, second);
+        assert!(!staging.exists(), "cache hit should not touch objects/staging");
+
+        // Deleting the on-disk CAS object triggers self-repair on the next put.
+        std::fs::remove_file(store.object_path(&first)).unwrap();
+        assert!(!store.has_object(&first));
+        let repaired = store.put_blob_bytes(b"unchanged-content").unwrap();
+        assert_eq!(first, repaired);
+        assert!(store.has_object(&first), "missing CAS file should be repaired");
+        let _ = std::fs::remove_dir_all(base);
+    }

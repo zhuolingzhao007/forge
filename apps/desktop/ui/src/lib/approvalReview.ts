@@ -30,7 +30,9 @@ export type ReviewItem = {
 export function missionApprovalItems(m: MissionDetail): ReviewItem[] {
   const reviewInbox = m.inbox.filter((i) => {
     if (i.status !== "open") return false;
-    if (["approval", "tool_approval", "plan_change"].includes(i.kind)) return true;
+    if (["approval", "tool_approval", "plan_change", "triage", "env", "replan", "planner_error"].includes(i.kind)) {
+      return true;
+    }
     if (i.kind === "redteam" || i.kind === "escalation") {
       // Only surface when the bound review gate is actually waiting for a human decision,
       // so ApprovalReviewPanel never opens an empty card for unanswerable review inboxes.

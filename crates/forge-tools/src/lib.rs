@@ -49,6 +49,52 @@ pub fn session_tool_names(context_mode: bool) -> Vec<String> {
     names
 }
 
+/// Lean role-scoped toolset for Mission / Team coding workers.
+/// Cuts schema wire size from ~17 KB (32 tools) to ~4.5 KB (~8 core tools),
+/// omitting planner/chat/unconfigured tools (`submit_plan`, `ask_user`, `screenshot`,
+/// `web_search`, unused `mcp_*`, unwired `team_*`, and overlapping read variants).
+pub fn worker_tool_names(has_mcp: bool, has_memory: bool) -> Vec<String> {
+    let mut names: Vec<String> = vec![
+        "read_file",
+        "read_files",
+        "edit_file",
+        "write_file",
+        "search_code",
+        "list_files",
+        "run_command",
+        "get_file_outline",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    if has_memory {
+        names.push("memory_search".into());
+        names.push("memory_get".into());
+    }
+    if has_mcp {
+        names.push("mcp_list_tools".into());
+        names.push("mcp_call".into());
+        names.push("mcp_list_resources".into());
+        names.push("mcp_read_resource".into());
+    }
+    names
+}
+
+/// Lean read-only toolset for Mission planner and review gates.
+pub fn readonly_mission_tool_names() -> Vec<String> {
+    vec![
+        "read_file",
+        "read_files",
+        "search_code",
+        "list_files",
+        "get_file_outline",
+        "read_symbols",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect()
+}
+
 /// Workspace-relative text files under `root`, sorted, skipping the same
 /// directories and extensions the `list_files` tool skips. The desktop project
 /// tree reuses this so it shows what the agent can see. `root` is canonicalized
@@ -371,6 +417,8 @@ pub struct ToolGateway {
     checkpoint_dir: Option<PathBuf>,
     checkpoint_paths: Mutex<HashSet<String>>,
     checkpoint_history_lock: Mutex<()>,
+    /// Per-relative-path async locks preventing TOCTOU lost updates when parallel tool calls edit the same file.
+    file_write_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Optional Forge data dir; `<dir>/mcp.json` supplies global MCP servers.
     mcp_dir: Option<PathBuf>,
     mcp: Mutex<mcp::McpRuntime>,
@@ -589,6 +637,7 @@ impl ToolGateway {
             checkpoint_dir: None,
             checkpoint_paths: Mutex::new(HashSet::new()),
             checkpoint_history_lock: Mutex::new(()),
+            file_write_locks: Mutex::new(HashMap::new()),
             mcp_dir: None,
             mcp: Mutex::new(mcp::McpRuntime::default()),
             command_allowlist: Vec::new(),

@@ -4036,3 +4036,167 @@ fn failed_redteam_gate_followup_reopens_implement_for_delta_fix() {
         "manual resume without failed gates should not start delta followup"
     );
 }
+
+#[test]
+fn redteam_and_architect_review_respect_explicit_policy_and_auto_mode() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    // auto mode (autonomy=3) + low risk MUST NOT force redteam.
+    let created = svc
+        .create(
+            "p1".into(),
+            "auto low risk".into(),
+            "small edit".into(),
+            Some("standard".into()),
+            Some(3),
+            json!({"confirmMode": "auto", "architectReview": false}),
+            json!({}),
+            "user",
+            None,
+        )
+        .unwrap();
+    let id = created.id.clone();
+    assert!(!super::redteam::needs_redteam(&created));
+
+    let card: super::events::TaskCard = serde_json::from_value(json!({
+        "id": "T1",
+        "objective": "high risk edit",
+        "dependsOn": [],
+        "writeScope": ["src/a.rs"],
+        "risk": "high",
+        "verifyLevel": 3
+    }))
+    .unwrap();
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    let st = svc
+        .execute(
+            &id,
+            Command::AddTasks {
+                plan_version: 1,
+                tasks: vec![card],
+            },
+            "planner",
+            None,
+        )
+        .unwrap();
+    // architectReview=false skipped architect_review even for high risk!
+    assert_eq!(
+        st.gates
+            .iter()
+            .find(|g| g.name == "architect_review")
+            .map(|g| g.status.as_str()),
+        Some("skipped")
+    );
+    let mut with_high = st.clone();
+    with_high.policy = json!({"confirmMode": "auto", "redteam": false});
+    assert!(!super::redteam::needs_redteam(&with_high));
+    with_high.policy = json!({"redteam": true});
+    assert!(super::redteam::needs_redteam(&with_high));
+}
+
+#[test]
+fn answer_triage_inbox_requeues_failed_task_with_guidance_instead_of_stalling() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let id = svc
+        .create(
+            "p1".into(),
+            "triage recovery".into(),
+            "fix bug".into(),
+            Some("quick".into()),
+            Some(3),
+            json!({"confirmMode": "auto"}),
+            json!({}),
+            "user",
+            None,
+        )
+        .unwrap()
+        .id;
+    svc.execute(&id, Command::Start, "user", None).unwrap();
+    let card: super::events::TaskCard = serde_json::from_value(json!({
+        "id": "T1",
+        "objective": "update file",
+        "dependsOn": [],
+        "writeScope": ["src/lib.rs"],
+        "risk": "low",
+        "verifyLevel": 2
+    }))
+    .unwrap();
+    let st = svc
+        .execute(
+            &id,
+            Command::AddTasks {
+                plan_version: 1,
+                tasks: vec![card],
+            },
+            "planner",
+            None,
+        )
+        .unwrap();
+    let aid = st.attempts[0].id.clone();
+    svc.execute(
+        &id,
+        Command::StartAttempt {
+            attempt_id: aid.clone(),
+            run_id: None,
+            snap_start: None,
+        },
+        "runner",
+        None,
+    )
+    .unwrap();
+    let failed = svc
+        .execute(
+            &id,
+            Command::FailAttempt {
+                attempt_id: aid,
+                reason: "worker produced no file changes".into(),
+            },
+            "runner",
+            None,
+        )
+        .unwrap();
+    let triage_inbox = failed
+        .inbox
+        .iter()
+        .find(|i| i.kind == "triage" && i.status == "open")
+        .expect("triage inbox must be open")
+        .id
+        .clone();
+    assert_eq!(failed.tasks[0].status, "failed");
+
+    let recovered = svc
+        .execute(
+            &id,
+            Command::AnswerInbox {
+                item_id: triage_inbox,
+                answer: json!("请直接写入 src/lib.rs"),
+            },
+            "user",
+            None,
+        )
+        .unwrap();
+    assert!(recovered
+        .messages
+        .iter()
+        .any(|m| m.text.contains("请直接写入 src/lib.rs")));
+    assert!(
+        recovered.attempts.iter().any(|a| a.status == "queued"),
+        "answering triage inbox must requeue failed task: {:?}",
+        recovered.attempts
+    );
+}
+
+#[test]
+fn empty_write_scope_task_counts_as_verification_only() {
+    let card: super::events::TaskCard = serde_json::from_value(json!({
+        "id": "T3",
+        "objective": "check output files",
+        "dependsOn": [],
+        "writeScope": [],
+        "risk": "low",
+        "verifyLevel": 1
+    }))
+    .unwrap();
+    assert!(super::guard::is_verification_only(&card));
+}

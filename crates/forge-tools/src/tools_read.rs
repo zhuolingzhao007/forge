@@ -87,6 +87,14 @@ impl ToolGateway {
         }
     }
 
+    /// Drop cached read-dedup entries for a session (e.g. after context compaction).
+    pub fn clear_read_ledger(&self, session_id: &str) {
+        if let Ok(mut map) = self.read_ledger.lock() {
+            let prefix = format!("{session_id}|");
+            map.retain(|k, _| !k.starts_with(&prefix));
+        }
+    }
+
     pub(crate) fn inspect_file(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
         const MAX_INSPECT_BYTES: u64 = 10_000_000;
         let args: PathArg = serde_json::from_value(args)
