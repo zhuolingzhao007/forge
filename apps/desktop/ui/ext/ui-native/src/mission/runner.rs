@@ -820,12 +820,21 @@ fn spawn_planner_with_key(
                     None,
                 );
             } else {
+                let err_short: String = err.chars().take(300).collect();
                 let _ = svc.execute(
                     &mission_id,
                     Command::OpenInbox {
                         kind: "planner_error".into(),
                         blocking: true,
-                        payload: json!({"stageId": stage_id, "error": err.chars().take(300).collect::<String>()}),
+                        payload: json!({"stageId": stage_id, "error": err_short}),
+                    },
+                    "planner",
+                    None,
+                );
+                let _ = svc.execute(
+                    &mission_id,
+                    Command::Pause {
+                        reason: Some(format!("规划失败：{err_short}")),
                     },
                     "planner",
                     None,
