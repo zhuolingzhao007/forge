@@ -11,7 +11,6 @@ use forge_mission_runner::{ExecutionProfile, IsolationMode, MissionRunner, Runne
 use forge_protocol::runtime::ModelRef;
 use forge_runtime::{model_ref, PiRuntime};
 use forge_tools::*;
-use forge_verification::VerificationOutcome;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;

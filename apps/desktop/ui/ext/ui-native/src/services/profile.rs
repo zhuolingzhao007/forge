@@ -19,6 +19,7 @@ pub(crate) fn parse_model_ref(raw: &str) -> Option<ModelRef> {
 }
 
 /// Resolves the model for a task: mission policy override first, then UI settings.
+#[allow(dead_code)]
 pub(crate) fn resolve_model(forge: &Forge, policy: Option<&Value>) -> Option<ModelRef> {
     if let Some(raw) = policy.and_then(|p| p.get("model")).and_then(|v| v.as_str()) {
         if let Some(model) = parse_model_ref(raw) {
@@ -74,6 +75,7 @@ pub(crate) fn apply_evolved_model_preference(
 }
 
 /// Resolves the thinking level: mission policy override first, then default.
+#[allow(dead_code)]
 pub(crate) fn resolve_thinking(policy: Option<&Value>, default: &str) -> String {
     policy
         .and_then(|p| p.get("thinkingLevel"))

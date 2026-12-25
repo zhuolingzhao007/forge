@@ -1,12 +1,8 @@
 use super::*;
-use forge_knowledge::MemoryBriefOptions;
 
 pub(crate) use crate::instructions::{
-    extract_relevant_paths, nested_instruction_index, normalize_relevant_path,
-    project_instruction_items, project_instruction_items_for, smart_compress_rules,
-    workspace_instruction_files, workspace_instruction_files_for, workspace_instructions,
-    INSTRUCTION_FILES, MAX_INSTRUCTION_FILE_CHARS, MAX_INSTRUCTION_TOTAL_CHARS,
-    MAX_NESTED_FILE_CHARS, MAX_NESTED_TOTAL_CHARS,
+    extract_relevant_paths, nested_instruction_index, project_instruction_items_for,
+    workspace_instruction_files, workspace_instruction_files_for,
 };
 
 pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, String> {

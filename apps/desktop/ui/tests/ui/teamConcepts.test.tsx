@@ -28,49 +28,25 @@ function missionSummary(overrides: Record<string, unknown> = {}) {
 }
 
 describe("Team concept descriptions and glossary", () => {
-  test("pipeline guide follows template selection, list labels autonomy clearly and guide jumps to Verify", async () => {
+  test("single supervision toggle cycles cleanly and Verify page level guide remains accessible", async () => {
     const row = missionSummary();
     const mock = createForgeMock({
-      bootstrap: { projects: [PROJECT], missions: [row] },
+      bootstrap: { projects: [PROJECT], missions: [row], settings: { projectId: "proj-1", missionConfirmMode: "auto" } },
       routes: { "/mission/list": { missions: [row] } },
     });
     const app = await openForge(mock, { platform: "macos" });
     await waitText(app, "今天想让 Forge 做什么？");
     await app.press("id:nav-team");
-    await app.press("id:mission-new");
     await app.waitFor("id:mission-pipeline-guide");
 
-    // Default 标准 pipeline shows its stage flow and summary.
-    expect(textIncludes(app, "计划 → 执行 → 验证 → 交付")).toBe(true);
-    expect(textIncludes(app, "流程模板")).toBe(true);
-    expect(textIncludes(app, "确认频率")).toBe(true);
-
-    // Switching to 完整 updates the inline guide immediately.
-    await app.press("id:mission-pipeline-full");
-    await app.waitUntil(() => textIncludes(app, "需求 → 计划 → 执行 → 验证 → 交付 → 复盘"));
-
-    // Task list shows 自治 L3 (not bare L3 which looks like verification level).
+    expect(textIncludes(app, "监管：自动执行")).toBe(true);
+    await app.press("id:mission-supervision-cycle");
+    await app.waitFor("id:mission-supervision-cycle");
+    await app.press("id:mission-supervision-cycle");
+    await app.press("id:mission-supervision-cycle");
     expect(textIncludes(app, "自治 L3")).toBe(true);
 
-    // Open concept guide -> inspect autonomy and verify tabs.
-    await app.press("id:mission-guide-trigger");
-    await app.waitFor("id:team-concepts-panel");
-    await app.press("id:concepts-tab-confirm");
-    await app.waitFor("text:默认自治度 L3");
-    expect(textIncludes(app, "禁自触发")).toBe(true);
-
-    await app.press("id:concepts-tab-verify");
-    await waitText(app, "关于任务卡上的「验证要求 L1–L5」（verifyLevel）：");
-    await app.press("id:concepts-tab-pipeline");
-    await waitText(app, "门禁如何工作：");
-    expect(textIncludes(app, "合并时已逐个通过各自 verifyLevel")).toBe(true);
-    expect(textIncludes(app, "绝不静默放行")).toBe(true);
-    await app.press("id:concepts-tab-verify");
-    await app.waitFor("id:concepts-go-verify");
-    await app.press("id:concepts-go-verify");
-
-    // Jumps to Verify page with L1–L5 comparison table and closes glossary.
-    await app.waitUntil(() => !app.shows("id:team-concepts-panel"));
+    await app.press("id:nav-verify");
     await app.waitFor("id:verify-level-guide-list");
     expect(textIncludes(app, "集成 / 形式化验证")).toBe(true);
   });

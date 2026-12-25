@@ -16,7 +16,7 @@
 | Mission / Handoff | 跨 run 的目标与交接上下文（`missions` / `mission_handoffs`），`forge mission ...` | crates/forge-application |
 | Readiness audit | `forge audit` 的 8 维度评分，写入 `.agent/readiness.md` | crates/forge-knowledge |
 | ChangeSet | 每个任务从 edit 日志推导的 created/modified/deleted 文件集与合作指纹 | crates/forge-workspace/src/changeset.rs |
-| Worktree Pool | 复用 idle slot 的 git worktree 池（`git reset --hard` + `git clean -fd`） | crates/forge-workspace |
+| Worktree / Isolated Slot | 隔离工作区槽位（由 `SlotPool` 统一提供，替代旧 git worktree 池） | crates/forge-workspace/src/slot_pool.rs |
 | Retro | `forge retro <run-id>` 从持久化事件生成候选经验，需人工 approve/reject | crates/forge-knowledge |
 | Context Mode | 原生上下文精简模式：opt-in 开启 `ctx_*` 工具，把大输出/文件/日志索引到本地 SQLite（workspace scope），模型只拿预览与搜索结果（`docs/CONTEXT_MODE.md`） | crates/forge-tools/src/tools_context.rs |
-| LayerFS | 团队工作区隔离后端（外部 layerfs v2.0.0，macOS host 模式 loopback NFSv3）：每任务 Branch/Workspace，默认 `isolation: layerfs`；与内部 Fabric 逻辑层（`forge fabric layer`/`VirtualWorkspace`）不是同一个东西 | 2026-12-22 |
+| SlotPool | 团队工作区隔离后端（`crates/forge-workspace/src/slot_pool.rs`，固定槽位 + APFS CoW，默认 `isolation: slot`；外部 LayerFS 已于 2026-12-25 移除）：与内部 Fabric 逻辑层（`forge fabric layer`/`VirtualWorkspace`）不是同一个东西 | 2026-12-25 |

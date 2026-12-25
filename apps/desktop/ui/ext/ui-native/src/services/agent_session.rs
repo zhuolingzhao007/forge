@@ -116,8 +116,8 @@ pub(crate) async fn run_prompt_session<F, T>(
     prompt: &str,
     images: Vec<PromptImage>,
     timeout: Duration,
-    mut on_event: F,
-    mut on_tick: T,
+    on_event: F,
+    on_tick: T,
 ) -> Result<SessionRunState, String>
 where
     F: FnMut(&str, &Value, &mut SessionRunState) -> LoopControl,
@@ -291,10 +291,4 @@ where
     }
     result?;
     Ok(state)
-}
-
-pub(crate) async fn close_runtime_session(data_dir: &Path, session_id: &str) {
-    if let Ok(runtime) = shared_runtime(data_dir).await {
-        let _ = runtime.close_session(session_id).await;
-    }
 }

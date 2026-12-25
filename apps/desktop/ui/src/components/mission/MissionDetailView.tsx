@@ -21,7 +21,6 @@ import { gateNameLabel, pipelineLabel, relativeTime, stageKindLabel, statusLabel
 import { MarkdownText } from "../../ui/markdown";
 import { Btn, Chip } from "../../ui/primitives";
 import { Composer } from "../Composer";
-import { ConfirmModePopover } from "../timeline/ConfirmModePopover";
 import { FlowBlocks } from "../timeline/FlowBlocks";
 import { ApprovalReviewPanel } from "../timeline/ApprovalReviewPanel";
 import { OutcomeCard } from "../timeline/OutcomeCard";
@@ -277,12 +276,6 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
             handlePaste: s.handlePaste,
           }}
           idPrefix="mission-msg-"
-          extraFooterActions={() => (
-            <ConfirmModePopover
-              value={() => confirmModeOf(m(), s.missionConfirmMode())}
-              onChange={(mode: ConfirmMode) => void s.setMissionConfirmMode(mode)}
-            />
-          )}
         />
 
         <If when={hasPendingApprovals() && approvalCollapsed()}>

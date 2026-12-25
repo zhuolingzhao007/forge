@@ -43,7 +43,7 @@ export const DEFAULT_SETTINGS: UiSettings = {
   sandboxTier: "workspace",
   defaultApprovalPolicy: "allow",
   defaultMaxAgents: 3,
-  missionConfirmMode: "key",
+  missionConfirmMode: "auto",
   onboardingDone: true,
   autoEvolve: true,
 };
@@ -140,7 +140,7 @@ export function createCore() {
   const missionDetail = signal<MissionDetail | null>(null);
   const missionEvents = signal<MissionEventItem[]>([]);
   const missionTrace = signal<MissionTraceItem[]>([]);
-  const missionConfirmMode = signal<"auto" | "key" | "strict">("key");
+  const missionConfirmMode = signal<"auto" | "key" | "strict">("auto");
   const missionAttemptTools = signal<Record<string, import("../types").UiTool[]>>({});
   const missionAttemptToolsLoading = signal<Record<string, boolean>>({});
 

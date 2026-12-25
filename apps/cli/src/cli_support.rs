@@ -8,7 +8,6 @@ use forge_runtime::{model_ref, ToolHandler};
 use forge_tools::{ApprovalGate, ApprovalRequest, ToolGateway, WritePolicy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -120,42 +119,6 @@ pub(crate) struct RunResumePayload {
     pub(crate) start_snapshot_id: Option<String>,
     #[serde(default)]
     pub(crate) runtime_bundle_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub(crate) struct TeamResumePayload {
-    #[serde(default)]
-    pub(crate) workspace: String,
-    #[serde(default)]
-    pub(crate) plan_path: String,
-    #[serde(default)]
-    pub(crate) max_agents: usize,
-    #[serde(default)]
-    pub(crate) resources: HashMap<String, usize>,
-    #[serde(default)]
-    pub(crate) provider: Option<String>,
-    #[serde(default)]
-    pub(crate) model: Option<String>,
-    #[serde(default)]
-    pub(crate) read_only: bool,
-    #[serde(default)]
-    pub(crate) ask: bool,
-    #[serde(default)]
-    pub(crate) context_mode: bool,
-    #[serde(default)]
-    pub(crate) verify: Option<String>,
-    #[serde(default)]
-    pub(crate) verify_nodes: Option<String>,
-    #[serde(default)]
-    pub(crate) mission: Option<String>,
-    #[serde(default)]
-    pub(crate) team: Option<String>,
-    #[serde(default)]
-    pub(crate) team_instance: Option<String>,
-    #[serde(default)]
-    pub(crate) base_revision: Option<String>,
-    #[serde(default)]
-    pub(crate) start_snapshot_id: Option<String>,
 }
 
 pub(crate) struct RunArgs {
@@ -278,31 +241,6 @@ pub(crate) fn remembered_thinking_level(data_dir: &Path) -> Option<String> {
     let value: Value = serde_json::from_str(&text).ok()?;
     let raw = value.get("thinkingLevel")?.as_str()?;
     matches!(raw, "off" | "minimal" | "low" | "medium" | "high" | "xhigh").then(|| raw.to_string())
-}
-
-pub(crate) fn pick_worker_summary<'a>(last: &'a str, all: &'a str, fallback: &'a str) -> &'a str {
-    if !last.trim().is_empty() {
-        last.trim()
-    } else if !all.trim().is_empty() {
-        all.trim()
-    } else {
-        fallback
-    }
-}
-
-pub(crate) fn completed_without_edits(task: &Task, edit_calls: u32) -> bool {
-    task.kind == TaskKind::Implement && !task.scope.write.is_empty() && edit_calls == 0
-}
-
-pub(crate) fn apply_submitted_status(status: TaskStatus, submitted: Option<&str>) -> TaskStatus {
-    if status != TaskStatus::Succeeded {
-        return status;
-    }
-    match submitted {
-        Some("blocked") => TaskStatus::Blocked,
-        Some("failed") => TaskStatus::Failed,
-        _ => status,
-    }
 }
 
 pub(crate) struct ExecutionEnvironment {

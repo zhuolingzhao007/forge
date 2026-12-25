@@ -71,49 +71,6 @@ fn team_isolation_defaults_to_slot_and_maps_legacy_worktree() {
     assert_eq!(cards[2].est["deterministicVerify"], json!(true));
 }
 
-#[tokio::test]
-async fn shift_left_verify_runs_checks_before_merge_and_skips_when_no_checks() {
-    let dir = temp_data_dir("shift-left-verify");
-    let engine = forge_verification::VerificationEngine::new(None).with_cache(false);
-    // No project config => no discovered checks => skipped (Ok(None)).
-    let skipped =
-        crate::team_run::shift_left_verify(&engine, &dir, VerificationLevel::L2, &[], "p", "r")
-            .await;
-    assert_eq!(skipped, Ok(None));
-
-    std::fs::create_dir_all(dir.join(".agent")).unwrap();
-    std::fs::write(
-            dir.join(".agent/project.toml"),
-            "[[commands]]\nid = \"ok\"\ncapability = \"test\"\nprogram = \"sh\"\nargs = [\"-c\", \"exit 0\"]\n",
-        )
-        .unwrap();
-    let passed =
-        crate::team_run::shift_left_verify(&engine, &dir, VerificationLevel::L2, &[], "p", "r")
-            .await;
-    assert_eq!(
-        passed,
-        Ok(None),
-        "passing check should return None: {passed:?}"
-    );
-
-    std::fs::write(
-            dir.join(".agent/project.toml"),
-            "[[commands]]\nid = \"bad\"\ncapability = \"test\"\nprogram = \"sh\"\nargs = [\"-c\", \"exit 1\"]\n",
-        )
-        .unwrap();
-    let failed =
-        crate::team_run::shift_left_verify(&engine, &dir, VerificationLevel::L2, &[], "p", "r")
-            .await;
-    let msg = failed
-        .expect("check should fail")
-        .expect("failure feedback expected");
-    assert!(
-        msg.contains("shift-left verification L2 failed"),
-        "msg: {msg}"
-    );
-    let _ = std::fs::remove_dir_all(dir);
-}
-
 fn temp_data_dir(tag: &str) -> PathBuf {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
@@ -346,71 +303,6 @@ fn reads_remembered_context_mode_and_thinking_level() {
 }
 
 #[test]
-fn prefers_final_worker_turn_for_handoff_summary() {
-    assert_eq!(
-        pick_worker_summary(" final summary \n", "draft\nfinal summary", "completed"),
-        "final summary"
-    );
-    assert_eq!(
-        pick_worker_summary("   ", "all text", "completed"),
-        "all text"
-    );
-    assert_eq!(pick_worker_summary("", "  ", "failed"), "failed");
-}
-
-#[test]
-fn worker_reported_blocked_or_failed_overrides_completion() {
-    assert_eq!(
-        apply_submitted_status(TaskStatus::Succeeded, Some("completed")),
-        TaskStatus::Succeeded
-    );
-    assert_eq!(
-        apply_submitted_status(TaskStatus::Succeeded, Some("blocked")),
-        TaskStatus::Blocked
-    );
-    assert_eq!(
-        apply_submitted_status(TaskStatus::Succeeded, Some("failed")),
-        TaskStatus::Failed
-    );
-    assert_eq!(
-        apply_submitted_status(TaskStatus::Failed, Some("blocked")),
-        TaskStatus::Failed
-    );
-}
-
-#[test]
-fn implement_task_requires_a_successful_file_edit() {
-    let mut task = Task {
-        id: TaskId::from("t"),
-        run_id: RunId::from("r"),
-        objective: "edit".into(),
-        kind: TaskKind::Implement,
-        status: TaskStatus::Pending,
-        dependencies: Vec::new(),
-        profile: "worker".into(),
-        skills: Vec::new(),
-        scope: FileScope {
-            read: vec!["**".into()],
-            write: vec!["src/**".into()],
-            exclude: vec![],
-            protected: vec![],
-        },
-        isolation: "shared".into(),
-        risk: RiskLevel::Low,
-        acceptance: Vec::new(),
-        resources: Vec::new(),
-        revision: 0,
-    };
-    assert!(completed_without_edits(&task, 0));
-    assert!(!completed_without_edits(&task, 1));
-    task.kind = TaskKind::Verify;
-    assert!(!completed_without_edits(&task, 0));
-    task.kind = TaskKind::Implement;
-    task.scope.write.clear();
-    assert!(!completed_without_edits(&task, 0));
-}
-
-#[test]
 fn plan_file_parses_contracts_consumes_and_acceptance() {
     let plan: PlanFile = serde_json::from_str(
             r#"{
@@ -428,82 +320,6 @@ fn plan_file_parses_contracts_consumes_and_acceptance() {
     assert_eq!(plan.tasks[1].acceptance, vec!["panel renders"]);
     let registry = forge_intelligence::ContractRegistry::from_plan(&plan.contracts).unwrap();
     assert_eq!(registry.ready_ids(), vec!["api"]);
-}
-
-#[test]
-fn plan_performance_lint_flags_deep_chains_and_missing_write_scope() {
-    let mut plan = PlanFile {
-        contracts: vec![],
-        tasks: (0..6)
-            .map(|i| PlanTask {
-                id: format!("t{i}"),
-                objective: format!("task {i}"),
-                depends_on: if i == 0 {
-                    vec![]
-                } else {
-                    vec![format!("t{}", i - 1)]
-                },
-                kind: Some("implement".into()),
-                skills: vec![],
-                write_scope: if i == 5 {
-                    vec![]
-                } else {
-                    vec![format!("src/t{i}.rs")]
-                },
-                resources: vec![],
-                isolation: "shared".into(),
-                consumes: vec![],
-                affinity: None,
-                acceptance: vec![],
-                agent: None,
-            })
-            .collect(),
-    };
-    let mut graph = TaskGraph::new();
-    for pt in &plan.tasks {
-        graph
-            .add_task(Task {
-                id: TaskId::from(pt.id.as_str()),
-                run_id: RunId::from("r"),
-                objective: pt.objective.clone(),
-                kind: TaskKind::Implement,
-                status: TaskStatus::Pending,
-                dependencies: pt
-                    .depends_on
-                    .iter()
-                    .map(|d| TaskId::from(d.as_str()))
-                    .collect(),
-                profile: "worker".into(),
-                skills: vec![],
-                scope: FileScope {
-                    read: vec!["**".into()],
-                    write: pt.write_scope.clone(),
-                    exclude: vec![],
-                    protected: vec![],
-                },
-                isolation: "shared".into(),
-                risk: RiskLevel::Low,
-                acceptance: vec![],
-                resources: vec![],
-                revision: 0,
-            })
-            .unwrap();
-    }
-    let warnings = plan_performance_lint(&graph, &plan);
-    assert!(
-        warnings
-            .iter()
-            .any(|w| w.contains("critical path depth is 6")),
-        "{warnings:?}"
-    );
-    assert!(
-        warnings.iter().any(|w| w.contains("without a write scope")),
-        "{warnings:?}"
-    );
-    plan.tasks.clear();
-    assert!(plan_performance_lint(&graph, &plan)
-        .iter()
-        .any(|w| w.contains("critical path depth is 6")));
 }
 
 #[test]
@@ -621,9 +437,6 @@ fn team_task_assignment_prefers_matching_capability_and_balances_load() {
         "builtin:rust-engineer".to_string(),
         AgentRunContext {
             agent_id: "builtin:rust-engineer".into(),
-            agent_revision: 1,
-            content_hash: "test-hash-rust".into(),
-            instance_id: Some("ai-rust".into()),
             display_name: "Rust Engineer".into(),
             instructions: "rust".into(),
             model_provider: None,
@@ -637,9 +450,6 @@ fn team_task_assignment_prefers_matching_capability_and_balances_load() {
         "builtin:nsh-engineer".to_string(),
         AgentRunContext {
             agent_id: "builtin:nsh-engineer".into(),
-            agent_revision: 1,
-            content_hash: "test-hash-nsh".into(),
-            instance_id: Some("ai-nsh".into()),
             display_name: "NSH Engineer".into(),
             instructions: "nsh".into(),
             model_provider: None,
@@ -661,7 +471,6 @@ fn team_task_assignment_prefers_matching_capability_and_balances_load() {
         kind: Some("implement".into()),
         skills: vec!["ui.layout".into()],
         write_scope: vec!["src/ui/**".into()],
-        resources: vec![],
         isolation: "shared".into(),
         consumes: vec![],
         affinity: None,

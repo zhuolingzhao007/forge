@@ -151,7 +151,7 @@ pub(crate) fn settings_json(settings: &UiSettings) -> Value {
         "defaultApprovalPolicy": settings.default_approval_policy.clone().filter(|p| valid_approval_policy(p)).unwrap_or_else(|| "allow".into()),
         "defaultMaxAgents": settings.default_max_agents.filter(|n| (1..=16).contains(n)).unwrap_or(3),
         "onboardingDone": settings.onboarding_done.unwrap_or(false),
-        "missionConfirmMode": settings.mission_confirm_mode.clone().filter(|m| matches!(m.as_str(), "auto" | "key" | "strict")).unwrap_or_else(|| "key".into()),
+        "missionConfirmMode": settings.mission_confirm_mode.clone().filter(|m| matches!(m.as_str(), "auto" | "key" | "strict")).unwrap_or_else(|| "auto".into()),
         "autoEvolve": settings.auto_evolve.unwrap_or(true),
     })
 }

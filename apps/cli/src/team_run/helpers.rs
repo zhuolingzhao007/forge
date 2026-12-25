@@ -24,42 +24,6 @@ pub(crate) fn normalize_isolation(raw: &str) -> Result<String, String> {
     }
 }
 
-/// Shift-left per-task verification: runs in the task workspace before merge/finalize.
-/// Returns Ok(None) when passed or no checks were discovered, Ok(Some(feedback)) on failure.
-pub(crate) async fn shift_left_verify(
-    engine: &forge_verification::VerificationEngine,
-    workspace: &Path,
-    level: VerificationLevel,
-    changed: &[String],
-    project_id: &str,
-    run_id: &str,
-) -> Result<Option<String>, String> {
-    let plan = engine
-        .plan(workspace, level, changed)
-        .map_err(|e| e.to_string())?;
-    if plan.checks.is_empty() {
-        return Ok(None);
-    }
-    match engine
-        .execute(workspace, &plan, Some(project_id), Some(run_id))
-        .await
-    {
-        Ok(res) if res.outcome == VerificationOutcome::Passed => Ok(None),
-        Ok(res) => {
-            let feedback = res
-                .feedback
-                .as_ref()
-                .map(|f| f.format_for_prompt())
-                .unwrap_or_else(|| res.outcome.as_str().to_string());
-            Ok(Some(format!(
-                "shift-left verification {} failed: {feedback}",
-                level.as_str()
-            )))
-        }
-        Err(err) => Err(err.to_string()),
-    }
-}
-
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct PlanTask {
     pub(crate) id: String,
@@ -72,8 +36,6 @@ pub(crate) struct PlanTask {
     pub(crate) skills: Vec<String>,
     #[serde(default)]
     pub(crate) write_scope: Vec<String>,
-    #[serde(default)]
-    pub(crate) resources: Vec<String>,
     #[serde(default = "default_isolation")]
     pub(crate) isolation: String,
     #[serde(default)]
@@ -84,32 +46,6 @@ pub(crate) struct PlanTask {
     pub(crate) acceptance: Vec<String>,
     #[serde(default)]
     pub(crate) agent: Option<String>,
-}
-
-pub(crate) fn plan_performance_lint(graph: &TaskGraph, plan: &PlanFile) -> Vec<String> {
-    let mut warnings = Vec::new();
-    let depth = graph.critical_path_len();
-    if depth > 5 {
-        warnings.push(format!(
-            "plan critical path depth is {depth} (>5); flatten dependencies or split independent work to shorten wall time"
-        ));
-    }
-    if graph.tasks.len() > 12 {
-        warnings.push(format!(
-            "plan has {} tasks; consider merging small tasks to reduce model requests",
-            graph.tasks.len()
-        ));
-    }
-    for task in graph.tasks.values() {
-        if task.kind == TaskKind::Implement && task.scope.write.is_empty() {
-            warnings.push(format!(
-                "task {} is an implement task without a write scope",
-                task.id
-            ));
-        }
-    }
-    let _ = plan;
-    warnings
 }
 
 pub(crate) fn record_model_usage(
@@ -393,9 +329,6 @@ pub(crate) fn task_kind(raw: Option<&str>) -> TaskKind {
 #[derive(Clone)]
 pub(crate) struct AgentRunContext {
     pub(crate) agent_id: String,
-    pub(crate) agent_revision: u64,
-    pub(crate) content_hash: String,
-    pub(crate) instance_id: Option<String>,
     pub(crate) display_name: String,
     pub(crate) instructions: String,
     pub(crate) model_provider: Option<String>,
@@ -407,7 +340,7 @@ pub(crate) struct AgentRunContext {
 
 pub(crate) fn agent_run_context(
     revision: &AgentRevision,
-    instance_id: Option<String>,
+    _instance_id: Option<String>,
 ) -> AgentRunContext {
     let resolution = forge_application::resolve_agent_tools(revision, TOOL_NAMES);
     for warning in &resolution.warnings {
@@ -422,9 +355,6 @@ pub(crate) fn agent_run_context(
     };
     AgentRunContext {
         agent_id: revision.agent_id.to_string(),
-        agent_revision: revision.revision,
-        content_hash: revision.content_hash.clone(),
-        instance_id,
         display_name: revision.identity.name.clone(),
         instructions: revision.instructions.clone(),
         model_provider,

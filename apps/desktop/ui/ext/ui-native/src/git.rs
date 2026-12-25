@@ -726,7 +726,7 @@ fn sync_route(root: &Path, params: &Value) -> Result<String, String> {
     if remotes.is_empty() {
         return Err("未配置远程仓库".into());
     }
-    let mut args: Vec<String> = Vec::new();
+    let args: Vec<String>;
     match op.as_str() {
         "fetch" => args = vec!["fetch".into(), "--prune".into()],
         "pull" => args = vec!["pull".into()],

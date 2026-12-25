@@ -155,7 +155,7 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
                     .collect();
                 if !to_pass.is_empty() {
                     for gid in to_pass {
-                        if let Ok(next) = svc.execute(
+                        let _ = svc.execute(
                             &id,
                             Command::DecideGate {
                                 gate_id: gid,
@@ -165,9 +165,7 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
                             },
                             "policy",
                             None,
-                        ) {
-                            state = json!({ "mission": next });
-                        }
+                        );
                     }
                     let next_state = svc.state(&id)?;
                     super::auto_schedule(svc.forge(), &next_state);

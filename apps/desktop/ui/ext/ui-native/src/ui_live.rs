@@ -109,6 +109,7 @@ impl TokenUsage {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn usage_from_value(v: &Value) -> TokenUsage {
     TokenUsage {
         input: read_u64(v, "input"),
@@ -339,6 +340,7 @@ pub(crate) fn update_live(run_id: &str, f: impl FnOnce(&mut LiveRun)) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn insert_live_run(run_id: &str, session_id: String, thread_id: String, status: &str) {
     if let Ok(mut map) = live_map().lock() {
         let mut live = LiveRun::new(session_id, thread_id);

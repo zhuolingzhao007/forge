@@ -545,6 +545,7 @@ pub(crate) fn nested_instruction_index(root: &Path) -> Option<String> {
 
 /// Project rule files injected into agent system prompts so workspace conventions
 /// (AGENTS.md / CLAUDE.md / .agent/memory.md) apply without the user restating them.
+#[cfg(test)]
 pub(crate) fn workspace_instructions(root: &Path) -> Vec<(String, String)> {
     workspace_instruction_files(root)
         .into_iter()
@@ -552,6 +553,7 @@ pub(crate) fn workspace_instructions(root: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
+#[cfg(test)]
 pub(crate) fn project_instruction_items(root: &Path, priority: u32) -> Vec<ContextItem> {
     workspace_instructions(root)
         .into_iter()

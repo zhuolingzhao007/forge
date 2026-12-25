@@ -6,11 +6,11 @@ use forge_application::{default_data_dir, Forge};
 use forge_context::{assemble_context, ContextItem};
 use forge_domain::{ExecutionStrategy, RiskLevel, RunStatus, VerificationLevel};
 use forge_observability::build_run_report;
-use forge_protocol::runtime::{PromptImage, SessionCreateParams, SessionPersistence};
+use forge_protocol::runtime::{PromptImage, SessionPersistence};
 use forge_runtime::{PiRuntime, RuntimeOptions};
 use forge_store::NewEvent;
 use forge_tools::{
-    extend_context_tools, session_tool_names, ApprovalGate, ApprovalRequest, PlanApprovalGate, PlanDecision,
+    session_tool_names, ApprovalGate, ApprovalRequest, PlanApprovalGate, PlanDecision,
     SessionToolRouter, ToolGateway, UserQuestionGate, UserQuestionRequest, WritePolicy, CONTEXT_MODE_INSTRUCTIONS,
 };
 use nsh_core::element::ImageSrc;

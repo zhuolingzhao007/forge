@@ -389,6 +389,7 @@ pub(crate) fn promotion_policy_for_replay(min_pairs: usize) -> PromotionPolicy {
 pub(crate) struct SampleSummaryRow {
     pub variant_id: String,
     pub repetition: u32,
+    #[allow(dead_code)]
     pub execution_success: bool,
     pub checks_passed: bool,
     pub task_success: bool,

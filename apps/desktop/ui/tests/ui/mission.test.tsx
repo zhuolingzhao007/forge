@@ -207,10 +207,7 @@ describe("Mission Control", () => {
     await waitText(app, "今天想让 Forge 做什么？");
     await app.press("id:nav-team");
     await waitText(app, "还没有团队任务");
-    await app.press("id:mission-new");
-    await waitText(app, "新建团队任务");
     await app.type("id:mission-composer-input", "给首页加个按钮");
-    await app.press("id:mission-pipeline-quick");
     await app.press("id:mission-send-button");
     await app.waitUntil(() => mock.count("/mission/create") >= 1);
     const body = mock.last("/mission/create")!.body;

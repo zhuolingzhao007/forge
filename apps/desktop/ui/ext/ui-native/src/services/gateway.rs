@@ -38,6 +38,7 @@ pub(crate) fn scoped_gateway_with_storage(
     Ok(Arc::new(gateway))
 }
 
+#[allow(dead_code)]
 pub(crate) fn scoped_gateway(
     workspace: &Path,
     data_dir: &Path,

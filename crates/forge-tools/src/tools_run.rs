@@ -105,7 +105,7 @@ impl ToolGateway {
         timeout_secs: u64,
         session_id: &str,
         approval_path: &str,
-        approval_summary: &str,
+        _approval_summary: &str,
         approval: bool,
     ) -> Result<CommandOutcome, ToolFailure> {
         if program.trim().is_empty() {

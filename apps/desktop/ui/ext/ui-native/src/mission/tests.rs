@@ -1,33 +1,10 @@
 use std::sync::Arc;
 
 use forge_application::Forge;
-use forge_store::Storage;
 use serde_json::json;
 
-use super::api;
 use super::decide::Command;
 use super::service::MissionService;
-use super::state::{reduce, replay, MissionState, STATUS_DRAFT, STATUS_PAUSED, STATUS_RUNNING};
-
-fn test_forge() -> Arc<Forge> {
-    Arc::new(Forge::with_storage(Arc::new(Storage::open_in_memory().unwrap())))
-}
-
-fn create(svc: &MissionService, autonomy: u8, idem: Option<&str>) -> String {
-    svc.create(
-        "proj-1".into(),
-        "".into(),
-        "给首页加个按钮".into(),
-        Some("standard".into()),
-        Some(autonomy),
-        json!({}),
-        json!({}),
-        "user",
-        idem,
-    )
-    .unwrap()
-    .id
-}
 
 
 

@@ -333,20 +333,20 @@
         std::fs::write(dir.join("AGENTS.md"), "Use two-space indent.\n").unwrap();
         std::fs::write(dir.join("CLAUDE.md"), "Always run tests.\n").unwrap();
         std::fs::write(dir.join(".agent/memory.md"), "Known pitfall: cache.\n").unwrap();
-        let rules = workspace_instructions(&dir);
+        let rules = crate::instructions::workspace_instructions(&dir);
         assert_eq!(
             rules.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
             vec!["AGENTS.md", "CLAUDE.md", ".agent/memory.md"]
         );
         assert!(rules[0].1.contains("two-space"));
-        let items = project_instruction_items(&dir, 85);
+        let items = crate::instructions::project_instruction_items(&dir, 85);
         assert_eq!(items.len(), 3);
         assert!(items[0].content.contains("Project instructions from AGENTS.md"));
 
         // Duplicate content is skipped and oversized files are bounded.
         std::fs::write(dir.join("CLAUDE.md"), "Use two-space indent.\n").unwrap();
         std::fs::write(dir.join(".agent/memory.md"), "x".repeat(20_000)).unwrap();
-        let capped = workspace_instructions(&dir);
+        let capped = crate::instructions::workspace_instructions(&dir);
         assert_eq!(capped.len(), 2);
         let total: usize = capped.iter().map(|(_, body)| body.chars().count()).sum();
         assert!(total <= 16_002, "instructions exceeded cap: {total}");
@@ -383,7 +383,8 @@
         assert!(!names.contains(&"packages/bar/CLAUDE.md".to_string()));
         let foo_file = foo_only.iter().find(|f| f.name == "packages/foo/AGENTS.md").unwrap();
         assert!(foo_file.truncated);
-        assert!(foo_file.injected_chars <= handlers::MAX_NESTED_FILE_CHARS);
+        assert!(foo_file.injected_chars <= crate::instructions::MAX_NESTED_FILE_CHARS);
+        let _ = handlers::extract_relevant_paths("src/lib.rs");
         assert!(foo_file.content.contains("禁止直接修改 dist 目录"), "compressed rules keep normative lines: {}", foo_file.content);
         assert!(foo_file.content.contains("# Foo package"));
         assert!(!foo_file.content.contains("example line 100"), "verbose examples should be dropped");
@@ -407,7 +408,7 @@
     #[test]
     fn smart_compress_rules_falls_back_when_normative_lines_do_not_fit() {
         let text = "x".repeat(2000);
-        let (content, truncated, mode) = handlers::smart_compress_rules(&text, 200);
+        let (content, truncated, mode) = crate::instructions::smart_compress_rules(&text, 200);
         assert!(truncated);
         assert_eq!(mode, "head_tail");
         assert_leq_chars(&content, 200);
@@ -681,7 +682,7 @@
         assert!(file.truncated);
         assert_eq!(file.mode, "head_tail");
         assert_eq!(file.total_chars, long.chars().count());
-        assert!(file.injected_chars <= MAX_INSTRUCTION_FILE_CHARS);
+        assert!(file.injected_chars <= crate::instructions::MAX_INSTRUCTION_FILE_CHARS);
         assert!(file.content.contains("HEAD-MARKER"));
         assert!(file.content.contains("TAIL-MARKER"));
         assert!(file.content.contains("中间省略"));
@@ -709,13 +710,13 @@
         assert!(file.truncated);
         assert_eq!(file.indexed_entries, 50);
         assert!(file.recent_entries >= 1 && file.recent_entries < 50, "recent={}", file.recent_entries);
-        assert!(file.injected_chars <= MAX_INSTRUCTION_FILE_CHARS, "injected={}", file.injected_chars);
+        assert!(file.injected_chars <= crate::instructions::MAX_INSTRUCTION_FILE_CHARS, "injected={}", file.injected_chars);
         assert!(file.content.contains("### Memory index"));
         assert!(file.content.contains("规则-00"), "index should list the oldest entry");
         assert!(file.content.contains("规则-49"), "index should list the newest entry");
         assert!(file.content.contains("read_file") && file.content.contains("@.agent/memory.md"));
         assert!(file.content.contains("OLD-FULL-BODY-49"), "newest entry is inlined in full");
         assert!(!file.content.contains("OLD-FULL-BODY-00"), "oldest entry body is not inlined");
-        assert!(workspace_instructions(&dir)[0].1.contains("OLD-FULL-BODY-49"));
+        assert!(crate::instructions::workspace_instructions(&dir)[0].1.contains("OLD-FULL-BODY-49"));
         let _ = std::fs::remove_dir_all(&dir);
     }
