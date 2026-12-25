@@ -10,6 +10,10 @@ use serde_json::Value;
 
 use crate::event_field;
 
+#[cfg(test)]
+#[path = "runtime_tests.rs"]
+mod tests;
+
 #[derive(Debug, Clone, Default)]
 pub struct TokenUsage {
     pub input: u64,
@@ -176,6 +180,7 @@ pub enum LoopControl {
     Fail(String),
 }
 
+#[derive(Debug)]
 pub struct SessionRunState {
     pub text: String,
     pub usage: TokenUsage,

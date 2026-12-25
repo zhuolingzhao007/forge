@@ -68,10 +68,62 @@ impl RunnerHooks for DesktopRunnerHooks {
             .and_then(|v| v.as_str())
             .and_then(|s| IsolationMode::parse(s).ok())
             .unwrap_or(IsolationMode::Slot);
-        let fallback_models =
-            forge_mission_runner::runtime::discover_fallback_models(&forge.data_dir, profile.model.as_ref());
+        let explicit_policy_model = state
+            .policy
+            .get("model")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "auto")
+            .is_some();
+        let workspace = PathBuf::from(
+            forge
+                .storage
+                .list_projects()
+                .ok()
+                .and_then(|list| list.into_iter().find(|p| p.id.as_str() == state.project_id))
+                .map(|p| p.root)
+                .unwrap_or_default(),
+        );
+        let env_config = forge_environment::load_config(&workspace).unwrap_or_default();
+        let has_tiered_models = !env_config.models.is_empty();
+        let mut chosen_model = profile.model;
+        if !explicit_policy_model && has_tiered_models {
+            let mut router = forge_intelligence::ModelRouter::load(&forge.data_dir.join("model-stats.json"));
+            router.candidates = env_config
+                .models
+                .iter()
+                .filter_map(|m| {
+                    Some(forge_intelligence::ModelCandidate {
+                        tier: forge_intelligence::ModelTier::parse(&m.tier)?,
+                        provider: m.provider.clone(),
+                        id: m.model.clone(),
+                    })
+                })
+                .collect();
+            let tier = if _task.map(|t| t.risk.as_str()) == Some("high") {
+                forge_intelligence::ModelTier::Strong
+            } else if _task.is_none() {
+                forge_intelligence::ModelTier::Strong
+            } else {
+                forge_intelligence::ModelTier::Fast
+            };
+            if let Some(c) = router.choose(tier) {
+                chosen_model = forge_runtime::model_ref(&c.provider, &c.id);
+            }
+        }
+        let fallback_models = forge_mission_runner::runtime::discover_fallback_models(
+            &forge.data_dir,
+            chosen_model.as_ref(),
+        );
+        let skills = if _task.is_some() {
+            crate::skills::load_registry(&forge.data_dir)
+                .map(|reg| reg.task_skill_ids("implement", &[]))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         ExecutionProfile {
-            model: profile.model,
+            model: chosen_model,
             fallback_models,
             thinking_level: profile.thinking_level,
             approval_policy: profile.approval_policy,
@@ -79,7 +131,7 @@ impl RunnerHooks for DesktopRunnerHooks {
             isolation,
             extra_instructions: None,
             tools_override: None,
-            skills: Vec::new(),
+            skills,
         }
     }
 
