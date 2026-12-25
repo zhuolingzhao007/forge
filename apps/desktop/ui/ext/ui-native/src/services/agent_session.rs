@@ -191,7 +191,7 @@ where
             return Err(err.to_string());
         }
     }
-    let mut rx = runtime.subscribe();
+    let mut rx = runtime.subscribe_session(session_id);
     let started = Instant::now();
     let mut state = SessionRunState::new();
     let mut last_tick = Instant::now();
@@ -226,9 +226,8 @@ where
                 }
                 let event = match tokio::time::timeout(Duration::from_millis(250), rx.recv()).await {
                     Err(_) => continue,
-                    Ok(Ok(e)) => e,
-                    Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
-                    Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
+                    Ok(Some(e)) => e,
+                    Ok(None) => {
                         result = Err("runtime event stream closed".into());
                         break;
                     }

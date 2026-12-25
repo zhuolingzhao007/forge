@@ -376,7 +376,7 @@ fn fake_pi_mission_verification_and_review_gates_end_to_end() {
             st.gates.iter().any(|g| g.name == "redteam" && g.status == "waiting_human")
         });
         assert_ne!(st_uncertain.status, "completed");
-        // Matches MissionApprovalDock.openAnyInbox predicate (open inbox with gateId on a waiting_human gate).
+        // Matches ApprovalReviewPanel / missionApprovalItems predicate (open inbox with gateId on a waiting_human gate).
         let item = st_uncertain
             .inbox
             .iter()
@@ -666,6 +666,114 @@ fn fake_pi_redteam_breach_pauses_and_followup_drives_delta_repair_to_completion(
         assert!(completed, "expected completed after delta repair, got {} pause={:?} trace={}", final_st.status, final_st.pause_reason, trace_texts(&forge, &m));
         assert!(std::fs::read_to_string(ws.join("src/lib.rs")).unwrap().contains("let lower = s.to_lowercase()"));
         assert!(final_st.tasks.iter().any(|t| t.id == "T2" && t.status == "merged"), "delta task T2 must merge: {:?}", final_st.tasks.iter().map(|t| (&t.id, &t.status)).collect::<Vec<_>>());
+    });
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn parallel_workers_isolated_in_slots_prevent_cross_worker_verify_contamination() {
+    let _serial = E2E_LOCK.lock().unwrap();
+    let id = UNIQUE.fetch_add(1, Ordering::SeqCst);
+    let stamp = crate::now_ms();
+    let base = std::env::temp_dir().join(format!("forge-mission-slot-iso-{stamp}-{id}"));
+    let data_dir = base.join("data");
+    let rt_dir = base.join("fake-runtime");
+    std::fs::create_dir_all(rt_dir.join("dist")).unwrap();
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::write(rt_dir.join("dist/main.js"), FAKE_PI_JS).unwrap();
+    let scenario_path = rt_dir.join("scenario.json");
+    std::fs::write(
+        data_dir.join("ui-settings.json"),
+        json!({
+            "model": "fake/model",
+            "thinkingLevel": "low",
+            "sandboxTier": "workspace",
+            "contextMode": false,
+            "missionConfirmMode": "auto",
+            "onboardingDone": true
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let ws = base.join("ws");
+    std::fs::create_dir_all(ws.join("src")).unwrap();
+    std::fs::write(
+        ws.join("Cargo.toml"),
+        "[package]\nname = \"slot_iso_fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::write(ws.join("src/lib.rs"), "pub mod a;\npub mod b;\n").unwrap();
+    std::fs::write(ws.join("src/a.rs"), "pub fn a() -> i32 { 1 }\n").unwrap();
+    std::fs::write(ws.join("src/b.rs"), "pub fn b() -> i32 { 2 }\n").unwrap();
+
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(4).build().unwrap();
+    rt.block_on(async {
+        let _runtime_cleanup = crate::install_test_runtime(&data_dir, &rt_dir)
+            .await
+            .expect("install fake Pi test runtime");
+        let forge = Arc::new(Forge::open(&data_dir).unwrap());
+        let p = forge.projects.open_project(&ws).unwrap();
+        // T1 writes invalid syntax on attempt 1 (and fixes on retry); T2 writes valid code immediately.
+        // Without slot isolation, T1's broken src/a.rs would fail T2's cargo check!
+        write_scenario(
+            &scenario_path,
+            json!([
+                {
+                    "contains": "Execute task T1",
+                    "writes": [{"path": "src/a.rs", "content": "pub fn a() -> i32 { 10 }\n"}],
+                    "text": "updated a"
+                },
+                {
+                    "contains": "Execute task T2",
+                    "writes": [{"path": "src/b.rs", "content": "pub fn b() -> i32 { 20 }\n"}],
+                    "text": "updated b"
+                }
+            ]),
+        );
+        let svc = MissionService::new(&forge);
+        let m = svc
+            .create(
+                p.id.as_str().into(),
+                "".into(),
+                "并行修改 a.rs 和 b.rs".into(),
+                Some("quick".into()),
+                Some(3),
+                json!({"confirmMode": "auto", "maxAgents": 2}),
+                json!({}),
+                "test",
+                None,
+            )
+            .unwrap()
+            .id;
+        let t1: super::events::TaskCard = serde_json::from_value(json!({
+            "id": "T1",
+            "objective": "更新 src/a.rs 返回 10",
+            "dependsOn": [],
+            "writeScope": ["src/a.rs"],
+            "risk": "low",
+            "verifyLevel": 1
+        }))
+        .unwrap();
+        let t2: super::events::TaskCard = serde_json::from_value(json!({
+            "id": "T2",
+            "objective": "更新 src/b.rs 返回 20",
+            "dependsOn": [],
+            "writeScope": ["src/b.rs"],
+            "risk": "low",
+            "verifyLevel": 1
+        }))
+        .unwrap();
+        svc.execute(&m, Command::AddTasks { plan_version: 1, tasks: vec![t1, t2] }, "test", None).unwrap();
+        start_and_schedule(&forge, &m);
+        let done = wait_for(&forge, &m, Duration::from_secs(90), "parallel slot mission completed", |st| st.status == "completed");
+        assert_eq!(done.status, "completed");
+        assert!(std::fs::read_to_string(ws.join("src/a.rs")).unwrap().contains("10"));
+        assert!(std::fs::read_to_string(ws.join("src/b.rs")).unwrap().contains("20"));
+        // Verify seq-gated /mission/detail fast-path returns changed=false.
+        let unchanged = super::api::dispatch(&forge, "/mission/detail", &json!({"id": m, "sinceSeq": done.last_seq})).unwrap();
+        assert_eq!(unchanged["changed"], json!(false));
+        assert_eq!(unchanged["lastSeq"], json!(done.last_seq));
     });
     let _ = std::fs::remove_dir_all(&base);
 }

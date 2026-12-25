@@ -116,6 +116,13 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
         }
         "/mission/detail" => {
             let id = id_field(p)?;
+            if let Some(since_seq) = p.get("sinceSeq").and_then(|v| v.as_i64()) {
+                let res = svc.detail_if_changed(&id, Some(since_seq))?;
+                if res.get("changed").and_then(|v| v.as_bool()) == Some(false) {
+                    return Ok(res);
+                }
+                return Ok(json!({ "changed": true, "mission": res }));
+            }
             Ok(json!({ "mission": svc.detail(&id)? }))
         }
         "/mission/events" => {

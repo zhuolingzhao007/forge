@@ -91,6 +91,10 @@ impl PiRuntime {
         self.client.subscribe()
     }
 
+    pub fn subscribe_session(&self, session_id: &str) -> crate::SessionEventStream {
+        self.client.subscribe_session(session_id)
+    }
+
     /// Graceful shutdown with a bounded wait, then kill the child.
     pub async fn stop(&self) {
         let _ = tokio::time::timeout(Duration::from_secs(2), self.shutdown()).await;

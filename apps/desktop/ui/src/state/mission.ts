@@ -54,12 +54,22 @@ export function createMission(core: StoreCore) {
   } = core;
 
   let lastDetailSeq = 0;
+  let refreshInFlight = false;
   const missionViewSeq = () => lastDetailSeq;
 
-  const loadEvents = async (id: string) => {
+  const loadEvents = async (id: string, incremental = false) => {
     try {
-      const res = await api("/mission/events", { id, since: 0 });
-      if (selectedMissionId() === id) missionEvents.set((res.events || []) as MissionEventItem[]);
+      const existing = incremental ? missionEvents() : [];
+      const since = incremental && existing.length > 0 ? existing[existing.length - 1].seq : 0;
+      const res = await api("/mission/events", { id, since });
+      if (selectedMissionId() !== id) return;
+      const incoming = (res.events || []) as MissionEventItem[];
+      if (!incremental || since === 0) {
+        missionEvents.set(incoming);
+      } else if (incoming.length > 0) {
+        const seen = new Set(existing.map((e) => e.seq));
+        missionEvents.set([...existing, ...incoming.filter((e) => !seen.has(e.seq))]);
+      }
     } catch {
       // keep previous events
     }
@@ -85,10 +95,10 @@ export function createMission(core: StoreCore) {
   };
 
   const applyDetail = (m: MissionDetail, force = false) => {
-    // Guard against stale out-of-order responses overwriting a newer view.
+    // Guard against stale out-of-order responses or identical-seq no-op polls.
     if (!force && selectedMissionId() && selectedMissionId() !== m.id) return;
     const prevSeq = missionDetail()?.id === m.id ? missionDetail()!.lastSeq || 0 : -1;
-    if (!force && m.lastSeq && prevSeq > m.lastSeq) return;
+    if (!force && m.lastSeq && prevSeq >= m.lastSeq) return;
     missionDetail.set(m);
     lastDetailSeq = m.lastSeq || prevSeq;
     syncSideApprovalPanel();
@@ -97,11 +107,18 @@ export function createMission(core: StoreCore) {
   };
 
   const remember = (m: MissionDetail, clearAttemptCache = false) => {
+    const sameMission = missionDetail()?.id === m.id;
     if (clearAttemptCache) missionAttemptTools.set({});
     applyDetail(m, true);
-    missionTrace.set([]);
-    void loadEvents(m.id);
-    void loadTrace(m.id, 0);
+    if (!sameMission) {
+      missionTrace.set([]);
+      void loadEvents(m.id, false);
+      void loadTrace(m.id, 0);
+    } else {
+      const last = missionTrace().length > 0 ? missionTrace()[missionTrace().length - 1].id : 0;
+      void loadEvents(m.id, true);
+      void loadTrace(m.id, last);
+    }
   };
 
   const syncSideApprovalPanel = (dismissed = false) => {
@@ -196,21 +213,42 @@ export function createMission(core: StoreCore) {
 
   const refreshActiveMission = async () => {
     const id = selectedMissionId();
-    if (!id) return;
+    if (!id || refreshInFlight) return;
+    const current = missionDetail();
+    // Stop polling terminal missions once loaded; off-tab polls also skip idle/terminal missions.
+    if (current && current.id === id && ["completed", "failed", "cancelled"].includes(current.status)) {
+      return;
+    }
+    if (nav() !== "team" && (!current || current.status !== "running")) {
+      return;
+    }
+    refreshInFlight = true;
     try {
-      const res = await api("/mission/detail", { id });
-      if (selectedMissionId() === id) {
+      const sinceSeq = current && current.id === id && current.lastSeq ? current.lastSeq : undefined;
+      const res = await api("/mission/detail", sinceSeq ? { id, sinceSeq } : { id });
+      if (selectedMissionId() !== id) return;
+      if (res.changed === false) {
+        // State unchanged — only fetch incremental trace while running.
+        if (current && current.status === "running") {
+          const last = missionTrace().length > 0 ? missionTrace()[missionTrace().length - 1].id : 0;
+          void loadTrace(id, last);
+        }
+        return;
+      }
+      if (res.mission) {
+        const next = res.mission as MissionDetail;
         const prevDetail = missionDetail();
-        applyDetail(res.mission as MissionDetail);
+        applyDetail(next);
         const last = missionTrace().length > 0 ? missionTrace()[missionTrace().length - 1].id : 0;
         void loadTrace(id, last);
-        // Refresh events only if event count changed so the diagnostics drawer stays fresh cheaply.
-        if (!prevDetail || prevDetail.eventCount !== (res.mission as MissionDetail).eventCount) {
-          void loadEvents(id);
+        if (!prevDetail || prevDetail.eventCount !== next.eventCount) {
+          void loadEvents(id, true);
         }
       }
     } catch {
       // mission may have been archived or the host is restarting
+    } finally {
+      refreshInFlight = false;
     }
   };
 

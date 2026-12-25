@@ -125,12 +125,15 @@ pub fn schedule(forge: &Arc<Forge>, state: &MissionState) {
                     );
                 }
             }
-            observe_terminal_attempt(&forge_c, &mission_id, &attempt_id);
             approval::release_for_attempt(&mission_id, &attempt_id);
             RUNNING.lock().unwrap().remove(&attempt_id);
             if let Ok(st) = svc.state(&mission_id) {
                 schedule(&forge_c, &st);
             }
+            // Offload heavy trace scan + evolution observation aggregation off the DAG critical path.
+            tokio_rt().spawn(async move {
+                observe_terminal_attempt(&forge_c, &mission_id, &attempt_id);
+            });
         });
     }
 }
@@ -317,10 +320,32 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         .into_iter()
         .find(|p| p.id.as_str() == state.project_id)
         .ok_or_else(|| format!("project not found: {}", state.project_id))?;
-    let workspace = PathBuf::from(&project.root);
-    if !workspace.is_dir() {
-        return Err(format!("workspace not found: {}", workspace.display()));
+    let project_root = PathBuf::from(&project.root);
+    if !project_root.is_dir() {
+        return Err(format!("workspace not found: {}", project_root.display()));
     }
+    let verification_only_pre = forge_mission::guard::is_verification_only(&task.card);
+    let parallel_attempts = state
+        .attempts
+        .iter()
+        .filter(|a| matches!(a.status.as_str(), "queued" | "running"))
+        .count();
+    let isolated_slot = if !verification_only_pre && parallel_attempts > 1 {
+        let pool = forge_workspace::SlotPool::new(forge.data_dir.join("slots"), 8);
+        match pool.acquire(&project_root) {
+            Ok(slot) => Some(slot),
+            Err(err) => {
+                trace(&forge, &mission_id, &attempt_id, "status", None, &format!("工作区槽位不可用，回退共享目录：{err}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let workspace = isolated_slot
+        .as_ref()
+        .map(|s| s.path.clone())
+        .unwrap_or_else(|| project_root.clone());
 
     trace(&forge, &mission_id, &attempt_id, "status", None, &format!("开始执行任务：{}", task.card.objective));
     let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
@@ -331,7 +356,11 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         .as_ref()
         .map(|m| format!("{}::{}", m.provider, m.id))
         .unwrap_or_else(|| "auto".into());
-    let warm_session_id = pop_warm_session(&mission_id, &task.id, &workspace, &model_key);
+    let warm_session_id = if isolated_slot.is_none() {
+        pop_warm_session(&mission_id, &task.id, &workspace, &model_key)
+    } else {
+        None
+    };
     let reusing_warm = warm_session_id.is_some();
     let session_id = warm_session_id.unwrap_or_else(|| format!("mission-{}-{}", mission_id, attempt_id));
     let write_policy = match profile.approval_policy.as_str() {
@@ -639,9 +668,9 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
                                 None,
                             );
                         } else {
-                            // Park the open warm Pi session so the immediate retry attempt reuses
-                            // its KV cache instead of cold-starting and re-reading the repo.
-                            if session_still_open {
+                            // Park the open warm Pi session (non-slot single-task path) so the immediate
+                            // retry attempt reuses its KV cache instead of cold-starting.
+                            if session_still_open && isolated_slot.is_none() {
                                 if let Some(old_sid) = park_warm_session(
                                     &mission_id,
                                     &task.id,
@@ -689,6 +718,10 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
                     return Ok(());
                 }
             }
+        }
+        if let Some(slot) = &isolated_slot {
+            slot.merge_back(&changed)
+                .map_err(|e| format!("合并隔离槽位变更失败：{e}"))?;
         }
         trace(&forge, &mission_id, &attempt_id, "status", None, "验证检查完成，正在提交并合并结果");
         let summary: String = run.text.trim().chars().take(400).collect();

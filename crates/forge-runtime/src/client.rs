@@ -34,7 +34,31 @@ struct Shared {
     next_id: AtomicU64,
     writer: mpsc::UnboundedSender<String>,
     events: broadcast::Sender<RuntimeEvent>,
+    /// Per-session direct event channels (O(1) routing, zero cross-session cloning, impossible
+    /// to drop `agent.completed` / `agent.toolFinished` due to broadcast lag).
+    session_events: Mutex<HashMap<String, mpsc::UnboundedSender<RuntimeEvent>>>,
     request_timeout: Duration,
+}
+
+/// Direct per-session event stream that automatically unregisters on drop.
+pub struct SessionEventStream {
+    session_id: String,
+    shared: Arc<Shared>,
+    rx: mpsc::UnboundedReceiver<RuntimeEvent>,
+}
+
+impl SessionEventStream {
+    pub async fn recv(&mut self) -> Option<RuntimeEvent> {
+        self.rx.recv().await
+    }
+}
+
+impl Drop for SessionEventStream {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.shared.session_events.lock() {
+            map.remove(&self.session_id);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -57,6 +81,7 @@ impl RpcClient {
             next_id: AtomicU64::new(1),
             writer: writer_tx,
             events: events_tx,
+            session_events: Mutex::new(HashMap::new()),
             request_timeout: Duration::from_secs(30),
         });
 
@@ -116,6 +141,7 @@ impl RpcClient {
             next_id: AtomicU64::new(1),
             writer: writer_tx,
             events: events_tx,
+            session_events: Mutex::new(HashMap::new()),
             request_timeout: Duration::from_secs(30),
         });
         (Self { shared }, events_rx)
@@ -123,6 +149,20 @@ impl RpcClient {
 
     pub fn subscribe(&self) -> broadcast::Receiver<RuntimeEvent> {
         self.shared.events.subscribe()
+    }
+
+    pub fn subscribe_session(&self, session_id: &str) -> SessionEventStream {
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.shared
+            .session_events
+            .lock()
+            .unwrap()
+            .insert(session_id.to_string(), tx);
+        SessionEventStream {
+            session_id: session_id.to_string(),
+            shared: self.shared.clone(),
+            rx,
+        }
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, ClientError> {
@@ -191,7 +231,18 @@ async fn handle_message(shared: &Arc<Shared>, value: Value, incoming: Option<Inc
                 }
             });
         } else {
-            let _ = shared.events.send(RuntimeEvent { method: method.to_string(), params });
+            let event = RuntimeEvent { method: method.to_string(), params };
+            if let Some(sid) = event.params.get("sessionId").and_then(|v| v.as_str()) {
+                let tx = shared
+                    .session_events
+                    .lock()
+                    .ok()
+                    .and_then(|map| map.get(sid).cloned());
+                if let Some(tx) = tx {
+                    let _ = tx.send(event.clone());
+                }
+            }
+            let _ = shared.events.send(event);
         }
         return;
     }

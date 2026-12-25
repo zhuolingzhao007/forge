@@ -18,10 +18,17 @@ use super::state::{reduce, replay, AttemptState, MissionState, STATUS_RUNNING};
 use crate::now_ms;
 
 const SNAPSHOT_INTERVAL: i64 = 200;
+const MAX_CACHED_MISSIONS: usize = 128;
 
 static NEXT_MISSION_ID: AtomicU64 = AtomicU64::new(1);
 
 static LOCKS: LazyLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Write-through in-memory cache of reduced `MissionState`, keyed by `(storage_ptr, mission_id)`
+/// and validated against `Storage::mission_delete_epoch()`. Eliminates O(E) SQLite event-log
+/// replays on every `state()`/`detail()`/tick/write-guard read.
+static STATE_CACHE: LazyLock<Mutex<HashMap<(usize, String), (u64, Arc<MissionState>)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn lock_for(id: &str) -> Arc<Mutex<()>> {
@@ -61,7 +68,50 @@ impl MissionService {
             .map_err(|e| e.to_string())
     }
 
+    fn cache_key(&self, id: &str) -> (usize, String) {
+        (Arc::as_ptr(&self.forge.storage) as usize, id.to_string())
+    }
+
+    fn cache_get(&self, id: &str) -> Option<Arc<MissionState>> {
+        let epoch = self.storage().mission_delete_epoch();
+        let key = self.cache_key(id);
+        let mut map = STATE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached_epoch, state)) = map.get(&key) {
+            if *cached_epoch == epoch {
+                return Some(state.clone());
+            }
+            map.remove(&key);
+        }
+        None
+    }
+
+    fn cache_put(&self, state: &MissionState) {
+        let epoch = self.storage().mission_delete_epoch();
+        let key = self.cache_key(&state.id);
+        let mut map = STATE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= MAX_CACHED_MISSIONS && !map.contains_key(&key) {
+            map.clear();
+        }
+        map.insert(key, (epoch, Arc::new(state.clone())));
+    }
+
+    pub fn invalidate_cache(&self, id: &str) {
+        let key = self.cache_key(id);
+        if let Ok(mut map) = STATE_CACHE.lock() {
+            map.remove(&key);
+        }
+    }
+
     pub fn load_state(&self, id: &str) -> Result<MissionState, String> {
+        if let Some(cached) = self.cache_get(id) {
+            return Ok((*cached).clone());
+        }
+        let state = self.load_state_from_storage(id)?;
+        self.cache_put(&state);
+        Ok(state)
+    }
+
+    fn load_state_from_storage(&self, id: &str) -> Result<MissionState, String> {
         let storage = self.storage();
         if storage
             .mission_get(id)
@@ -127,19 +177,33 @@ impl MissionService {
 
     pub fn detail(&self, id: &str) -> Result<Value, String> {
         let state = self.load_state(id)?;
-        let mut value = serde_json::to_value(&state).map_err(|e| e.to_string())?;
-        if let Some(obj) = value.as_object_mut() {
-            obj.insert("blockingInbox".into(), json!(state.blocking_inbox() as i64));
-            obj.insert(
-                "activeStageId".into(),
-                json!(state.active_stage().map(|s| s.id.clone())),
-            );
+        detail_value(&state)
+    }
+
+    /// Seq-gated detail poll: returns `{"changed":false,"lastSeq":N}` in O(1) without
+    /// serializing the full `MissionState` when the client already has the latest sequence.
+    pub fn detail_if_changed(&self, id: &str, since_seq: Option<i64>) -> Result<Value, String> {
+        let state = self.load_state(id)?;
+        if since_seq == Some(state.last_seq) {
+            return Ok(json!({ "changed": false, "lastSeq": state.last_seq }));
         }
-        Ok(value)
+        let mut val = detail_value(&state)?;
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert("changed".into(), json!(true));
+        }
+        Ok(val)
     }
 
     pub fn events(&self, id: &str, since: i64) -> Result<Vec<StoredMissionEvent>, String> {
-        self.load_state(id)?;
+        if self.cache_get(id).is_none()
+            && self
+                .storage()
+                .mission_get(id)
+                .map_err(|e| e.to_string())?
+                .is_none()
+        {
+            return Err(format!("mission not found: {id}"));
+        }
         self.storage()
             .mission_load_events(id, since)
             .map_err(|e| e.to_string())
@@ -215,12 +279,13 @@ impl MissionService {
             .mission_commit(
                 &row_from_state(&state, None),
                 &new_events,
-                &projections_from_state(&state),
+                &MissionProjections::default(),
             )
             .map_err(|e| e.to_string())?;
         if let Some(last) = stored.last() {
             state.last_seq = last.seq;
         }
+        self.cache_put(&state);
         Ok(state)
     }
 
@@ -293,23 +358,32 @@ impl MissionService {
                 },
             })
             .collect();
-        let stored = self
-            .storage()
-            .mission_commit_existing(
-                &row_from_state(&post, None),
-                &new_events,
-                &projections_from_state(&post),
-            )
-            .map_err(|e| e.to_string())?;
+        let pre_event_count = state.event_count;
+        let stored = match self.storage().mission_commit_existing(
+            &row_from_state(&post, None),
+            &new_events,
+            &MissionProjections::default(),
+        ) {
+            Ok(stored) => stored,
+            Err(e) => {
+                self.invalidate_cache(id);
+                return Err(e.to_string());
+            }
+        };
         if let Some(last) = stored.last() {
             post.last_seq = last.seq;
+            self.cache_put(&post);
             super::learning::after_mission_events(self, &post, &events);
-            if post.event_count % SNAPSHOT_INTERVAL == 0 {
+            // Persist snapshot whenever event_count crosses a SNAPSHOT_INTERVAL boundary
+            // (fixing modulo skip on multi-event batch commits).
+            if post.event_count / SNAPSHOT_INTERVAL > pre_event_count / SNAPSHOT_INTERVAL {
                 let snapshot = serde_json::to_string(&post).map_err(|e| e.to_string())?;
                 let _ = self
                     .storage()
                     .mission_save_snapshot(id, post.last_seq, &snapshot);
             }
+        } else {
+            self.cache_put(&post);
         }
         Ok(post)
     }
@@ -415,12 +489,13 @@ impl MissionService {
                 .mission_commit_existing(
                     &row_from_state(&post, None),
                     &new_events,
-                    &projections_from_state(&post),
+                    &MissionProjections::default(),
                 )
                 .map_err(|e| e.to_string())?;
             if let Some(last) = stored.last() {
                 state.last_seq = last.seq;
                 post.last_seq = last.seq;
+                self.cache_put(&post);
                 if let Ok(snapshot) = serde_json::to_string(&post) {
                     let _ =
                         self.storage()
@@ -437,10 +512,23 @@ impl MissionService {
     }
 
     pub fn archive(&self, id: &str) -> Result<(), String> {
+        self.invalidate_cache(id);
         self.storage()
             .mission_archive(id, crate::now_ms())
             .map_err(|e| e.to_string())
     }
+}
+
+fn detail_value(state: &MissionState) -> Result<Value, String> {
+    let mut value = serde_json::to_value(state).map_err(|e| e.to_string())?;
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("blockingInbox".into(), json!(state.blocking_inbox() as i64));
+        obj.insert(
+            "activeStageId".into(),
+            json!(state.active_stage().map(|s| s.id.clone())),
+        );
+    }
+    Ok(value)
 }
 
 /// Run crash recovery once per data dir per process.
@@ -733,13 +821,13 @@ impl MissionService {
             correlation: None,
         });
         let row = row_from_state(&child, None);
-        let proj = projections_from_state(&child);
         let stored = storage
-            .mission_commit(&row, &new_events, &proj)
+            .mission_commit(&row, &new_events, &MissionProjections::default())
             .map_err(|e| e.to_string())?;
         if let Some(last) = stored.last() {
             child.last_seq = last.seq;
         }
+        self.cache_put(&child);
         Ok(child)
     }
 

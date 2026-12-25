@@ -4,6 +4,9 @@ use serde_json::Value;
 
 use crate::{Storage, StorageError};
 
+static MISSION_DELETE_EPOCH: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MissionRow {
     pub id: String,
@@ -243,55 +246,64 @@ impl Storage {
                 idem_key: e.idem_key.clone(),
             });
         }
-        tx.execute(
-            "DELETE FROM p_stages WHERE mission_id=?1",
-            params![mission.id],
-        )?;
-        for s in &projections.stages {
+        // Skip rewriting the 5 legacy p_* projection tables (0 production SELECT readers)
+        // unless the caller explicitly supplied projection rows.
+        let has_projections = !projections.stages.is_empty()
+            || !projections.tasks.is_empty()
+            || !projections.attempts.is_empty()
+            || !projections.gates.is_empty()
+            || !projections.inbox.is_empty();
+        if has_projections {
             tx.execute(
-                "INSERT INTO p_stages (id, mission_id, kind, seq, status, iteration, checkpoint) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-                params![s.id, s.mission_id, s.kind, s.seq, s.status, s.iteration, s.checkpoint],
+                "DELETE FROM p_stages WHERE mission_id=?1",
+                params![mission.id],
             )?;
-        }
-        tx.execute(
-            "DELETE FROM p_tasks WHERE mission_id=?1",
-            params![mission.id],
-        )?;
-        for t in &projections.tasks {
+            for s in &projections.stages {
+                tx.execute(
+                    "INSERT INTO p_stages (id, mission_id, kind, seq, status, iteration, checkpoint) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                    params![s.id, s.mission_id, s.kind, s.seq, s.status, s.iteration, s.checkpoint],
+                )?;
+            }
             tx.execute(
-                "INSERT INTO p_tasks (id, mission_id, plan_version, card, status, risk, verify_level, attempts, branch, est) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-                params![t.id, t.mission_id, t.plan_version, t.card, t.status, t.risk, t.verify_level, t.attempts, t.branch, t.est],
+                "DELETE FROM p_tasks WHERE mission_id=?1",
+                params![mission.id],
             )?;
-        }
-        tx.execute(
-            "DELETE FROM p_attempts WHERE mission_id=?1",
-            params![mission.id],
-        )?;
-        for a in &projections.attempts {
+            for t in &projections.tasks {
+                tx.execute(
+                    "INSERT INTO p_tasks (id, mission_id, plan_version, card, status, risk, verify_level, attempts, branch, est) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                    params![t.id, t.mission_id, t.plan_version, t.card, t.status, t.risk, t.verify_level, t.attempts, t.branch, t.est],
+                )?;
+            }
             tx.execute(
-                "INSERT INTO p_attempts (id, mission_id, task_id, stage_id, role, profile, model, variant, status, run_id, snap_start, snap_end, tokens, cost, started_at, ended_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
-                params![a.id, a.mission_id, a.task_id, a.stage_id, a.role, a.profile, a.model, a.variant, a.status, a.run_id, a.snap_start, a.snap_end, a.tokens, a.cost, a.started_at, a.ended_at],
+                "DELETE FROM p_attempts WHERE mission_id=?1",
+                params![mission.id],
             )?;
-        }
-        tx.execute(
-            "DELETE FROM p_gates WHERE mission_id=?1",
-            params![mission.id],
-        )?;
-        for g in &projections.gates {
+            for a in &projections.attempts {
+                tx.execute(
+                    "INSERT INTO p_attempts (id, mission_id, task_id, stage_id, role, profile, model, variant, status, run_id, snap_start, snap_end, tokens, cost, started_at, ended_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
+                    params![a.id, a.mission_id, a.task_id, a.stage_id, a.role, a.profile, a.model, a.variant, a.status, a.run_id, a.snap_start, a.snap_end, a.tokens, a.cost, a.started_at, a.ended_at],
+                )?;
+            }
             tx.execute(
-                "INSERT INTO p_gates (id, mission_id, stage_id, seq, kind, name, status, attempt, result, decided_by) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-                params![g.id, g.mission_id, g.stage_id, g.seq, g.kind, g.name, g.status, g.attempt, g.result, g.decided_by],
+                "DELETE FROM p_gates WHERE mission_id=?1",
+                params![mission.id],
             )?;
-        }
-        tx.execute(
-            "DELETE FROM p_inbox WHERE mission_id=?1",
-            params![mission.id],
-        )?;
-        for i in &projections.inbox {
+            for g in &projections.gates {
+                tx.execute(
+                    "INSERT INTO p_gates (id, mission_id, stage_id, seq, kind, name, status, attempt, result, decided_by) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                    params![g.id, g.mission_id, g.stage_id, g.seq, g.kind, g.name, g.status, g.attempt, g.result, g.decided_by],
+                )?;
+            }
             tx.execute(
-                "INSERT INTO p_inbox (id, mission_id, kind, blocking, payload, status, answer, created_at, answered_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-                params![i.id, i.mission_id, i.kind, i.blocking as i64, i.payload, i.status, i.answer, i.created_at, i.answered_at],
+                "DELETE FROM p_inbox WHERE mission_id=?1",
+                params![mission.id],
             )?;
+            for i in &projections.inbox {
+                tx.execute(
+                    "INSERT INTO p_inbox (id, mission_id, kind, blocking, payload, status, answer, created_at, answered_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                    params![i.id, i.mission_id, i.kind, i.blocking as i64, i.payload, i.status, i.answer, i.created_at, i.answered_at],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(stored)
@@ -453,7 +465,14 @@ impl Storage {
         }
         let changed = tx.execute("DELETE FROM missions WHERE id=?1", params![mission_id])?;
         tx.commit()?;
+        if changed > 0 {
+            MISSION_DELETE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         Ok(changed > 0)
+    }
+
+    pub fn mission_delete_epoch(&self) -> u64 {
+        MISSION_DELETE_EPOCH.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn mission_archive(&self, mission_id: &str, now: i64) -> Result<(), StorageError> {
