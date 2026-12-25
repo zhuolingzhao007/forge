@@ -305,6 +305,7 @@ impl MissionRunner {
             let mut changed: Vec<String> = Vec::new();
             let mut pending_writes: HashMap<String, String> = HashMap::new();
             let mut text_buf = String::new();
+            let mut final_turn_text = String::new();
             let mut last_text_flush = Instant::now();
             let mut sent_steer_count = 0usize;
 
@@ -322,6 +323,7 @@ impl MissionRunner {
                     match method {
                         "agent.textDelta" => {
                             text_buf.push_str(event_field(params, "text"));
+                            final_turn_text.push_str(event_field(params, "text"));
                             if last_text_flush.elapsed() >= Duration::from_millis(700)
                                 || text_buf.chars().count() > 320
                             {
@@ -349,6 +351,9 @@ impl MissionRunner {
                             gateway.clear_read_ledger(&session_id);
                         }
                         "agent.toolStarted" => {
+                            // Keep only text produced after the last tool call so handoff
+                            // summaries show the final result, not the opening "I'll inspect...".
+                            final_turn_text.clear();
                             let name = event_field(params, "name");
                             self.hooks.on_trace(
                                 &forge,
@@ -654,7 +659,12 @@ impl MissionRunner {
                 None,
                 "验证检查完成，正在提交并合并结果",
             );
-            let summary: String = run.text.trim().chars().take(400).collect();
+            let summary_src = if final_turn_text.trim().is_empty() {
+                run.text.trim()
+            } else {
+                final_turn_text.trim()
+            };
+            let summary: String = summary_src.chars().take(400).collect();
             svc.execute(
                 &mission_id,
                 Command::SubmitAttempt {

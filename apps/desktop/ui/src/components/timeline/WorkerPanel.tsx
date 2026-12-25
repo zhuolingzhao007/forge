@@ -44,6 +44,10 @@ export function WorkerPanel(props: {
     if (next && e.attempt) props.onLoadTools(e.attempt.id);
   };
   const steerDraft = signal<Record<string, string>>({});
+  const failReason = (e: WorkerEntry) => {
+    const r = e.attempt?.reason || e.attempt?.summary || e.attempt?.verification?.summary || "";
+    return r.replace(/^verification failed\s+L\d:\s*/, "").trim().slice(0, 110);
+  };
   const summary = (e: WorkerEntry) => {
     const s = taskSummary(e.task, e.attempt);
     if (s) return s;
@@ -143,7 +147,12 @@ export function WorkerPanel(props: {
                       </Text>
                     </View>
                   </If>
-                  <If when={!isRunning() && taskSummary(e().task, e().attempt) !== ""}>
+                  <If when={!isRunning() && taskFailed() && failReason(e()) !== ""}>
+                    <Text class="text-[12px] text-danger truncate" style={{ minWidth: 0 }}>
+                      {failReason(e())}
+                    </Text>
+                  </If>
+                  <If when={!isRunning() && !taskFailed() && taskSummary(e().task, e().attempt) !== ""}>
                     <Text class="text-[12px] text-muted-foreground truncate">
                       {summary(e())}
                     </Text>

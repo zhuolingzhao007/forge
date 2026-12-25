@@ -1,4 +1,4 @@
-import { Scroll, Text, View, signal } from "nsh";
+import { Scroll, Text, token, View, signal } from "nsh";
 import type { InputRef, ScrollRef } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
@@ -141,11 +141,11 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
 
   return (
     <View class="flex-col flex-1 bg-background" style={{ minHeight: 0, minWidth: 0, position: "relative" }}>
-      {/* Top status strip */}
-      <View class="flex-row flex-wrap items-center gap-2 px-4 py-2 border-b border-border bg-surface" style={{ flexShrink: 0 }}>
+      {/* Top status strip — single compact row, never wrapping */}
+      <View class="flex-row items-center gap-2.5 px-4 border-b border-border bg-surface" style={{ height: 38, flexShrink: 0 }}>
         <Text
           class={
-            "text-[12px] " +
+            "text-[12px] whitespace-nowrap " +
             (status() === "completed"
               ? "text-success"
               : status() === "failed"
@@ -154,32 +154,32 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
               ? "text-accent"
               : "text-muted-foreground")
           }
-          style={{ fontWeight: 600 }}
+          style={{ fontWeight: 600, flexShrink: 0 }}
         >
           {status() === "running" ? "● " : status() === "completed" ? "✓ " : ""}
-          {progressText(m())}
+          {statusLabel(status())}
         </Text>
-        <View class="flex-row items-center gap-1">
+        <View class="flex-row items-center gap-1.5" style={{ flexShrink: 0 }}>
           <Each of={stagesView()} key={(st) => st.id}>
             {(st, idx) => {
+              const reached = () => st().status === "passed" || st().status === "running" || st().status === "gating";
               const cls = () =>
                 st().status === "passed"
-                  ? "rounded-[6px] px-2 py-[2px] bg-success-weak text-success text-[11px]"
+                  ? "rounded-[6px] px-2 py-[2px] bg-success-weak text-success text-[11px] whitespace-nowrap"
                   : st().status === "running" || st().status === "gating"
-                  ? "rounded-[6px] px-2 py-[2px] bg-accent-weak text-accent text-[11px]"
-                  : "rounded-[6px] px-2 py-[2px] text-faint text-[11px]";
+                  ? "rounded-[6px] px-2 py-[2px] bg-accent-weak text-accent text-[11px] whitespace-nowrap"
+                  : "rounded-[6px] px-1.5 py-[2px] text-faint text-[11px] whitespace-nowrap";
               const label = () => {
                 const base = stageKindLabel(st().kind);
                 if (st().kind === "implement" && totalTasks() > 0 && st().status !== "passed") {
                   return `${base} ${mergedCount()}/${totalTasks()}`;
                 }
-                if (st().status === "passed") return base + " ✓";
                 return base;
               };
               return (
-                <View class="flex-row items-center gap-1">
+                <View class="flex-row items-center gap-1.5" style={{ flexShrink: 0 }}>
                   <If when={idx() > 0}>
-                    <Text class="text-[10px] text-faint">→</Text>
+                    <Text class="text-[10px] text-faint" style={{ color: token("faint") }}>›</Text>
                   </If>
                   <Text class={cls()}>{label()}</Text>
                 </View>
@@ -188,7 +188,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
           </Each>
         </View>
         <View class="flex-1" />
-        <Text class="text-[11px] text-muted-foreground" style={{ flexShrink: 0 }}>
+        <Text class="text-[11px] text-muted-foreground whitespace-nowrap" style={{ flexShrink: 0 }}>
           {status() === "completed" ? "用时 " + elapsedText() : elapsedText()}
           {spentTokens() > 0 ? " · " + formatTokens(spentTokens()) : ""}
           {spentCost() > 0 ? " · " + formatCostUsd(spentCost()) : ""}

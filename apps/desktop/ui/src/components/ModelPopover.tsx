@@ -60,7 +60,11 @@ export function ModelPopover(props: {
     search.set("");
   };
   effect(() => {
-    if (props.disabled && props.open()) props.setOpen(false);
+    if (!props.disabled || !props.open()) return;
+    const timer = setTimeout(() => {
+      if (props.disabled && props.open()) props.setOpen(false);
+    }, 0);
+    return () => clearTimeout(timer);
   });
   return (
     <Popover
@@ -95,7 +99,7 @@ export function ModelPopover(props: {
           <View class="text-faint">
             <Icon name="cpu" size={12} />
           </View>
-          <Text class="text-[11.5px] text-foreground truncate" style={{ fontWeight: 600, maxWidth: 120 }}>
+          <Text class="text-[11.5px] text-foreground truncate" style={{ fontWeight: 600, maxWidth: 190, minWidth: 0 }}>
             {compactLabel()}
           </Text>
           <View class="text-faint">

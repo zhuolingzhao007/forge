@@ -21,7 +21,11 @@ export function ProjectPopover(props: {
     s.selectProject(p);
   };
   effect(() => {
-    if (props.disabled && props.open()) props.setOpen(false);
+    if (!props.disabled || !props.open()) return;
+    const timer = setTimeout(() => {
+      if (props.disabled && props.open()) props.setOpen(false);
+    }, 0);
+    return () => clearTimeout(timer);
   });
   return (
     <Popover

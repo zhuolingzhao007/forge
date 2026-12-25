@@ -58,6 +58,7 @@ export function statusLabel(status: string): string {
     case "recovering": return "恢复中";
     case "waiting_approval": return "待审批";
     case "created": return "等待";
+    case "interrupted": return "已中断";
     case "draft": return "草稿";
     case "pending": return "待开始";
     case "gating": return "门禁检查中";

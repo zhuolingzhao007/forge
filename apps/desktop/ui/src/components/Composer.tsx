@@ -492,7 +492,7 @@ export function Composer(props: {
               />
             </View>
 
-            <View class="flex-1 flex-row flex-wrap items-center gap-[1px]" style={{ minWidth: 0 }}>
+            <View class="flex-1 flex-row items-center gap-[1px]" style={{ minWidth: 0 }}>
               <ProjectPopover
                 state={s}
                 open={projectOpen}

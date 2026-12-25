@@ -160,7 +160,21 @@ export function createCore() {
   const modelSpec = (): { provider: string; id: string } | null => parseModelValue(model());
 
   /** Recent tasks across every project (one task per thread), so switching projects keeps history visible. */
-  const filteredTasks = () => groupTasks(runs());
+  const filteredTasks = () =>
+    groupTasks(runs()).map((t) => {
+      // A run still marked executing/running in SQLite after hours without a live
+      // pump is an orphaned post-crash leftover — show it as interrupted, not live.
+      const st = t.status;
+      if (["executing", "verifying", "recovering", "created"].includes(st)) {
+        const latest = t.latestRunId ? activeRuns().some((id) => id === t.latestRunId) : false;
+        if (!busy() || !selectedRun() || t.latestRunId !== selectedRun()) {
+          if (!latest && Date.now() - t.updatedAt > 15 * 60_000) {
+            return { ...t, status: "interrupted" };
+          }
+        }
+      }
+      return t;
+    });
   const unifiedTasks = () => mergeUnifiedTasks(filteredTasks(), missions());
 
   /** Clears detail signals for the current run without touching the turn list. */

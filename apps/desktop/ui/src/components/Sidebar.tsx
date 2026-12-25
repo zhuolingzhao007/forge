@@ -1,4 +1,4 @@
-import { keymap, Scroll, signal, Text, View } from "nsh";
+import { keymap, Scroll, signal, Text, token, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState, NavPage } from "../store";
@@ -183,8 +183,8 @@ export function Sidebar(props: { state: AppState }) {
                         />
                       </If>
                     </View>
-                    <Text class="text-[11.5px] text-muted-foreground pl-3 truncate">
-                      {u().project} · {statusLabel(u().status)} · {(u().chat?.runCount || 1) > 1 ? `${u().chat!.runCount} 轮 · ` : ""}{relativeTime(u().updatedAt)}
+                    <Text class="text-[11.5px] text-muted-foreground truncate" style={{ paddingLeft: 13, color: token("muted-foreground") }}>
+                      {`${u().project} · ${statusLabel(u().status)}${(u().chat?.runCount || 1) > 1 ? ` · ${u().chat!.runCount} 轮` : ""} · ${relativeTime(u().updatedAt)}`}
                     </Text>
                   </View>
                   <View style={{ paddingTop: 6, paddingRight: 4, flexShrink: 0 }}>

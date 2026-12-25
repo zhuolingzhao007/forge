@@ -30,21 +30,22 @@ export function ChatPanel(props: { state: AppState }) {
   effect(() => {
     const list = s.turns();
     const sel = s.selectedRun();
+    let shouldAutoScroll = false;
     if (sel !== lastSelected) {
       lastSelected = sel;
-      autoScroll.set(true);
+      shouldAutoScroll = true;
     }
-    if (list.length > lastTurnCount) autoScroll.set(true);
+    if (list.length > lastTurnCount) shouldAutoScroll = true;
     lastTurnCount = list.length;
     const queued = s.followUps();
-    if (queued.length > lastQueueCount) autoScroll.set(true);
+    if (queued.length > lastQueueCount) shouldAutoScroll = true;
     lastQueueCount = queued.length;
     const expanded = s.expandedTools();
     if (expanded !== lastExpanded) {
       // Reveal newly expanded detail in the latest turn; leave history browsing alone.
       const latest = list[list.length - 1];
       if (latest && Object.keys(expanded).some((key) => key.startsWith(latest.id + ":") && expanded[key])) {
-        autoScroll.set(true);
+        shouldAutoScroll = true;
       }
       lastExpanded = expanded;
     }
@@ -58,7 +59,15 @@ export function ChatPanel(props: { state: AppState }) {
         if (seg.type === "text" || seg.type === "thinking") seg.text.length;
       }
     }
-    if (autoScroll()) scrollRef()?.scrollToEnd({ animated: false });
+    const follow = shouldAutoScroll || autoScroll();
+    if (shouldAutoScroll) {
+      const timer = setTimeout(() => {
+        autoScroll.set(true);
+        scrollRef()?.scrollToEnd({ animated: false });
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+    if (follow) scrollRef()?.scrollToEnd({ animated: false });
   });
 
   const parseLeadingSkills = (raw: string): { ids: string[]; rest: string } => {

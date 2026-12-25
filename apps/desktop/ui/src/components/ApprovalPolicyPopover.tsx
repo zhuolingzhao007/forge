@@ -36,7 +36,11 @@ export function ApprovalPolicyPopover(props: {
     if (value !== props.value) props.onChange(value);
   };
   effect(() => {
-    if (props.disabled && props.open()) props.setOpen(false);
+    if (!props.disabled || !props.open()) return;
+    const timer = setTimeout(() => {
+      if (props.disabled && props.open()) props.setOpen(false);
+    }, 0);
+    return () => clearTimeout(timer);
   });
   effect(() => {
     if (props.open() && props.state) void props.state.loadApprovalRules();

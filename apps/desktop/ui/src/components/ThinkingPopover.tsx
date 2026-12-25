@@ -19,7 +19,11 @@ export function ThinkingPopover(props: {
     if (value !== props.value()) props.onChange(value);
   };
   effect(() => {
-    if (props.disabled && props.open()) props.setOpen(false);
+    if (!props.disabled || !props.open()) return;
+    const timer = setTimeout(() => {
+      if (props.disabled && props.open()) props.setOpen(false);
+    }, 0);
+    return () => clearTimeout(timer);
   });
   return (
     <Popover
