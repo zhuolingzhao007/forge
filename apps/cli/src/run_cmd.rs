@@ -746,27 +746,11 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             }
             "agent.toolStarted" => {
                 let tool_name = event_field(params, "name");
-                let tool_call_id = params
-                    .get("toolCallId")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
                 eprintln!(
                     "\n[forge] → {}({})",
                     tool_name,
                     params.get("arguments").cloned().unwrap_or(Value::Null)
                 );
-                if let Err(err) = recovery.checkpoint_fenced(
-                    run.id.as_str(),
-                    &owner,
-                    generation,
-                    "tool_started",
-                    None,
-                    Some(&session_id),
-                    start_snapshot_id.as_deref(),
-                    &json!({"tool": tool_name, "tool_call_id": tool_call_id}),
-                ) {
-                    eprintln!("[forge] checkpoint failed: {err}");
-                }
             }
             "agent.toolFinished" => {
                 let tool_name = event_field(params, "name");
@@ -783,17 +767,24 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
                     tool_name,
                     if ok { "ok" } else { "error" }
                 );
-                if let Err(err) = recovery.checkpoint_fenced(
-                    run.id.as_str(),
-                    &owner,
-                    generation,
-                    "tool_finished",
-                    None,
-                    Some(&session_id),
-                    start_snapshot_id.as_deref(),
-                    &json!({"tool": tool_name, "tool_call_id": tool_call_id, "is_error": !ok}),
+                // Checkpoint only mutating/command boundaries instead of spamming 4 SQLite rows
+                // per read_file/list_files/search_code call.
+                if matches!(
+                    tool_name,
+                    "write_file" | "edit_file" | "replace_symbol_body" | "run_command"
                 ) {
-                    eprintln!("[forge] checkpoint failed: {err}");
+                    if let Err(err) = recovery.checkpoint_fenced(
+                        run.id.as_str(),
+                        &owner,
+                        generation,
+                        "tool_finished",
+                        None,
+                        Some(&session_id),
+                        start_snapshot_id.as_deref(),
+                        &json!({"tool": tool_name, "tool_call_id": tool_call_id, "is_error": !ok}),
+                    ) {
+                        eprintln!("[forge] checkpoint failed: {err}");
+                    }
                 }
             }
             "agent.usage" => {

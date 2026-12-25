@@ -229,18 +229,6 @@ pub(crate) async fn run_agent_background(
                             });
                             l.status = format!("正在执行工具 {name}");
                         });
-                        if let Err(err) = recovery.checkpoint_fenced(
-                            &run_id,
-                            &owner,
-                            generation,
-                            "tool_started",
-                            None,
-                            Some(&session_id),
-                            None,
-                            &json!({"tool": name, "tool_call_id": id}),
-                        ) {
-                            eprintln!("[forge] checkpoint failed: {err}");
-                        }
                     }
                     "agent.toolFinished" => {
                         let id = event_field(params, "toolCallId").to_string();
@@ -294,17 +282,22 @@ pub(crate) async fn run_agent_background(
                             }
                             l.status = "模型正在处理…".into();
                         });
-                        if let Err(err) = recovery.checkpoint_fenced(
-                            &run_id,
-                            &owner,
-                            generation,
-                            "tool_finished",
-                            None,
-                            Some(&session_id),
-                            None,
-                            &json!({"tool": name, "tool_call_id": id, "is_error": !ok}),
+                        if matches!(
+                            name.as_str(),
+                            "write_file" | "edit_file" | "replace_symbol_body" | "run_command"
                         ) {
-                            eprintln!("[forge] checkpoint failed: {err}");
+                            if let Err(err) = recovery.checkpoint_fenced(
+                                &run_id,
+                                &owner,
+                                generation,
+                                "tool_finished",
+                                None,
+                                Some(&session_id),
+                                None,
+                                &json!({"tool": name, "tool_call_id": id, "is_error": !ok}),
+                            ) {
+                                eprintln!("[forge] checkpoint failed: {err}");
+                            }
                         }
                     }
                     "agent.retryStart" => {

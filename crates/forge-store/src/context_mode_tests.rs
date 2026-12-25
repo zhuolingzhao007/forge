@@ -99,3 +99,29 @@ fn context_sources_search_filter_and_purge() {
     assert!(storage.list_context_sources(scope, 10).unwrap().is_empty());
     let _ = accented;
 }
+
+#[test]
+fn purge_expired_context_sources_reclaims_old_entries_and_keeps_fresh() {
+    let storage = Storage::open_in_memory().unwrap();
+    let scope = "/tmp/ttl-proj";
+    let old = storage
+        .insert_context_source(scope, "old.log", "command", 10, 0, &[(1, "stale".into())])
+        .unwrap();
+    let fresh = storage
+        .insert_context_source(scope, "fresh.log", "command", 10, 0, &[(1, "live".into())])
+        .unwrap();
+    // Backdate the old source by 48h.
+    let old_ts = forge_domain::now_millis() - 48 * 60 * 60 * 1000;
+    storage
+        .conn
+        .lock()
+        .unwrap()
+        .execute("UPDATE context_sources SET created_at=?1 WHERE id=?2", params![old_ts, old.id])
+        .unwrap();
+    let cutoff = forge_domain::now_millis() - 24 * 60 * 60 * 1000;
+    let (purged_sources, purged_chunks) = storage.purge_expired_context_sources(cutoff).unwrap();
+    assert_eq!((purged_sources, purged_chunks), (1, 1));
+    let remaining = storage.list_context_sources(scope, 10).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, fresh.id);
+}

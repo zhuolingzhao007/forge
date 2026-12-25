@@ -253,6 +253,26 @@ impl Storage {
         tx.commit()?;
         Ok((sources_deleted, chunks_deleted))
     }
+
+    /// Reclaims transient `context_sources`/`context_chunks` older than `older_than_ms`
+    /// so ephemeral shell/command outputs do not bloat SQLite indefinitely.
+    pub fn purge_expired_context_sources(
+        &self,
+        older_than_ms: i64,
+    ) -> Result<(usize, usize), StorageError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        let chunks = tx.execute(
+            "DELETE FROM context_chunks WHERE source_id IN (SELECT id FROM context_sources WHERE created_at < ?1)",
+            params![older_than_ms],
+        )?;
+        let sources = tx.execute(
+            "DELETE FROM context_sources WHERE created_at < ?1",
+            params![older_than_ms],
+        )?;
+        tx.commit()?;
+        Ok((sources, chunks))
+    }
 }
 
 #[cfg(test)]
