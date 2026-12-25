@@ -1,6 +1,6 @@
 //! W2 DAG validation and reconcile-style scheduling (ready tasks -> attempts).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::events::{AttemptSeed, MissionEvent, TaskCard};
 use super::guard;
@@ -22,7 +22,54 @@ pub fn max_agents(state: &MissionState) -> i64 {
         .get("maxAgents")
         .and_then(|v| v.as_u64())
         .map(|n| n.clamp(1, 16) as i64)
-        .unwrap_or(3)
+        .unwrap_or(6)
+}
+
+/// Computes critical-path height (longest downstream dependency chain length) for each task id
+/// so tasks that unblock the most downstream work dispatch before leaf tasks.
+fn critical_path_heights(tasks: &[super::state::TaskState]) -> HashMap<String, usize> {
+    let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
+    for t in tasks {
+        if matches!(t.status.as_str(), "merged" | "stale" | "superseded") {
+            continue;
+        }
+        for dep in &t.card.depends_on {
+            dependents.entry(dep.as_str()).or_default().push(t.id.as_str());
+        }
+    }
+    fn height<'a>(
+        id: &'a str,
+        deps: &HashMap<&'a str, Vec<&'a str>>,
+        memo: &mut HashMap<&'a str, usize>,
+        visiting: &mut HashSet<&'a str>,
+    ) -> usize {
+        if let Some(&h) = memo.get(id) {
+            return h;
+        }
+        if !visiting.insert(id) {
+            return 0;
+        }
+        let max_child = deps
+            .get(id)
+            .map(|kids| {
+                kids.iter()
+                    .map(|k| 1 + height(k, deps, memo, visiting))
+                    .max()
+                    .unwrap_or(0)
+            })
+            .unwrap_or(0);
+        visiting.remove(id);
+        memo.insert(id, max_child);
+        max_child
+    }
+    let mut memo = HashMap::new();
+    let mut visiting = HashSet::new();
+    let mut out = HashMap::new();
+    for t in tasks {
+        let h = height(t.id.as_str(), &dependents, &mut memo, &mut visiting);
+        out.insert(t.id.clone(), h);
+    }
+    out
 }
 
 pub fn budget_allows(state: &MissionState, extra_tokens: i64, extra_cost: f64) -> bool {
@@ -204,7 +251,15 @@ pub fn reconcile_events(state: &MissionState) -> Vec<MissionEvent> {
     let mut extra_cost = 0.0f64;
     let mut events = Vec::new();
     let stage_id = state.active_stage().map(|s| s.id.clone()).unwrap_or_default();
-    for task in &state.tasks {
+    let heights = critical_path_heights(&state.tasks);
+    let mut order: Vec<usize> = (0..state.tasks.len()).collect();
+    order.sort_by(|&a, &b| {
+        let ha = heights.get(&state.tasks[a].id).copied().unwrap_or(0);
+        let hb = heights.get(&state.tasks[b].id).copied().unwrap_or(0);
+        hb.cmp(&ha).then(a.cmp(&b))
+    });
+    for idx in order {
+        let task = &state.tasks[idx];
         if slots == 0 {
             break;
         }

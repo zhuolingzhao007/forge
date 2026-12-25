@@ -521,17 +521,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "forge-execution"
-version = "0.1.0"
-dependencies = [
- "forge-domain",
- "serde",
- "serde_json",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "forge-intelligence"
 version = "0.1.0"
 dependencies = [
@@ -1711,7 +1700,6 @@ dependencies = [
  "forge-domain",
  "forge-environment",
  "forge-evaluation",
- "forge-execution",
  "forge-intelligence",
  "forge-knowledge",
  "forge-mission",

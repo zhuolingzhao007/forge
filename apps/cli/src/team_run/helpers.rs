@@ -321,7 +321,7 @@ pub(crate) fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
     let mut data_dir = default_data_dir();
     let mut plan_path = None;
     let mut resume_run = None;
-    let mut max_agents = 2usize;
+    let mut max_agents = 4usize;
     let mut resources: HashMap<String, usize> = HashMap::from([
         ("heavy_build".into(), 1),
         ("light_tests".into(), 4),
