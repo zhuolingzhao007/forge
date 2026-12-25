@@ -19,7 +19,9 @@ use serde_json::{json, Value};
 use crate::context::{build_task_context_packet, build_worker_system_prompt};
 use crate::isolation::TaskWorkspace;
 use crate::review::{self, readonly_tools};
-use crate::runtime::{record_usage_span, run_prompt_turn, LoopControl, SessionSpec};
+use crate::runtime::{
+    record_usage_span, run_prompt_turn_with_failover, LoopControl, SessionSpec,
+};
 use crate::verification;
 use crate::{event_field, summarize_tool_detail, RunnerHooks};
 
@@ -581,10 +583,11 @@ impl MissionRunner {
             let mut last_text_flush = Instant::now();
             let mut sent_steer_count = 0usize;
 
-            let run = run_prompt_turn(
+            let run = run_prompt_turn_with_failover(
                 runtime,
                 &session_id,
                 create_spec,
+                &profile.fallback_models,
                 &invocation_id,
                 &user_prompt,
                 Vec::new(),
@@ -721,6 +724,21 @@ impl MissionRunner {
                         );
                     }
                     fresh
+                },
+                |alt, err| {
+                    self.hooks.on_trace(
+                        &forge,
+                        &mission_id,
+                        &attempt_id,
+                        "status",
+                        None,
+                        &format!(
+                            "模型触发限流/超时（{}），自动切换至 {}::{} 重试…",
+                            err.chars().take(120).collect::<String>(),
+                            alt.provider,
+                            alt.id
+                        ),
+                    );
                 },
             )
             .await;
@@ -1172,6 +1190,41 @@ impl MissionRunner {
             return Err(format!("workspace not found: {}", workspace.display()));
         }
         let trace_id = format!("planner:{}", stage_id);
+        // Zero-Planner fast path: when an initial focused objective explicitly names 1..=2
+        // existing repo files (no decomposition cues), synthesize T1 deterministically in <1ms.
+        if !is_delta {
+            if let Some(direct_card) = crate::context::try_synthesize_direct_task(
+                &workspace,
+                &state.objective,
+                &state.pipeline,
+                &state.policy,
+            ) {
+                let version = state.plan_version.max(1);
+                let tid = direct_card.id.clone();
+                let scope_str = direct_card.write_scope.join(", ");
+                svc.execute(
+                    &mission_id,
+                    Command::AddTasks {
+                        plan_version: version,
+                        tasks: vec![direct_card],
+                    },
+                    "planner",
+                    None,
+                )?;
+                if let Ok(st) = svc.state(&mission_id) {
+                    self.schedule_on(rt, &forge, &st);
+                }
+                self.hooks.on_trace(
+                    &forge,
+                    &mission_id,
+                    &trace_id,
+                    "status",
+                    None,
+                    &format!("命中单任务快路径，跳过规划会话，直接生成 {tid}（范围：{scope_str}）"),
+                );
+                return Ok(());
+            }
+        }
         self.hooks.on_trace(
             &forge,
             &mission_id,
@@ -1262,10 +1315,11 @@ impl MissionRunner {
             let invocation_id = format!("mission-plan-{}-{}", mission_id, stage_id);
             let mut buf = String::new();
             let mut last_flush = Instant::now();
-            let run = run_prompt_turn(
+            let run = run_prompt_turn_with_failover(
                 runtime,
                 &session_id,
                 Some(spec),
+                &profile.fallback_models,
                 &invocation_id,
                 &user_prompt,
                 Vec::new(),
@@ -1323,6 +1377,21 @@ impl MissionRunner {
                     None
                 },
                 |_| Vec::new(),
+                |alt, err| {
+                    self.hooks.on_trace(
+                        &forge,
+                        &mission_id,
+                        &trace_id,
+                        "status",
+                        None,
+                        &format!(
+                            "规划模型触发限流/超时（{}），自动切换至 {}::{} 重试…",
+                            err.chars().take(120).collect::<String>(),
+                            alt.provider,
+                            alt.id
+                        ),
+                    );
+                },
             )
             .await;
             if !buf.trim().is_empty() {

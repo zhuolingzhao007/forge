@@ -30,6 +30,8 @@ pub use runtime::{LoopControl, SessionRunState, SessionSpec, TokenUsage};
 #[derive(Debug, Clone)]
 pub struct ExecutionProfile {
     pub model: Option<ModelRef>,
+    /// Ordered fallback models tried automatically on retryable 429 / rate-limit / TTFT stalls.
+    pub fallback_models: Vec<ModelRef>,
     pub thinking_level: String,
     pub approval_policy: String,
     pub sandbox_tier: SandboxTier,
@@ -46,6 +48,7 @@ impl Default for ExecutionProfile {
     fn default() -> Self {
         Self {
             model: None,
+            fallback_models: Vec::new(),
             thinking_level: "medium".into(),
             approval_policy: "allow".into(),
             sandbox_tier: SandboxTier::Workspace,

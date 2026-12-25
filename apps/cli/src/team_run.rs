@@ -107,8 +107,13 @@ impl RunnerHooks for CliRunnerHooks {
         } else {
             "allow".into()
         };
+        let fallback_models = forge_mission_runner::runtime::discover_fallback_models(
+            &_forge.data_dir,
+            model.as_ref(),
+        );
         ExecutionProfile {
             model,
+            fallback_models,
             thinking_level: self.thinking_level.clone(),
             approval_policy,
             sandbox_tier: SandboxTier::Workspace,

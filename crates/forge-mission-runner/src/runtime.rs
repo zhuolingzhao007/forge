@@ -70,6 +70,77 @@ pub fn record_usage_span(storage: &Storage, run_id: &str, task_id: Option<&str>,
     );
 }
 
+/// True when a model error is a transient provider rate-limit/outage/TTFT stall that warrants
+/// failing over to a fallback model before surfacing an error to the user.
+pub fn is_retryable_provider_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    [
+        "429",
+        "rate limit",
+        "rate_limit",
+        "exceeds frequency limit",
+        "too many requests",
+        "overloaded",
+        "502",
+        "503",
+        "529",
+        "service unavailable",
+        "first token timeout",
+        "out of its allowance",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+/// Discovers configured alternate fast models from `<data_dir>/pi/models.json` for automatic
+/// failover when the primary model hits 429 or stalls. Never reads `auth.json` or API keys.
+pub fn discover_fallback_models(data_dir: &std::path::Path, primary: Option<&ModelRef>) -> Vec<ModelRef> {
+    let path = data_dir.join("pi/models.json");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let Ok(root) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    let Some(providers) = root.get("providers").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut candidates: Vec<(u8, ModelRef)> = Vec::new();
+    let preferred_ids = [
+        "mistral/deepseek-v4-1-flash-1017",
+        "workbuddy-ai/deepseek-v4.1-flash",
+        "workbuddy/deepseek-v4.1-flash",
+        "dia/claude-haiku-5-5",
+    ];
+    for (prov_name, prov_val) in providers {
+        let Some(models) = prov_val.get("models").and_then(Value::as_array) else {
+            continue;
+        };
+        for m in models {
+            let Some(id) = m.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            if let Some(p) = primary {
+                if p.provider == *prov_name && p.id == id {
+                    continue;
+                }
+            }
+            if let Some(rank) = preferred_ids.iter().position(|want| *want == id) {
+                candidates.push((
+                    rank as u8,
+                    ModelRef {
+                        provider: prov_name.clone(),
+                        id: id.to_string(),
+                    },
+                ));
+            }
+        }
+    }
+    candidates.sort_by_key(|(rank, _)| *rank);
+    candidates.into_iter().map(|(_, m)| m).take(3).collect()
+}
+
+#[derive(Clone)]
 pub struct SessionSpec {
     pub session_id: String,
     pub workspace_id: String,
@@ -149,6 +220,8 @@ where
     }
     let mut rx = runtime.subscribe_session(session_id);
     let started = Instant::now();
+    let mut saw_first_activity = false;
+    let first_token_deadline = Duration::from_secs(45).min(timeout);
     let mut state = SessionRunState::new();
     let mut last_tick = Instant::now();
     let mut result: Result<(), String> = Ok(());
@@ -160,6 +233,13 @@ where
         Ok(accepted) if accepted.accepted => loop {
             if started.elapsed() > timeout {
                 result = Err(format!("session timed out after {}s", timeout.as_secs()));
+                break;
+            }
+            if !saw_first_activity && started.elapsed() > first_token_deadline {
+                result = Err(format!(
+                    "first token timeout ({}s without response)",
+                    first_token_deadline.as_secs()
+                ));
                 break;
             }
             if last_tick.elapsed() >= Duration::from_millis(800) {
@@ -194,6 +274,7 @@ where
             {
                 continue;
             }
+            saw_first_activity = true;
             match on_event(event.method.as_str(), params, &mut state) {
                 LoopControl::Continue => {}
                 LoopControl::Break => break,
@@ -254,4 +335,84 @@ where
     }
     result?;
     Ok(state)
+}
+
+/// Runs a prompt turn with automatic failover to `fallback_models` when the primary model fails
+/// with a transient 429 / rate-limit / first-token timeout before any irreversible edits occur.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_prompt_turn_with_failover<F, T, S, N>(
+    runtime: Arc<PiRuntime>,
+    session_id: &str,
+    create_spec: Option<SessionSpec>,
+    fallback_models: &[ModelRef],
+    invocation_id: &str,
+    prompt: &str,
+    images: Vec<PromptImage>,
+    timeout: Duration,
+    keep_open_on_success: bool,
+    mut on_event: F,
+    mut on_tick: T,
+    mut poll_steer: S,
+    mut on_failover: N,
+) -> Result<SessionRunState, String>
+where
+    F: FnMut(&str, &Value, &mut SessionRunState) -> LoopControl,
+    T: FnMut(&SessionRunState) -> Option<LoopControl>,
+    S: FnMut(&SessionRunState) -> Vec<String>,
+    N: FnMut(&ModelRef, &str),
+{
+    let first = run_prompt_turn(
+        runtime.clone(),
+        session_id,
+        create_spec.clone(),
+        invocation_id,
+        prompt,
+        images.clone(),
+        timeout,
+        keep_open_on_success,
+        &mut on_event,
+        &mut on_tick,
+        &mut poll_steer,
+    )
+    .await;
+    let Err(mut last_err) = first else {
+        return first;
+    };
+    let Some(base_spec) = create_spec else {
+        return Err(last_err);
+    };
+    if !is_retryable_provider_error(&last_err) || fallback_models.is_empty() {
+        return Err(last_err);
+    }
+    for (idx, alt) in fallback_models.iter().take(2).enumerate() {
+        on_failover(alt, &last_err);
+        let mut alt_spec = base_spec.clone();
+        alt_spec.model = Some(alt.clone());
+        let alt_inv = format!("{invocation_id}-fb{}", idx + 1);
+        match run_prompt_turn(
+            runtime.clone(),
+            session_id,
+            Some(alt_spec),
+            &alt_inv,
+            prompt,
+            images.clone(),
+            timeout,
+            keep_open_on_success,
+            &mut on_event,
+            &mut on_tick,
+            &mut poll_steer,
+        )
+        .await
+        {
+            Ok(ok) => return Ok(ok),
+            Err(err) => {
+                let retryable = is_retryable_provider_error(&err);
+                last_err = err;
+                if !retryable {
+                    break;
+                }
+            }
+        }
+    }
+    Err(last_err)
 }

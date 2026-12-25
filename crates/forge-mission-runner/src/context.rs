@@ -164,6 +164,85 @@ pub fn build_worker_system_prompt(auto_verify: bool, mcp_hint: &str, workspace_c
     )
 }
 
+/// First-principles single-agent crossover router: when a focused objective explicitly names
+/// 1..=2 concrete existing repo files (without multi-module/decomposition cues and without
+/// `policy.alwaysPlan == true`), synthesize a single ready `TaskCard` in <1ms so trivial/small
+/// goals skip the cold Planner LLM round-trip entirely.
+pub fn try_synthesize_direct_task(
+    workspace: &Path,
+    objective: &str,
+    pipeline: &str,
+    policy: &serde_json::Value,
+) -> Option<forge_mission::events::TaskCard> {
+    if policy
+        .get("alwaysPlan")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    if !matches!(pipeline, "quick" | "standard") {
+        return None;
+    }
+    let trimmed = objective.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 280 {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let complex_cues = [
+        "多个文件",
+        "多个模块",
+        "拆成",
+        "并行",
+        "重构整个",
+        "架构",
+        "分别",
+        "step 1",
+        "phase 1",
+        "multi-file",
+        "across crates",
+    ];
+    if complex_cues.iter().any(|cue| lower.contains(cue)) {
+        return None;
+    }
+    let mut files = Vec::new();
+    for raw in trimmed.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                ',' | '，' | '。' | ';' | '；' | ':' | '：' | '(' | ')' | '（' | '）' | '[' | ']' | '`' | '\'' | '"' | '、'
+            )
+    }) {
+        let token = raw.trim_start_matches('@').trim_start_matches("./");
+        if token.is_empty() || !token.contains('/') || !token.contains('.') {
+            continue;
+        }
+        let Ok(norm) = guard::normalize_rel(token) else {
+            continue;
+        };
+        if guard::is_locked(&norm, &[]) {
+            continue;
+        }
+        if workspace.join(&norm).is_file() && !files.contains(&norm) {
+            files.push(norm);
+        }
+    }
+    if files.is_empty() || files.len() > 2 {
+        return None;
+    }
+    serde_json::from_value(serde_json::json!({
+        "id": "T1",
+        "objective": trimmed,
+        "kind": "implement",
+        "dependsOn": [],
+        "writeScope": files,
+        "readScope": [],
+        "risk": "low",
+        "verifyLevel": 2
+    }))
+    .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +264,57 @@ mod tests {
         assert!(packet.contains(&forge_tools::content_hash(src_a)));
         assert!(packet.contains(&forge_tools::content_hash(src_b)));
         assert!(packet.contains("pub fn alpha()"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn direct_task_fast_path_synthesizes_focused_single_file_goals_and_skips_complex_ones() {
+        let dir = std::env::temp_dir().join(format!(
+            "forge-runner-fastpath-{}-{}",
+            std::process::id(),
+            forge_domain::now_millis()
+        ));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "pub fn add(a: i32, b: i32) -> i32 { 0 }\n").unwrap();
+
+        let card = try_synthesize_direct_task(
+            &dir,
+            "在 src/lib.rs 中实现 add 函数",
+            "standard",
+            &serde_json::json!({}),
+        )
+        .expect("focused single-file goal should bypass planner LLM");
+        assert_eq!(card.id, "T1");
+        assert_eq!(card.write_scope, vec!["src/lib.rs"]);
+
+        // Complex decomposition cue must still go to Planner LLM.
+        assert!(try_synthesize_direct_task(
+            &dir,
+            "把 src/lib.rs 拆成多个模块并行重构整个架构",
+            "standard",
+            &serde_json::json!({}),
+        )
+        .is_none());
+
+        // alwaysPlan opt-out disables fast path.
+        assert!(try_synthesize_direct_task(
+            &dir,
+            "在 src/lib.rs 中实现 add 函数",
+            "standard",
+            &serde_json::json!({"alwaysPlan": true}),
+        )
+        .is_none());
+
+        // Provider error classifier detects 429 & TTFT stalls.
+        assert!(crate::runtime::is_retryable_provider_error(
+            "429 WorkBuddy AI: usage exceeds frequency limit"
+        ));
+        assert!(crate::runtime::is_retryable_provider_error(
+            "first token timeout (45s without response)"
+        ));
+        assert!(!crate::runtime::is_retryable_provider_error(
+            "worker produced no file changes"
+        ));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

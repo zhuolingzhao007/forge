@@ -68,8 +68,11 @@ impl RunnerHooks for DesktopRunnerHooks {
             .and_then(|v| v.as_str())
             .and_then(|s| IsolationMode::parse(s).ok())
             .unwrap_or(IsolationMode::Slot);
+        let fallback_models =
+            forge_mission_runner::runtime::discover_fallback_models(&forge.data_dir, profile.model.as_ref());
         ExecutionProfile {
             model: profile.model,
+            fallback_models,
             thinking_level: profile.thinking_level,
             approval_policy: profile.approval_policy,
             sandbox_tier: SandboxTier::parse(&profile.sandbox_tier),

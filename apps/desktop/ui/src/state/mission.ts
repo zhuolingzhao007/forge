@@ -160,14 +160,14 @@ export function createMission(core: StoreCore) {
       return;
     }
     try {
-      const mode = confirmMode || missionConfirmMode() || "key";
+      const mode = confirmMode || missionConfirmMode() || "auto";
       const policy = {
         model: model(),
         thinkingLevel: thinkingLevel(),
         approvalPolicy: approvalPolicy(),
         agent: agent(),
         confirmMode: mode,
-        maxAgents: settings().defaultMaxAgents || 3,
+        maxAgents: settings().defaultMaxAgents || 6,
         attachments: attachments().map((a) => ({
           name: a.name,
           kind: a.kind,
