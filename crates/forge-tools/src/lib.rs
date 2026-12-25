@@ -37,6 +37,11 @@ pub use tools_context::{
 };
 
 /// Tool names exposed to a Pi session; Context Mode appends its ctx_* toolset.
+/// Canonical BLAKE3 hex hash matching `read_file`/`edit_file`/`write_file` `expected_hash`.
+pub fn content_hash(text: &str) -> String {
+    helpers::hash_text(text)
+}
+
 pub fn session_tool_names(context_mode: bool) -> Vec<String> {
     let mut names: Vec<String> = TOOL_NAMES.iter().map(|s| s.to_string()).collect();
     if context_mode {
@@ -989,6 +994,15 @@ impl SessionToolRouter {
         }
         gateways.insert(session_id.to_string(), gateway);
         Ok(())
+    }
+
+    /// Atomically replace the gateway bound to an idle reusable Pi session (e.g. across
+    /// warm verification retries or isolated workspace slots).
+    pub fn rebind(&self, session_id: &str, gateway: Arc<ToolGateway>) {
+        self.gateways
+            .lock()
+            .unwrap()
+            .insert(session_id.to_string(), gateway);
     }
 
     pub fn unregister(&self, session_id: &str) {

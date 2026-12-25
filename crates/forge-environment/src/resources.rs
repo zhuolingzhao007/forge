@@ -172,6 +172,10 @@ impl ResourceCoordinator {
             let p = Path::new(dir);
             return if p.is_absolute() { p.to_path_buf() } else { cwd.join(p) };
         }
+        if let Some(env_dir) = std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()) {
+            let p = PathBuf::from(env_dir);
+            return if p.is_absolute() { p } else { cwd.join(p) };
+        }
         cwd.to_path_buf()
     }
 

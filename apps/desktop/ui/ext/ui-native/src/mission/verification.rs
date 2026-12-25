@@ -5,7 +5,7 @@
 //! the pipeline's `tasks_merged` gate in verify cannot pass over unverified or broken code.
 
 use std::path::Path;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use forge_application::Forge;
 use forge_domain::VerificationLevel;
@@ -13,9 +13,6 @@ use serde_json::Value;
 
 use super::state::MissionState;
 use forge_mission::events::{AttemptVerification, AttemptVerificationCheck};
-
-static VERIFY_ENGINE_LOCK: LazyLock<tokio::sync::Mutex<()>> =
-    LazyLock::new(|| tokio::sync::Mutex::new(()));
 
 #[derive(Debug, Clone)]
 pub(crate) struct PreMergeVerification {
@@ -76,9 +73,8 @@ pub(crate) async fn verify_changes(
         });
     }
 
-    // Serialize engine executions so parallel workers on the same host do not fight over
-    // shared target/build directories. Never held together with the mission state lock.
-    let _guard = VERIFY_ENGINE_LOCK.lock().await;
+    // VerificationEngine already coordinates per-workspace build resources via ResourceCoordinator
+    // and deduplicates identical in-flight checks without blocking unrelated projects or cache hits.
     let result = forge
         .verification
         .execute(workspace, &plan, Some(project_id), None)
@@ -223,8 +219,10 @@ pub(crate) fn prior_failure_prompt(state: &MissionState, task_id: &str, current_
         })
         .map(|a| {
             let r = a.reason.as_deref().unwrap_or("");
-            let tail: String = r.chars().rev().take(900).collect::<String>().chars().rev().collect();
-            format!("- [{}] {}", a.id, tail)
+            // Keep the leading diagnostics (where error header + file:line live) rather than
+            // truncating from the start and losing the primary compiler error.
+            let excerpt: String = r.chars().take(1600).collect();
+            format!("- [{}] {}", a.id, excerpt)
         })
         .collect();
     if prior.is_empty() {

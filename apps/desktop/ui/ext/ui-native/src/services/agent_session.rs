@@ -136,6 +136,46 @@ pub(crate) async fn run_prompt_session_with_steer<F, T, S>(
     prompt: &str,
     images: Vec<PromptImage>,
     timeout: Duration,
+    on_event: F,
+    on_tick: T,
+    poll_steer: S,
+) -> Result<SessionRunState, String>
+where
+    F: FnMut(&str, &Value, &mut SessionRunState) -> LoopControl,
+    T: FnMut(&SessionRunState) -> Option<LoopControl>,
+    S: FnMut(&SessionRunState) -> Vec<String>,
+{
+    let session_id = spec.session_id.clone();
+    run_prompt_turn(
+        data_dir,
+        &session_id,
+        Some(spec),
+        invocation_id,
+        prompt,
+        images,
+        timeout,
+        false,
+        on_event,
+        on_tick,
+        poll_steer,
+    )
+    .await
+}
+
+/// Runs one prompt turn on either a brand-new Pi session (`create_spec = Some(...)`) or an
+/// already-open warm Pi session (`create_spec = None`), preserving KV cache across verification
+/// retries. When `keep_open_on_success` is true, the caller owns closing the session via
+/// `close_runtime_session` on success; errors/aborts still close it automatically.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_prompt_turn<F, T, S>(
+    data_dir: &Path,
+    session_id: &str,
+    create_spec: Option<SessionSpec>,
+    invocation_id: &str,
+    prompt: &str,
+    images: Vec<PromptImage>,
+    timeout: Duration,
+    keep_open_on_success: bool,
     mut on_event: F,
     mut on_tick: T,
     mut poll_steer: S,
@@ -146,11 +186,10 @@ where
     S: FnMut(&SessionRunState) -> Vec<String>,
 {
     let runtime = shared_runtime(data_dir).await?;
-    let session_id = spec.session_id.clone();
-    if let Err(err) = runtime.create_session(spec.into_params()).await {
-        // Creation failed: only our caller's registration is cleaned up; never
-        // close a session we did not create.
-        return Err(err.to_string());
+    if let Some(spec) = create_spec {
+        if let Err(err) = runtime.create_session(spec.into_params()).await {
+            return Err(err.to_string());
+        }
     }
     let mut rx = runtime.subscribe();
     let started = Instant::now();
@@ -158,7 +197,7 @@ where
     let mut last_tick = Instant::now();
     let mut result: Result<(), String> = Ok(());
     match runtime
-        .prompt_with_images(&session_id, invocation_id, prompt, images)
+        .prompt_with_images(session_id, invocation_id, prompt, images)
         .await
     {
         Ok(accepted) if accepted.accepted => {
@@ -170,7 +209,7 @@ where
                 if last_tick.elapsed() >= Duration::from_millis(800) {
                     last_tick = Instant::now();
                     for message in poll_steer(&state) {
-                        if let Err(err) = runtime.steer(&session_id, &message).await {
+                        if let Err(err) = runtime.steer(session_id, &message).await {
                             eprintln!("[forge] session.steer failed for {session_id}: {err}");
                         }
                     }
@@ -230,19 +269,22 @@ where
             result = Err(err.to_string());
         }
     }
-    if result.is_err() || state.failure.is_some() {
-        let _ = runtime.abort(&session_id).await;
+    let failed = result.is_err() || state.failure.is_some();
+    if failed {
+        let _ = runtime.abort(session_id).await;
     }
-    if let Err(err) = runtime.close_session(&session_id).await {
-        let health = if runtime.health().await.is_ok() {
-            "healthy"
-        } else {
-            "unhealthy"
-        };
-        let message = format!("failed to close session {session_id}: {err} (runtime={health})");
-        eprintln!("[forge] {message}");
-        if result.is_ok() {
-            result = Err(message);
+    if failed || !keep_open_on_success {
+        if let Err(err) = runtime.close_session(session_id).await {
+            let health = if runtime.health().await.is_ok() {
+                "healthy"
+            } else {
+                "unhealthy"
+            };
+            let message = format!("failed to close session {session_id}: {err} (runtime={health})");
+            eprintln!("[forge] {message}");
+            if result.is_ok() {
+                result = Err(message);
+            }
         }
     }
     if let Some(err) = state.failure {
@@ -250,4 +292,10 @@ where
     }
     result?;
     Ok(state)
+}
+
+pub(crate) async fn close_runtime_session(data_dir: &Path, session_id: &str) {
+    if let Ok(runtime) = shared_runtime(data_dir).await {
+        let _ = runtime.close_session(session_id).await;
+    }
 }

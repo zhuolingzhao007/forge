@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -14,7 +14,6 @@ use super::approval::{self, MissionApprovalGate, MissionWriteGuard};
 use super::service::MissionService;
 use super::state::MissionState;
 use crate::services::agent_session::{run_prompt_session, LoopControl, SessionSpec};
-use crate::services::context::rendered_workspace_context;
 use crate::services::profile::resolve_execution;
 use crate::{event_field, tokio_rt, tool_router};
 
@@ -76,6 +75,7 @@ pub fn auto_schedule(forge: &Arc<Forge>, state: &MissionState) {
 /// Spawn Pi SDK workers for every queued attempt. Idempotent per attempt id.
 pub fn schedule(forge: &Arc<Forge>, state: &MissionState) {
     if state.status != super::state::STATUS_RUNNING {
+        evict_warm_sessions_for_mission(forge.data_dir.clone(), &state.id);
         return;
     }
     maybe_plan(forge, state);
@@ -219,23 +219,68 @@ pub(super) fn tool_detail(params: &Value) -> String {
 }
 
 fn context_for(workspace: &std::path::Path, state: &MissionState) -> String {
-    let mut relevant: Vec<String> = Vec::new();
-    for t in state.tasks.iter().filter(|t| !matches!(t.status.as_str(), "stale" | "superseded")) {
-        relevant.extend(t.card.write_scope.iter().cloned());
-        relevant.extend(t.card.read_scope.iter().cloned());
+    super::context_packet::cached_workspace_context(workspace, state).to_string()
+}
+
+struct WarmTaskSession {
+    session_id: String,
+    workspace: PathBuf,
+    model_key: String,
+    parked_at: Instant,
+}
+
+static WARM_TASK_SESSIONS: LazyLock<Mutex<HashMap<(String, String), WarmTaskSession>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn pop_warm_session(mission_id: &str, task_id: &str, workspace: &Path, model_key: &str) -> Option<String> {
+    let mut map = WARM_TASK_SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let key = (mission_id.to_string(), task_id.to_string());
+    let entry = map.remove(&key)?;
+    if entry.workspace == workspace
+        && entry.model_key == model_key
+        && entry.parked_at.elapsed() < Duration::from_secs(240)
+    {
+        Some(entry.session_id)
+    } else {
+        None
     }
-    let mut prompt_text = state.objective.clone();
-    for m in &state.messages {
-        prompt_text.push('\n');
-        prompt_text.push_str(&m.text);
+}
+
+fn park_warm_session(mission_id: &str, task_id: &str, session_id: String, workspace: PathBuf, model_key: String) -> Option<String> {
+    let mut map = WARM_TASK_SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    let old = map.insert(
+        (mission_id.to_string(), task_id.to_string()),
+        WarmTaskSession {
+            session_id,
+            workspace,
+            model_key,
+            parked_at: Instant::now(),
+        },
+    );
+    old.map(|o| o.session_id)
+}
+
+pub(crate) fn evict_warm_sessions_for_mission(data_dir: PathBuf, mission_id: &str) {
+    let stale: Vec<String> = {
+        let mut map = WARM_TASK_SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+        let keys: Vec<(String, String)> = map
+            .keys()
+            .filter(|(mid, _)| mid == mission_id)
+            .cloned()
+            .collect();
+        keys.into_iter()
+            .filter_map(|k| map.remove(&k).map(|v| v.session_id))
+            .collect()
+    };
+    if stale.is_empty() {
+        return;
     }
-    let attachments: Vec<Value> = state
-        .policy
-        .get("attachments")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    rendered_workspace_context(workspace, &prompt_text, &relevant, &attachments, 8000)
+    tokio_rt().spawn(async move {
+        for sid in stale {
+            tool_router().unregister(&sid);
+            crate::services::agent_session::close_runtime_session(&data_dir, &sid).await;
+        }
+    });
 }
 
 async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) -> Result<(), String> {
@@ -278,10 +323,17 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
     }
 
     trace(&forge, &mission_id, &attempt_id, "status", None, &format!("开始执行任务：{}", task.card.objective));
-    let session_id = format!("mission-{}-{}", mission_id, attempt_id);
     let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
     let mut profile = resolve_execution(&settings, Some(&state.policy), None, None);
     crate::services::profile::apply_evolved_model_preference(&forge.data_dir, Some(&state.policy), &mut profile);
+    let model_key = profile
+        .model
+        .as_ref()
+        .map(|m| format!("{}::{}", m.provider, m.id))
+        .unwrap_or_else(|| "auto".into());
+    let warm_session_id = pop_warm_session(&mission_id, &task.id, &workspace, &model_key);
+    let reusing_warm = warm_session_id.is_some();
+    let session_id = warm_session_id.unwrap_or_else(|| format!("mission-{}-{}", mission_id, attempt_id));
     let write_policy = match profile.approval_policy.as_str() {
         "readonly" => WritePolicy::Deny,
         "ask" => WritePolicy::Ask(Arc::new(MissionApprovalGate::new(
@@ -304,88 +356,115 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         ))),
         Some(forge.storage.clone()),
     )?;
-    tool_router()
-        .register(&session_id, gateway.clone())
-        .map_err(|e| e.to_string())?;
+    if reusing_warm {
+        tool_router().rebind(&session_id, gateway.clone());
+    } else {
+        tool_router()
+            .register(&session_id, gateway.clone())
+            .map_err(|e| e.to_string())?;
+    }
     let profile_for_spec = profile.clone();
+    let mut keep_session_parked = false;
+    let mut session_still_open = false;
 
     let result: Result<(), String> = async {
         let card_json = serde_json::to_string(&task.card).unwrap_or_default();
         let scope = task.card.write_scope.join(", ");
-        let context = context_for(&workspace, &state);
-        let convo = recent_messages(&state);
-        let convo_block = if convo.is_empty() { String::new() } else { format!("\n\n[User conversation / follow-up instructions]\n{convo}") };
-        let mcp_servers: Vec<String> = forge_tools::configured_servers(&workspace, Some(&forge.data_dir))
-            .ok()
-            .map(|list| {
-                list.iter()
-                    .filter_map(|s| s.get("name").and_then(|n| n.as_str()).map(str::to_string))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let has_mcp = !mcp_servers.is_empty();
-        let mcp_hint = if has_mcp {
-            format!(
-                "\n- Configured external MCP servers: {}. Discover schemas with mcp_list_tools and call via mcp_call / mcp_read_resource.",
-                mcp_servers.join(", ")
-            )
-        } else {
-            String::new()
-        };
         let auto_verify = super::verification::auto_verify_enabled(&state);
-        let verify_rule = if auto_verify {
-            "- Forge automatically runs VerificationEngine on the project before merging; do NOT run full workspace test suites via run_command (only run fast targeted single-file/crate checks if needed)."
-        } else {
-            "- Ensure your changes compile and pass relevant checks before replying."
-        };
-        // Keep system_prompt byte-identical across all sibling workers and retries so provider
-        // prefix KV-caching hits at >80%. Put ALL per-task dynamic payload in user_prompt.
-        let system_prompt = format!(
-            "You are a Forge Mission coding worker.\n\
-             Rules:\n\
-             - Only modify files matching the task's write scope.\n\
-             - Prefer batching independent tool calls in one turn (e.g., read_files + multi-hunk edit_file).\n\
-             - Avoid shell exploration commands (ls/find/grep/git status) when native search_code/list_files/read_file work.\n\
-             - Use write_file/edit_file with the blake3 sha256 expected_hash from read_file or pre-packed context.\n\
-             {verify_rule}\n\
-             - When finished, reply with a concise summary of the changes. Do not ask questions.{mcp_hint}{context}\n"
-        );
+        let verification_only = forge_mission::guard::is_verification_only(&task.card);
         let verify_lvl = super::verification::clamp_level(task.card.verify_level);
         let prior_failures = super::verification::prior_failure_prompt(&state, &task.id, &attempt_id);
-        let user_prompt = format!(
-            "Execute task {}: {}\nWrite scope: {}\nVerify level: L{}\nTask card: {}{}{}",
-            task.id,
-            task.card.objective,
-            scope,
-            verify_lvl,
-            card_json,
-            convo_block,
-            prior_failures
-        );
-        let spec = SessionSpec {
-            session_id: session_id.clone(),
-            workspace_id: "workspace-local".into(),
-            cwd: workspace.to_string_lossy().into_owned(),
-            system_prompt,
-            model: profile_for_spec.model,
-            thinking_level: Some(profile_for_spec.thinking_level),
-            skills: vec![],
-            tools: forge_tools::worker_tool_names(has_mcp, false),
-            persistence: None,
+        let (create_spec, user_prompt) = if reusing_warm {
+            // Warm KV-cache retry on the exact open Pi session: send ONLY the compact diagnostics
+            // and any fresh user conversation context instead of re-sending 15KB of cold context.
+            let convo = recent_messages(&state);
+            let convo_block = if convo.is_empty() { String::new() } else { format!("\n\n[User follow-up]\n{convo}") };
+            let retry_prompt = format!(
+                "Execute task {} (warm retry — keep your existing context, fix ONLY the failing verification errors):\nWrite scope: {}{}{}",
+                task.id, scope, prior_failures, convo_block
+            );
+            (None, retry_prompt)
+        } else {
+            let context = context_for(&workspace, &state);
+            let convo = recent_messages(&state);
+            let convo_block = if convo.is_empty() { String::new() } else { format!("\n\n[User conversation / follow-up instructions]\n{convo}") };
+            let mcp_servers: Vec<String> = forge_tools::configured_servers(&workspace, Some(&forge.data_dir))
+                .ok()
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|s| s.get("name").and_then(|n| n.as_str()).map(str::to_string))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let has_mcp = !mcp_servers.is_empty();
+            let mcp_hint = if has_mcp {
+                format!(
+                    "\n- Configured external MCP servers: {}. Discover schemas with mcp_list_tools and call via mcp_call / mcp_read_resource.",
+                    mcp_servers.join(", ")
+                )
+            } else {
+                String::new()
+            };
+            let verify_rule = if auto_verify {
+                "- Forge automatically runs VerificationEngine on the project before merging; do NOT run full workspace test suites via run_command (only run fast targeted single-file/crate checks if needed)."
+            } else {
+                "- Ensure your changes compile and pass relevant checks before replying."
+            };
+            let system_prompt = format!(
+                "You are a Forge Mission coding worker.\n\
+                 Rules:\n\
+                 - Only modify files matching the task's write scope.\n\
+                 - Prefer batching independent tool calls in one turn (e.g., read_files + multi-hunk edit_file).\n\
+                 - Avoid shell exploration commands (ls/find/grep/git status) when native search_code/list_files/read_file work.\n\
+                 - Use write_file/edit_file with the blake3 sha256 expected_hash from read_file or pre-packed context.\n\
+                 {verify_rule}\n\
+                 - When finished, reply with a concise summary of the changes. Do not ask questions.{mcp_hint}{context}\n"
+            );
+            let packet = super::context_packet::build_task_context_packet(
+                &workspace,
+                &task.card.write_scope,
+                &task.card.read_scope,
+            );
+            let prompt = format!(
+                "Execute task {}: {}\nWrite scope: {}\nVerify level: L{}\nTask card: {}{}{}{}",
+                task.id,
+                task.card.objective,
+                scope,
+                verify_lvl,
+                card_json,
+                packet,
+                convo_block,
+                prior_failures
+            );
+            let spec = SessionSpec {
+                session_id: session_id.clone(),
+                workspace_id: "workspace-local".into(),
+                cwd: workspace.to_string_lossy().into_owned(),
+                system_prompt,
+                model: profile_for_spec.model,
+                thinking_level: Some(profile_for_spec.thinking_level),
+                skills: vec![],
+                tools: forge_tools::worker_tool_names(has_mcp, false),
+                persistence: None,
+            };
+            (Some(spec), prompt)
         };
+        let keep_open_for_verify = auto_verify && !verification_only;
         let invocation_id = format!("mission-{}-{}", mission_id, attempt_id);
         let mut changed: Vec<String> = Vec::new();
         let mut pending_writes: HashMap<String, String> = HashMap::new();
         let mut text_buf = String::new();
         let mut last_text_flush = Instant::now();
         let mut sent_steer_count = 0usize;
-        let run = crate::services::agent_session::run_prompt_session_with_steer(
+        let run = crate::services::agent_session::run_prompt_turn(
             &forge.data_dir,
-            spec,
+            &session_id,
+            create_spec,
             &invocation_id,
             &user_prompt,
             Vec::new(),
             Duration::from_secs(300),
+            keep_open_for_verify,
             |method, params, _state| {
                 match method {
                     "agent.textDelta" => {
@@ -482,13 +561,15 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
             trace(&forge, &mission_id, &attempt_id, "text", None, text_buf.trim());
         }
         let run = match run {
-            Ok(r) => r,
+            Ok(r) => {
+                session_still_open = keep_open_for_verify;
+                r
+            }
             Err(err) => {
                 trace(&forge, &mission_id, &attempt_id, "status", None, &format!("执行失败：{err}"));
                 return Err(err);
             }
         };
-        let verification_only = forge_mission::guard::is_verification_only(&task.card);
         if changed.is_empty() && !verification_only {
             return Err("worker produced no file changes".into());
         }
@@ -558,7 +639,21 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
                                 None,
                             );
                         } else {
-                            trace(&forge, &mission_id, &attempt_id, "status", None, "验证未通过，已退回任务并携带错误诊断自动重试");
+                            // Park the open warm Pi session so the immediate retry attempt reuses
+                            // its KV cache instead of cold-starting and re-reading the repo.
+                            if session_still_open {
+                                if let Some(old_sid) = park_warm_session(
+                                    &mission_id,
+                                    &task.id,
+                                    session_id.clone(),
+                                    workspace.clone(),
+                                    model_key.clone(),
+                                ) {
+                                    crate::services::agent_session::close_runtime_session(&forge.data_dir, &old_sid).await;
+                                }
+                                keep_session_parked = true;
+                            }
+                            trace(&forge, &mission_id, &attempt_id, "status", None, "验证未通过，已退回任务并携带错误诊断自动重试（复用暖会话）");
                         }
                         return Ok(());
                     }
@@ -615,7 +710,12 @@ async fn run_attempt(forge: Arc<Forge>, mission_id: String, attempt_id: String) 
         Ok(())
     }
     .await;
-    tool_router().unregister_if(&session_id, &gateway);
+    if !keep_session_parked {
+        tool_router().unregister_if(&session_id, &gateway);
+        if session_still_open {
+            crate::services::agent_session::close_runtime_session(&forge.data_dir, &session_id).await;
+        }
+    }
     result
 }
 

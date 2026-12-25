@@ -262,6 +262,40 @@ impl VerificationEngine {
             if !checks.is_empty() {
                 rationale.push("discovered verification commands via provider registry".into());
             }
+            // Optimize built-in Cargo plans:
+            // 1) For L1..L3 with concrete changed files inside 1..=3 Cargo workspace member crates
+            //    (without root Cargo.toml/Cargo.lock edits), scope `cargo check/test` to `-p <crate>`.
+            // 2) Drop redundant `cargo check` when `cargo test` already compiles the exact same target.
+            if matches!(level, VerificationLevel::L1 | VerificationLevel::L2 | VerificationLevel::L3) {
+                if let Some(crates) = affected_cargo_workspace_crates(&root, changed) {
+                    let mut scoped = Vec::new();
+                    for check in checks.drain(..) {
+                        if check.program == "cargo"
+                            && matches!(check.args.first().map(String::as_str), Some("check" | "test"))
+                            && !check.args.iter().any(|a| a == "-p" || a == "--package")
+                        {
+                            let mut args = check.args.clone();
+                            for pkg in &crates {
+                                args.push("-p".into());
+                                args.push(pkg.clone());
+                            }
+                            scoped.push(VerificationCheck {
+                                id: format!("{}-scoped", check.id),
+                                args,
+                                ..check
+                            });
+                        } else {
+                            scoped.push(check);
+                        }
+                    }
+                    checks = scoped;
+                    rationale.push(format!(
+                        "scoped Cargo checks to affected workspace crate(s): {}",
+                        crates.join(", ")
+                    ));
+                }
+            }
+            deduplicate_subsumed_cargo_checks(&mut checks);
         }
 
         if !changed.is_empty() {
@@ -498,6 +532,107 @@ fn workspace_state_hash(root: &Path) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
+fn detected_sccache() -> Option<&'static str> {
+    static SCCACHE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    SCCACHE
+        .get_or_init(|| {
+            if std::env::var_os("FORGE_DISABLE_SCCACHE").is_some() {
+                return None;
+            }
+            for candidate in ["sccache", "/opt/homebrew/bin/sccache", "/usr/local/bin/sccache"] {
+                if let Ok(out) = std::process::Command::new(candidate)
+                    .arg("--version")
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status()
+                {
+                    if out.success() {
+                        return Some(candidate.to_string());
+                    }
+                }
+            }
+            None
+        })
+        .as_deref()
+}
+
+/// Maps `changed` file paths to 1..=3 Cargo workspace member crate names when the root is a
+/// Cargo workspace and no root manifest/lockfile was edited. Returns `None` to fall back to
+/// full-workspace verification when scope is broad or ambiguous.
+fn affected_cargo_workspace_crates(root: &Path, changed: &[String]) -> Option<Vec<String>> {
+    if changed.is_empty() {
+        return None;
+    }
+    let root_toml = std::fs::read_to_string(root.join("Cargo.toml")).ok()?;
+    if !root_toml.contains("[workspace]") {
+        return None;
+    }
+    let mut crates = std::collections::BTreeSet::new();
+    for raw in changed {
+        let rel = raw.trim().trim_start_matches("./");
+        if rel.is_empty() || rel == "Cargo.toml" || rel == "Cargo.lock" {
+            return None;
+        }
+        // Only scope when every changed file belongs to a workspace member crate.
+        let mut dir = root.join(rel);
+        if dir.is_file() || !dir.is_dir() {
+            dir = dir.parent()?.to_path_buf();
+        }
+        let mut found = None;
+        while dir.starts_with(root) && dir != root {
+            let candidate = dir.join("Cargo.toml");
+            if candidate.is_file() {
+                if let Ok(text) = std::fs::read_to_string(&candidate) {
+                    if let Ok(val) = toml::from_str::<toml::Value>(&text) {
+                        if let Some(name) = val
+                            .get("package")
+                            .and_then(|p| p.get("name"))
+                            .and_then(|n| n.as_str())
+                        {
+                            found = Some(name.to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+            if !dir.pop() {
+                break;
+            }
+        }
+        let pkg = found?;
+        crates.insert(pkg);
+        if crates.len() > 3 {
+            return None;
+        }
+    }
+    if crates.is_empty() {
+        None
+    } else {
+        Some(crates.into_iter().collect())
+    }
+}
+
+/// Drops redundant `cargo check` when `cargo test` is already planned for the exact same
+/// working directory and `-p` package selector (`cargo test` already type-checks).
+fn deduplicate_subsumed_cargo_checks(checks: &mut Vec<VerificationCheck>) {
+    let test_targets: Vec<(String, Vec<String>)> = checks
+        .iter()
+        .filter(|c| c.program == "cargo" && c.args.first().map(String::as_str) == Some("test"))
+        .map(|c| (c.cwd.clone(), c.args[1..].to_vec()))
+        .collect();
+    if test_targets.is_empty() {
+        return;
+    }
+    checks.retain(|c| {
+        if c.program == "cargo" && c.args.first().map(String::as_str) == Some("check") {
+            let rest = &c.args[1..];
+            !test_targets.iter().any(|(cwd, t_rest)| cwd == &c.cwd && t_rest.as_slice() == rest)
+        } else {
+            true
+        }
+    });
+}
+
 fn git_output(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
     std::process::Command::new("git")
         .args(args)
@@ -580,12 +715,20 @@ async fn run_check(
     };
     let resource_wait_ms = lease.as_ref().map(|l| l.wait_ms()).unwrap_or(0);
     let resources = lease.as_ref().map(|l| l.keys().to_vec()).unwrap_or_default();
-    let spec = forge_environment::ProcessSpec::new(
+    let mut spec = forge_environment::ProcessSpec::new(
         check.program.clone(),
         check.args.clone(),
         cwd,
         check.timeout_seconds.max(1),
     );
+    if matches!(check.program.as_str(), "cargo" | "cargo-nextest")
+        && std::env::var_os("RUSTC_WRAPPER").is_none()
+        && !spec.env.contains_key("RUSTC_WRAPPER")
+    {
+        if let Some(sccache) = detected_sccache() {
+            spec.env.insert("RUSTC_WRAPPER".into(), sccache.to_string());
+        }
+    }
     let outcome = supervisor.run(spec).await;
     drop(lease);
     let (outcome, exit_code, stdout_tail, stderr_tail, error) = match outcome {

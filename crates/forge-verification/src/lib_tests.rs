@@ -309,3 +309,53 @@ args = ["-c", "echo invariant-holds"]
         assert_eq!(result.outcome, VerificationOutcome::Passed);
         let _ = std::fs::remove_dir_all(root);
     }
+
+    #[test]
+    fn cargo_workspace_plan_scopes_to_affected_crate_and_deduplicates_check() {
+        let dir = std::env::temp_dir().join(format!(
+            "forge-verify-scoped-{}-{}",
+            std::process::id(),
+            forge_domain::now_millis()
+        ));
+        std::fs::create_dir_all(dir.join("crates/alpha/src")).unwrap();
+        std::fs::create_dir_all(dir.join("crates/beta/src")).unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/alpha\", \"crates/beta\"]\nresolver = \"2\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("crates/alpha/Cargo.toml"),
+            "[package]\nname = \"alpha\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("crates/alpha/src/lib.rs"), "pub fn a() -> i32 { 1 }\n").unwrap();
+        std::fs::write(
+            dir.join("crates/beta/Cargo.toml"),
+            "[package]\nname = \"beta\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("crates/beta/src/lib.rs"), "pub fn b() -> i32 { 2 }\n").unwrap();
+
+        let engine = VerificationEngine::new(None);
+        let scoped = engine
+            .plan(&dir, VerificationLevel::L2, &["crates/alpha/src/lib.rs".into()])
+            .unwrap();
+        // L2 for a single workspace crate should emit ONLY scoped `cargo test -p alpha` (deduping redundant `cargo check`).
+        assert_eq!(scoped.checks.len(), 1, "expected 1 deduped check: {:?}", scoped.checks);
+        assert_eq!(scoped.checks[0].program, "cargo");
+        assert_eq!(scoped.checks[0].args, vec!["test", "-p", "alpha"]);
+
+        // Empty changed list falls back to workspace-wide `cargo test` (still deduping redundant `cargo check`).
+        let full = engine.plan(&dir, VerificationLevel::L2, &[]).unwrap();
+        assert_eq!(full.checks.len(), 1);
+        assert_eq!(full.checks[0].args, vec!["test"]);
+
+        // Editing root Cargo.toml falls back to workspace-wide `cargo test`.
+        let root_change = engine
+            .plan(&dir, VerificationLevel::L2, &["Cargo.toml".into()])
+            .unwrap();
+        assert_eq!(root_change.checks.len(), 1);
+        assert_eq!(root_change.checks[0].args, vec!["test"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }

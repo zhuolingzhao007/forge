@@ -272,13 +272,43 @@ struct SourceFile {
     lines: Vec<String>,
 }
 
+struct CachedGraphSnapshot {
+    root: PathBuf,
+    stat_fingerprint: u64,
+    files: Arc<Vec<SourceFile>>,
+    symbols: Arc<Vec<SymbolInfo>>,
+}
+
 #[derive(Default)]
-pub struct LocalCodeGraphProvider;
+pub struct LocalCodeGraphProvider {
+    cache: std::sync::Mutex<Option<CachedGraphSnapshot>>,
+}
 
 impl LocalCodeGraphProvider {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
+}
+
+/// Fast metadata-only fingerprint of all recognized source files under `root` (~2ms for ~650 files).
+/// Avoids re-reading and re-parsing unchanged files across repeated search/context/impact calls.
+pub(crate) fn source_stat_fingerprint(paths: &[PathBuf]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    paths.len().hash(&mut h);
+    for p in paths {
+        p.hash(&mut h);
+        if let Ok(meta) = std::fs::metadata(p) {
+            meta.len().hash(&mut h);
+            if let Ok(m) = meta.modified() {
+                if let Ok(d) = m.duration_since(std::time::UNIX_EPOCH) {
+                    d.as_secs().hash(&mut h);
+                    d.subsec_nanos().hash(&mut h);
+                }
+            }
+        }
+    }
+    h.finish()
 }
 
 fn language_for(path: &Path) -> Option<&'static str> {

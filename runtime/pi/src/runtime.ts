@@ -27,6 +27,12 @@ const sdkVersion: string = JSON.parse(
   readFileSync(join(dirname(sdkEntry), "..", "package.json"), "utf8"),
 ).version;
 
+// Default to long prompt-cache retention when the caller did not set one explicitly so
+// multi-worker and retry turns stay warm across >5-minute verification windows.
+if (!process.env.PI_CACHE_RETENTION) {
+  process.env.PI_CACHE_RETENTION = "long";
+}
+
 interface SessionRecord {
   id: string;
   session: AgentSession;

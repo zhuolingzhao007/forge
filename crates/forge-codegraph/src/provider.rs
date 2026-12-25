@@ -1,9 +1,42 @@
 use super::*;
 
 impl LocalCodeGraphProvider {
-    pub(crate) fn files_and_symbols(&self, root: &Path) -> Result<(Vec<SourceFile>, Vec<SymbolInfo>), ForgeError> {
-        let files = load_files(root)?;
-        let symbols = all_symbols(&files);
+    pub(crate) fn files_and_symbols(&self, root: &Path) -> Result<(Arc<Vec<SourceFile>>, Arc<Vec<SymbolInfo>>), ForgeError> {
+        let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        let mut paths = Vec::new();
+        walk(&canonical, &canonical, &mut paths);
+        paths.sort();
+        let fp = source_stat_fingerprint(&paths);
+        if let Ok(guard) = self.cache.lock() {
+            if let Some(snap) = guard.as_ref() {
+                if snap.root == canonical && snap.stat_fingerprint == fp {
+                    return Ok((snap.files.clone(), snap.symbols.clone()));
+                }
+            }
+        }
+        let mut files = Vec::with_capacity(paths.len());
+        for path in paths {
+            let Some(lang) = language_for(&path) else { continue };
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let rel = path
+                .strip_prefix(&canonical)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let lines = text.lines().map(|l| l.to_string()).collect::<Vec<_>>();
+            files.push(SourceFile { path: rel, lang, lines });
+        }
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        let symbols = Arc::new(all_symbols(&files));
+        let files = Arc::new(files);
+        if let Ok(mut guard) = self.cache.lock() {
+            *guard = Some(CachedGraphSnapshot {
+                root: canonical,
+                stat_fingerprint: fp,
+                files: files.clone(),
+                symbols: symbols.clone(),
+            });
+        }
         Ok((files, symbols))
     }
 
@@ -40,8 +73,9 @@ impl CodeGraphProvider for LocalCodeGraphProvider {
         let (_files, symbols) = self.files_and_symbols(root)?;
         let q = query.trim();
         let mut matches: Vec<SymbolInfo> = symbols
-            .into_iter()
+            .iter()
             .filter(|s| s.name == q || s.name.to_ascii_lowercase().contains(&q.to_ascii_lowercase()))
+            .cloned()
             .collect();
         matches.sort_by(|a, b| {
             (a.name != q)

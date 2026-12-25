@@ -3,7 +3,13 @@
     use forge_knowledge::KnowledgeService;
 
     fn setup() -> (Arc<Storage>, ToolGateway, String, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("forge-memory-tools-{}", floor_now()));
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let dir = std::env::temp_dir().join(format!(
+            "forge-memory-tools-{}-{}-{}",
+            std::process::id(),
+            floor_now(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let root = dir.canonicalize().unwrap();
         let storage = Arc::new(Storage::open_in_memory().unwrap());

@@ -878,7 +878,6 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                 ) {
                     eprintln!("[team][{task_id}] checkpoint failed: {err}");
                 }
-                let knowledge_storage = storage.clone();
                 let span_storage = storage.clone();
                 let started_at = std::time::Instant::now();
                 let mut requests: u64 = 0;
@@ -1003,9 +1002,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                     .as_ref()
                     .map(|ws| ws.path.clone())
                     .unwrap_or_else(|| root.clone());
-                let affinity = if layerfs_task.is_some() {
-                    format!("layerfs:{task_id}")
-                } else if let Some(ctx) = &agent_ctx {
+                let affinity = if let Some(ctx) = &agent_ctx {
                     format!("agent:{}", ctx.agent_id)
                 } else {
                     affinity_map
@@ -1174,26 +1171,15 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         return TaskStatus::Failed;
                     }
                 };
-                if let Err(err) = router.register(&session_id, gateway.clone()) {
+                if assignment.kind == forge_intelligence::AssignmentKind::Reused {
+                    router.rebind(&session_id, gateway.clone());
+                } else if let Err(err) = router.register(&session_id, gateway.clone()) {
                     eprintln!("[team][{task_id}] gateway registration failed: {err}");
                     let _ = finish_task_status(&mut task_persistence, TaskStatus::Failed);
                     return TaskStatus::Failed;
                 }
-                let knowledge = forge_knowledge::KnowledgeService::new(knowledge_storage);
-                if let Ok((_fragment, experience_ids, knowledge_ids)) =
-                    knowledge.context_fragment_with_refs(Some(project_id_c.as_str()), 4)
-                {
-                    if let Err(err) = knowledge.record_applied_memory(
-                        run_id.as_str(),
-                        Some(project_id_c.as_str()),
-                        &experience_ids,
-                        &knowledge_ids,
-                    ) {
-                        eprintln!("[team][{task_id}] failed to record applied memory: {err}");
-                    }
-                }
                 let tier = model_tier_for_kind(task.kind.as_str());
-                let chosen_candidate = model_router
+                let mut chosen_candidate = model_router
                     .lock()
                     .ok()
                     .and_then(|router| router.choose(tier));
@@ -1208,6 +1194,8 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         {
                             if let Some(bound) = model_ref(provider, model_id) {
                                 chosen_model = Some(bound);
+                                // Avoid attributing an agent-pinned model's latency/cache stats to the router candidate.
+                                chosen_candidate = None;
                             }
                         }
                     }
@@ -1754,7 +1742,7 @@ pub(crate) async fn cmd_team(args: Vec<String>) -> Result<i32, String> {
                         max_input.max(estimated_tokens as u64) as usize,
                     );
                 }
-                let keep_session = status == TaskStatus::Succeeded && layerfs_task.is_none();
+                let keep_session = status == TaskStatus::Succeeded;
                 if !keep_session {
                     let _ = rt.close_session(&session_id).await;
                     if let Ok(mut set) = live_sessions.lock() {
