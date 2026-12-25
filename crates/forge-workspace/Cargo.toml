@@ -7,7 +7,6 @@ edition.workspace = true
 forge-domain = { path = "../forge-domain" }
 forge-artifacts = { path = "../forge-artifacts" }
 forge-store = { path = "../forge-store" }
-async-trait.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 serde.workspace = true

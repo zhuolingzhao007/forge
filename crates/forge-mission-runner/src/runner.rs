@@ -414,12 +414,14 @@ impl MissionRunner {
             .filter(|a| matches!(a.status.as_str(), "queued" | "running"))
             .count();
         let needs_isolation = !verification_only && parallel_attempts > 1;
-        let task_ws = match TaskWorkspace::acquire(
+        let task_ws = match TaskWorkspace::acquire_async(
             profile.isolation,
             &forge.data_dir,
             &project_root,
             needs_isolation,
-        ) {
+        )
+        .await
+        {
             Ok(ws) => ws,
             Err(err) => {
                 self.hooks.on_trace(

@@ -42,7 +42,7 @@ pub enum TaskWorkspace {
 }
 
 impl TaskWorkspace {
-    pub fn acquire(
+    pub async fn acquire_async(
         mode: IsolationMode,
         data_dir: &Path,
         project_root: &Path,
@@ -55,7 +55,8 @@ impl TaskWorkspace {
                     return Ok(Self::Direct(project_root.to_path_buf()));
                 }
                 let pool = SlotPool::new(data_dir.join("slots"), 8);
-                pool.acquire(project_root)
+                pool.acquire_async(project_root.to_path_buf())
+                    .await
                     .map(Self::Slot)
                     .map_err(|e| e.to_string())
             }

@@ -104,6 +104,19 @@ impl SlotPool {
         }
     }
 
+    /// Acquire an idle fixed-path slot for `project_root` asynchronously on Tokio's blocking pool
+    /// so directory scanning and file cloning never stall async executor threads.
+    pub async fn acquire_async(&self, project_root: PathBuf) -> Result<WorkspaceSlot, ForgeError> {
+        let base_dir = self.base_dir.clone();
+        let max_slots = self.max_slots;
+        tokio::task::spawn_blocking(move || {
+            let pool = SlotPool::new(base_dir, max_slots);
+            pool.acquire(&project_root)
+        })
+        .await
+        .map_err(|e| ForgeError::Other(format!("slot acquire task failed: {e}")))?
+    }
+
     /// Acquire an idle fixed-path slot for `project_root` and synchronize source files into it.
     pub fn acquire(&self, project_root: &Path) -> Result<WorkspaceSlot, ForgeError> {
         let root = project_root.canonicalize()?;
@@ -152,13 +165,54 @@ fn normalize_rel(raw: &str) -> Result<String, ForgeError> {
     Ok(clean.to_string())
 }
 
+/// Materialize a standalone kept isolated workspace at `destination` using APFS CoW / fast copy
+/// (replaces external LayerFS worktree exports for `forge run --worktree`).
+pub fn create_isolated_workspace(
+    project_root: &Path,
+    destination: &Path,
+) -> Result<PathBuf, ForgeError> {
+    let root = project_root.canonicalize()?;
+    sync_source_tree(&root, destination)?;
+    Ok(destination.canonicalize().unwrap_or_else(|_| destination.to_path_buf()))
+}
+
+fn git_source_files(root: &Path) -> Option<Vec<PathBuf>> {
+    if !root.join(".git").exists() {
+        return None;
+    }
+    let output = std::process::Command::new("git")
+        .args(["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
+        .current_dir(root)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    let mut files = Vec::new();
+    for raw in output.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+        let rel_str = String::from_utf8_lossy(raw);
+        let rel = PathBuf::from(rel_str.as_ref());
+        if rel.components().any(|c| {
+            SKIP_DIRS.contains(&c.as_os_str().to_string_lossy().as_ref())
+        }) {
+            continue;
+        }
+        let abs = root.join(&rel);
+        if abs.symlink_metadata().map(|m| m.file_type().is_file()).unwrap_or(false) {
+            files.push(rel);
+        }
+    }
+    Some(files)
+}
+
 /// Synchronize non-ignored source files from `src_root` into `dst_root`, removing stale files
 /// from prior slot usage while keeping build/vendor dirs excluded (and symlinking `node_modules`).
 fn sync_source_tree(src_root: &Path, dst_root: &Path) -> Result<(), ForgeError> {
     std::fs::create_dir_all(dst_root)?;
     let mut expected_files: HashSet<PathBuf> = HashSet::new();
-    let mut source_files: Vec<PathBuf> = Vec::new();
-    collect_source_files(src_root, src_root, &mut source_files);
+    let source_files = git_source_files(src_root).unwrap_or_else(|| {
+        let mut fallback = Vec::new();
+        collect_source_files(src_root, src_root, &mut fallback);
+        fallback
+    });
 
     for rel in &source_files {
         expected_files.insert(rel.clone());

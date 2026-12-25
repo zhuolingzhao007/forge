@@ -319,10 +319,6 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     }
 
     let mut workspace_root = project_root.clone();
-    let mut layerfs_single: Option<(
-        Arc<forge_workspace::LayerFsRun>,
-        forge_workspace::LayerFsTaskWorkspace,
-    )> = None;
     if is_resume {
         if let Some(state) = &resume_state {
             if !state.workspace_root.is_empty() {
@@ -333,32 +329,21 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
             }
         }
     } else if args.worktree {
-        let cfg = forge_workspace::LayerFsConfig::for_data_dir(&args.data_dir)
-            .map_err(|e| e.to_string())?;
-        let lfs_run = Arc::new(
-            forge_workspace::LayerFsRun::start(
-                cfg,
-                forge.storage.clone(),
-                &args.data_dir,
-                project.id.as_str(),
-                &project_root,
-                run.id.as_str(),
-            )
-            .await
-            .map_err(|e| format!("layerfs workspace start failed: {e}"))?,
-        );
-        let ws = lfs_run
-            .fork_task(run.id.as_str(), "run")
-            .await
-            .map_err(|e| e.to_string())?;
-        eprintln!(
-            "[forge] layerfs branch={} workspace={} path={}",
-            ws.branch,
-            ws.workspace,
-            ws.path.display()
-        );
-        workspace_root = ws.path.clone();
-        layerfs_single = Some((lfs_run, ws));
+        let dest = args
+            .data_dir
+            .join("worktrees")
+            .join(project.id.as_str())
+            .join(run.id.as_str());
+        let src_root = project_root.clone();
+        let dest_clone = dest.clone();
+        let path = tokio::task::spawn_blocking(move || {
+            forge_workspace::create_isolated_workspace(&src_root, &dest_clone)
+        })
+        .await
+        .map_err(|e| format!("isolated workspace task failed: {e}"))?
+        .map_err(|e| format!("isolated workspace setup failed: {e}"))?;
+        eprintln!("[forge] isolated workspace={} (kept after run)", path.display());
+        workspace_root = path;
     }
 
     let session_id = if let Some(state) = &resume_state {
@@ -912,38 +897,7 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     } else {
         0
     };
-    let mut layerfs_failed = false;
-    if let Some((lfs_run, ws)) = layerfs_single.take() {
-        match lfs_run.commit_task(&ws, &format!("run {}", run.id)).await {
-            Ok(_) => {
-                let export = args
-                    .data_dir
-                    .join("layerfs")
-                    .join("worktrees")
-                    .join(project.id.as_str())
-                    .join(run.id.as_str());
-                match lfs_run.export_kept(&ws, &export).await {
-                    Ok(path) => {
-                        eprintln!("[forge] layerfs export={} (kept after run)", path.display());
-                        workspace_root = path;
-                    }
-                    Err(err) => {
-                        eprintln!("[forge] layerfs export failed: {err}");
-                        layerfs_failed = true;
-                        exit_code = 1;
-                        lfs_run.abort_task(&ws).await;
-                    }
-                }
-            }
-            Err(err) => {
-                eprintln!("[forge] layerfs commit failed: {err}");
-                layerfs_failed = true;
-                exit_code = 1;
-                lfs_run.abort_task(&ws).await;
-            }
-        }
-    }
-    if agent_failed || layerfs_failed {
+    if agent_failed {
         let _ = forge.runs.transition(&mut run, RunStatus::Failed);
     } else if cancelled {
         let _ = forge.runs.transition(&mut run, RunStatus::Cancelled);
