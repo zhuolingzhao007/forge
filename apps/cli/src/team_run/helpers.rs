@@ -8,17 +8,18 @@ pub(crate) struct PlanFile {
 }
 
 pub(crate) fn default_isolation() -> String {
-    "layerfs".into()
+    "slot".into()
 }
 
-/// Unified team workspace isolation: `layerfs` (default, replaces git worktree) or
-/// explicit `shared`. Legacy `worktree` plans are routed through LayerFS.
+/// Unified team workspace isolation: `slot` (default fixed-slot APFS CoW pool),
+/// explicit `shared`, or opt-in `layerfs`. Legacy `worktree` maps to `slot`.
 pub(crate) fn normalize_isolation(raw: &str) -> Result<String, String> {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "" | "layerfs" | "layer-fs" | "worktree" => Ok("layerfs".into()),
+        "" | "slot" | "slots" | "cow" | "worktree" => Ok("slot".into()),
+        "layerfs" | "layer-fs" => Ok("layerfs".into()),
         "shared" => Ok("shared".into()),
         other => Err(format!(
-            "unsupported isolation '{other}' (expected layerfs or shared)"
+            "unsupported isolation '{other}' (expected slot, shared, or layerfs)"
         )),
     }
 }
@@ -224,82 +225,15 @@ pub(crate) fn build_model_router(
     router
 }
 
-pub(crate) fn record_model_observation(
-    router: &Arc<std::sync::Mutex<forge_intelligence::ModelRouter>>,
-    candidate: Option<&forge_intelligence::ModelCandidate>,
-    params: &Value,
-) {
-    let Some(candidate) = candidate else { return };
-    let Some(timing) = params.get("timing") else {
-        return;
-    };
-    let stop_reason = timing
-        .get("stopReason")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let observation = forge_intelligence::ModelObservation {
-        success: !matches!(stop_reason, "error" | "aborted"),
-        latency_ms: timing.get("totalMs").and_then(|v| v.as_u64()).unwrap_or(0),
-        input_tokens: timing
-            .get("inputTokens")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-        output_tokens: timing
-            .get("outputTokens")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-        cache_read_tokens: timing
-            .get("cacheReadTokens")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-        cache_write_tokens: timing
-            .get("cacheWriteTokens")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0),
-        retry: stop_reason == "error",
-        error: timing
-            .get("stopReason")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string()),
-    };
-    if let Ok(mut guard) = router.lock() {
-        guard.record(candidate, &observation);
-    }
-}
-
-pub(crate) fn progress_policy(
-    config: &forge_environment::ProgressConfig,
-) -> forge_intelligence::ProgressPolicy {
-    forge_intelligence::ProgressPolicy {
-        max_identical_probes: config.max_identical_probes,
-        max_repeated_failures: config.max_repeated_failures,
-        warn_requests_without_edit: config.warn_requests_without_edit,
-        intervene_requests_without_edit: config.intervene_requests_without_edit,
-    }
-}
-
-pub(crate) fn worker_pool_policy(
-    config: &forge_environment::ExecutionConfig,
-) -> forge_intelligence::ReusePolicy {
-    let env_enabled = std::env::var("FORGE_REUSE_WORKERS")
-        .map(|v| !matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "off"))
-        .ok();
-    let mut policy = forge_intelligence::ReusePolicy::default();
-    policy.enabled = config.reuse_workers.unwrap_or(env_enabled.unwrap_or(true));
-    if let Some(max_tasks) = config.max_tasks_per_worker {
-        policy.max_tasks_per_worker = max_tasks.max(1);
-    }
-    if let Some(max_tokens) = config.max_context_tokens {
-        policy.max_context_tokens = max_tokens.max(1000);
-    }
-    policy
-}
-
+#[allow(dead_code)]
 pub(crate) struct TeamArgs {
     pub(crate) workspace: PathBuf,
     pub(crate) runtime_dir: PathBuf,
     pub(crate) data_dir: PathBuf,
     pub(crate) plan_path: PathBuf,
+    pub(crate) goal: Option<String>,
+    pub(crate) isolation: Option<String>,
+    pub(crate) json: bool,
     pub(crate) resume_run: Option<String>,
     pub(crate) max_agents: usize,
     pub(crate) resources: HashMap<String, usize>,
@@ -320,6 +254,9 @@ pub(crate) fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
     let mut runtime_dir = default_runtime_dir();
     let mut data_dir = default_data_dir();
     let mut plan_path = None;
+    let mut goal = None;
+    let mut isolation = None;
+    let mut json = false;
     let mut resume_run = None;
     let mut max_agents = 4usize;
     let mut resources: HashMap<String, usize> = HashMap::from([
@@ -347,6 +284,9 @@ pub(crate) fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
             "--runtime-dir" => runtime_dir = PathBuf::from(next("--runtime-dir")?),
             "--data-dir" => data_dir = PathBuf::from(next("--data-dir")?),
             "--plan" => plan_path = Some(PathBuf::from(next("--plan")?)),
+            "--goal" => goal = Some(next("--goal")?),
+            "--isolation" => isolation = Some(normalize_isolation(&next("--isolation")?)?),
+            "--json" => json = true,
             "--resume-run" => resume_run = Some(next("--resume-run")?),
             "--max-agents" => {
                 max_agents = next("--max-agents")?
@@ -387,16 +327,19 @@ pub(crate) fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
     if read_only && ask {
         return Err("--read-only and --ask are mutually exclusive".into());
     }
-    let plan_path = match (plan_path, &resume_run) {
-        (Some(path), _) => path,
-        (None, Some(_)) => PathBuf::new(),
-        (None, None) => return Err("team requires --plan FILE".into()),
+    let plan_path = match (plan_path, &goal, &resume_run) {
+        (Some(path), _, _) => path,
+        (None, Some(_), _) | (None, _, Some(_)) => PathBuf::new(),
+        (None, None, None) => return Err("team requires --plan FILE or --goal TEXT".into()),
     };
     Ok(TeamArgs {
         workspace,
         runtime_dir,
         data_dir,
         plan_path,
+        goal,
+        isolation,
+        json,
         resume_run,
         max_agents: max_agents.max(1),
         resources,
@@ -413,31 +356,9 @@ pub(crate) fn parse_team_args(raw: Vec<String>) -> Result<TeamArgs, String> {
     })
 }
 
-impl TeamResumePayload {
-    pub(crate) fn from_args(args: &TeamArgs) -> Self {
-        Self {
-            workspace: args.workspace.to_string_lossy().into_owned(),
-            plan_path: args.plan_path.to_string_lossy().into_owned(),
-            max_agents: args.max_agents,
-            resources: args.resources.clone(),
-            provider: args.provider.clone(),
-            model: args.model.clone(),
-            read_only: args.read_only,
-            ask: args.ask,
-            context_mode: args.context_mode,
-            verify: args.verify.map(|v| v.as_str().to_string()),
-            verify_nodes: args.verify_nodes.map(|v| v.as_str().to_string()),
-            mission: args.mission.clone(),
-            team: args.team.clone(),
-            team_instance: args.team_instance.clone(),
-            base_revision: None,
-            start_snapshot_id: None,
-        }
-    }
-}
-
 /// Keep persisted terminal task states when rebuilding a resumed team graph;
 /// interrupted/failed tasks are reset to Pending so only incomplete work runs.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn apply_persisted_task_statuses(
     graph: &mut TaskGraph,
     persisted: &HashMap<String, String>,
@@ -449,93 +370,6 @@ pub(crate) fn apply_persisted_task_statuses(
                 "skipped" => TaskStatus::Skipped,
                 _ => TaskStatus::Pending,
             };
-        }
-    }
-}
-
-/// Persists task status transitions and marks an interrupted task failed on drop.
-pub(crate) struct TaskPersistence {
-    storage: Arc<forge_store::Storage>,
-    task: Task,
-    persisted: bool,
-}
-
-impl TaskPersistence {
-    pub(crate) fn start(storage: Arc<forge_store::Storage>, task: &Task) -> Result<Self, String> {
-        let mut current = task.clone();
-        current.status = TaskStatus::Running;
-        current.revision = current.revision.saturating_add(1);
-        storage
-            .save_task(&current)
-            .map_err(|err| format!("save running task {} (stage=running): {err}", task.id))?;
-        Ok(Self {
-            storage,
-            task: current,
-            persisted: false,
-        })
-    }
-
-    pub(crate) fn finish(&mut self, status: TaskStatus) -> Result<(), String> {
-        let mut current = self.task.clone();
-        current.status = status;
-        current.revision = current.revision.saturating_add(1);
-        let saved = self
-            .storage
-            .save_task_if_revision(&current, self.task.revision)
-            .map_err(|err| {
-                format!(
-                    "save terminal task {} (stage=terminal, status={}): {err}",
-                    current.id,
-                    status.as_str()
-                )
-            })?;
-        if !saved {
-            return Err(format!(
-                "save terminal task {} (stage=terminal, status={}): revision changed from {}",
-                current.id,
-                status.as_str(),
-                self.task.revision
-            ));
-        }
-        self.task = current;
-        self.persisted = true;
-        Ok(())
-    }
-}
-
-impl Drop for TaskPersistence {
-    fn drop(&mut self) {
-        if !self.persisted {
-            let mut current = self.task.clone();
-            current.status = TaskStatus::Failed;
-            current.revision = current.revision.saturating_add(1);
-            match self
-                .storage
-                .save_task_if_revision(&current, self.task.revision)
-            {
-                Ok(true) => {}
-                Ok(false) => eprintln!(
-                    "[team][{}] drop fallback skipped: task revision changed from {}",
-                    current.id, self.task.revision
-                ),
-                Err(err) => eprintln!(
-                    "[team][{}] drop fallback failed to persist failed state: {err}",
-                    current.id
-                ),
-            }
-        }
-    }
-}
-
-pub(crate) fn finish_task_status(
-    persistence: &mut TaskPersistence,
-    status: TaskStatus,
-) -> TaskStatus {
-    match persistence.finish(status) {
-        Ok(()) => status,
-        Err(err) => {
-            eprintln!("[team] {err}");
-            TaskStatus::Failed
         }
     }
 }

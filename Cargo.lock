@@ -200,10 +200,11 @@ dependencies = [
  "forge-domain",
  "forge-environment",
  "forge-evaluation",
- "forge-execution",
  "forge-host",
  "forge-intelligence",
  "forge-knowledge",
+ "forge-mission",
+ "forge-mission-runner",
  "forge-observability",
  "forge-project",
  "forge-protocol",
@@ -274,17 +275,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "toml",
- "uuid",
-]
-
-[[package]]
-name = "forge-execution"
-version = "0.1.0"
-dependencies = [
- "forge-domain",
- "serde",
- "serde_json",
- "tokio",
  "uuid",
 ]
 

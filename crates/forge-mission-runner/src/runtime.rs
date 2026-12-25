@@ -22,12 +22,22 @@ pub struct TokenUsage {
 
 impl TokenUsage {
     pub fn accumulate(&mut self, params: &Value) {
-        let u = |k: &str| params.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
+        let obj = params.get("usage").unwrap_or(params);
+        let u = |k: &str| obj.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
         let input = u("input");
         let output = u("output");
         let cache_read = u("cacheRead");
         let cache_write = u("cacheWrite");
         let total = u("totalTokens");
+        let cost = obj
+            .get("cost")
+            .map(|c| {
+                c.get("total")
+                    .and_then(|t| t.as_f64())
+                    .unwrap_or_else(|| c.as_f64().unwrap_or(0.0))
+            })
+            .or_else(|| obj.get("costUsd").and_then(|v| v.as_f64()))
+            .unwrap_or(0.0);
         self.input += input;
         self.output += output;
         self.cache_read += cache_read;
@@ -37,7 +47,7 @@ impl TokenUsage {
         } else {
             input + output + cache_read + cache_write
         };
-        self.cost_usd += params.get("costUsd").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        self.cost_usd += cost;
     }
 }
 

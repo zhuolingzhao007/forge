@@ -16,12 +16,16 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[test]
-fn team_isolation_defaults_to_layerfs_and_maps_legacy_worktree() {
-    assert_eq!(crate::team_run::default_isolation(), "layerfs");
-    assert_eq!(crate::team_run::normalize_isolation("").unwrap(), "layerfs");
+fn team_isolation_defaults_to_slot_and_maps_legacy_worktree() {
+    assert_eq!(crate::team_run::default_isolation(), "slot");
+    assert_eq!(crate::team_run::normalize_isolation("").unwrap(), "slot");
     assert_eq!(
         crate::team_run::normalize_isolation("worktree").unwrap(),
-        "layerfs"
+        "slot"
+    );
+    assert_eq!(
+        crate::team_run::normalize_isolation("slot").unwrap(),
+        "slot"
     );
     assert_eq!(
         crate::team_run::normalize_isolation("layerfs").unwrap(),
@@ -32,6 +36,39 @@ fn team_isolation_defaults_to_layerfs_and_maps_legacy_worktree() {
         "shared"
     );
     assert!(crate::team_run::normalize_isolation("container").is_err());
+
+    // Unified CLI accepts --goal and --isolation without --plan.
+    let goal_args = crate::team_run::parse_team_args(vec![
+        "--goal".into(),
+        "add health endpoint".into(),
+        "--isolation".into(),
+        "slot".into(),
+        "--json".into(),
+    ])
+    .unwrap();
+    assert_eq!(goal_args.goal.as_deref(), Some("add health endpoint"));
+    assert_eq!(goal_args.isolation.as_deref(), Some("slot"));
+    assert!(goal_args.json);
+
+    // plan_to_mission_cards preserves non-frozen contract deps and marks verify:L5 deterministic.
+    let plan: crate::team_run::PlanFile = serde_json::from_value(json!({
+        "contracts": [
+            {"id": "api", "owner": "T1", "version": "1", "paths": ["src/api.rs"], "frozen": false},
+            {"id": "stable", "owner": "T0", "version": "1", "paths": ["src/types.rs"], "frozen": true}
+        ],
+        "tasks": [
+            {"id": "T1", "objective": "implement api", "write_scope": ["src/api.rs"]},
+            {"id": "T2", "objective": "call api", "write_scope": ["src/client.rs"], "consumes": ["api", "stable"]},
+            {"id": "T3", "objective": "run L5 checks", "kind": "verify", "skills": ["verify:L5"]}
+        ]
+    }))
+    .unwrap();
+    let cards = crate::team_run::plan_to_mission_cards(&plan, None).unwrap();
+    assert_eq!(cards.len(), 3);
+    assert_eq!(cards[1].depends_on, vec!["T1"]);
+    assert_eq!(cards[2].kind, "verify");
+    assert_eq!(cards[2].verify_level, 5);
+    assert_eq!(cards[2].est["deterministicVerify"], json!(true));
 }
 
 #[tokio::test]
