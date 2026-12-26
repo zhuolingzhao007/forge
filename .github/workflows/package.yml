@@ -92,7 +92,7 @@ jobs:
       - name: Package desktop app
         working-directory: apps/desktop/ui
         run: |
-          VERSION=$(awk -F'"' '/^version = /{print $2; exit}' ../../Cargo.toml)
+          VERSION=$(awk -F'"' '/^version = /{print $2; exit}' "$GITHUB_WORKSPACE/Cargo.toml")
           nsh package --target macos --sign - --name Forge --id dev.forge.desktop --app-version "$VERSION" --out "$RUNNER_TEMP/desktop-pkg"
       - name: Stage desktop bundle
         shell: bash
