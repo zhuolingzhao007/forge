@@ -2,14 +2,14 @@ import { effect, Scroll, signal, Text, View } from "nsh";
 import type { ScrollRef } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
-import type { AppState } from "../store";
+import type { StoreCore } from "../state/core";
 import type { CodeSymbol } from "../types";
 import { NoticeBar, PageContent, PageHeader, PageView } from "../ui/page";
 import { Btn, Chip, inputClass } from "../ui/primitives";
-import { SymbolDetail } from "./graph/SymbolDetail";
+import { SymbolDetail, type GraphPanelState } from "./graph/SymbolDetail";
 
 /** Code Graph page: browse/search project symbols on the left, inspect context and impact on the right. */
-export function GraphView(props: { state: AppState }) {
+export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "project" | "notice"> }) {
   const s = props.state;
   const detailRef = signal<ScrollRef>();
   let lastSelected = "";

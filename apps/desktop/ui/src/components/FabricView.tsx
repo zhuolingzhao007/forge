@@ -1,12 +1,13 @@
 import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
-import type { AppState } from "../store";
+import type { StoreCore } from "../state/core";
+import type { FabricState } from "../state/fabric";
 import { relativeTime } from "../ui/format";
 import { Btn, Chip, inputClass } from "../ui/primitives";
 import { InlineNotice, SettingsPage } from "./settings/parts";
 
-export function FabricView(props: { state: AppState }) {
+export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice"> }) {
   const s = props.state;
   const layerPath = signal("src/notes.md");
   const layerContent = signal("");
@@ -48,6 +49,7 @@ export function FabricView(props: { state: AppState }) {
                   (selected() === layer().id ? "border-accent bg-accent-weak" : "border-border bg-surface")
                 }
                 role="button"
+                testID={"fabric-layer-" + layer().id}
                 accessibilityLabel={"layer " + layer().id}
                 onPress={() => void s.selectLayer(layer().id)}
               >
@@ -116,7 +118,10 @@ export function FabricView(props: { state: AppState }) {
                 <Btn
                   variant="primary"
                   disabled={s.fabricBusy() || layerPath().trim() === "" || layerContent() === ""}
-                  onPress={() => void s.writeLayerFile(selected() || "", layerPath(), layerContent())}
+                  onPress={() => {
+                    const layer = diff()?.layer;
+                    if (layer && layer.id === selected()) void s.writeLayerFile(layer.id, layerPath(), layerContent());
+                  }}
                   testID="fabric-layer-write"
                 >
                   <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>写入层</Text>

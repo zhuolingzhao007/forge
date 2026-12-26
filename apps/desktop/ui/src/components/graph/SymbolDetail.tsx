@@ -1,10 +1,13 @@
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
-import type { AppState } from "../../store";
+import type { FilesState } from "../../state/files";
+import type { GraphState } from "../../state/graph";
 import type { GraphContextItem } from "../../types";
 import { Btn, Chip } from "../../ui/primitives";
 import { ContextPanel } from "./ContextPanel";
 import { ImpactPanel } from "./ImpactPanel";
+
+export type GraphPanelState = GraphState & Pick<FilesState, "openFileReview">;
 
 function freshnessLabel(freshness: string): string {
   return freshness === "current" ? "实时扫描" : freshness || "未知";
@@ -33,7 +36,7 @@ function EmptyGuide() {
 }
 
 /** Right-hand pane of the Code Graph page: selected symbol overview with detail / impact tabs. */
-export function SymbolDetail(props: { s: AppState }) {
+export function SymbolDetail(props: { s: GraphPanelState }) {
   const s = props.s;
   const ctx = () => s.graphContext()?.context || null;
   const item = () => (ctx()?.results || [])[0] || null;

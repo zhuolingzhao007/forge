@@ -25,19 +25,24 @@ pub enum ClientError {
     Protocol(String),
 }
 
-struct Pending {
-    tx: oneshot::Sender<Result<Value, ClientError>>,
+struct Routes {
+    pending: HashMap<String, oneshot::Sender<Result<Value, ClientError>>>,
+    sessions: HashMap<String, mpsc::UnboundedSender<RuntimeEvent>>,
+    events: broadcast::Sender<RuntimeEvent>,
 }
 
 struct Shared {
-    pending: Mutex<HashMap<String, Pending>>,
+    // Closing the routes together wakes all waiters and prevents late registrations.
+    routes: Mutex<Option<Routes>>,
     next_id: AtomicU64,
     writer: mpsc::UnboundedSender<String>,
-    events: broadcast::Sender<RuntimeEvent>,
-    /// Per-session direct event channels (O(1) routing, zero cross-session cloning, impossible
-    /// to drop `agent.completed` / `agent.toolFinished` due to broadcast lag).
-    session_events: Mutex<HashMap<String, mpsc::UnboundedSender<RuntimeEvent>>>,
     request_timeout: Duration,
+}
+
+impl Shared {
+    fn disconnect(&self) {
+        self.routes.lock().unwrap().take();
+    }
 }
 
 /// Direct per-session event stream that automatically unregisters on drop.
@@ -55,8 +60,20 @@ impl SessionEventStream {
 
 impl Drop for SessionEventStream {
     fn drop(&mut self) {
-        if let Ok(mut map) = self.shared.session_events.lock() {
-            map.remove(&self.session_id);
+        self.rx.close();
+        let Ok(mut routes) = self.shared.routes.lock() else {
+            return;
+        };
+        let Some(routes) = routes.as_mut() else {
+            return;
+        };
+        // A newer turn may already own the same session ID.
+        if routes
+            .sessions
+            .get(&self.session_id)
+            .is_some_and(|tx| tx.is_closed())
+        {
+            routes.sessions.remove(&self.session_id);
         }
     }
 }
@@ -67,42 +84,55 @@ pub struct RpcClient {
 }
 
 impl RpcClient {
+    fn channels(
+        capacity: usize,
+    ) -> (
+        Self,
+        mpsc::UnboundedReceiver<String>,
+        broadcast::Receiver<RuntimeEvent>,
+    ) {
+        let (writer, writer_rx) = mpsc::unbounded_channel();
+        let (events, events_rx) = broadcast::channel(capacity);
+        let shared = Arc::new(Shared {
+            routes: Mutex::new(Some(Routes {
+                pending: HashMap::new(),
+                sessions: HashMap::new(),
+                events,
+            })),
+            next_id: AtomicU64::new(1),
+            writer,
+            request_timeout: Duration::from_secs(30),
+        });
+        (Self { shared }, writer_rx, events_rx)
+    }
+
     pub fn start(
         stdin: ChildStdin,
         stdout: ChildStdout,
         stderr_prefix: String,
         incoming: Option<IncomingHandler>,
     ) -> (Self, tokio::sync::broadcast::Receiver<RuntimeEvent>) {
-        let (writer_tx, mut writer_rx) = mpsc::unbounded_channel::<String>();
-        let (events_tx, events_rx) = broadcast::channel::<RuntimeEvent>(1024);
+        let (client, mut writer_rx, events_rx) = Self::channels(1024);
 
-        let shared = Arc::new(Shared {
-            pending: Mutex::new(HashMap::new()),
-            next_id: AtomicU64::new(1),
-            writer: writer_tx,
-            events: events_tx,
-            session_events: Mutex::new(HashMap::new()),
-            request_timeout: Duration::from_secs(30),
-        });
-
-        // writer task
+        // The writer must not keep its own sender alive.
+        let writer_shared = Arc::downgrade(&client.shared);
         tokio::spawn(async move {
             let mut stdin = stdin;
             while let Some(line) = writer_rx.recv().await {
-                if stdin.write_all(line.as_bytes()).await.is_err() {
-                    break;
-                }
-                if stdin.write_all(b"\n").await.is_err() {
-                    break;
-                }
-                if stdin.flush().await.is_err() {
+                if stdin.write_all(line.as_bytes()).await.is_err()
+                    || stdin.write_all(b"\n").await.is_err()
+                    || stdin.flush().await.is_err()
+                {
+                    if let Some(shared) = writer_shared.upgrade() {
+                        shared.disconnect();
+                    }
                     break;
                 }
             }
         });
 
         // reader task
-        let reader_shared = shared.clone();
+        let reader_shared = client.shared.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             loop {
@@ -127,37 +157,30 @@ impl RpcClient {
                     }
                 }
             }
-            fail_all(&reader_shared);
+            reader_shared.disconnect();
         });
 
-        (Self { shared }, events_rx)
+        (client, events_rx)
     }
 
     pub fn new_closed() -> (Self, tokio::sync::broadcast::Receiver<RuntimeEvent>) {
-        let (writer_tx, _writer_rx) = mpsc::unbounded_channel::<String>();
-        let (events_tx, events_rx) = broadcast::channel::<RuntimeEvent>(16);
-        let shared = Arc::new(Shared {
-            pending: Mutex::new(HashMap::new()),
-            next_id: AtomicU64::new(1),
-            writer: writer_tx,
-            events: events_tx,
-            session_events: Mutex::new(HashMap::new()),
-            request_timeout: Duration::from_secs(30),
-        });
-        (Self { shared }, events_rx)
+        let (client, _, events_rx) = Self::channels(16);
+        client.shared.disconnect();
+        (client, events_rx)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<RuntimeEvent> {
-        self.shared.events.subscribe()
+        match self.shared.routes.lock().unwrap().as_ref() {
+            Some(routes) => routes.events.subscribe(),
+            None => broadcast::channel(1).1,
+        }
     }
 
     pub fn subscribe_session(&self, session_id: &str) -> SessionEventStream {
         let (tx, rx) = mpsc::unbounded_channel();
-        self.shared
-            .session_events
-            .lock()
-            .unwrap()
-            .insert(session_id.to_string(), tx);
+        if let Some(routes) = self.shared.routes.lock().unwrap().as_mut() {
+            routes.sessions.insert(session_id.to_string(), tx);
+        }
         SessionEventStream {
             session_id: session_id.to_string(),
             shared: self.shared.clone(),
@@ -166,7 +189,8 @@ impl RpcClient {
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, ClientError> {
-        self.request_with_timeout(method, params, self.shared.request_timeout).await
+        self.request_with_timeout(method, params, self.shared.request_timeout)
+            .await
     }
 
     pub async fn request_with_timeout(
@@ -175,22 +199,30 @@ impl RpcClient {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, ClientError> {
-        let id = format!("rust-{}", self.shared.next_id.fetch_add(1, Ordering::SeqCst));
-        let (tx, rx) = oneshot::channel();
-        self.shared.pending.lock().unwrap().insert(id.clone(), Pending { tx });
-
+        let id = format!(
+            "rust-{}",
+            self.shared.next_id.fetch_add(1, Ordering::SeqCst)
+        );
         let req = RpcRequest::new(id.clone(), method, params);
         let line = serde_json::to_string(&req).map_err(|e| ClientError::Protocol(e.to_string()))?;
-        if self.shared.writer.send(line).is_err() {
-            self.shared.pending.lock().unwrap().remove(&id);
-            return Err(ClientError::Disconnected);
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut routes = self.shared.routes.lock().unwrap();
+            let routes = routes.as_mut().ok_or(ClientError::Disconnected)?;
+            self.shared
+                .writer
+                .send(line)
+                .map_err(|_| ClientError::Disconnected)?;
+            routes.pending.insert(id.clone(), tx);
         }
 
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err(ClientError::Disconnected),
             Err(_) => {
-                self.shared.pending.lock().unwrap().remove(&id);
+                if let Some(routes) = self.shared.routes.lock().unwrap().as_mut() {
+                    routes.pending.remove(&id);
+                }
                 Err(ClientError::Timeout)
             }
         }
@@ -202,7 +234,6 @@ impl RpcClient {
             let _ = self.shared.writer.send(line);
         }
     }
-
 }
 
 async fn handle_message(shared: &Arc<Shared>, value: Value, incoming: Option<IncomingHandler>) {
@@ -231,43 +262,98 @@ async fn handle_message(shared: &Arc<Shared>, value: Value, incoming: Option<Inc
                 }
             });
         } else {
-            let event = RuntimeEvent { method: method.to_string(), params };
-            if let Some(sid) = event.params.get("sessionId").and_then(|v| v.as_str()) {
-                let tx = shared
-                    .session_events
-                    .lock()
-                    .ok()
-                    .and_then(|map| map.get(sid).cloned());
-                if let Some(tx) = tx {
-                    let _ = tx.send(event.clone());
+            let event = RuntimeEvent {
+                method: method.to_string(),
+                params,
+            };
+            let routes = shared.routes.lock().unwrap();
+            let Some(routes) = routes.as_ref() else {
+                return;
+            };
+            if routes.events.receiver_count() > 0 {
+                let _ = routes.events.send(event.clone());
+            }
+            if let Some(sid) = event.params.get("sessionId").and_then(Value::as_str) {
+                if let Some(tx) = routes.sessions.get(sid) {
+                    let _ = tx.send(event);
                 }
             }
-            let _ = shared.events.send(event);
         }
         return;
     }
 
     // response
-    let Some(id) = obj.get("id").and_then(|v| v.as_str()) else { return };
-    let pending = shared.pending.lock().unwrap().remove(id);
-    let Some(pending) = pending else { return };
+    let Some(id) = obj.get("id").and_then(|v| v.as_str()) else {
+        return;
+    };
+    let pending = shared
+        .routes
+        .lock()
+        .unwrap()
+        .as_mut()
+        .and_then(|routes| routes.pending.remove(id));
+    let Some(tx) = pending else { return };
     let result = if let Some(err) = obj.get("error") {
         let err: RpcError = serde_json::from_value(err.clone()).unwrap_or(RpcError {
             code: -32603,
             message: "malformed error".into(),
             data: None,
         });
-        Err(ClientError::Rpc { code: err.code, message: err.message })
+        Err(ClientError::Rpc {
+            code: err.code,
+            message: err.message,
+        })
     } else {
         Ok(obj.get("result").cloned().unwrap_or(Value::Null))
     };
-    let _ = pending.tx.send(result);
+    let _ = tx.send(result);
 }
 
-fn fail_all(shared: &Arc<Shared>) {
-    let mut pending = shared.pending.lock().unwrap();
-    for (_, p) in pending.drain() {
-        let _ = p.tx.send(Err(ClientError::Disconnected));
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn replacement_session_gets_all_events_even_when_broadcast_lags() {
+        let (client, _writer, mut broadcast) = RpcClient::channels(1);
+        let old = client.subscribe_session("a");
+        let mut current = client.subscribe_session("a");
+        let mut other = client.subscribe_session("b");
+        drop(old);
+        for method in ["agent.textDelta", "agent.completed"] {
+            let event = json!({"method": method, "params": {"sessionId": "a"}});
+            handle_message(&client.shared, event, None).await;
+        }
+        client.shared.disconnect();
+        assert!(matches!(
+            broadcast.recv().await,
+            Err(broadcast::error::RecvError::Lagged(1))
+        ));
+        assert_eq!(current.recv().await.unwrap().method, "agent.textDelta");
+        assert_eq!(current.recv().await.unwrap().method, "agent.completed");
+        assert!(current.recv().await.is_none());
+        assert!(other.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn disconnect_wakes_pending_rpc_and_rejects_late_subscriptions() {
+        let (client, mut writer, mut events) = RpcClient::channels(1);
+        let request = client.request("runtime.health", Value::Null);
+        let disconnect = async {
+            writer.recv().await.unwrap();
+            client.shared.disconnect();
+        };
+        let (result, ()) = tokio::join!(request, disconnect);
+        assert!(matches!(result, Err(ClientError::Disconnected)));
+        assert!(matches!(
+            events.recv().await,
+            Err(broadcast::error::RecvError::Closed)
+        ));
+        assert!(client.subscribe_session("late").recv().await.is_none());
+        assert!(matches!(
+            client.request("runtime.health", Value::Null).await,
+            Err(ClientError::Disconnected)
+        ));
     }
 }
-

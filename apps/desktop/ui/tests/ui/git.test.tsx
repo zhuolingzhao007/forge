@@ -157,6 +157,7 @@ describe("Git page", () => {
     expect(app.texts()).toContain("↑1");
     expect(app.texts()).toContain("↓2");
     expect(app.texts()).toContain("跟踪 origin/main");
+    expect(mock.count("/git/status")).toBe(1);
     expect(mock.last("/git/status")!.body.workspace).toBe("/tmp/forge-project");
     expect(app.shows("id:git-stage-src/b.ts")).toBe(true);
     expect(app.shows("id:git-unstage-src/a.ts")).toBe(true);

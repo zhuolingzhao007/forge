@@ -359,7 +359,7 @@ pub(crate) async fn run_agent_background(
                     }
                     "agent.usage" => {
                         update_live(&run_id, |l| {
-                            accumulate_usage(&mut l.usage, params);
+                            l.usage.accumulate(params);
                             if let Some(cu) = params.get("contextUsage").filter(|v| v.is_object()) {
                                 l.context_usage = Some(cu.clone());
                             }
@@ -518,7 +518,7 @@ pub(crate) async fn run_agent_background(
         "sessionId": session_id,
         "threadId": thread_id,
         "model": snapshot_model,
-        "usage": snapshot_usage.json(),
+        "usage": usage_json(&snapshot_usage),
         "contextUsage": snapshot_context_usage,
         "durationMs": duration_ms,
         "error": snapshot_error,

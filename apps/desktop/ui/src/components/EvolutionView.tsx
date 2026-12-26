@@ -1,5 +1,6 @@
-import { computed, effect, Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
 import { Icon } from "ui-native";
+import type { EvolutionState } from "../state/evolution";
 import type { AppState } from "../store";
 import { relativeTime } from "../ui/format";
 import { Btn, Chip, Switch } from "../ui/primitives";
@@ -41,18 +42,12 @@ function KpiCard(props: { label: string; value: () => string; hint?: () => strin
   );
 }
 
-export function EvolutionView(props: { state: AppState }) {
+type EvolutionViewState = EvolutionState & Pick<AppState,
+  "project" | "projects" | "notice" | "settings" | "settingsSection" | "saveSettings" | "rollbackBundle"
+>;
+
+export function EvolutionView(props: { state: EvolutionViewState }) {
   const s = props.state;
-  let lastScopeKey: string | null = null;
-  effect(() => {
-    const key = s.evolutionViewScope() === "project" && s.project() ? `project:${s.project()!.id}` : "all";
-    if (lastScopeKey === key) return;
-    lastScopeKey = key;
-    const timer = setTimeout(() => {
-      void s.loadEvolution();
-    }, 0);
-    return () => clearTimeout(timer);
-  });
 
   const kindGroups = computed<KindGroup[]>(() => {
     const groups = new Map<string, KindGroup>();

@@ -1,33 +1,19 @@
 /** Settings information architecture and pure formatting/validation helpers. */
 import { CONFIRM_MODE_GUIDE } from "./teamConcepts";
 
-export type SettingsSectionId =
-  | "general"
-  | "models"
-  | "permissions"
-  | "team"
-  | "mcp"
-  | "skills"
-  | "memory"
-  | "context"
-  | "evolution"
-  | "lab"
-  | "fabric"
-  | "cost"
-  | "data";
+export const SETTINGS_GROUP_ORDER = ["基础", "扩展与记忆", "高级", "系统"] as const;
+export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"];
 
 export type SettingsSectionMeta = {
   id: SettingsSectionId;
-  group: "基础" | "扩展与记忆" | "高级" | "系统";
+  group: (typeof SETTINGS_GROUP_ORDER)[number];
   label: string;
   icon: string;
   description: string;
   keywords: string;
 };
 
-export const SETTINGS_GROUP_ORDER: SettingsSectionMeta["group"][] = ["基础", "扩展与记忆", "高级", "系统"];
-
-export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
+export const SETTINGS_SECTIONS = [
   {
     id: "general",
     group: "基础",
@@ -132,14 +118,14 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
     description: "存储位置与占用、运行环境检查和键盘快捷键。",
     keywords: "数据 存储 占用 诊断 日志 版本 快捷键 目录 关于 data doctor",
   },
-];
+] as const;
 
 export function isSettingsSectionId(value: string): value is SettingsSectionId {
   return SETTINGS_SECTIONS.some((s) => s.id === value);
 }
 
 /** Filters left-nav settings destinations by label, description or keywords. */
-export function filterSettingsSections(query: string): SettingsSectionMeta[] {
+export function filterSettingsSections(query: string): readonly SettingsSectionMeta[] {
   const q = query.trim().toLowerCase();
   if (!q) return SETTINGS_SECTIONS;
   return SETTINGS_SECTIONS.filter((s) =>
@@ -148,7 +134,7 @@ export function filterSettingsSections(query: string): SettingsSectionMeta[] {
 }
 
 export function groupSettingsSections(
-  sections: SettingsSectionMeta[],
+  sections: readonly SettingsSectionMeta[],
 ): { group: SettingsSectionMeta["group"]; items: SettingsSectionMeta[] }[] {
   return SETTINGS_GROUP_ORDER
     .map((group) => ({ group, items: sections.filter((s) => s.group === group) }))

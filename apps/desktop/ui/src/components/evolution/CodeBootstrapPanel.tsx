@@ -1,6 +1,6 @@
 import { computed, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import type { AppState } from "../../store";
+import type { EvolutionState } from "../../state/evolution";
 import { Btn, Chip, inputClass } from "../../ui/primitives";
 
 function statusChip(status: string): { label: string; tone: "accent" | "success" | "warning" | "default" } {
@@ -9,7 +9,7 @@ function statusChip(status: string): { label: string; tone: "accent" | "success"
   return { label: "失败/中断", tone: "warning" };
 }
 
-export function CodeBootstrapPanel(props: { state: AppState }) {
+export function CodeBootstrapPanel(props: { state: EvolutionState }) {
   const s = props.state;
   const instruction = signal("");
   const repoInput = signal("");

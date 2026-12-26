@@ -1,12 +1,12 @@
 import { Text, View } from "nsh";
-import type { AppState } from "../../store";
+import type { EvolutionState } from "../../state/evolution";
 import { experienceStatusLabel } from "../../lib/evolutionPlan";
 import { relativeTime } from "../../ui/format";
 import { Btn, Chip } from "../../ui/primitives";
 import { kindLabel, targetLabel, verdictLabel, verdictTone } from "./labels";
 
 /** Before/after effect plus real injection-run metrics of promoted targets. */
-export function EffectivenessList(props: { state: AppState }) {
+export function EffectivenessList(props: { state: EvolutionState }) {
   const s = props.state;
   return (
     <View class="flex-col gap-2">

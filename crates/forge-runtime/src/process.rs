@@ -1,17 +1,11 @@
 use crate::client::RpcClient;
 use crate::RuntimeError;
-use async_trait::async_trait;
-use forge_protocol::tools::{ToolExecuteParams, ToolExecuteResult};
+use forge_protocol::tools::{ToolExecuteParams, ToolHandler};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::process::{Child, Command};
-
-#[async_trait]
-pub trait ToolHandler: Send + Sync {
-    async fn execute(&self, params: ToolExecuteParams) -> ToolExecuteResult;
-}
 
 pub struct RuntimeOptions {
     pub runtime_dir: PathBuf,

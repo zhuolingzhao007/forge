@@ -602,6 +602,7 @@ dependencies = [
 name = "forge-protocol"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "serde",
  "serde_json",
 ]
@@ -619,7 +620,6 @@ dependencies = [
 name = "forge-runtime"
 version = "0.1.0"
 dependencies = [
- "async-trait",
  "forge-protocol",
  "serde",
  "serde_json",
@@ -653,7 +653,6 @@ dependencies = [
  "forge-observability",
  "forge-project",
  "forge-protocol",
- "forge-runtime",
  "forge-store",
  "serde",
  "serde_json",

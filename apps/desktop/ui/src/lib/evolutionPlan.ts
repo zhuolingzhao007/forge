@@ -1,5 +1,8 @@
 /** Pure presentation/decision helpers for the Evolution Center closed loop. */
 
+/** Local-first app: the person at the machine is the approver of every promotion. */
+export const LOCAL_APPROVER = "本地用户";
+
 export const DEFAULT_OVERRIDE_REASON = "人工审阅提案内容后采纳（未做对照实验）";
 
 export type ProposalActionMode = "direct" | "review" | "none";

@@ -1,6 +1,5 @@
 import { keymap, Scroll, signal, Text, View } from "nsh";
 import {
-  type IconName,
   Badge,
   Button,
   Input,
@@ -19,27 +18,9 @@ import {
   SidebarSeparator,
 } from "nsh-shadcn";
 import { Icon } from "ui-native";
-import type { AppState, NavPage } from "../store";
+import { NAV_GROUPS, type NavItem } from "../lib/navigation";
+import type { AppState } from "../store";
 import { pipelineLabel, relativeTime, statusLabel } from "../ui/format";
-
-type NavItem = { id: NavPage; label: string; icon: IconName };
-const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
-  {
-    label: "工作",
-    items: [
-      { id: "chat", label: "对话", icon: "message-square" },
-      { id: "team", label: "团队", icon: "user" },
-    ],
-  },
-  {
-    label: "工程",
-    items: [
-      { id: "git", label: "Git", icon: "git-branch" },
-      { id: "verify", label: "验证", icon: "circle-check" },
-      { id: "graph", label: "代码图", icon: "search" },
-    ],
-  },
-];
 
 function settingsShortcutLabel(): string {
   try {
@@ -90,7 +71,7 @@ export function Sidebar(props: { state: AppState }) {
               <SidebarGroupLabel label={group().label} class="px-2 text-[11px] text-faint" />
               <SidebarGroupContent>
                 <SidebarMenu class="gap-[2px]">
-                  <Each of={group().items} key={(item) => item.id}>
+                  <Each<NavItem> of={group().items} key={(item) => item.id}>
                     {(item) => (
                       <SidebarMenuItem>
                         <SidebarMenuButton

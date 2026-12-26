@@ -5,7 +5,8 @@ use forge_application::{default_data_dir, Forge, RunLeaseGuard};
 use forge_context::{assemble_context, ContextItem};
 use forge_domain::*;
 use forge_protocol::runtime::{SessionCreateParams, SessionPersistence};
-use forge_runtime::{PiRuntime, RuntimeOptions, ToolHandler};
+use forge_protocol::tools::ToolHandler;
+use forge_runtime::{PiRuntime, RuntimeOptions};
 use forge_store::AgentSessionRecord;
 use forge_tools::*;
 use forge_verification::VerificationOutcome;
@@ -451,12 +452,8 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
                 Some(environment.resources),
             ),
     );
-    let (runtime, pi_sdk_version) = start_runtime(
-        runtime_dir.clone(),
-        args.data_dir.clone(),
-        Arc::new(SharedGateway(gateway)),
-    )
-    .await?;
+    let (runtime, pi_sdk_version) =
+        start_runtime(runtime_dir.clone(), args.data_dir.clone(), gateway).await?;
 
     let invocation_id = format!("invocation-{}-gen{}", run.id, generation);
     let agent_model = agent_revision.as_ref().and_then(|rev| {
@@ -696,38 +693,33 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
     } else {
         args.prompt.clone()
     };
-    let mut events = runtime.subscribe();
-    let accepted = runtime
+    let mut events = runtime.subscribe_session(&session_id);
+    let mut failure_message = match runtime
         .prompt_with_images(&session_id, &invocation_id, &prompt_text, prompt_images)
         .await
-        .map_err(|e| e.to_string())?;
-    if !accepted.accepted {
-        return Err("runtime rejected prompt".into());
-    }
+    {
+        Ok(reply) if reply.accepted => None,
+        Ok(_) => Some("runtime rejected prompt".to_string()),
+        Err(err) => Some(err.to_string()),
+    };
 
-    let mut agent_failed = false;
     let mut cancelled = false;
     let mut assistant_text = String::new();
-    let mut failure_message: Option<String> = None;
-    loop {
+    while failure_message.is_none() {
         let event = tokio::select! {
             _ = tokio::time::sleep(std::time::Duration::from_millis(500)) => {
                 if heartbeat.as_ref().map(|h| h.lost()).unwrap_or(false) {
                     let _ = runtime.abort(&session_id).await;
                     failure_message = Some("lease lost; execution stopped".into());
-                    agent_failed = true;
                     break;
                 }
                 continue;
             }
             received = events.recv() => match received {
-                Ok(e) => e,
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
-                    eprintln!("[forge] dropped {n} events");
-                    continue;
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                    return Err("runtime event stream closed".into())
+                Some(event) => event,
+                None => {
+                    failure_message = Some("runtime event stream closed".into());
+                    break;
                 }
             },
         };
@@ -826,25 +818,25 @@ pub(crate) async fn cmd_run(args: Vec<String>) -> Result<i32, String> {
                 break;
             }
             "agent.failed" => {
-                let err = event_field(params, "error").to_string();
-                eprintln!("\n[forge] failed: {err}");
-                failure_message = Some(err);
-                agent_failed = true;
-                break;
+                failure_message = Some(event_field(params, "error").to_string());
             }
             _ => {}
         }
     }
 
+    let agent_failed = failure_message.is_some();
+    if let Some(err) = &failure_message {
+        eprintln!("\n[forge] failed: {err}");
+    }
     let _ = runtime.close_session(&session_id).await;
     runtime.stop().await;
 
     if let Some(cid) = &conversation_id {
-        let (status, text) = if agent_failed {
+        let (status, text) = if let Some(err) = failure_message {
             (
                 "failed",
                 if assistant_text.trim().is_empty() {
-                    failure_message.unwrap_or_else(|| "agent failed".into())
+                    err
                 } else {
                     assistant_text.clone()
                 },

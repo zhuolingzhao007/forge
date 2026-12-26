@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
-import type { AppState } from "../../store";
+import type { StoreCore } from "../../state/core";
+import type { EvolutionState } from "../../state/evolution";
 import { relativeTime } from "../../ui/format";
 import { Btn, Chip } from "../../ui/primitives";
 import {
@@ -11,7 +12,7 @@ import {
 } from "./labels";
 
 /** Evolution Center panel: AI analysis over historical runs and missions. */
-export function InsightsPanel(props: { state: AppState }) {
+export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "project"> }) {
   const s = props.state;
   const result = () => s.evolutionInsights();
   const appliedId = (index: number): string => s.evolutionInsightsApplied()[index] || "";

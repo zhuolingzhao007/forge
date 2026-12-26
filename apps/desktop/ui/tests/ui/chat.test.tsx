@@ -93,6 +93,34 @@ async function openPendingQuestion(question: Record<string, unknown>) {
 }
 
 describe("Chat composer interaction dock", () => {
+  test("switching projects clears the chat and reopening history follows the task project", async () => {
+    const project = { id: "proj-2", name: "Other", root: "/tmp/other" };
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT, project], runs: [RUN_ROW] },
+      routes: {
+        "/events": RUN_DETAIL,
+        "/pick_project": { path: project.root },
+        "/open_project": project,
+      },
+    });
+    const app = await openForge(mock);
+    await app.waitFor("id:task-open-thread-1");
+    await app.press("id:task-open-thread-1");
+    await app.waitUntil(() => mock.count("/events") === 1);
+    await app.press("id:settings-open");
+    await app.press("id:settings-switch-project");
+    await app.waitUntil(() => mock.count("/bootstrap") === 2);
+    await app.press("id:settings-close");
+    await waitText(app, "Other");
+    expect(mock.count("/settings")).toBe(0);
+    expect(textIncludes(app, "今天想让 Forge 做什么？")).toBe(true);
+
+    await app.press("id:task-open-thread-1");
+    await app.waitUntil(() => mock.count("/settings") === 1);
+    expect(mock.last("/settings")!.body.projectId).toBe(PROJECT.id);
+    expect(textIncludes(app, "今天想让 Forge 做什么？")).toBe(false);
+  });
+
   test("shows a pending ask_user question overlaid on the composer and posts the answer", async () => {
     const { app, mock } = await openPendingQuestion({
       id: "uq-1",

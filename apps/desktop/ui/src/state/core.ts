@@ -1,5 +1,6 @@
 import { signal } from "nsh";
 import { parseModelValue } from "../lib/models";
+import type { NavPage } from "../lib/navigation";
 import { groupTasks, mergeUnifiedTasks } from "../lib/tasks";
 import type { SettingsSectionId } from "../lib/settings";
 import type {
@@ -20,7 +21,6 @@ import type {
   ProviderInfo,
   QueuedFollowUp,
   Report,
-  RunDetail,
   RunMeta,
   RunPlan,
   RunRow,
@@ -31,7 +31,7 @@ import type {
   VerificationItem,
 } from "../types";
 
-export type NavPage = "chat" | "runs" | "team" | "verify" | "git" | "graph";
+export type { NavPage };
 
 export const DEFAULT_SETTINGS: UiSettings = {
   model: "auto",
@@ -96,7 +96,8 @@ export function createCore() {
   const legacyPiDir = signal("");
   const modelConfigError = signal<string | null>(null);
   const attachments = signal<ChatAttachment[]>([]);
-  const nav = signal<NavPage>("chat");
+  // Reselecting the current page refreshes its data without remounting it.
+  const nav = signal<NavPage>("chat", { equals: false });
   /** Right panels closed by the person, per page (absent = open). */
   const rightPanelClosed = signal<Record<string, boolean>>({});
   /** Right panel tab on chat/team: task cockpit or project file tree. */
@@ -143,7 +144,6 @@ export function createCore() {
   const missionTrace = signal<MissionTraceItem[]>([]);
   const missionConfirmMode = signal<"auto" | "key" | "strict">("auto");
   const missionAttemptTools = signal<Record<string, import("../types").UiTool[]>>({});
-  const missionAttemptToolsLoading = signal<Record<string, boolean>>({});
 
   let noticeTimer: number | undefined = undefined;
   const setNotice = (msg: string) => {
@@ -178,58 +178,9 @@ export function createCore() {
     });
   const unifiedTasks = () => mergeUnifiedTasks(filteredTasks(), missions());
 
-  /** Clears detail signals for the current run without touching the turn list. */
-  const clearRunDetail = (keepVerifyResult = false) => {
-    events.set([]);
-    toolCalls.set([]);
-    files.set([]);
-    report.set(null);
-    verification.set([]);
-    plan.set(null);
-    runMeta.set(null);
-    usage.set(null);
-    contextUsage.set(null);
-    if (!keepVerifyResult) verifyResult.set(null);
-  };
-
-  /** Clears the active run view shared by the chat and team views. */
-  const clearRunState = (keepVerifyResult = false) => {
-    currentRun.set(null);
-    live.set(null);
-    busy.set(false);
-    turns.set([]);
-    followUps.set([]);
-    clearRunDetail(keepVerifyResult);
-  };
-
-  const resetThread = () => {
-    selectedRun.set(null);
-    threadId.set(null);
-    currentPrompt.set("");
-    approvalPolicy.set(settings().defaultApprovalPolicy || "allow");
-    model.set(settings().model || "auto");
-    thinkingLevel.set(settings().thinkingLevel || "medium");
-    agent.set("auto");
-    clearRunState();
-  };
-
-  const applyDetail = (detail: RunDetail) => {
-    events.set(detail.events || []);
-    toolCalls.set(detail.toolCalls || []);
-    files.set(detail.files || []);
-    report.set(detail.report || null);
-    verification.set(detail.verification || []);
-    plan.set(detail.plan || null);
-    runMeta.set(detail.run || null);
-    usage.set(detail.usage || null);
-    contextUsage.set(detail.contextUsage || null);
-  };
-
   const toggleRightPanel = (page: string) => {
     rightPanelClosed.update((map) => ({ ...map, [page]: map[page] !== true }));
   };
-
-
 
   return {
     projects, runs, models, providers, settings, project, model, approvalPolicy, thinkingLevel, agent, draft, busy, currentRun, selectedRun,
@@ -240,9 +191,10 @@ export function createCore() {
     reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, taskAlerts, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
     pendingDelete, pendingDeleteMission, deleteBusy, deleteError,
-    missions, selectedMissionId, missionDetail, missionEvents, missionTrace, missionConfirmMode, missionAttemptTools, missionAttemptToolsLoading,
-    setNotice, anyBusy, modelSpec, filteredTasks, unifiedTasks, clearRunDetail, clearRunState, resetThread, applyDetail,
+    missions, selectedMissionId, missionDetail, missionEvents, missionTrace, missionConfirmMode, missionAttemptTools,
+    setNotice, anyBusy, modelSpec, filteredTasks, unifiedTasks,
   };
 }
 
 export type StoreCore = ReturnType<typeof createCore>;
+export type ProjectContext = Pick<StoreCore, "project" | "setNotice">;

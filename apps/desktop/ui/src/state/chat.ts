@@ -4,6 +4,7 @@ import { emptyTurn, fallbackBlocks, turnFromDetail } from "../lib/turns";
 import type { ChatAttachment, ChatTurn, LiveRun, Project, QueuedFollowUp, RunDetail, TaskRow } from "../types";
 import { approvalPolicyLabel } from "../ui/format";
 import type { StoreCore } from "./core";
+import { verifyRun } from "./verification";
 
 type ChatDeps = {
   clearAttachments: () => void;
@@ -26,7 +27,7 @@ type ThreadConfig = {
 export function createChat(core: StoreCore, deps: ChatDeps) {
   const {
     runs, projects, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, followUps, live,
-    activeRuns, liveRuns, attachments, nav, setNotice, taskAlerts, modelSpec, applyDetail, resetThread, clearRunDetail,
+    activeRuns, liveRuns, attachments, nav, setNotice, taskAlerts, modelSpec,
     pendingDelete, deleteBusy, deleteError, approvalPolicy,
     model, thinkingLevel, agent, settings, files, toolCalls, runMeta,
   } = core;
@@ -54,6 +55,38 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       saveQueueFor(queueThread, followUps());
     }
     queueThread = null;
+  };
+
+  const applyDetail = (detail: RunDetail | null) => {
+    core.events.set(detail?.events || []);
+    toolCalls.set(detail?.toolCalls || []);
+    files.set(detail?.files || []);
+    core.report.set(detail?.report || null);
+    core.verification.set(detail?.verification || []);
+    core.plan.set(detail?.plan || null);
+    runMeta.set(detail?.run || null);
+    core.usage.set(detail?.usage || null);
+    core.contextUsage.set(detail?.contextUsage || null);
+    if (!detail) core.verifyResult.set(null);
+  };
+
+  const resetChat = () => {
+    stashFollowUps();
+    viewSeq += 1;
+    selectedRun.set(null);
+    threadId.set(null);
+    currentPrompt.set("");
+    approvalPolicy.set(settings().defaultApprovalPolicy || "allow");
+    model.set(settings().model || "auto");
+    thinkingLevel.set(settings().thinkingLevel || "medium");
+    agent.set("auto");
+    currentRun.set(null);
+    live.set(null);
+    busy.set(false);
+    turns.set([]);
+    followUps.set([]);
+    applyDetail(null);
+    deps.clearAttachments();
   };
 
   const restoreQueue = (thread: string | null) => {
@@ -304,7 +337,6 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       const taskProjectId = latest.run?.projectId || group[0]?.projectId;
       const taskProject = projects().find((p) => p.id === taskProjectId);
       if (taskProject && taskProject.id !== project()?.id) deps.selectProject(taskProject);
-      if (view !== viewSeq) return;
       const latestId = runIds[runIds.length - 1];
       selectedRun.set(latestId);
       nav.set("chat");
@@ -379,7 +411,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       }
       setNotice("");
     } catch (err) {
-      setNotice("读取运行失败: " + String(err));
+      if (view === viewSeq) setNotice("读取运行失败: " + String(err));
     }
   };
 
@@ -408,7 +440,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     currentRun.set(null);
     live.set(null);
     setNotice("");
-    clearRunDetail();
+    applyDetail(null);
     turns.update((list) => [...list, emptyTurn(turnId, prompt, pendingAtts.map(attachmentMetaOf))]);
     try {
       const res = await api("/run", {
@@ -523,14 +555,11 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     const keepThinking = thinkingLevel();
     const keepAgent = agent();
     const keepPolicy = approvalPolicy();
-    stashFollowUps();
-    viewSeq += 1;
-    resetThread();
+    resetChat();
     model.set(keepModel);
     thinkingLevel.set(keepThinking);
     agent.set(keepAgent);
     approvalPolicy.set(keepPolicy);
-    deps.clearAttachments();
     draft.set("");
     nav.set("chat");
     const ok = await startTurn(prompt, [], undefined, context);
@@ -555,19 +584,15 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
 
   /** Runs L1 verification automatically after a chat turn that modified files. */
   async function autoVerifyRun(rid: string, workspace: string, turnId: string) {
+    const view = viewSeq;
     try {
-      const res = await api("/verify", { workspace, run_id: rid, level: "L1" });
-      const result = res.result || {};
-      const item = {
-        outcome: result.outcome || "inconclusive",
-        level: res.level || String(result.executed_level || "L1").toUpperCase(),
-        result,
-      };
+      const item = await verifyRun(workspace, rid, "L1");
       turns.update((list) => list.map((t) => (t.id === turnId || t.runId === rid ? { ...t, verification: item } : t)));
+      if (view !== viewSeq) return;
       const label = item.outcome === "passed" ? "通过" : item.outcome === "failed" ? "失败" : "未得出结论";
       setNotice(`自动验证 ${label}（${item.level}）`);
     } catch (err) {
-      setNotice("自动验证失败: " + String(err));
+      if (view === viewSeq) setNotice("自动验证失败: " + String(err));
     }
   }
 
@@ -592,7 +617,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     }
     draft.set("");
     const ok = await startTurn(prompt, pendingAtts, text || undefined, undefined, skillIds);
-    if (ok) deps.clearAttachments();
+    if (ok && attachments() === pendingAtts) deps.clearAttachments();
   }
 
   /** Queues a follow-up typed while the viewed task is running; an idle composer sends normally. */
@@ -639,10 +664,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   };
 
   const newTask = () => {
-    stashFollowUps();
-    viewSeq += 1;
-    resetThread();
-    deps.clearAttachments();
+    resetChat();
     draft.set("");
     nav.set("chat");
     setNotice("描述你要完成的任务，发送即可开始");
@@ -691,9 +713,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       followUpQueues.delete(task.id);
       threadConfigs.delete(task.id);
       if (wasSelected) {
-        stashFollowUps();
-        resetThread();
-        deps.clearAttachments();
+        resetChat();
         draft.set("");
         nav.set("chat");
       }
@@ -718,12 +738,15 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       setNotice("请等待当前任务完成后再压缩上下文");
       return;
     }
+    const view = viewSeq;
     setNotice("正在压缩上下文…");
     try {
       const res = await api("/thread/compact", { threadId: tid });
+      if (view !== viewSeq) return;
       const latest = selectedRun();
       if (latest) {
         const detail = (await api("/events", { run_id: latest })) as RunDetail;
+        if (view !== viewSeq || selectedRun() !== latest) return;
         const turn = turnFromDetail(detail, currentPrompt());
         turns.update((list) => {
           const copy = list.slice();
@@ -737,7 +760,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       const before = res.tokensBefore ? `（压缩前 ${res.tokensBefore} tokens）` : "";
       setNotice(`上下文已压缩${before}`);
     } catch (err) {
-      setNotice("压缩上下文失败: " + String(err));
+      if (view === viewSeq) setNotice("压缩上下文失败: " + String(err));
     }
   };
 
@@ -763,7 +786,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   return {
     loadRun, finishRun, send, retry, cancel, newTask, setApprovalPolicy, compactContext, resumeInterrupted,
     forkFromTurn,
-    queueFollowUp, removeFollowUp, stashFollowUps,
+    queueFollowUp, removeFollowUp, resetChat,
     askDeleteTask, cancelDeleteTask, confirmDeleteTask,
     viewVersion, finishSaveFailure,
   };

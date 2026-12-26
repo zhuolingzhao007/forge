@@ -1,12 +1,13 @@
 import { computed, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import type { AppState } from "../../store";
+import type { StoreCore } from "../../state/core";
+import type { EvolutionState } from "../../state/evolution";
 import { EVOLUTION_LEVELS, type EvolutionLevelId } from "../../lib/evolutionLevels";
 import { Btn, Chip, inputClass } from "../../ui/primitives";
 
 const PENDING = ["proposed", "candidate", "experimenting", "eligible", "awaiting_approval"];
 
-export function LevelOverview(props: { state: AppState }) {
+export function LevelOverview(props: { state: EvolutionState & Pick<StoreCore, "settings"> }) {
   const s = props.state;
   const providerModelDraft = signal("");
   const selectedLevel = computed<EvolutionLevelId | "all">(

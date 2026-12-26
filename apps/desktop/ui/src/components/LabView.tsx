@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
-import type { AppState } from "../store";
+import type { StoreCore } from "../state/core";
+import type { LabState } from "../state/lab";
 import { relativeTime } from "../ui/format";
 import { Btn, Chip } from "../ui/primitives";
 import { InlineNotice, SettingsPage } from "./settings/parts";
@@ -42,7 +43,7 @@ const nextStep = (candidate: { id: string; status: string }) => {
   }
 };
 
-export function LabView(props: { state: AppState }) {
+export function LabView(props: { state: LabState & Pick<StoreCore, "notice"> }) {
   const s = props.state;
   const activeRevision = (targetId: string) =>
     s.labActive().find((ptr) => ptr.target_id === targetId)?.active_revision;

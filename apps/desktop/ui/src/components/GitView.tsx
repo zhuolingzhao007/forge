@@ -1,7 +1,8 @@
-import { effect, Scroll, Text, View } from "nsh";
+import { Scroll, Text, View } from "nsh";
 import { Input } from "nsh/base";
 import { Icon } from "ui-native";
-import type { AppState } from "../store";
+import type { StoreCore } from "../state/core";
+import type { GitState } from "../state/git";
 import type { GitBranch, GitFileStatus } from "../types";
 import { diffLineClass, diffStats, parseDiffLines } from "../lib/diff";
 import { relativeTime } from "../ui/format";
@@ -55,7 +56,7 @@ function severityTone(sev: string): "danger" | "warning" | "accent" {
 }
 
 /** Project Git panel: changes, branches, commit history, diffs, stage/discard and remote sync. */
-export function GitView(props: { state: AppState }) {
+export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "notice" | "toggleRightPanel"> }) {
   const s = props.state;
   const files = () => (s.gitStatus() ? s.gitStatus()!.files : []);
   const stagedCount = () => files().filter((f) => f.staged).length;
@@ -73,14 +74,6 @@ export function GitView(props: { state: AppState }) {
     const track = st.upstream ? ` → ${st.upstream}` : "";
     return `${st.branch}${track} · ${stagedCount()} 已暂存 / ${files().length} 变更`;
   };
-  effect(() => {
-    if (s.nav() === "git") {
-      const pid = s.project() ? s.project()!.id : "";
-      // reload when the page opens or the project changes
-      pid;
-      void s.loadGitStatus();
-    }
-  });
 
   return (
     <PageView>

@@ -39,7 +39,6 @@ export function createMission(core: StoreCore) {
     attachments,
     missionConfirmMode,
     missionAttemptTools,
-    missionAttemptToolsLoading,
     pendingDeleteMission,
     deleteBusy,
     deleteError,
@@ -55,7 +54,7 @@ export function createMission(core: StoreCore) {
 
   let lastDetailSeq = 0;
   let refreshInFlight = false;
-  const missionViewSeq = () => lastDetailSeq;
+  const loadingAttempts = new Set<string>();
 
   const loadEvents = async (id: string, incremental = false) => {
     try {
@@ -324,8 +323,8 @@ export function createMission(core: StoreCore) {
   };
 
   const loadAttemptTools = async (attemptId: string) => {
-    if (!attemptId || missionAttemptTools()[attemptId] || missionAttemptToolsLoading()[attemptId]) return;
-    missionAttemptToolsLoading.update((m) => ({ ...m, [attemptId]: true }));
+    if (!attemptId || missionAttemptTools()[attemptId] || loadingAttempts.has(attemptId)) return;
+    loadingAttempts.add(attemptId);
     try {
       const res = await api("/mission/attempt/tools", {
         missionId: selectedMissionId() || "",
@@ -347,7 +346,7 @@ export function createMission(core: StoreCore) {
     } catch {
       // best effort
     } finally {
-      missionAttemptToolsLoading.update((m) => ({ ...m, [attemptId]: false }));
+      loadingAttempts.delete(attemptId);
     }
   };
 
@@ -466,7 +465,6 @@ export function createMission(core: StoreCore) {
   };
 
   return {
-    missionTrace,
     refreshMissions,
     createMission,
     createMissionFromPlan,
@@ -476,11 +474,11 @@ export function createMission(core: StoreCore) {
     pauseMission,
     resumeMission,
     cancelMission,
-    sendMessage,
+    sendMissionMessage: sendMessage,
     answerInbox,
     answerPlanChange,
-    setConfirmMode,
-    loadAttemptTools,
+    setMissionConfirmMode: setConfirmMode,
+    loadMissionAttemptTools: loadAttemptTools,
     steerAttempt,
     takeoverAttempt,
     handbackAttempt,
@@ -489,7 +487,6 @@ export function createMission(core: StoreCore) {
     forkMission,
     adoptFork,
     newMission,
-    missionViewSeq,
     syncSideApprovalPanel,
     askDeleteMission,
     cancelDeleteMission,

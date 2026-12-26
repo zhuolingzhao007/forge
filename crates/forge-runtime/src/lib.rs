@@ -2,10 +2,12 @@ mod agent_config;
 mod client;
 pub mod mock;
 mod process;
+pub mod session;
 
 pub use agent_config::{ensure_agent_config, import_legacy_config, legacy_pi_agent_dir, provider_env_var};
 pub use client::{ClientError, RpcClient, SessionEventStream};
-pub use process::{PiRuntime, RuntimeOptions, ToolHandler};
+pub use forge_protocol::tools::ToolHandler;
+pub use process::{PiRuntime, RuntimeOptions};
 
 use forge_protocol::rpc::PROTOCOL_VERSION;
 use forge_protocol::runtime::{

@@ -1,5 +1,11 @@
+use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+#[async_trait]
+pub trait ToolHandler: Send + Sync {
+    async fn execute(&self, params: ToolExecuteParams) -> ToolExecuteResult;
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -18,14 +18,14 @@ fn param_str<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-fn param_project_id(params: &Value) -> Option<String> {
+pub(crate) fn param_project_id(params: &Value) -> Option<String> {
     param_str(params, "project_id")
         .or_else(|| param_str(params, "projectId"))
         .map(str::to_string)
 }
 
 /// True only when caller explicitly requested project view filtering.
-fn project_view_id(params: &Value) -> Option<Option<String>> {
+pub(crate) fn project_view_id(params: &Value) -> Option<Option<String>> {
     if param_str(params, "view_scope") == Some("project") {
         Some(param_project_id(params))
     } else {
@@ -307,7 +307,7 @@ mod tests {
             )
             .unwrap();
         let promoted: Value = serde_json::from_str(
-            &crate::engineering::handle(
+            &crate::engineering::evolution::handle(
                 "/evolution/promote",
                 &json!({
                     "proposal_id": proposal.id.as_str(),
@@ -328,7 +328,7 @@ mod tests {
             .join("project_skills/p1/scope-skill/SKILL.md")
             .is_file());
         let list_p1: Value = serde_json::from_str(
-            &crate::engineering::handle(
+            &crate::engineering::evolution::handle(
                 "/evolution/proposals",
                 &json!({"view_scope": "project", "project_id": "p1"}),
                 &data,
@@ -338,7 +338,7 @@ mod tests {
         .unwrap();
         assert_eq!(list_p1["proposals"].as_array().unwrap().len(), 1);
         let list_p2: Value = serde_json::from_str(
-            &crate::engineering::handle(
+            &crate::engineering::evolution::handle(
                 "/evolution/proposals",
                 &json!({"view_scope": "project", "project_id": "p2"}),
                 &data,
@@ -348,7 +348,7 @@ mod tests {
         .unwrap();
         assert_eq!(list_p2["proposals"].as_array().unwrap().len(), 0);
         let active_p1: Value = serde_json::from_str(
-            &crate::engineering::handle(
+            &crate::engineering::evolution::handle(
                 "/evolution/active",
                 &json!({"view_scope": "project", "project_id": "p1"}),
                 &data,
@@ -358,7 +358,7 @@ mod tests {
         .unwrap();
         assert_eq!(active_p1["active"].as_array().unwrap().len(), 1);
         assert_eq!(active_p1["active"][0]["scope_kind"], "project");
-        crate::engineering::handle(
+        crate::engineering::evolution::handle(
             "/evolution/rollback",
             &json!({"target_kind": "skill", "target_id": "scope-skill", "project_id": "p1"}),
             &data,
@@ -443,7 +443,7 @@ mod tests {
         .unwrap();
         assert_eq!(gout["created"].as_array().unwrap().len(), 1);
         let pa: Value = serde_json::from_str(
-            &crate::engineering::handle(
+            &crate::engineering::evolution::handle(
                 "/evolution/proposals",
                 &json!({"view_scope": "project", "project_id": proj1.id.as_str()}),
                 &data,
@@ -466,7 +466,7 @@ mod tests {
         .unwrap();
         assert_eq!(extra["created"].as_array().unwrap().len(), 1);
         let p2_view: Value = serde_json::from_str(
-            &crate::engineering::handle(
+            &crate::engineering::evolution::handle(
                 "/evolution/proposals",
                 &json!({"view_scope": "project", "project_id": proj2.id.as_str()}),
                 &data,
@@ -489,7 +489,7 @@ mod tests {
             "全局提案应在本项目视图可见: {p2_titles:?}"
         );
         let all: Value = serde_json::from_str(
-            &crate::engineering::handle(
+            &crate::engineering::evolution::handle(
                 "/evolution/proposals",
                 &json!({"view_scope": "all"}),
                 &data,

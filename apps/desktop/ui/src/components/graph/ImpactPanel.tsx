@@ -1,11 +1,16 @@
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
-import type { AppState } from "../../store";
+import type { FilesState } from "../../state/files";
+import type { GraphState } from "../../state/graph";
 import type { GraphContextItem } from "../../types";
 import { Btn, Chip, FormSelect } from "../../ui/primitives";
 
 /** Impact tab: transitive affected files and related tests for the selected symbol. */
-export function ImpactPanel(props: { s: AppState; item: () => GraphContextItem }) {
+export function ImpactPanel(props: {
+  s: Pick<GraphState, "graphBusy" | "graphDepth" | "graphImpact" | "runGraphImpact" | "setGraphDepth">
+    & Pick<FilesState, "openFileReview">;
+  item: () => GraphContextItem;
+}) {
   const s = props.s;
   const report = () => s.graphImpact()?.report || null;
   const files = () => report()?.affected_files || [];

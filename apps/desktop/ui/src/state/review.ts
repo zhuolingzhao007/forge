@@ -146,6 +146,32 @@ export function createReview(core: StoreCore) {
     }
   };
 
+  const undoRun = async (runId: string, path?: string) => {
+    try {
+      const res = await api("/run/undo", path ? { runId, paths: [path] } : { runId });
+      const restored = Number(res.restored || 0);
+      const removed = Number(res.removed || 0);
+      turns.update((list) =>
+        list.map((t) =>
+          t.runId === runId
+            ? path
+              ? {
+                  ...t,
+                  changes: t.changes.filter((c) => c.path !== path),
+                  files: t.files.filter((f) => f.path !== path),
+                }
+              : { ...t, changes: [], files: [] }
+            : t,
+        ),
+      );
+      const detail = `恢复 ${restored} 个文件${removed > 0 ? `，删除 ${removed} 个新文件` : ""}`;
+      resetReviews();
+      setNotice(path ? `已撤销 ${path} 的修改（${detail}）` : `已撤销本轮修改（${detail}）`);
+    } catch (err) {
+      setNotice("撤销失败: " + String(err));
+    }
+  };
+
   const resetReviews = () => {
     seqByKey.clear();
     hunkReviews.set({});
@@ -156,7 +182,7 @@ export function createReview(core: StoreCore) {
   return {
     hunkReviews, runSteps, runStepsBusy,
     loadRunHunks, hunkStateFor, revertRunHunk,
-    loadRunSteps, rollbackRunStep, resetReviews,
+    loadRunSteps, rollbackRunStep, undoRun, resetReviews,
   };
 }
 

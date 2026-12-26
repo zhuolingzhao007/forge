@@ -3,9 +3,8 @@ use async_trait::async_trait;
 use forge_application::default_data_dir;
 use forge_context::SkillRegistry;
 use forge_domain::*;
-use forge_protocol::tools::*;
-use forge_runtime::{model_ref, ToolHandler};
-use forge_tools::{ApprovalGate, ApprovalRequest, ToolGateway, WritePolicy};
+use forge_runtime::model_ref;
+use forge_tools::{ApprovalGate, ApprovalRequest, WritePolicy};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -416,15 +415,6 @@ impl ApprovalGate for CliApprovalGate {
         })
         .await
         .unwrap_or(false)
-    }
-}
-
-pub(crate) struct SharedGateway(pub(crate) Arc<ToolGateway>);
-
-#[async_trait]
-impl ToolHandler for SharedGateway {
-    async fn execute(&self, params: ToolExecuteParams) -> ToolExecuteResult {
-        self.0.execute(params).await
     }
 }
 

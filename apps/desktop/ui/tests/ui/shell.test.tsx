@@ -60,6 +60,37 @@ async function openShell(routes: Record<string, any> = {}, bootstrap: Record<str
 }
 
 describe("App shell and navigation", () => {
+  test("cancel preserves graph state and switching projects resets the query and reloads symbols", async () => {
+    const first = { id: "a", name: "Alpha", root: "/tmp/alpha" };
+    const second = { id: "b", name: "Beta", root: "/tmp/beta" };
+    const symbol = { kind: "class", path: "app.ts", line: 7 };
+    const { app, mock } = await openShell({
+      "/graph/search": ({ workspace }: { workspace: string }) => ({
+        symbols: [{ ...symbol, name: workspace === first.root ? first.name : second.name }],
+      }),
+      "/pick_project": { path: null },
+      "/open_project": second,
+    }, { projects: [first, second] });
+    await app.press("id:nav-graph");
+    await app.waitFor("id:graph-symbol-Alpha-7");
+    expect(mock.count("/graph/search")).toBe(1);
+    await app.type("id:graph-search", "Alpha");
+    await app.press("id:settings-open");
+    await app.press("id:settings-switch-project");
+    await app.waitUntil(() => mock.count("/pick_project") === 1);
+    await app.press("id:settings-close");
+    expect(app.value("id:graph-search")).toBe("Alpha");
+
+    mock.set("/pick_project", { path: second.root });
+    await app.press("id:settings-open");
+    await app.press("id:settings-switch-project");
+    await app.waitUntil(() => mock.last("/graph/search")?.body.workspace === second.root);
+    await app.press("id:settings-close");
+    await app.waitFor("id:graph-symbol-Beta-7");
+    expect(app.value("id:graph-search")).toBe("");
+    expect(app.shows("id:graph-symbol-Alpha-7")).toBe(false);
+  });
+
   test("renders the workbench with sidebar groups and chat empty state", async () => {
     const { mock, app } = await openShell();
     expect(textIncludes(app, "Forge")).toBe(true);
@@ -129,6 +160,46 @@ describe("App shell and navigation", () => {
 });
 
 describe("Settings dialog", () => {
+  test("Fabric uses the selected layer for both the displayed diff and the write", async () => {
+    const layers = ["a", "b"].map((id) => ({ id, base_snapshot: "base", status: "active", revision: 1 }));
+    const diff = (index: number) => ({ layer: layers[index], diff: { fingerprint: layers[index].id, changes: [] } });
+    const { app, mock } = await openShell({
+      "/fabric/layers": { layers },
+      "/fabric/layer/diff": ({ layer_id }: { layer_id: string }) => diff(layer_id === "a" ? 0 : 1),
+    });
+    await app.press("id:settings-open");
+    await app.press("id:settings-tab-fabric");
+    await app.waitFor("id:fabric-layer-a");
+    await app.press("id:fabric-layer-a");
+    await waitText(app, "fingerprint a");
+    await app.press("id:fabric-layer-b");
+    await waitText(app, "fingerprint b");
+    await app.type("id:fabric-layer-content", "notes");
+    expect(textIncludes(app, "fingerprint a")).toBe(false);
+    await app.press("id:fabric-layer-write");
+    await app.waitUntil(() => mock.count("/fabric/layer/write") === 1);
+    expect(mock.last("/fabric/layer/write")!.body.layer_id).toBe("b");
+  });
+
+  test("switching sections disposes local forms and reloads only the active page", async () => {
+    const { mock, app } = await openShell();
+    await app.press("id:sidebar-mcp");
+    await app.waitFor("id:mcp-add");
+    await app.waitUntil(() => mock.count("/mcp/servers") === 1);
+    await app.press("id:mcp-add");
+    await app.waitFor("id:mcp-form-save");
+
+    await app.press("id:settings-tab-team");
+    await app.waitFor("id:team-goto-models");
+    expect(app.shows("id:mcp-form-save")).toBe(false);
+    expect(mock.count("/mcp/servers")).toBe(1);
+
+    await app.press("id:settings-tab-mcp");
+    await app.waitFor("id:mcp-add");
+    await app.waitUntil(() => mock.count("/mcp/servers") === 2);
+    expect(app.shows("id:mcp-form-save")).toBe(false);
+  });
+
   test("opens on general, lazy-loads data sections on demand and closes", async () => {
     const { mock, app } = await openShell();
     await app.press("id:settings-open");

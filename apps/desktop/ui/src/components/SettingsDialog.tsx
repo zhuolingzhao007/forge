@@ -1,8 +1,9 @@
-import { effect, keymap, Scroll, signal, Text, View } from "nsh";
+import { keymap, Scroll, signal, Text, View } from "nsh";
 import { Dialog, Input } from "nsh/base";
 import { Icon } from "ui-native";
-import { filterSettingsSections, groupSettingsSections } from "../lib/settings";
+import { filterSettingsSections, groupSettingsSections, type SettingsSectionId } from "../lib/settings";
 import type { AppState } from "../store";
+import { PageOutlet, type Page } from "../ui/PageOutlet";
 import { Btn, IconBtn, inputClass } from "../ui/primitives";
 import { CostView } from "./CostView";
 import { EvolutionView } from "./EvolutionView";
@@ -21,6 +22,25 @@ import { SkillsView } from "./SkillsView";
 export function SettingsDialog(props: { state: AppState }) {
   const s = props.state;
   const navQuery = signal("");
+  const pages: Record<SettingsSectionId, Page> = {
+    general: { render: () => <GeneralTab s={s} /> },
+    models: { render: () => <ModelsTab s={s} /> },
+    permissions: { render: () => <PermissionsTab s={s} />, load: s.loadApprovalOverview },
+    team: { render: () => <TeamTab s={s} /> },
+    mcp: { render: () => <McpTab s={s} />, load: s.loadMcpServers },
+    skills: { render: () => <SkillsView state={s} />, load: s.loadSkills },
+    memory: { render: () => <KnowledgeView state={s} />, load: s.loadKnowledge },
+    context: { render: () => <ContextTab s={s} />, load: s.loadContextIndexStats },
+    evolution: {
+      render: () => <EvolutionView state={s} />,
+      load: s.loadEvolution,
+      reloadOn: () => s.evolutionViewScope() === "project" ? s.project()?.id : "all",
+    },
+    lab: { render: () => <LabView state={s} />, load: s.loadLab },
+    fabric: { render: () => <FabricView state={s} />, load: s.loadFabric, reloadOn: s.project },
+    cost: { render: () => <CostView state={s} />, load: s.refreshObservability },
+    data: { render: () => <DataTab s={s} />, load: s.loadSystemInfo },
+  };
 
   // SettingsDialog stays mounted in App.tsx, so Cmd+, / Ctrl+, works even while closed.
   // Bound in component body with scope:"app" (per nsh keymap docs, window-scoped bindings need window focus).
@@ -34,26 +54,6 @@ export function SettingsDialog(props: { state: AppState }) {
     s.clearSettingsSaveError();
     s.settingsOpen.set(false);
   };
-
-  // Lazy per-section data loading whenever a data-backed section becomes visible.
-  effect(() => {
-    if (!s.settingsOpen()) return;
-    const sec = s.settingsSection();
-    // Defer signal-writing async loads outside the effect graph run.
-    setTimeout(() => {
-      if (!s.settingsOpen() || s.settingsSection() !== sec) return;
-      if (sec === "mcp") void s.loadMcpServers();
-      else if (sec === "permissions") void s.loadApprovalOverview();
-      else if (sec === "context") void s.loadContextIndexStats();
-      else if (sec === "data") void s.loadSystemInfo();
-      else if (sec === "skills") void s.loadSkills();
-      else if (sec === "memory") void s.loadKnowledge();
-      else if (sec === "cost") void s.refreshObservability();
-      else if (sec === "evolution") void s.loadEvolution();
-      else if (sec === "lab") void s.loadLab();
-      else if (sec === "fabric") void s.loadFabric();
-    }, 0);
-  });
 
   return (
     <Dialog
@@ -149,19 +149,7 @@ export function SettingsDialog(props: { state: AppState }) {
             </View>
 
             <View class="flex-1" style={{ minWidth: 0, minHeight: 0 }}>
-              <If when={s.settingsSection() === "general"}><GeneralTab s={s} /></If>
-              <If when={s.settingsSection() === "models"}><ModelsTab s={s} /></If>
-              <If when={s.settingsSection() === "permissions"}><PermissionsTab s={s} /></If>
-              <If when={s.settingsSection() === "context"}><ContextTab s={s} /></If>
-              <If when={s.settingsSection() === "mcp"}><McpTab s={s} /></If>
-              <If when={s.settingsSection() === "team"}><TeamTab s={s} /></If>
-              <If when={s.settingsSection() === "data"}><DataTab s={s} /></If>
-              <If when={s.settingsSection() === "skills"}><SkillsView state={s} /></If>
-              <If when={s.settingsSection() === "memory"}><KnowledgeView state={s} /></If>
-              <If when={s.settingsSection() === "cost"}><CostView state={s} /></If>
-              <If when={s.settingsSection() === "evolution"}><EvolutionView state={s} /></If>
-              <If when={s.settingsSection() === "lab"}><LabView state={s} /></If>
-              <If when={s.settingsSection() === "fabric"}><FabricView state={s} /></If>
+              <PageOutlet active={s.settingsSection} pages={pages} visible={s.settingsOpen} />
             </View>
           </View>
         </View>

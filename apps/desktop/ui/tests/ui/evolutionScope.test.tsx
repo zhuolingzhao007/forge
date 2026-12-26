@@ -100,7 +100,7 @@ describe("Evolution Center project binding", () => {
     await waitText(app, "Alpha 经验");
     expect(textIncludes(app, "Beta 经验")).toBe(false);
     const listCalls = mock.calls.filter((c) => c.route === "/evolution/proposals");
-    expect(listCalls.length).toBeGreaterThan(0);
+    expect(listCalls.length).toBe(1);
     expect(listCalls[listCalls.length - 1].body.view_scope).toBe("project");
     expect(listCalls[listCalls.length - 1].body.project_id).toBe("p1");
 

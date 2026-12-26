@@ -1,11 +1,11 @@
 import { signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import type { AppState } from "../../store";
+import type { EvolutionState } from "../../state/evolution";
 import type { EvolutionProposal } from "../../types";
 import { bestComparisonForProposal } from "../../lib/evolutionLevels";
 import { Btn, Chip, inputClass } from "../../ui/primitives";
 
-export function ReplayExperimentBox(props: { state: AppState; proposal: () => EvolutionProposal }) {
+export function ReplayExperimentBox(props: { state: EvolutionState; proposal: () => EvolutionProposal }) {
   const s = props.state;
   const fixtureDir = signal("");
   const reps = signal(1);

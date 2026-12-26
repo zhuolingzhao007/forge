@@ -1,10 +1,11 @@
 import { Text, View } from "nsh";
-import type { AppState } from "../../store";
+import type { FilesState } from "../../state/files";
+import type { GraphState } from "../../state/graph";
 import type { GraphContextItem, GraphReference } from "../../types";
 import { Btn, Chip } from "../../ui/primitives";
 
 function RefSection(props: {
-  s: AppState;
+  s: Pick<FilesState, "openFileReview">;
   title: string;
   empty: string;
   refs: () => GraphReference[];
@@ -45,7 +46,10 @@ function RefSection(props: {
 }
 
 /** Symbol detail tab: definition excerpt, same-file related symbols, references, tests and imports. */
-export function ContextPanel(props: { s: AppState; item: () => GraphContextItem }) {
+export function ContextPanel(props: {
+  s: Pick<GraphState, "selectGraphSymbol"> & Pick<FilesState, "openFileReview">;
+  item: () => GraphContextItem;
+}) {
   const s = props.s;
   const item = () => props.item();
   const defLines = () => {

@@ -129,11 +129,11 @@ function normalizeContextStats(raw: unknown): ContextIndexStats | null {
 }
 
 /** Bootstrap, persisted preferences, model catalogue and project switching. */
-export function createSettings(core: StoreCore, deps: { clearAttachments: () => void }) {
+export function createSettings(core: StoreCore, deps: { resetProjectState: () => void }) {
   const {
     projects, runs, models, providers, settings, project, model, thinkingLevel, dataDir, appVersion, piDir, legacyPiDir,
     modelConfigError, backendOk, live, activeRuns, liveRuns, currentRun, turns, threadId, busy,
-    onboardingOpen, setNotice, resetThread, missionConfirmMode, approvalPolicy,
+    onboardingOpen, setNotice, missionConfirmMode, approvalPolicy,
   } = core;
   const mcpServers = signal<McpServerInfo[]>([]);
   const mcpError = signal("");
@@ -573,11 +573,14 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
     model.set(value);
   };
 
+  const activateProject = (p: Project) => {
+    deps.resetProjectState();
+    project.set(p);
+  };
+
   const selectProject = (p: Project) => {
     if (project()?.id === p.id) return;
-    project.set(p);
-    resetThread();
-    deps.clearAttachments();
+    activateProject(p);
     void saveSettings({ projectId: p.id });
     setNotice("");
   };
@@ -587,9 +590,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
       const picked = await api("/pick_project");
       if (!picked.path) return;
       const p = (await api("/open_project", { path: picked.path })) as Project;
-      project.set(p);
-      resetThread();
-      deps.clearAttachments();
+      activateProject(p);
       await refreshBootstrap();
       setNotice(`已打开项目 ${p.name}`);
     } catch (err) {

@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) use forge_runtime::session::TokenUsage;
 
 // ---------------------------------------------------------------------------
 // Live run state
@@ -82,31 +83,12 @@ impl LiveSegment {
     }
 }
 
-#[derive(Clone, Default)]
-pub(crate) struct TokenUsage {
-    pub(crate) input: u64,
-    pub(crate) output: u64,
-    pub(crate) cache_read: u64,
-    pub(crate) cache_write: u64,
-    pub(crate) total: u64,
-    pub(crate) cost_usd: f64,
-}
-
-impl TokenUsage {
-    pub(crate) fn total_tokens(&self) -> u64 {
-        if self.total > 0 {
-            self.total
-        } else {
-            self.input + self.output + self.cache_read + self.cache_write
-        }
-    }
-    pub(crate) fn json(&self) -> Value {
-        json!({
-            "input": self.input, "output": self.output,
-            "cacheRead": self.cache_read, "cacheWrite": self.cache_write,
-            "total": self.total_tokens(), "costUsd": self.cost_usd,
-        })
-    }
+pub(crate) fn usage_json(usage: &TokenUsage) -> Value {
+    json!({
+        "input": usage.input, "output": usage.output,
+        "cacheRead": usage.cache_read, "cacheWrite": usage.cache_write,
+        "total": usage.total_tokens(), "costUsd": usage.cost_usd,
+    })
 }
 
 #[allow(dead_code)]
@@ -119,26 +101,6 @@ pub(crate) fn usage_from_value(v: &Value) -> TokenUsage {
         total: read_u64(v, "total"),
         cost_usd: v.get("costUsd").and_then(|x| x.as_f64()).unwrap_or(0.0),
     }
-}
-
-/// Folds one `agent.usage` event payload into a running total.
-pub(crate) fn accumulate_usage(usage: &mut TokenUsage, params: &Value) {
-    let Some(u) = params.get("usage") else { return };
-    let input = read_u64(u, "input");
-    let output = read_u64(u, "output");
-    let cache_read = read_u64(u, "cacheRead");
-    let cache_write = read_u64(u, "cacheWrite");
-    let total = read_u64(u, "totalTokens");
-    let cost = u
-        .get("cost")
-        .map(|c| c.get("total").map(|t| t.as_f64().unwrap_or(0.0)).unwrap_or_else(|| c.as_f64().unwrap_or(0.0)))
-        .unwrap_or(0.0);
-    usage.input += input;
-    usage.output += output;
-    usage.cache_read += cache_read;
-    usage.cache_write += cache_write;
-    usage.total += if total > 0 { total } else { input + output + cache_read + cache_write };
-    usage.cost_usd += cost;
 }
 
 #[derive(Clone)]
@@ -312,7 +274,7 @@ impl LiveRun {
             "segments": self.segments_json(),
             "tools": self.tools.iter().map(|t| t.json()).collect::<Vec<_>>(),
             "error": self.error,
-            "usage": self.usage.json(),
+            "usage": usage_json(&self.usage),
             "contextUsage": self.context_usage,
             "model": self.model,
             "sessionId": self.session_id,

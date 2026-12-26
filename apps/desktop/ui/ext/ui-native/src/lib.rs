@@ -921,14 +921,10 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             }
             result.map(|value| value.to_string())
         }
-        other if other.starts_with("/evolution/code/") => {
-            let forge = forge_for(&data_dir)?;
-            evolution_code::dispatch_code_route(&forge, other, &params)
-                .map(|v| v.to_string())
-        }
-        other if other.starts_with("/fabric/") || other.starts_with("/graph/") || other.starts_with("/evolution/") || other.starts_with("/lab/") => {
-            engineering::handle(other, &params, &data_dir)
-        }
+        other if other.starts_with("/fabric/") => engineering::fabric::handle(other, &params, &data_dir),
+        other if other.starts_with("/graph/") => engineering::graph::handle(other, &params, &data_dir),
+        other if other.starts_with("/evolution/") => engineering::evolution::handle(other, &params, &data_dir),
+        other if other.starts_with("/lab/") => engineering::lab::handle(other, &params, &data_dir),
         other if other.starts_with("/git/") => git::handle(other, &params, &data_dir),
         other => Err(format!("unknown route: {other}")),
     }

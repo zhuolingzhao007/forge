@@ -1,6 +1,6 @@
 import { computed, Text, View } from "nsh";
 import type { JSX } from "nsh";
-import type { AppState } from "../../store";
+import type { EvolutionState } from "../../state/evolution";
 import { relativeTime } from "../../ui/format";
 import { Btn, Chip } from "../../ui/primitives";
 import {
@@ -30,7 +30,7 @@ function DetailSection(props: { title: string; extra?: () => string; children?: 
 }
 
 /** Inline proposal detail (full draft, experiment evidence, effectiveness and metadata) for Settings. */
-export function ProposalDetailContent(props: { state: AppState; onClose?: () => void }) {
+export function ProposalDetailContent(props: { state: EvolutionState; onClose?: () => void }) {
   const s = props.state;
   const selected = computed(() => s.proposals().find((p) => p.id === s.evolutionSelectedId()) || null);
   const experiments = computed(() =>

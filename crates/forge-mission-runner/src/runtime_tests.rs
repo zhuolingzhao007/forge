@@ -4,7 +4,7 @@ use std::time::Duration;
 use forge_protocol::runtime::ModelRef;
 use forge_runtime::{PiRuntime, RuntimeOptions};
 
-use crate::runtime::{run_prompt_turn_with_failover, SessionSpec};
+use crate::runtime::{run_prompt_turn_with_failover, LoopControl, SessionSpec};
 
 #[tokio::test]
 async fn failover_switches_model_after_429_and_completes_on_fallback() {
@@ -19,7 +19,7 @@ async fn failover_switches_model_after_429_and_completes_on_fallback() {
     std::env::set_var("FORGE_FAILOVER_LOG", &log_file);
 
     // Fake Pi runtime: remembers model per sessionId. If model == primary -> agent.failed 429.
-    // Otherwise -> emit a tool.execute write_file call and agent.completed!
+    // The backup emits a stale delta followed by usage and the actual reply.
     let js = r#"
 const fs = require('fs');
 const readline = require('readline');
@@ -47,10 +47,17 @@ rl.on('line', async (line) => {
         if (model.id === 'primary-429') {
           send({ jsonrpc: '2.0', method: 'agent.failed', params: { sessionId: p.sessionId, invocationId: p.invocationId, error: '429 WorkBuddy AI: usage exceeds frequency limit' } });
         } else {
-          send({ jsonrpc: '2.0', method: 'agent.textDelta', params: { sessionId: p.sessionId, invocationId: p.invocationId, text: 'ok from ' + model.id } });
+          const ids = { sessionId: p.sessionId, invocationId: p.invocationId };
+          send({ jsonrpc: '2.0', method: 'agent.textDelta', params: { ...ids, invocationId: 'stale', text: 'ignore' } });
+          send({ jsonrpc: '2.0', method: 'agent.usage', params: { ...ids, usage: { input: 5, output: 2.5, cacheRead: 1, cost: { total: 0.25 } } } });
+          send({ jsonrpc: '2.0', method: 'agent.textDelta', params: { ...ids, text: 'ok from ' + model.id } });
           send({ jsonrpc: '2.0', method: 'agent.completed', params: { sessionId: p.sessionId, invocationId: p.invocationId } });
         }
       }, 20);
+    } else if (m.method === 'session.close' || m.method === 'session.abort') {
+      if (m.method === 'session.close') models.delete(m.params.sessionId);
+      fs.appendFileSync(logFile, m.method + ':' + m.params.sessionId + '\n');
+      send({ jsonrpc: '2.0', id: m.id, result: {} });
     } else {
       send({ jsonrpc: '2.0', id: m.id, result: {} });
     }
@@ -120,8 +127,17 @@ rl.on('line', async (line) => {
         "go",
         vec![],
         Duration::from_secs(10),
-        false,
-        |_, _, _| crate::runtime::LoopControl::Continue,
+        true,
+        |method, _, state| {
+            if method == "agent.usage" {
+                assert_eq!(state.usage.total, 0);
+            }
+            if method == "agent.textDelta" {
+                assert!(state.text.is_empty());
+                assert_eq!(state.usage.total_tokens(), 8);
+            }
+            LoopControl::Continue
+        },
         |_| None,
         |_| Vec::new(),
         move |m, err| {
@@ -132,11 +148,40 @@ rl.on('line', async (line) => {
     .expect("fallback model should succeed after primary 429");
 
     assert_eq!(ok.text, "ok from backup-ok");
+    assert_eq!(ok.usage.cost_usd, 0.25);
     assert_eq!(failovers.lock().unwrap().as_slice(), ["backup-ok:429"]);
 
-    let log = std::fs::read_to_string(&log_file).unwrap_or_default();
-    assert!(log.contains("create:s-b:primary-429"), "log: {log}");
-    assert!(log.contains("create:s-b:backup-ok"), "log: {log}");
+    // Reuse the successful fallback. A desktop callback can stop before default handling.
+    let warm = forge_runtime::session::run_prompt_turn(
+        &runtime,
+        "s-b",
+        None,
+        "inv-warm",
+        "go",
+        vec![],
+        Duration::from_secs(10),
+        None,
+        false,
+        |method, params, _| {
+            if method == "agent.textDelta" {
+                assert_eq!(params["text"], "ok from backup-ok");
+                return LoopControl::Break;
+            }
+            LoopControl::Continue
+        },
+        |_| None,
+        |_| Vec::new(),
+    )
+    .await
+    .unwrap();
+    assert!(warm.text.is_empty());
+    assert_eq!(warm.usage.total_tokens(), 8);
+    let log = std::fs::read_to_string(&log_file).unwrap();
+    assert_eq!(log.lines().collect::<Vec<_>>(), [
+        "create:s-a:primary-429", "session.abort:s-a", "session.close:s-a",
+        "create:s-b:primary-429", "session.abort:s-b", "session.close:s-b",
+        "create:s-b:backup-ok", "session.close:s-b",
+    ]);
 
     runtime.stop().await;
     let _ = std::fs::remove_dir_all(&base);

@@ -4,8 +4,7 @@ use forge_environment::{
     shared_cache_violation, validate_command, ProcessError, ProcessSpec, ProcessSupervisor,
     ProjectConfig, ReferenceRegistry, ResourceCoordinator,
 };
-use forge_protocol::tools::{ToolExecuteParams, ToolExecuteResult};
-use forge_runtime::ToolHandler;
+use forge_protocol::tools::{ToolExecuteParams, ToolExecuteResult, ToolHandler};
 use forge_store::{Storage, ToolCallRecord};
 use serde::Deserialize;
 use serde_json::{json, Value};

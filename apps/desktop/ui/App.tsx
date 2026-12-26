@@ -1,6 +1,7 @@
 import { mount, View } from "nsh";
 import { Window } from "nsh/desktop";
-import { createAppState } from "./src/store";
+import { createAppState, type NavPage } from "./src/store";
+import { PageOutlet, type Page } from "./src/ui/PageOutlet";
 import { TopBar } from "./src/components/TopBar";
 import { Sidebar } from "./src/components/Sidebar";
 import { ChatPanel } from "./src/components/chat/ChatPanel";
@@ -18,17 +19,20 @@ import { RightPanelHost } from "./src/components/rightpanel/RightPanelHost";
 
 function App() {
   const state = createAppState();
+  const pages: Record<NavPage, Page> = {
+    chat: { render: () => <ChatPanel state={state} /> },
+    runs: { render: () => <RunsView state={state} /> },
+    team: { render: () => <MissionView state={state} /> },
+    verify: { render: () => <VerifyView state={state} /> },
+    git: { render: () => <GitView state={state} />, load: state.loadGitStatus, reloadOn: state.project },
+    graph: { render: () => <GraphView state={state} />, load: state.loadGraphSymbols, reloadOn: state.project },
+  };
   return (
     <View class="flex-1 flex-col bg-background text-foreground" style={{ height: "100%", minHeight: 0 }}>
       <TopBar state={state} />
       <View class="flex-1 flex-row" style={{ minHeight: 0 }}>
         <Sidebar state={state} />
-        <If when={state.nav() === "chat"}><ChatPanel state={state} /></If>
-        <If when={state.nav() === "runs"}><RunsView state={state} /></If>
-        <If when={state.nav() === "team"}><MissionView state={state} /></If>
-        <If when={state.nav() === "verify"}><VerifyView state={state} /></If>
-        <If when={state.nav() === "git"}><GitView state={state} /></If>
-        <If when={state.nav() === "graph"}><GraphView state={state} /></If>
+        <PageOutlet active={state.nav} pages={pages} />
         <RightPanelHost state={state} />
       </View>
       <SettingsDialog state={state} />

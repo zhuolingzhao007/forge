@@ -1,6 +1,7 @@
 import { computed, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
-import type { AppState } from "../../store";
+import type { StoreCore } from "../../state/core";
+import type { EvolutionState } from "../../state/evolution";
 import type { EvolutionProposal } from "../../types";
 import { DEFAULT_OVERRIDE_REASON, proposalActionState, promotionImpact } from "../../lib/evolutionPlan";
 import { relativeTime } from "../../ui/format";
@@ -23,7 +24,7 @@ const FILTERS: { id: "all" | "pending" | "promoted" | "closed"; label: string }[
 const PENDING_STATUSES = ["proposed", "candidate", "experimenting", "eligible", "awaiting_approval", "inconclusive"];
 const CLOSED_STATUSES = ["rejected", "rolled_back"];
 
-export function ProposalList(props: { state: AppState }) {
+export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "project" | "projects"> }) {
   const s = props.state;
   const openDetailId = signal<string | null>(null);
   const advancedOpenId = signal<string | null>(null);

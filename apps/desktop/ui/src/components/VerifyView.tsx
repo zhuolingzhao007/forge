@@ -78,7 +78,7 @@ function ResultCard(props: { item: () => VerificationItem }) {
   );
 }
 
-export function VerifyView(props: { state: AppState }) {
+export function VerifyView(props: { state: Pick<AppState, "project" | "runVerify" | "selectedRun" | "verification" | "verifyBusy"> }) {
   const s = props.state;
   const level = signal("L2");
   const levelShortTitle = () => {
