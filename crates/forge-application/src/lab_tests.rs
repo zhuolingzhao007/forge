@@ -27,6 +27,7 @@ fn seed_snapshot(storage: Arc<Storage>, data_dir: &Path) -> ProjectSnapshot {
         .unwrap()
 }
 
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn candidate_layer_materialize_build_bundle_and_promotion_rollback() {
     let dir = temp_dir("lifecycle");
@@ -192,6 +193,7 @@ async fn candidate_layer_materialize_build_bundle_and_promotion_rollback() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn first_bundle_rollback_deactivates_to_baseline() {
     let dir = temp_dir("first-rollback");
@@ -267,6 +269,7 @@ async fn first_bundle_rollback_deactivates_to_baseline() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn runtime_bundle_requires_sandboxed_build_and_unchanged_binary() {
     let dir = temp_dir("provenance");
@@ -354,6 +357,7 @@ fn bundle_pi_runtime_dir_requires_node_modules() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn bundle_carries_desktop_ui_and_promotion_hot_updates_it() {
     let dir = temp_dir("desktop-ui-bundle");

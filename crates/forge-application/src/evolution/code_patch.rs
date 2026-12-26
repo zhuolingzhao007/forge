@@ -454,7 +454,11 @@ impl EvolutionService {
             None => {
                 let p = Project {
                     id: forge_domain::ProjectId::new(),
-                    name: "thunder".into(),
+                    name: repo_root
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("forge")
+                        .to_string(),
                     root: repo_root.to_string_lossy().into_owned(),
                     created_at: now,
                     updated_at: now,

@@ -329,7 +329,11 @@ async fn ensure_baseline_binary(
         None => {
             let p = forge_domain::Project {
                 id: forge_domain::ProjectId::new(),
-                name: "thunder".into(),
+                name: repo_root
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("forge")
+                    .to_string(),
                 root: proj_root_str,
                 created_at: now,
                 updated_at: now,
@@ -997,7 +1001,11 @@ mod tests {
 
         let active = dispatch_code_route(&forge, "/evolution/code/active", &json!({})).unwrap();
         assert!(active["activeBundle"].is_null());
-        assert!(active["defaultRepo"].as_str().unwrap_or("").ends_with("thunder"));
+        let default_repo = active["defaultRepo"].as_str().unwrap_or("");
+        assert!(
+            !default_repo.is_empty() && std::path::Path::new(default_repo).is_dir(),
+            "defaultRepo must point at an existing repo root: {default_repo}"
+        );
 
         // Also verify propose_config creates a tool candidate inside this isolated forge.
         let prop = forge

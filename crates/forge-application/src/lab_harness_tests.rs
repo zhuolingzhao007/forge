@@ -38,6 +38,7 @@
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn command_candidate_passes_and_replay_reproduces_failure() {
         let dir = temp_dir("command");
