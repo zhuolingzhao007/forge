@@ -33,34 +33,44 @@ export function RightPanel(props: {
       style={{ width: props.width ?? 328, flexShrink: 0, minHeight: 0 }}
       testID={props.testID}
     >
-      <View class="flex-row items-center gap-1 border-b border-border px-2.5 py-2" style={{ flexShrink: 0 }}>
+      <View class="flex-row items-center gap-2 border-b border-border px-2.5" style={{ height: 44, flexShrink: 0 }}>
         <If when={!!props.tabs && props.tabs!.length > 0}>
-          <Each of={props.tabs || []} key={(tab) => tab.id}>
-            {(tab) => (
-              <View
-                class={
-                  "flex-1 flex-row items-center justify-center gap-1.5 h-[28px] rounded-[7px] transition duration-150 " +
-                  (props.activeTab && props.activeTab() === tab().id ? "bg-accent-weak" : "hover:bg-surface-2")
-                }
-                role="button"
-                accessibilityLabel={tab().label}
-                onPress={() => {
-                  if (props.onTab) props.onTab(tab().id);
-                }}
-                testID={tab().testID}
-              >
-                <If when={!!tab().icon}>
-                  <Icon name={tab().icon || "folder"} size={13} />
-                </If>
-                <Text
-                  class={(props.activeTab && props.activeTab() === tab().id ? "text-accent" : "text-muted-foreground") + " text-[12px]"}
-                  style={{ fontWeight: props.activeTab && props.activeTab() === tab().id ? 600 : 500 }}
-                >
-                  {tab().label}
-                </Text>
-              </View>
-            )}
-          </Each>
+          <View class="flex-1 flex-row items-center gap-0.5 rounded-[9px] border border-border bg-surface-2 p-[2px]">
+            <Each of={props.tabs || []} key={(tab) => tab.id}>
+              {(tab) => {
+                const active = () => !!(props.activeTab && props.activeTab() === tab().id);
+                return (
+                  <View
+                    class={
+                      "flex-1 flex-row items-center justify-center gap-1.5 h-[26px] rounded-[7px] transition duration-150 " +
+                      (active()
+                        ? "bg-surface text-foreground"
+                        : "text-muted-foreground hover:text-foreground")
+                    }
+                    style={active() ? { boxShadow: "0 1px 2px rgba(16,24,40,0.08)" } : undefined}
+                    role="button"
+                    accessibilityLabel={tab().label}
+                    onPress={() => {
+                      if (props.onTab) props.onTab(tab().id);
+                    }}
+                    testID={tab().testID}
+                  >
+                    <If when={!!tab().icon}>
+                      <View class={active() ? "text-accent" : "text-muted-foreground"}>
+                        <Icon name={tab().icon || "folder"} size={12} />
+                      </View>
+                    </If>
+                    <Text
+                      class={(active() ? "text-foreground" : "text-muted-foreground") + " text-[12px]"}
+                      style={{ fontWeight: active() ? 600 : 500 }}
+                    >
+                      {tab().label}
+                    </Text>
+                  </View>
+                );
+              }}
+            </Each>
+          </View>
         </If>
         <If when={!props.tabs || props.tabs!.length === 0}>
           <Text class="flex-1 text-[12.5px] text-foreground truncate" style={{ fontWeight: 600 }}>

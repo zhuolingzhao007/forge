@@ -1,14 +1,75 @@
-import { computed, Text, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
+import {
+  Button,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+  Separator,
+} from "nsh-shadcn";
 import { Icon } from "ui-native";
 import { isNewFileDiff } from "../../lib/diff";
-import { buildFileTree, defaultExpanded, visibleTreeRows } from "../../lib/fileTree";
+import { buildFileTree, defaultExpanded, visibleTreeRows, type FileTreeNode } from "../../lib/fileTree";
 import { mergeChanges, uiToolsFromCalls } from "../../lib/turns";
 import type { AppState } from "../../store";
 import type { FileRow } from "./presenter";
 
+const ROW_HEIGHT = 26;
+const GUIDE_WIDTH = 14;
+
+/** Subtle per-extension icon tint (code / config / docs / default). */
+function fileIconClass(name: string): string {
+  const lower = name.toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  const ext = dot >= 0 ? lower.slice(dot + 1) : "";
+  if (["ts", "tsx", "js", "jsx", "mjs", "cjs", "rs", "go", "py", "swift", "java", "kt", "c", "h", "cpp", "sh"].includes(ext)) {
+    return "text-accent";
+  }
+  if (["json", "toml", "yaml", "yml", "lock", "env", "ini", "conf"].includes(ext)) {
+    return "text-warning";
+  }
+  if (["md", "mdx", "txt", "rst", "pdf"].includes(ext)) {
+    return "text-muted-foreground";
+  }
+  return "text-faint";
+}
+
+function guidesFor(depth: number): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < depth; i++) out.push(i);
+  return out;
+}
+
+function basename(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash >= 0 ? path.slice(slash + 1) : path;
+}
+
+function dirname(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash >= 0 ? path.slice(0, slash) : "";
+}
+
+/** Refined change badge: emerald A (added) / amber M (modified). */
+function ChangeBadge(props: { kind: string }) {
+  const added = () => props.kind === "A";
+  return (
+    <View
+      class={"items-center justify-center rounded-[4px] px-[5px] " + (added() ? "bg-success-weak" : "bg-warning-weak")}
+      style={{ height: 15, flexShrink: 0 }}
+    >
+      <Text
+        class={added() ? "text-success" : "text-warning"}
+        style={{ fontSize: 9.5, fontWeight: 700, lineHeight: 15 }}
+      >
+        {props.kind}
+      </Text>
+    </View>
+  );
+}
+
 /** Tree row for the project tree: folders toggle, files open the review overlay. */
 function TreeRow(props: {
-  node: () => { name: string; path: string; dir: boolean; children: unknown[] };
+  node: () => FileTreeNode;
   depth: () => number;
   expanded: () => boolean;
   isChanged: () => string | null;
@@ -16,38 +77,46 @@ function TreeRow(props: {
   onToggle: () => void;
   onOpen: () => void;
 }) {
-  const pad = () => 6 + props.depth() * 12;
+  const dir = () => props.node().dir;
   return (
     <View
       class={
-        "flex-row items-center gap-[5px] rounded-[6px] py-[3px] transition duration-150 " +
+        "flex-row items-center rounded-[6px] transition duration-150 " +
         (props.selected() ? "bg-accent-weak" : "hover:bg-surface-2")
       }
-      style={{ paddingLeft: pad(), paddingRight: 6 }}
+      style={{ height: ROW_HEIGHT, paddingRight: 6, minWidth: 0 }}
       role="button"
-      accessibilityLabel={(props.node().dir ? "文件夹 " : "文件 ") + props.node().path}
-      onPress={() => (props.node().dir ? props.onToggle() : props.onOpen())}
+      accessibilityLabel={(dir() ? "文件夹 " : "文件 ") + props.node().path}
+      onPress={() => (dir() ? props.onToggle() : props.onOpen())}
     >
-      <Text class="text-faint" style={{ width: 12, fontSize: 9, textAlign: "center" }}>
-        {props.node().dir ? (props.expanded() ? "▾" : "▸") : ""}
-      </Text>
-      <View class="text-faint">
-        <Icon name={props.node().dir ? "folder" : "file"} size={13} />
+      <Each of={guidesFor(props.depth())} key={(i) => "g" + i}>
+        {() => (
+          <View class="items-center justify-center" style={{ width: GUIDE_WIDTH, height: ROW_HEIGHT, flexShrink: 0 }}>
+            <View style={{ width: 1, height: ROW_HEIGHT, backgroundColor: "#e4e4e7" }} />
+          </View>
+        )}
+      </Each>
+      <View class="items-center justify-center" style={{ width: 18, height: ROW_HEIGHT, flexShrink: 0 }}>
+        <If when={dir()}>
+          <View class="text-faint">
+            <Icon name={props.expanded() ? "chevron-down" : "chevron-right"} size={11} />
+          </View>
+        </If>
+      </View>
+      <View class={"mr-1.5 " + (dir() ? (props.expanded() ? "text-foreground" : "text-muted-foreground") : fileIconClass(props.node().name))} style={{ flexShrink: 0 }}>
+        <Icon name={dir() ? (props.expanded() ? "folder-open" : "folder") : "file"} size={13} />
       </View>
       <Text
-        class="font-mono text-[11.5px] text-foreground flex-1 truncate"
-        style={{ fontWeight: props.node().dir ? 550 : 400 }}
+        class={
+          "flex-1 truncate text-[12px] " +
+          (props.selected() ? "text-accent" : dir() ? "text-foreground font-medium" : "text-foreground")
+        }
       >
         {props.node().name}
       </Text>
       <If when={props.isChanged() !== null}>
-        <View class={props.isChanged() === "A" ? "rounded-[4px] bg-success-weak px-[4px] py-[1px]" : "rounded-[4px] bg-accent-weak px-[4px] py-[1px]"}>
-          <Text
-            class={props.isChanged() === "A" ? "text-success" : "text-accent"}
-            style={{ fontSize: 9.5, fontWeight: 650 }}
-          >
-            {props.isChanged() || ""}
-          </Text>
+        <View style={{ marginLeft: 6 }}>
+          <ChangeBadge kind={props.isChanged() || ""} />
         </View>
       </If>
     </View>
@@ -57,6 +126,8 @@ function TreeRow(props: {
 /** Project file tree for the right panel; changed files carry A/M badges. */
 export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
   const s = props.s;
+  const filter = signal("");
+
   const tree = computed(() => {
     const files = s.projectTree();
     if (files === null) return null;
@@ -72,8 +143,18 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
   const treeRows = computed(() => {
     const root = tree();
     if (!root) return [];
-    return visibleTreeRows(root, expandedMap());
+    // The project root is rendered as the panel header; skip its synthetic row.
+    return visibleTreeRows(root, expandedMap()).filter((r) => r.node.path !== "");
   });
+  const filteredFiles = computed(() => {
+    const q = filter().trim().toLowerCase();
+    if (!q) return [];
+    const all = s.projectTree();
+    if (!all) return [];
+    return all.filter((p) => p.toLowerCase().includes(q)).slice(0, 200);
+  });
+  const isFiltering = () => filter().trim() !== "";
+
   const toggleFolder = (path: string) => {
     const base = expandedMap();
     s.treeExpanded.update((map) => ({ ...base, ...map, [path]: !(base[path] === true) }));
@@ -87,47 +168,161 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
     if (!hit) return null;
     return isNewFileDiff(hit.diff) || hit.tool === "write_file" ? "A" : "M";
   };
+
+  const projectName = () => s.project()?.name || "项目";
+  const fileCount = () => s.projectTree()?.length ?? 0;
+
   return (
-    <View class="flex-col px-2 py-2">
-      <If when={s.projectTreeBusy() && s.projectTree() === null}>
-        <View class="items-center py-6">
-          <Text class="text-[12px] text-muted-foreground">正在读取项目目录…</Text>
-        </View>
-      </If>
-      <If when={s.projectTreeError() !== ""}>
-        <View class="flex-col items-center gap-2 py-6 px-2">
-          <Text class="text-[12px] text-danger text-center">{s.projectTreeError()}</Text>
-          <View
-            class="rounded-[8px] border border-border bg-surface px-3 py-[5px]"
-            role="button"
-            accessibilityLabel="重试"
-            onPress={() => void s.loadProjectTree(true)}
-          >
-            <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>重试</Text>
+    <View class="flex-col" style={{ minHeight: 0 }}>
+      {/* Project header */}
+      <View class="flex-row items-center gap-2.5 px-3 pt-3 pb-2.5">
+        <View
+          class="items-center justify-center rounded-[8px] border border-border bg-surface-2"
+          style={{ width: 28, height: 28, flexShrink: 0 }}
+        >
+          <View class="text-muted-foreground">
+            <Icon name="folder-open" size={14} />
           </View>
         </View>
-      </If>
-      <If when={s.projectTreeError() === "" && s.projectTree() !== null && s.projectTree()!.length === 0}>
-        <View class="items-center py-6">
-          <Text class="text-[12px] text-muted-foreground">项目中没有可显示的文本文件。</Text>
+        <View class="flex-col flex-1" style={{ minWidth: 0 }}>
+          <Text class="text-[12.5px] text-foreground truncate" style={{ fontWeight: 600 }}>
+            {projectName()}
+          </Text>
+          <Text class="text-[11px] text-muted-foreground">
+            {fileCount()} 个文件
+          </Text>
         </View>
-      </If>
-      <Each of={treeRows()} key={(row) => row.node.path || "root"}>
-        {(row) => (
-          <TreeRow
-            node={() => row().node}
-            depth={() => row().depth}
-            expanded={() => expandedMap()[row().node.path] === true}
-            isChanged={() => (row().node.dir ? null : changeBadge(row().node.path))}
-            selected={() => !row().node.dir && s.reviewPath() === row().node.path}
-            onToggle={() => toggleFolder(row().node.path)}
-            onOpen={() => void s.openFileReview(row().node.path)}
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          accessibilityLabel="刷新项目目录"
+          testID="project-tree-refresh"
+          onPress={() => void s.loadProjectTree(true)}
+          class="rounded-[6px] text-muted-foreground hover:text-foreground"
+        >
+          <View class={s.projectTreeBusy() ? "animate-spin" : ""}>
+            <Icon name="refresh-cw" size={12} />
+          </View>
+        </Button>
+      </View>
+
+      {/* File filter */}
+      <View class="px-3 pb-2">
+        <InputGroup class="h-[28px] rounded-[7px] border border-border bg-surface-2">
+          <InputGroupAddon align="inline-start" icon="search" />
+          <InputGroupInput
+            value={filter()}
+            onChange={(e) => filter.set(e.value)}
+            placeholder="筛选文件…"
+            testID="project-tree-filter"
+            class="text-[12px] text-foreground placeholder:text-faint"
           />
-        )}
-      </Each>
-      <If when={s.projectTreeTruncated()}>
-        <Text class="text-[11px] text-faint px-1.5 pt-2">文件较多，仅显示前 5000 个。</Text>
-      </If>
+        </InputGroup>
+      </View>
+
+      <Separator class="mx-3" />
+
+      {/* Body */}
+      <View class="flex-col px-2 py-2" style={{ minHeight: 0 }}>
+        <If when={s.projectTreeBusy() && s.projectTree() === null}>
+          <View class="flex-col gap-1.5 px-2 py-3">
+            <Each of={[0, 1, 2, 3]} key={(i) => "sk" + i}>
+              {(i) => (
+                <View class="flex-row items-center gap-2" style={{ height: 20, paddingLeft: i() * 14 }}>
+                  <View class="rounded-[4px] bg-surface-2" style={{ width: 14, height: 14 }} />
+                  <View class="rounded-[4px] bg-surface-2" style={{ width: 120 - i() * 18, height: 10 }} />
+                </View>
+              )}
+            </Each>
+          </View>
+        </If>
+
+        <If when={s.projectTreeError() !== ""}>
+          <View class="flex-col items-center gap-2.5 py-6 px-2">
+            <View class="text-danger">
+              <Icon name="circle-alert" size={18} />
+            </View>
+            <Text class="text-[12px] text-danger text-center">{s.projectTreeError()}</Text>
+            <Button
+              variant="outline"
+              size="sm"
+              accessibilityLabel="重试"
+              onPress={() => void s.loadProjectTree(true)}
+              class="rounded-[7px]"
+            >
+              <Text class="text-[12px] text-foreground">重试</Text>
+            </Button>
+          </View>
+        </If>
+
+        <If when={s.projectTreeError() === "" && s.projectTree() !== null && s.projectTree()!.length === 0}>
+          <View class="flex-col items-center gap-2 py-8">
+            <View class="text-faint">
+              <Icon name="folder" size={20} />
+            </View>
+            <Text class="text-[12px] text-muted-foreground">项目中没有可显示的文本文件。</Text>
+          </View>
+        </If>
+
+        <If when={s.projectTreeError() === "" && s.projectTree() !== null && isFiltering()}>
+          <If when={filteredFiles().length === 0}>
+            <View class="flex-col items-center gap-1.5 py-8">
+              <View class="text-faint">
+                <Icon name="search" size={18} />
+              </View>
+              <Text class="text-[12px] text-muted-foreground">没有匹配「{filter().trim()}」的文件</Text>
+            </View>
+          </If>
+          <Each of={filteredFiles()} key={(p) => "hit:" + p}>
+            {(p) => (
+              <View
+                class="flex-row items-center rounded-[6px] transition duration-150 hover:bg-surface-2"
+                style={{ height: ROW_HEIGHT, paddingRight: 6, minWidth: 0 }}
+                role="button"
+                accessibilityLabel={"文件 " + p()}
+                onPress={() => void s.openFileReview(p())}
+              >
+                <View class={"mr-1.5 " + fileIconClass(basename(p()))} style={{ flexShrink: 0 }}>
+                  <Icon name="file" size={13} />
+                </View>
+                <View class="flex-col flex-1" style={{ minWidth: 0 }}>
+                  <Text class="text-[12px] text-foreground truncate" style={{ lineHeight: 14 }}>
+                    {basename(p())}
+                  </Text>
+                  <Text class="text-[10px] text-faint truncate" style={{ lineHeight: 12 }}>
+                    {dirname(p()) || "."}
+                  </Text>
+                </View>
+                <If when={changeBadge(p()) !== null}>
+                  <View style={{ marginLeft: 6 }}>
+                    <ChangeBadge kind={changeBadge(p()) || ""} />
+                  </View>
+                </If>
+              </View>
+            )}
+          </Each>
+        </If>
+
+        <If when={s.projectTreeError() === "" && s.projectTree() !== null && !isFiltering()}>
+          <Each of={treeRows()} key={(row) => row.node.path || "root"}>
+            {(row) => (
+              <TreeRow
+                node={() => row().node}
+                depth={() => row().depth - 1}
+                expanded={() => expandedMap()[row().node.path] === true}
+                isChanged={() => (row().node.dir ? null : changeBadge(row().node.path))}
+                selected={() => !row().node.dir && s.reviewPath() === row().node.path}
+                onToggle={() => toggleFolder(row().node.path)}
+                onOpen={() => void s.openFileReview(row().node.path)}
+              />
+            )}
+          </Each>
+        </If>
+
+        <If when={s.projectTreeTruncated()}>
+          <Text class="text-[11px] text-faint px-2 pt-2">文件较多，仅显示前 5000 个。</Text>
+        </If>
+      </View>
     </View>
   );
 }
