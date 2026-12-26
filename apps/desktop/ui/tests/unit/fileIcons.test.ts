@@ -1,51 +1,81 @@
 import { describe, expect, test } from "nsh/test";
-import { iconColorClass, normalizeIconPack, resolveFileIcon } from "../../src/lib/fileIcons";
+import { iconMarkup, normalizeIconPack, resolveFileIcon, resolveFolderIcon } from "../../src/lib/fileIcons";
 
 const RAW = {
-  version: 1,
-  folders: { open: "folder-open", closed: "folder" },
-  default: { icon: "file", color: "faint" },
-  groups: [
-    { id: "code", icon: "file-code", color: "accent", extensions: ["rs", "TS"] },
-    { id: "docs", icon: "file-text", color: "muted", extensions: ["md"] },
-  ],
-  filenames: { Makefile: { icon: "file-terminal", color: "success" } },
+  defaults: { file: "file", folder: "folder", folderExpanded: "folder-open" },
+  fileNames: { "package.json": "nodejs", Dockerfile: "docker" },
+  fileExtensions: {
+    ts: "typescript",
+    tsx: "react_ts",
+    "route.tsx": "routing",
+    md: "markdown",
+    ".ncurc.json": "ncurc",
+  },
+  folderNames: { src: "folder-src", components: "folder-components" },
+  folderNamesExpanded: { src: "folder-src-open", components: "folder-components-open" },
   icons: {
-    "file-code": "<svg><path/></svg>",
-    "file-text": "<svg></svg>",
-    "file-terminal": "<svg></svg>",
+    file: "<svg>file</svg>",
+    typescript: "<svg>ts</svg>",
+    routing: "<svg>routing</svg>",
+    markdown: "<svg>md</svg>",
+    "folder-src": "<svg>folder</svg>",
     bad: "not markup",
   },
 };
 
-describe("file icon resource pack", () => {
+describe("Material icon resource pack", () => {
   test("normalizeIconPack tolerates missing fields and filters invalid icons", () => {
     const empty = normalizeIconPack({});
-    expect(empty.default).toEqual({ icon: "file", color: "faint" });
-    expect(empty.groups).toEqual([]);
-    expect(empty.filenames).toEqual({});
+    expect(empty.defaults).toEqual({ file: "file", folder: "folder", folderExpanded: "folder-open" });
+    expect(empty.fileNames).toEqual({});
+    expect(empty.fileExtensions).toEqual({});
+    expect(empty.folderNames).toEqual({});
+    expect(empty.folderNamesExpanded).toEqual({});
     expect(empty.icons).toEqual({});
-    expect(empty.folders).toEqual({ open: "folder-open", closed: "folder" });
-    expect(resolveFileIcon(empty, "main.rs")).toEqual({ icon: "file", color: "faint" });
-    expect(resolveFileIcon(null, "main.rs")).toEqual({ icon: "file", color: "faint" });
+    expect(resolveFileIcon(empty, "main.rs")).toBe("file");
+    expect(resolveFileIcon(null, "main.rs")).toBeNull();
+    expect(resolveFolderIcon(null, "src", true)).toBeNull();
+    expect(iconMarkup(null, "file")).toBe("");
   });
 
-  test("resolveFileIcon matches exact filenames, extensions case-insensitively, then default", () => {
+  test("resolveFileIcon matches exact filenames, longest extension suffix, then default", () => {
     const pack = normalizeIconPack(RAW);
-    expect(Object.keys(pack.icons)).toEqual(["file-code", "file-text", "file-terminal"]);
-    expect(resolveFileIcon(pack, "Makefile")).toEqual({ icon: "file-terminal", color: "success" });
-    expect(resolveFileIcon(pack, "MAKEFILE")).toEqual({ icon: "file-terminal", color: "success" });
-    expect(resolveFileIcon(pack, "src/main.RS")).toEqual({ icon: "file-code", color: "accent" });
-    expect(resolveFileIcon(pack, "README.md")).toEqual({ icon: "file-text", color: "muted" });
-    expect(resolveFileIcon(pack, "LICENSE")).toEqual({ icon: "file", color: "faint" });
+    expect(Object.keys(pack.icons)).toEqual(["file", "typescript", "routing", "markdown", "folder-src"]);
+    expect(resolveFileIcon(pack, "package.json")).toBe("nodejs");
+    expect(resolveFileIcon(pack, "Dockerfile")).toBe("docker");
+    expect(resolveFileIcon(pack, "dockerfile")).toBe("docker");
+    expect(resolveFileIcon(pack, "src/main.TSX")).toBe("react_ts");
+    expect(resolveFileIcon(pack, "app.route.tsx")).toBe("routing");
+    expect(resolveFileIcon(pack, "README.md")).toBe("markdown");
+    expect(resolveFileIcon(pack, ".ncurc.json")).toBe("ncurc");
+    expect(resolveFileIcon(pack, ".NCURC.JSON")).toBe("ncurc");
+    expect(resolveFileIcon(pack, "LICENSE")).toBe("file");
   });
 
-  test("iconColorClass maps manifest tokens to text classes with a faint fallback", () => {
-    expect(iconColorClass("accent")).toBe("text-accent");
-    expect(iconColorClass("warning")).toBe("text-warning");
-    expect(iconColorClass("muted")).toBe("text-muted-foreground");
-    expect(iconColorClass("success")).toBe("text-success");
-    expect(iconColorClass("unknown")).toBe("text-faint");
-    expect(iconColorClass(undefined)).toBe("text-faint");
+  test("prototype member names do not resolve through Object.prototype", () => {
+    const pack = normalizeIconPack(RAW);
+    expect(resolveFileIcon(pack, "constructor")).toBe("file");
+    expect(resolveFolderIcon(pack, "constructor", false)).toBe("folder");
+    expect(resolveFolderIcon(pack, "toString", true)).toBe("folder-open");
+    expect(iconMarkup(pack, "constructor")).toBe("<svg>file</svg>");
+    expect(iconMarkup(pack, "toString")).toBe("<svg>file</svg>");
+  });
+
+  test("resolveFolderIcon picks expanded or collapsed mapping with default fallback", () => {
+    const pack = normalizeIconPack(RAW);
+    expect(resolveFolderIcon(pack, "src", false)).toBe("folder-src");
+    expect(resolveFolderIcon(pack, "src", true)).toBe("folder-src-open");
+    expect(resolveFolderIcon(pack, "SRC", true)).toBe("folder-src-open");
+    expect(resolveFolderIcon(pack, "components", false)).toBe("folder-components");
+    expect(resolveFolderIcon(pack, "components", true)).toBe("folder-components-open");
+    expect(resolveFolderIcon(pack, "unknown", false)).toBe("folder");
+    expect(resolveFolderIcon(pack, "unknown", true)).toBe("folder-open");
+  });
+
+  test("iconMarkup resolves ids and falls back to the default file icon", () => {
+    const pack = normalizeIconPack(RAW);
+    expect(iconMarkup(pack, "typescript")).toBe("<svg>ts</svg>");
+    expect(iconMarkup(pack, "missing")).toBe("<svg>file</svg>");
+    expect(iconMarkup(pack, null)).toBe("<svg>file</svg>");
   });
 });

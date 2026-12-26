@@ -1,90 +1,85 @@
-/** File icon resource-pack types and resolution (pure; loading lives in state/fileIcons.ts). */
+/** Material Icon Theme resource-pack types and resolution (pure; loading lives in state/fileIcons.ts). */
 
-export type FileIconSpec = { icon: string; color: string };
-export type FileIconGroup = FileIconSpec & { id: string; extensions: string[] };
 export type FileIconPack = {
-  folders: { open: string; closed: string };
-  default: FileIconSpec;
-  groups: FileIconGroup[];
-  filenames: Record<string, FileIconSpec>;
+  defaults: { file: string; folder: string; folderExpanded: string };
+  fileNames: Record<string, string>;
+  fileExtensions: Record<string, string>;
+  folderNames: Record<string, string>;
+  folderNamesExpanded: Record<string, string>;
   icons: Record<string, string>;
 };
 
-const COLOR_CLASSES: Record<string, string> = {
-  accent: "text-accent",
-  warning: "text-warning",
-  success: "text-success",
-  danger: "text-danger",
-  muted: "text-muted-foreground",
-  faint: "text-faint",
-  foreground: "text-foreground",
-};
+const DEFAULT_IDS = { file: "file", folder: "folder", folderExpanded: "folder-open" };
 
-const DEFAULT_SPEC: FileIconSpec = { icon: "file", color: "faint" };
-
-/** Maps a manifest color token to the matching Tailwind text class. */
-export function iconColorClass(token: string | undefined): string {
-  return (token && COLOR_CLASSES[token]) || COLOR_CLASSES.faint;
-}
-
-function normalizeSpec(value: any, fallback: FileIconSpec): FileIconSpec {
-  if (typeof value === "string" && value.trim()) return { icon: value.trim(), color: fallback.color };
-  if (value && typeof value === "object" && typeof value.icon === "string" && value.icon.trim()) {
-    return {
-      icon: value.icon.trim(),
-      color: typeof value.color === "string" && value.color.trim() ? value.color.trim() : fallback.color,
-    };
-  }
-  return fallback;
-}
-
-/** Normalizes the raw `/file-icons` resource-pack response into a safe shape. */
-export function normalizeIconPack(raw: any): FileIconPack {
-  const def = normalizeSpec(raw?.default, DEFAULT_SPEC);
-  const groups: FileIconGroup[] = Array.isArray(raw?.groups)
-    ? raw.groups.map((g: any, i: number) => ({
-        id: String(g?.id ?? i),
-        ...normalizeSpec(g, def),
-        extensions: Array.isArray(g?.extensions)
-          ? g.extensions.filter((e: any) => typeof e === "string").map((e: string) => e.toLowerCase())
-          : [],
-      }))
-    : [];
-  const filenames: Record<string, FileIconSpec> = {};
-  if (raw?.filenames && typeof raw.filenames === "object") {
-    for (const [name, value] of Object.entries(raw.filenames)) {
-      filenames[name.toLowerCase()] = normalizeSpec(value, def);
+function lowerMap(value: any): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (value && typeof value === "object") {
+    for (const [key, id] of Object.entries(value)) {
+      if (typeof id === "string" && id.trim()) out[key.toLowerCase()] = id.trim();
     }
   }
+  return out;
+}
+
+function iconId(value: any, fallback: string): string {
+  return typeof value === "string" && value.trim() ? value.trim() : fallback;
+}
+
+/** Own-property lookup so names like `constructor` don't hit Object.prototype. */
+function own(map: Record<string, string>, key: string): string | undefined {
+  return Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+}
+
+/** Normalizes the raw `/file-icons` response (Material Icon Theme pack) into a safe shape. */
+export function normalizeIconPack(raw: any): FileIconPack {
   const icons: Record<string, string> = {};
   if (raw?.icons && typeof raw.icons === "object") {
-    for (const [name, value] of Object.entries(raw.icons)) {
-      if (typeof value === "string" && value.includes("<svg")) icons[name] = value;
+    for (const [id, svg] of Object.entries(raw.icons)) {
+      if (typeof svg === "string" && svg.includes("<svg")) icons[id] = svg;
     }
   }
   return {
-    folders: {
-      open: typeof raw?.folders?.open === "string" && raw.folders.open.trim() ? raw.folders.open.trim() : "folder-open",
-      closed: typeof raw?.folders?.closed === "string" && raw.folders.closed.trim() ? raw.folders.closed.trim() : "folder",
+    defaults: {
+      file: iconId(raw?.defaults?.file, DEFAULT_IDS.file),
+      folder: iconId(raw?.defaults?.folder, DEFAULT_IDS.folder),
+      folderExpanded: iconId(raw?.defaults?.folderExpanded, DEFAULT_IDS.folderExpanded),
     },
-    default: def,
-    groups,
-    filenames,
+    fileNames: lowerMap(raw?.fileNames),
+    fileExtensions: lowerMap(raw?.fileExtensions),
+    folderNames: lowerMap(raw?.folderNames),
+    folderNamesExpanded: lowerMap(raw?.folderNamesExpanded),
     icons,
   };
 }
 
-/** Resolves a file name through the pack: exact filename → extension group → default. */
-export function resolveFileIcon(pack: FileIconPack | null, name: string): FileIconSpec {
-  if (!pack) return DEFAULT_SPEC;
+/** Resolves a file name to an icon definition id: exact name → exact dotted key → longest suffix → default. */
+export function resolveFileIcon(pack: FileIconPack | null, name: string): string | null {
+  if (!pack) return null;
   const lower = name.toLowerCase();
-  const byName = pack.filenames[lower];
+  const byName = own(pack.fileNames, lower);
   if (byName) return byName;
-  const dot = lower.lastIndexOf(".");
-  const ext = dot >= 0 ? lower.slice(dot + 1) : "";
-  if (ext) {
-    const group = pack.groups.find((g) => g.extensions.includes(ext));
-    if (group) return { icon: group.icon, color: group.color };
+  const exactExt = own(pack.fileExtensions, lower);
+  if (exactExt) return exactExt;
+  for (let i = lower.indexOf("."); i >= 0; i = lower.indexOf(".", i + 1)) {
+    const suffix = lower.slice(i + 1);
+    if (!suffix) continue;
+    const byExt = own(pack.fileExtensions, suffix);
+    if (byExt) return byExt;
   }
-  return pack.default;
+  return pack.defaults.file;
+}
+
+/** Resolves a folder name to an icon definition id (expanded vs collapsed maps). */
+export function resolveFolderIcon(pack: FileIconPack | null, name: string, expanded: boolean): string | null {
+  if (!pack) return null;
+  const lower = name.toLowerCase();
+  const hit = own(expanded ? pack.folderNamesExpanded : pack.folderNames, lower);
+  if (hit) return hit;
+  return expanded ? pack.defaults.folderExpanded : pack.defaults.folder;
+}
+
+/** SVG markup for an icon id, falling back to the pack's default file icon. */
+export function iconMarkup(pack: FileIconPack | null, id: string | null): string {
+  if (!pack) return "";
+  return (id ? own(pack.icons, id) : undefined) || own(pack.icons, pack.defaults.file) || "";
 }

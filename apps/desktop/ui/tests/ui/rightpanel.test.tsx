@@ -217,6 +217,66 @@ describe("page-scoped right panels", () => {
     await app.waitUntil(() => app.shows("id:right-panel-task"));
   });
 
+  test("project tree falls back to built-in icons when the icon pack fails to load", async () => {
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], settings: { projectId: "proj-1" } },
+      routes: {
+        "/project/tree": { files: ["README.md", "src/app.ts"], truncated: false },
+        "/file-icons": () => {
+          throw new Error("pack missing");
+        },
+      },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "README.md");
+    await app.waitUntil(() => mock.count("/file-icons") === 1);
+    expect(app.shows("id:tree-icon-README.md")).toBe(true);
+    expect(app.shows("id:tree-icon-src")).toBe(true);
+    // Folders still toggle while the pack is unavailable.
+    await app.press("label:文件夹 src");
+    await app.waitUntil(() => !app.shows("id:tree-icon-src/app.ts"));
+    await app.press("label:文件夹 src");
+    await app.waitUntil(() => app.shows("id:tree-icon-src/app.ts"));
+  });
+
+  test("project tree loads the icon resource pack and keeps folder toggles working", async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M1 1h8"/></svg>';
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], settings: { projectId: "proj-1" } },
+      routes: {
+        "/project/tree": { files: ["README.md", "src/app.ts", "src/lib.rs"], truncated: false },
+        "/file-icons": {
+          defaults: { file: "file", folder: "folder", folderExpanded: "folder-open" },
+          fileNames: { "README.md": "readme" },
+          fileExtensions: { ts: "typescript", rs: "rust" },
+          folderNames: { src: "folder-src" },
+          folderNamesExpanded: { src: "folder-src-open" },
+          icons: {
+            file: svg,
+            folder: svg,
+            "folder-open": svg,
+            readme: svg,
+            typescript: svg,
+            rust: svg,
+            "folder-src": svg,
+            "folder-src-open": svg,
+          },
+        },
+      },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "README.md");
+    await app.waitUntil(() => mock.count("/file-icons") === 1);
+    expect(app.shows("id:tree-icon-README.md")).toBe(true);
+    expect(app.shows("id:tree-icon-src")).toBe(true);
+    expect(app.shows("id:tree-icon-src/app.ts")).toBe(true);
+    expect(app.shows("id:tree-icon-src/lib.rs")).toBe(true);
+    await app.press("label:文件夹 src");
+    await app.waitUntil(() => !app.shows("id:tree-icon-src/app.ts"));
+    await app.press("label:文件夹 src");
+    await app.waitUntil(() => app.shows("id:tree-icon-src/app.ts"));
+  });
+
   test("task cockpit shows status, acceptance, files, attention and totals; cost link opens the cost panel", async () => {
     const mock = createForgeMock({
       bootstrap: {

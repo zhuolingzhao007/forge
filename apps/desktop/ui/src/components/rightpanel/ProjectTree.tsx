@@ -8,7 +8,7 @@ import {
 } from "nsh-shadcn";
 import { Icon, SvgIcon } from "ui-native";
 import { isNewFileDiff } from "../../lib/diff";
-import { iconColorClass, resolveFileIcon, type FileIconPack } from "../../lib/fileIcons";
+import { iconMarkup, resolveFileIcon, resolveFolderIcon, type FileIconPack } from "../../lib/fileIcons";
 import { buildFileTree, defaultExpanded, visibleTreeRowsWithGuides, type FileTreeNode } from "../../lib/fileTree";
 import { mergeChanges, uiToolsFromCalls } from "../../lib/turns";
 import { fetchFileIconPack } from "../../state/fileIcons";
@@ -26,10 +26,15 @@ const GUIDE_LINE_COLOR = "#e4e4e7";
 const GUIDE_ACTIVE_COLOR = "#818cf8";
 
 /** Icon from the resource pack when loaded, else the built-in Lucide fallback. */
-function TreeIcon(props: { pack: () => FileIconPack | null; name: () => string; size: number }) {
-  const markup = () => props.pack()?.icons[props.name()] || "";
+function TreeIcon(props: {
+  pack: () => FileIconPack | null;
+  icon: () => string | null;
+  fallback: () => string;
+  size: number;
+}) {
+  const markup = () => iconMarkup(props.pack(), props.icon());
   return (
-    <If when={markup() !== ""} else={<Icon name={props.name()} size={props.size} />}>
+    <If when={markup() !== ""} else={<Icon name={props.fallback()} size={props.size} />}>
       <SvgIcon markup={markup()} size={props.size} />
     </If>
   );
@@ -101,15 +106,11 @@ function TreeRow(props: {
   const branchX = () => (v() - 1) * INDENT + SPINE_X;
   // Horizontal arm runs from the branch spine to ARM_GAP before the icon.
   const armWidth = INDENT + ICON_PAD - ARM_GAP - SPINE_X;
-  const visual = () => resolveFileIcon(props.pack(), props.node().name);
-  const iconName = () =>
+  const iconId = () =>
     dir()
-      ? props.expanded()
-        ? props.pack()?.folders.open ?? "folder-open"
-        : props.pack()?.folders.closed ?? "folder"
-      : visual().icon;
-  const iconCls = () =>
-    dir() ? (props.expanded() ? "text-foreground" : "text-muted-foreground") : iconColorClass(visual().color);
+      ? resolveFolderIcon(props.pack(), props.node().name, props.expanded())
+      : resolveFileIcon(props.pack(), props.node().name);
+  const fallbackIcon = () => (dir() ? (props.expanded() ? "folder-open" : "folder") : "file");
   return (
     <View
       class={
@@ -121,7 +122,7 @@ function TreeRow(props: {
       accessibilityLabel={(dir() ? "文件夹 " : "文件 ") + props.node().path}
       onPress={() => (dir() ? props.onToggle() : props.onOpen())}
     >
-      {/* Connector lines only (no chevrons): continuation spines, branch arms, parent stubs. */}
+      {/* Connector lines only (no chevrons): continuation spines, curved branch elbows, parent stubs. */}
       <View
         class="absolute"
         style={{ left: 0, top: 0, width: "100%", height: ROW_HEIGHT, pointerEvents: "none" }}
@@ -149,26 +150,20 @@ function TreeRow(props: {
                 class="absolute"
                 style={{ left: branchX(), top: 0, width: 1, height: ROW_HEIGHT, backgroundColor: lineColor() }}
               />
-              <View
-                class="absolute"
-                style={{ left: branchX(), top: 12.5, width: armWidth, height: 1, backgroundColor: lineColor() }}
-              />
             </If>
-            <If when={props.isLast()}>
-              <View
-                class="absolute"
-                style={{
-                  left: branchX(),
-                  top: 0,
-                  width: armWidth,
-                  height: 13.5,
-                  borderLeftWidth: 1,
-                  borderBottomWidth: 1,
-                  borderBottomLeftRadius: ELBOW_RADIUS,
-                  borderColor: lineColor(),
-                }}
-              />
-            </If>
+            <View
+              class="absolute"
+              style={{
+                left: branchX(),
+                top: 0,
+                width: armWidth,
+                height: 13.5,
+                borderLeftWidth: 1,
+                borderBottomWidth: 1,
+                borderBottomLeftRadius: ELBOW_RADIUS,
+                borderColor: lineColor(),
+              }}
+            />
           </>
         </If>
         <If when={dir() && props.expanded() && props.node().children.length > 0}>
@@ -186,8 +181,8 @@ function TreeRow(props: {
         </If>
       </View>
       <View style={{ width: v() * INDENT + ICON_PAD, height: ROW_HEIGHT, flexShrink: 0 }} />
-      <View class={"mr-1 " + iconCls()} style={{ flexShrink: 0 }}>
-        <TreeIcon pack={props.pack} name={iconName} size={13} />
+      <View class="mr-1" style={{ flexShrink: 0 }} testID={"tree-icon-" + props.node().path}>
+        <TreeIcon pack={props.pack} icon={iconId} fallback={fallbackIcon} size={13} />
       </View>
       <Text
         class={
@@ -376,13 +371,11 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
                 accessibilityLabel={"文件 " + p()}
                 onPress={() => void s.openFileReview(p())}
               >
-                <View
-                  class={"mr-1 " + iconColorClass(resolveFileIcon(iconPack(), basename(p())).color)}
-                  style={{ flexShrink: 0 }}
-                >
+                <View class="mr-1" style={{ flexShrink: 0 }}>
                   <TreeIcon
                     pack={() => iconPack()}
-                    name={() => resolveFileIcon(iconPack(), basename(p())).icon}
+                    icon={() => resolveFileIcon(iconPack(), basename(p()))}
+                    fallback={() => "file"}
                     size={13}
                   />
                 </View>
