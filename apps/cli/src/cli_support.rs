@@ -204,10 +204,28 @@ pub(crate) fn default_runtime_dir() -> PathBuf {
             }
         }
     }
+    if let Some(runtime) = exe_relative_dir("runtime/pi") {
+        return runtime;
+    }
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../runtime/pi")
         .canonicalize()
         .unwrap_or_else(|_| PathBuf::from("runtime/pi"))
+}
+
+/// Locate a directory shipped beside the executable (`<root>/<rel>` where the
+/// executable lives at `<root>/bin/forge` or `<root>/forge`), so packaged
+/// bundles work outside the build checkout.
+fn exe_relative_dir(rel: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    for base in [Some(dir), dir.parent()].into_iter().flatten() {
+        let candidate = base.join(rel);
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 pub(crate) fn remembered_model(data_dir: &Path) -> Option<(String, String)> {
@@ -433,14 +451,16 @@ pub(crate) fn policy_from_flags(read_only: bool, ask: bool) -> WritePolicy {
 }
 
 pub(crate) fn default_resources_dir() -> PathBuf {
-    std::env::var_os("FORGE_RESOURCES_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../resources")
-                .canonicalize()
-                .unwrap_or_else(|_| PathBuf::from("resources"))
-        })
+    if let Some(forced) = std::env::var_os("FORGE_RESOURCES_DIR") {
+        return PathBuf::from(forced);
+    }
+    if let Some(resources) = exe_relative_dir("resources") {
+        return resources;
+    }
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../resources")
+        .canonicalize()
+        .unwrap_or_else(|_| PathBuf::from("resources"))
 }
 
 pub(crate) fn load_skill_registry(data_dir: &Path) -> Result<SkillRegistry, String> {

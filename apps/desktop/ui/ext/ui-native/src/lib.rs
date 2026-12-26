@@ -341,13 +341,30 @@ pub(crate) fn crate_root() -> PathBuf {
 pub(crate) fn runtime_dir() -> PathBuf {
     std::env::var_os("FORGE_RUNTIME_DIR")
         .map(PathBuf::from)
+        .or_else(|| exe_ancestor_dir("runtime/pi"))
         .unwrap_or_else(|| crate_root().join("runtime/pi"))
 }
 
 pub(crate) fn resources_dir() -> PathBuf {
     std::env::var_os("FORGE_RESOURCES_DIR")
         .map(PathBuf::from)
+        .or_else(|| exe_ancestor_dir("resources"))
         .unwrap_or_else(|| crate_root().join("resources"))
+}
+
+/// Locate a directory shipped beside a packaged `.app` bundle (`runtime/pi`,
+/// `resources`) by walking up from the executable.
+fn exe_ancestor_dir(rel: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let mut current = exe.parent()?.to_path_buf();
+    for _ in 0..5 {
+        let candidate = current.join(rel);
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+        current = current.parent()?.to_path_buf();
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------
