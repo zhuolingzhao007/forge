@@ -54,7 +54,7 @@ jobs:
 
   ui:
     name: Desktop UI (macOS)
-    runs-on: macos-latest
+    runs-on: macos-13
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
