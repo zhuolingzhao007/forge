@@ -1,0 +1,134 @@
+name: Package
+
+on:
+  push:
+    branches: [master, main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  NSH_VERSION: v0.10.1
+
+jobs:
+  cli:
+    name: CLI bundle (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Build Pi runtime
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:runtime
+      - name: Build CLI
+        run: cargo build --release --locked -p forge-cli
+      - name: Stage bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)
+          TARGET=$(rustc -vV | sed -n 's/^host: //p')
+          NAME="forge-${VERSION}-${TARGET}"
+          ROOT="dist/${NAME}"
+          mkdir -p "${ROOT}/bin"
+          cp target/release/forge "${ROOT}/bin/forge"
+          pnpm --filter @forge/pi-runtime deploy --prod --legacy "${ROOT}/runtime/pi"
+          rm -rf "${ROOT}/runtime/pi/src" "${ROOT}/runtime/pi/test" "${ROOT}/runtime/pi/tsconfig.json"
+          cp -R resources "${ROOT}/resources"
+          cp README.md "${ROOT}/README.md"
+          tar -C dist -czf "dist/${NAME}.tar.gz" "${NAME}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forge-cli-${{ matrix.os }}
+          path: dist/forge-*.tar.gz
+          if-no-files-found: error
+
+  desktop:
+    name: Desktop app (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Install NSH
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - name: Build Pi runtime
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:runtime
+      - name: Package desktop app
+        working-directory: apps/desktop/ui
+        run: |
+          VERSION=$(awk -F'"' '/^version = /{print $2; exit}' ../../Cargo.toml)
+          nsh package --target macos --sign - --name Forge --id dev.forge.desktop --app-version "$VERSION" --out "$RUNNER_TEMP/desktop-pkg"
+      - name: Stage desktop bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)
+          NAME="forge-desktop-${VERSION}-macos"
+          ROOT="dist/${NAME}"
+          mkdir -p "${ROOT}"
+          APP=$(find "$RUNNER_TEMP/desktop-pkg" -maxdepth 2 -name '*.app' -print -quit)
+          test -n "$APP"
+          cp -R "$APP" "${ROOT}/"
+          pnpm --filter @forge/pi-runtime deploy --prod --legacy "${ROOT}/runtime/pi"
+          rm -rf "${ROOT}/runtime/pi/src" "${ROOT}/runtime/pi/test" "${ROOT}/runtime/pi/tsconfig.json"
+          cp -R resources "${ROOT}/resources"
+          ditto -c -k --keepParent "${ROOT}" "dist/${NAME}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forge-desktop-macos
+          path: dist/forge-desktop-*.zip
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [cli, desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes

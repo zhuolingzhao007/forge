@@ -36,6 +36,15 @@ scripts/agent-test.sh run ui       # macOS with NSH installed, includes ui-nativ
 
 `scripts/agent-test.sh affected HEAD` suggests the scopes affected by the working tree; `--force` bypasses the success cache. Individual commands: `cargo test --workspace`, `pnpm --filter @forge/pi-runtime test`, `nsh check`, `nsh test`.
 
+## CI and packaging
+
+GitHub Actions runs on pushes to `master`/`main`, pull requests and `v*` tags:
+
+- `CI` ([.github/workflows/ci.yml](.github/workflows/ci.yml)): Rust workspace `cargo check` + `cargo test` on Linux, Pi runtime build + tests, and `nsh check` + `nsh test` on macOS (NSH installed via `https://nsh.dev/install.sh`).
+- `Package` ([.github/workflows/package.yml](.github/workflows/package.yml)): builds CLI bundles for Linux and macOS (`forge` binary + production `runtime/pi` + `resources`), packages the macOS desktop app (`nsh package --target macos`) with `runtime/pi` and `resources` beside the `.app`, and uploads both as workflow artifacts. Pushing a `v*` tag also publishes a GitHub Release with the archives.
+
+Packaged bundles find `runtime/pi` and `resources` next to the executable (or via `FORGE_RUNTIME_DIR` / `FORGE_RESOURCES_DIR`) and still require Node.js on `PATH`.
+
 ## Desktop
 
 `apps/desktop/ui` is an end-to-end workbench (no terminal required): open a project with the native folder picker, describe a task, and watch a real Pi agent run with streaming text/tool steps, approval prompts, run events, metrics and history. Navigation covers 对话 / 团队 plus 工程 (Git / 验证 / 代码图); skills, memory, evolution, lab and virtual-layer views live in Settings.

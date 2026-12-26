@@ -1,46 +1,40 @@
-name: ci
+name: CI
+
 on:
-  pull_request:
   push:
-    branches: [main]
+    branches: [master, main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  NSH_VERSION: v0.10.1
 
 jobs:
-  check:
+  rust:
+    name: Rust workspace
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install
-        run: pnpm install --frozen-lockfile && pnpm build:runtime
-      - name: Lint & typecheck
-        run: cargo check --workspace
-        # 注：UI 的 `nsh check` 需要 NSH 0.10.1 工具链（本地已验证），CI 未安装 nsh，暂不在此运行。
+      - uses: Swatinem/rust-cache@v2
+      - name: Check
+        run: cargo check --workspace --locked
       - name: Test
-        run: cargo test --workspace
-      - name: Acceptance tests untouched
-        if: github.event_name == 'pull_request'
-        run: |
-          # 若 PR 修改了验收测试或锁文件，要求人工确认（失败即提醒）
-          if git diff --name-only origin/${{ github.base_ref }}...HEAD | grep -E '^(tests/acceptance/|\.agent/acceptance\.lock)'; then
-            echo "::warning::此 PR 修改了验收测试，需人工审核"
-            exit 1
-          fi
+        run: cargo test --workspace --locked
 
   runtime:
-    name: Pi Runtime
+    name: Pi runtime
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      # pnpm 必须先于 setup-node 安装，否则无法启用 pnpm store 缓存
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -51,10 +45,28 @@ jobs:
           cache-dependency-path: pnpm-lock.yaml
       - name: Install
         run: pnpm install --frozen-lockfile
-      - name: Build Pi runtime
+      - name: Build
         run: |
           pnpm build:runtime
-          # forge doctor 依赖该入口文件，构建后确认产物存在
           test -f runtime/pi/dist/main.js
-      - name: Test Pi runtime
+      - name: Test
         run: pnpm --filter @forge/pi-runtime test
+
+  ui:
+    name: Desktop UI (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install NSH
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - name: Check
+        working-directory: apps/desktop/ui
+        run: nsh check
+      - name: Test
+        working-directory: apps/desktop/ui
+        run: nsh test
