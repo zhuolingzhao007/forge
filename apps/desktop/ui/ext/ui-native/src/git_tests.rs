@@ -289,7 +289,7 @@ fn git_routes_cover_branches_history_discard_and_sync() {
     .is_err());
 
     let remote = base.join("remote.git");
-    git(&base, &["init", "-q", "--bare", remote.to_str().unwrap()]);
+    git(&base, &["init", "-q", "--bare", "-b", "main", remote.to_str().unwrap()]);
     git(
         &root,
         &["remote", "add", "origin", remote.to_str().unwrap()],
@@ -326,6 +326,8 @@ fn git_routes_cover_branches_history_discard_and_sync() {
         &[
             "clone",
             "-q",
+            "-b",
+            "main",
             remote.to_str().unwrap(),
             clone.to_str().unwrap(),
         ],
@@ -335,11 +337,16 @@ fn git_routes_cover_branches_history_discard_and_sync() {
     std::fs::write(clone.join("from-clone.txt"), "clone\n").unwrap();
     git(&clone, &["add", "from-clone.txt"]);
     git(&clone, &["commit", "-q", "-m", "clone commit"]);
-    git(&clone, &["push", "-q"]);
-    call(
+    git(&clone, &["push", "-q", "origin", "main"]);
+    let pulled_from_clone = call(
         "/git/sync",
         &json!({"workspace": ws, "op": "pull"}),
         &data_dir,
+    );
+    assert_eq!(
+        pulled_from_clone["ok"],
+        true,
+        "pull failed: {pulled_from_clone}"
     );
     assert!(root.join("from-clone.txt").is_file());
 

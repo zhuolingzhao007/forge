@@ -101,7 +101,7 @@ jobs:
           NAME="forge-desktop-${VERSION}-macos"
           ROOT="dist/${NAME}"
           mkdir -p "${ROOT}"
-          APP=$(find "$RUNNER_TEMP/desktop-pkg" -maxdepth 2 -name '*.app' -print -quit)
+          APP=$(find "$RUNNER_TEMP/desktop-pkg" -type d -name '*.app' -print -quit)
           test -n "$APP"
           cp -R "$APP" "${ROOT}/"
           pnpm --filter @forge/pi-runtime deploy --prod --legacy "${ROOT}/runtime/pi"

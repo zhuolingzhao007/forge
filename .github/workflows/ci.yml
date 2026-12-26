@@ -55,10 +55,16 @@ jobs:
   ui:
     name: Desktop UI (macOS)
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            apps/desktop/ui/ext/ui-native -> target
+            apps/desktop/ui/.nsh/rust -> target
+            apps/desktop/ui/.nsh/rust-describe -> target
       - name: Install NSH
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh
