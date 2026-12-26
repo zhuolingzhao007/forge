@@ -36,15 +36,18 @@ Thumbs.db
 *.swo
 *.log
 
-# Agent team state
-.claude/worktrees/
-.agent/current-run
-.agent/runs/*/evidence/
-.agent/runs/*/agent-calls
-.agent/runs/*/budget
+# Local agent config, memory and scratch (kept locally, not part of the code)
+/.agent/
+/.claude/
+/.codegraph/
+/.worktreeinclude
 
-# Machine-specific agent setup record (kept locally)
-.agent/setup.md
+# Agent instruction files (kept locally)
+/AGENTS.md
+/CLAUDE.md
+
+# Design / implementation records (kept locally)
+/docs/
 
 # Design prototypes / mockups (kept locally, not part of the build)
 /design/
