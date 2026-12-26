@@ -1,0 +1,224 @@
+import { Text, View } from "nsh";
+import type { JSX, ViewStyle } from "nsh";
+import {
+  Badge as ShBadge,
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+  Separator,
+} from "nsh-shadcn";
+import { Icon } from "ui-native";
+
+/**
+ * Forge UI design system — Linear/Raycast-inspired desktop workbench built on `nsh-shadcn`.
+ *
+ * Style principles:
+ * - Neutral graphite surfaces with hairline borders; Indigo accent reserved for active/running states.
+ * - Consistent 8–12px radii, compact 12px/12.5px metadata, 13px titles, and zero heavy drop shadows.
+ * - All components are thin, typed wrappers over `nsh-shadcn` native primitives.
+ */
+
+export type Tone = "neutral" | "brand" | "success" | "warning" | "danger";
+
+const TONE_STYLES: Record<Tone, { bg: string; fg: string; border?: string }> = {
+  neutral: { bg: "#f4f4f5", fg: "#52525b", border: "#e4e4e7" },
+  brand: { bg: "#eef2ff", fg: "#4338ca" },
+  success: { bg: "#ecfdf3", fg: "#067647" },
+  warning: { bg: "#fffaeb", fg: "#b54708" },
+  danger: { bg: "#fef3f2", fg: "#d92d20" },
+};
+
+/** Semantic status badge with soft tinted surface (shadcn Badge under the hood). */
+export function StatusBadge(props: {
+  label: string;
+  tone?: Tone;
+  dot?: boolean;
+  icon?: string;
+  testID?: string;
+}) {
+  const t = () => TONE_STYLES[props.tone || "neutral"];
+  return (
+    <View
+      testID={props.testID}
+      class="flex-row items-center gap-1.5 rounded-[6px] px-[7px] py-[2px]"
+      style={{
+        flexShrink: 0,
+        backgroundColor: t().bg,
+        borderWidth: t().border ? 1 : 0,
+        borderColor: t().border || "transparent",
+      }}
+    >
+      {props.dot ? (
+        <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: t().fg, flexShrink: 0 }} />
+      ) : null}
+      {props.icon ? (
+        <View style={{ flexShrink: 0 }}>
+          <Icon name={props.icon} size={11} />
+        </View>
+      ) : null}
+      <Text
+        class="text-[11px] whitespace-nowrap"
+        style={{ color: t().fg, fontWeight: 500, lineHeight: 16 }}
+      >
+        {props.label}
+      </Text>
+    </View>
+  );
+}
+
+/** Bordered surface card with shadcn header/content/footer slots. */
+export function SurfaceCard(props: {
+  title?: string;
+  subtitle?: string;
+  action?: JSX.Element;
+  icon?: string;
+  footer?: JSX.Element;
+  compact?: boolean;
+  flush?: boolean;
+  children?: JSX.Element;
+  testID?: string;
+  class?: string;
+  style?: ViewStyle;
+}) {
+  return (
+    <Card
+      testID={props.testID}
+      style={props.style}
+      class={
+        (props.class || "rounded-[10px] border border-border bg-surface overflow-hidden shadow-none")
+      }
+    >
+      <If when={!!props.title || !!props.action}>
+        <CardHeader class={props.compact ? "px-3.5 py-2.5 flex-row items-center justify-between" : "px-4 py-3"} action={props.action}>
+          <View class="flex-col gap-0.5" style={{ minWidth: 0 }}>
+            <View class="flex-row items-center gap-2" style={{ minWidth: 0 }}>
+              {props.icon ? (
+                <View class="text-accent" style={{ flexShrink: 0 }}>
+                  <Icon name={props.icon} size={14} />
+                </View>
+              ) : null}
+              <CardTitle title={props.title || ""} class="text-[12.5px] text-foreground font-semibold" />
+            </View>
+            {props.subtitle ? (
+              <CardDescription description={props.subtitle} class="text-[11.5px] text-muted-foreground" />
+            ) : null}
+          </View>
+        </CardHeader>
+        <Separator />
+      </If>
+      <CardContent class={props.flush ? "p-0" : props.compact ? "p-3.5" : "p-4"}>{props.children}</CardContent>
+      {props.footer ? (
+        <>
+          <Separator />
+          <CardFooter class="px-4 py-2.5">{props.footer}</CardFooter>
+        </>
+      ) : null}
+    </Card>
+  );
+}
+
+/** Friendly empty state built on shadcn Empty primitives. */
+export function EmptyState(props: {
+  icon: string;
+  title: string;
+  description?: string;
+  children?: JSX.Element;
+  compact?: boolean;
+  testID?: string;
+}) {
+  return (
+    <Empty testID={props.testID} class={props.compact ? "py-8" : "py-12"}>
+      <EmptyHeader>
+        <EmptyMedia variant="icon" class="rounded-[10px] bg-surface-2 border border-border text-muted-foreground">
+          <Icon name={props.icon} size={20} />
+        </EmptyMedia>
+        <EmptyTitle title={props.title} class="text-[14px] text-foreground font-semibold" />
+        {props.description ? (
+          <EmptyDescription description={props.description} class="text-[12px] text-muted-foreground max-w-[380px]" />
+        ) : null}
+      </EmptyHeader>
+      {props.children ? <EmptyContent>{props.children}</EmptyContent> : null}
+    </Empty>
+  );
+}
+
+export type StageStepItem = {
+  id: string;
+  label: string;
+  status: "passed" | "current" | "pending" | "failed";
+};
+
+/** Connected horizontal stage pipeline (Plan → Build → Verify → Deliver) without dangling arrows. */
+export function StageStepper(props: { steps: () => StageStepItem[]; testID?: string }) {
+  return (
+    <View testID={props.testID} class="flex-row items-center" style={{ flexShrink: 0 }}>
+      <Each of={props.steps()} key={(s) => s.id}>
+        {(s, i) => {
+          const tone = () =>
+            s().status === "passed"
+              ? { bg: "#ecfdf3", fg: "#067647", border: "transparent" }
+              : s().status === "current"
+              ? { bg: "#eef2ff", fg: "#4338ca", border: "transparent" }
+              : s().status === "failed"
+              ? { bg: "#fef3f2", fg: "#d92d20", border: "transparent" }
+              : { bg: "transparent", fg: "#a1a1aa", border: "transparent" };
+          return (
+            <View class="flex-row items-center" style={{ flexShrink: 0 }}>
+              <If when={i() > 0}>
+                <View
+                  class="mx-1.5"
+                  style={{
+                    width: 14,
+                    height: 1,
+                    backgroundColor: s().status === "passed" || s().status === "current" ? "#d4d4d8" : "#e4e4e7",
+                  }}
+                />
+              </If>
+              <View
+                class="flex-row items-center gap-1 rounded-[6px] px-[7px] py-[2px]"
+                style={{ backgroundColor: tone().bg, flexShrink: 0 }}
+              >
+                {s().status === "passed" ? (
+                  <View>
+                    <Icon name="check" size={10} />
+                  </View>
+                ) : null}
+                {s().status === "current" ? (
+                  <View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: tone().fg }} />
+                ) : null}
+                <Text class="text-[11px] whitespace-nowrap" style={{ color: tone().fg, fontWeight: s().status === "current" ? 600 : 500 }}>
+                  {s().label}
+                </Text>
+              </View>
+            </View>
+          );
+        }}
+      </Each>
+    </View>
+  );
+}
+
+/** Key/value inline metric pill for compact metadata rows. */
+export function MetricChip(props: { icon?: string; text: string }) {
+  return (
+    <View class="flex-row items-center gap-1" style={{ flexShrink: 0 }}>
+      {props.icon ? (
+        <View class="text-faint">
+          <Icon name={props.icon} size={11} />
+        </View>
+      ) : null}
+      <Text class="text-[11px] text-muted-foreground whitespace-nowrap">{props.text}</Text>
+    </View>
+  );
+}
+
+export { ShBadge };

@@ -1,5 +1,6 @@
 import { effect, Scroll, signal, Text, View } from "nsh";
 import type { InputRef, ScrollRef } from "nsh";
+import { Card } from "nsh-shadcn";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import { statusLabel, statusTone, strategyLabel } from "../../ui/format";
@@ -10,12 +11,13 @@ import { ChatTurn } from "./ChatTurn";
 import { PendingInteractionDock } from "./PendingInteractionDock";
 import { QueuedFollowUp } from "./QueuedFollowUp";
 
-const SUGGESTIONS = [
-  { label: "修复一个 Bug", prompt: "修复一个 Bug：" },
-  { label: "增加一个功能", prompt: "增加一个功能：" },
-  { label: "重构某个模块", prompt: "重构某个模块：" },
-  { label: "解释这段代码", prompt: "解释这段代码：" },
+const SUGGESTION_CARDS = [
+  { label: "修复一个 Bug", prompt: "修复一个 Bug：", icon: "circle-alert", hint: "定位根因并验证修复", testID: "suggest-fix" },
+  { label: "增加一个功能", prompt: "增加一个功能：", icon: "sparkles", hint: "从方案到代码完整实现", testID: "suggest-feature" },
+  { label: "重构某个模块", prompt: "重构某个模块：", icon: "git-branch", hint: "按职责拆分并跑全量测试", testID: "suggest-refactor" },
+  { label: "解释这段代码", prompt: "解释这段代码：", icon: "code", hint: "梳理结构、数据流与调用链", testID: "suggest-explain" },
 ];
+const SUGGESTION_ROWS = [SUGGESTION_CARDS.slice(0, 2), SUGGESTION_CARDS.slice(2, 4)];
 
 export function ChatPanel(props: { state: AppState }) {
   const s = props.state;
@@ -59,6 +61,8 @@ export function ChatPanel(props: { state: AppState }) {
         if (seg.type === "text" || seg.type === "thinking") seg.text.length;
       }
     }
+    const hasContent = list.length > 0 || s.busy() || lv !== null;
+    if (!hasContent) return;
     const follow = shouldAutoScroll || autoScroll();
     if (shouldAutoScroll) {
       const timer = setTimeout(() => {
@@ -242,25 +246,61 @@ export function ChatPanel(props: { state: AppState }) {
       >
         <PageContent gap={16} selectable={true}>
           <If when={s.turns().length === 0 && !s.busy()}>
-            <View class="flex-col items-center gap-2.5 px-4" style={{ maxWidth: 560, alignSelf: "center", paddingTop: 56 }}>
-              <Text class="text-[20px] text-foreground" style={{ fontWeight: 700, letterSpacing: -0.4 }}>
+            <View class="flex-col items-center px-4" style={{ width: "100%", maxWidth: 620, alignSelf: "center", paddingTop: 36 }}>
+              <View
+                class="items-center justify-center rounded-[12px] mb-3.5 border border-border bg-surface"
+                style={{ width: 42, height: 42 }}
+              >
+                <View class="text-accent">
+                  <Icon name="sparkles" size={20} />
+                </View>
+              </View>
+              <Text class="text-[21px] text-foreground" style={{ fontWeight: 680, letterSpacing: -0.45 }}>
                 今天想让 Forge 做什么？
               </Text>
-              <Text class="text-[13px] text-muted-foreground text-center" style={{ lineHeight: 21 }}>
-                选择项目，描述任务。Forge 会阅读代码、修改文件、运行验证，并把每一步都展示给你。
+              <Text class="text-[12.5px] text-muted-foreground text-center mt-1.5" style={{ lineHeight: 20 }}>
+                选择项目并描述任务。Forge 会阅读代码、修改文件、运行验证，并把每一步都展示给你。
               </Text>
-              <View class="flex-row flex-wrap justify-center gap-2 pt-2">
-                <Each of={SUGGESTIONS} key={(x) => x.label}>
-                  {(item) => (
-                    <Btn variant="suggest" onPress={() => suggest(item().prompt)}>
-                      <Text class="text-[12px] text-foreground">{item().label}</Text>
-                    </Btn>
+
+              <View class="flex-col gap-2.5 pt-5" style={{ width: "100%" }}>
+                <Each of={SUGGESTION_ROWS} key={(row) => row[0].label}>
+                  {(row) => (
+                    <View class="flex-row gap-2.5 justify-center">
+                      <Each of={row()} key={(x) => x.label}>
+                        {(item) => (
+                          <Card
+                            class="rounded-[9px] border border-border bg-surface transition duration-150 hover:border-accent flex-1"
+                            style={{ minWidth: 0, overflow: "hidden" }}
+                          >
+                            <View
+                              onPress={() => suggest(item().prompt)}
+                              role="button"
+                              accessibilityLabel={item().label}
+                              testID={item().testID}
+                              class="flex-row items-center gap-2.5 px-3 py-2.5 hover:bg-surface-2 transition duration-150"
+                            >
+                              <View
+                                class="items-center justify-center rounded-[7px] bg-surface-2 text-accent"
+                                style={{ width: 26, height: 26, flexShrink: 0 }}
+                              >
+                                <Icon name={item().icon} size={14} />
+                              </View>
+                              <View class="flex-col flex-1" style={{ minWidth: 0 }}>
+                                <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 600 }}>{item().label}</Text>
+                                <Text class="text-[11px] text-muted-foreground truncate">{item().hint}</Text>
+                              </View>
+                            </View>
+                          </Card>
+                        )}
+                      </Each>
+                    </View>
                   )}
                 </Each>
               </View>
-              <Btn variant="pill" onPress={() => s.openOnboarding()} testID="onboarding-open-empty">
+
+              <Btn variant="pill" class="mt-5" onPress={() => s.openOnboarding()} testID="onboarding-open-empty">
                 <Icon name="sparkles" size={12} />
-                <Text class="text-[11.5px] text-muted-foreground">查看新手引导</Text>
+                <Text class="text-[11.5px] text-muted-foreground ml-1">查看新手引导</Text>
               </Btn>
             </View>
           </If>

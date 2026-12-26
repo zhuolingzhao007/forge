@@ -51,11 +51,12 @@ export function ProjectPopover(props: {
           role="button"
           accessibilityLabel="切换项目"
           testID="composer-project-trigger"
+          style={{ flexShrink: 1, minWidth: 0 }}
         >
           <View class={s.project() ? "text-faint" : "text-warning"}>
             <Icon name="folder" size={12} />
           </View>
-          <Text class="text-[11.5px] truncate" style={{ fontWeight: 600, maxWidth: 150 }}>
+          <Text class="text-[11.5px] truncate" style={{ fontWeight: 600, maxWidth: 110, minWidth: 0 }}>
             {s.project() ? s.project()!.name : "选择项目"}
           </Text>
           <View class="text-faint">

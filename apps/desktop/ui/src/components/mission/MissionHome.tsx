@@ -1,10 +1,20 @@
 import { Text, View, signal } from "nsh";
 import type { InputRef } from "nsh";
+import {
+  Badge,
+  Button,
+  Card,
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+  Separator,
+} from "nsh-shadcn";
+import { Icon } from "ui-native";
 import type { AppState } from "../../store";
-import { pipelineLabel, relativeTime, statusLabel, statusTone } from "../../ui/format";
+import { pipelineLabel, relativeTime, statusLabel } from "../../ui/format";
 import { autonomyShortLabel, pipelineGuide } from "../../lib/teamConcepts";
-import { PageScroll } from "../../ui/page";
-import { Btn, Chip } from "../../ui/primitives";
 import { Composer } from "../Composer";
 
 export function MissionHome(props: { s: AppState }) {
@@ -44,59 +54,123 @@ export function MissionHome(props: { s: AppState }) {
     draft.set("");
     void s.createMission(text, pipeline(), undefined, s.missionConfirmMode());
   };
+
   return (
     <View class="flex-col flex-1" style={{ minHeight: 0 }}>
-      <PageScroll gap={10}>
-        <View class="flex-row items-center gap-2 px-1">
-          <Text class="text-[12px] text-muted-foreground">团队任务：自动并行拆分、隔离执行与验证；明确的小任务直接执行无需等待计划审批</Text>
-          <View class="flex-1" />
-          <Btn variant="pill" onPress={cyclePipeline} testID="mission-pipeline-cycle" style={{ height: 28 }}>
-            <Text class="text-[12px] text-foreground">模式：{pipelineLabel(pipeline())}</Text>
-          </Btn>
-          <Btn variant="pill" onPress={cycleSupervision} testID="mission-supervision-cycle" style={{ height: 28 }}>
-            <Text class="text-[12px] text-foreground">监管：{supervisionLabel()}</Text>
-          </Btn>
-          <Text class="text-[11px] text-faint" testID="mission-pipeline-guide">{pipelineGuide(pipeline()).label}</Text>
-        </View>
-        <If when={list().length === 0}>
-          <View class="flex-col items-center pt-12 gap-1.5">
-            <Text class="text-[15px] text-foreground" style={{ fontWeight: 600 }}>还没有团队任务</Text>
-            <Text class="text-[12.5px] text-muted-foreground">直接在下方输入目标并发送，或点击「新建团队任务」聚焦输入框。</Text>
+      <View class="flex-col px-6 pt-5 pb-3 gap-3" style={{ flexShrink: 0 }}>
+        <View class="flex-row items-center gap-3">
+          <View
+            class="items-center justify-center rounded-[10px] bg-accent-weak"
+            style={{ width: 34, height: 34, flexShrink: 0 }}
+          >
+            <Icon name="users" size={17} />
           </View>
-        </If>
-        <Each of={list()} key={(m) => m.id}>
-          {(m) => (
-            <View
-              class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3 transition duration-150 hover:border-border-strong hover:bg-surface-2 active:scale-[0.99]"
-              role="button"
-              accessibilityLabel={"打开团队任务 " + m().title}
-              testID={"mission-open-" + m().id}
-              onPress={() => void s.openMission(m().id)}
-            >
-              <View class="flex-col gap-1 flex-1" style={{ minWidth: 0 }}>
-                <Text class="text-[13px] text-foreground truncate" style={{ fontWeight: 550 }}>{m().title}</Text>
-                <Text class="text-[11.5px] text-muted-foreground truncate">{m().objective}</Text>
-              </View>
-              <Chip label={pipelineLabel(m().pipeline)} tone="accent" />
-              <Chip label={statusLabel(m().status)} tone={statusTone(m().status)} />
-              <Text
-                class="text-[11px] text-faint"
-                style={{ flexShrink: 0 }}
-                testID={"mission-autonomy-label-" + m().id}
-              >
-                {autonomyShortLabel(m().autonomy)} · {relativeTime(m().updatedAt)}
-              </Text>
+          <View class="flex-col flex-1" style={{ minWidth: 0 }}>
+            <Text class="text-[15px] text-foreground" style={{ fontWeight: 650, letterSpacing: -0.15 }}>
+              团队工作台
+            </Text>
+            <Text class="text-[12px] text-muted-foreground mt-0.5">
+              多成员并行拆分与隔离执行；明确的小任务自动走单任务快路径，无需等待计划审批。
+            </Text>
+          </View>
+          <Badge variant="secondary" label={`${list().length} 个任务`} class="rounded-[6px]" />
+        </View>
+
+        <View class="flex-row items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            icon="git-branch"
+            label={`模式：${pipelineLabel(pipeline())}`}
+            testID="mission-pipeline-cycle"
+            onPress={cyclePipeline}
+            class="rounded-[7px] bg-surface text-[12px]"
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            icon="settings"
+            label={`监管：${supervisionLabel()}`}
+            testID="mission-supervision-cycle"
+            onPress={cycleSupervision}
+            class="rounded-[7px] bg-surface text-[12px]"
+          />
+          <Text testID="mission-pipeline-guide" class="text-[11.5px] text-muted-foreground ml-1">
+            {pipelineGuide(pipeline()).summary}
+          </Text>
+        </View>
+      </View>
+
+      <View class="flex-1 px-6 pb-3" style={{ minHeight: 0 }}>
+        <If when={list().length === 0}>
+          <Card class="rounded-[10px] border border-dashed border-border bg-surface py-10 flex-col items-center gap-2 shadow-none">
+            <View class="text-faint">
+              <Icon name="git-branch" size={22} />
             </View>
-          )}
-        </Each>
-      </PageScroll>
+            <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>
+              还没有团队任务
+            </Text>
+            <Text class="text-[12px] text-muted-foreground">
+              直接在下方输入目标并发送，或点击左侧「新任务」开始。
+            </Text>
+          </Card>
+        </If>
+        <View class="flex-col gap-2">
+          <Each of={list()} key={(m) => m.id}>
+            {(m) => {
+              const dot = () =>
+                m().status === "completed"
+                  ? "#16a34a"
+                  : m().status === "failed" || m().status === "cancelled"
+                  ? "#e11d48"
+                  : m().status === "running"
+                  ? "#4f46e5"
+                  : "#a1a1aa";
+              return (
+                <View
+                  testID={"mission-open-" + m().id}
+                  role="button"
+                  accessibilityLabel={"打开团队任务 " + m().title}
+                  onPress={() => void s.openMission(m().id)}
+                  class="rounded-[9px] transition duration-150 hover:bg-surface-2"
+                >
+                  <Item variant="outline" size="sm" class="rounded-[9px] bg-surface px-3.5 py-2.5">
+                    <ItemMedia variant="icon" class="rounded-[7px] bg-surface-2">
+                      <View class="rounded-full" style={{ width: 7, height: 7, backgroundColor: dot() }} />
+                    </ItemMedia>
+                    <ItemContent>
+                      <ItemTitle title={m().title} class="text-[13px] text-foreground font-medium" />
+                      <ItemDescription description={m().objective} class="text-[12px] text-muted-foreground truncate" />
+                    </ItemContent>
+                    <View class="flex-row items-center gap-2" style={{ flexShrink: 0 }}>
+                      <Badge variant="outline" label={pipelineLabel(m().pipeline)} />
+                      <Badge
+                        variant={
+                          m().status === "completed"
+                            ? "secondary"
+                            : m().status === "failed"
+                            ? "destructive"
+                            : "default"
+                        }
+                        label={statusLabel(m().status)}
+                      />
+                      <Text class="text-[11px] text-faint ml-1 whitespace-nowrap">{`${autonomyShortLabel(m().autonomy)} · ${relativeTime(m().updatedAt)}`}</Text>
+                    </View>
+                  </Item>
+                </View>
+              );
+            }}
+          </Each>
+        </View>
+      </View>
+
       <Composer
         s={s}
         draft={draft}
         inputRef={inputRef}
         placeholder="描述团队任务目标… 输入 @ 引用文件或符号，/ 调用技能"
         submitLabel="执行团队任务"
-        submitIcon="play"
+        submitIcon="send"
         busy={() => false}
         onSend={submit}
         model={s.model}
@@ -121,4 +195,3 @@ export function MissionHome(props: { s: AppState }) {
     </View>
   );
 }
-

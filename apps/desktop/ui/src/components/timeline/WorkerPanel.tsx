@@ -6,6 +6,7 @@ import type { MissionAttemptVerification, MissionTraceItem, UiTool } from "../..
 import { stepsToChatBlocks } from "../../lib/timeline";
 import { statusLabel } from "../../ui/format";
 import { Btn, Chip } from "../../ui/primitives";
+import { StatusBadge, SurfaceCard, type Tone } from "../../ui/shadcn";
 import { FlowBlocks } from "./FlowBlocks";
 
 const AVATAR_CLASSES = [
@@ -58,19 +59,15 @@ export function WorkerPanel(props: {
   };
 
   return (
-    <View class="flex-col rounded-[12px] border border-border bg-surface overflow-hidden">
-      <View class="flex-row items-center gap-2 px-3.5 py-2.5 border-b border-border bg-surface-2">
-        <View class="text-accent">
-          <Icon name="users" size={14} />
-        </View>
-        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 600 }}>
-          {props.title()}
-        </Text>
-        <Text class="text-[11.5px] text-muted-foreground flex-1 truncate" style={{ minWidth: 0 }}>
-          {props.sub()}
-        </Text>
-      </View>
-
+    <SurfaceCard
+      title={props.title()}
+      subtitle={props.sub()}
+      icon="users"
+      compact={true}
+      flush={true}
+      class="rounded-[10px] border border-border bg-surface overflow-hidden shadow-none"
+    >
+      <View class="flex-col" style={{ paddingHorizontal: 0 }}>
       <Each of={props.entries()} key={(e) => e.key}>
         {(entry, idx) => {
           const e = () => entry();
@@ -84,15 +81,18 @@ export function WorkerPanel(props: {
             if (isRunning()) return "进行中";
             return statusLabel(st());
           };
-          const chipTone = () => {
-            if (isDone()) return "success" as const;
-            if (taskFailed()) return "danger" as const;
-            if (isRunning()) return "accent" as const;
-            return "default" as const;
+          const chipTone = (): Tone => {
+            if (isDone()) return "success";
+            if (taskFailed()) return "danger";
+            if (isRunning()) return "brand";
+            return "neutral";
           };
           const attId = () => e().attempt?.id || "";
           return (
-            <View class="flex-col border-b border-border px-3.5 py-3 gap-2" style={{ minWidth: 0 }}>
+            <View
+              class="flex-col gap-2 px-4 py-3"
+              style={{ minWidth: 0, borderTopWidth: idx() > 0 ? 1 : 0, borderTopColor: "#f0f0f2" }}
+            >
               <View
                 class="flex-row items-start gap-2.5"
                 role="button"
@@ -159,7 +159,7 @@ export function WorkerPanel(props: {
                   </If>
                 </View>
                 <View class="flex-col items-end gap-1.5 pt-[1px]" style={{ flexShrink: 0, minWidth: 62 }}>
-                  <Chip label={chipLabel()} tone={chipTone()} />
+                  <StatusBadge label={chipLabel()} tone={chipTone()} dot={isRunning()} />
                   <View class="flex-row items-center gap-1 text-faint">
                     <Text class="text-[10.5px] text-faint">{isOpen(e()) ? "收起" : "详情"}</Text>
                     <Icon name={isOpen(e()) ? "chevron-up" : "chevron-down"} size={11} />
@@ -196,7 +196,8 @@ export function WorkerPanel(props: {
           );
         }}
       </Each>
-    </View>
+      </View>
+    </SurfaceCard>
   );
 }
 

@@ -1,6 +1,8 @@
 import type { JSX, ViewStyle } from "nsh";
 import { Text, token, View } from "nsh";
-import { Button, Radio, RadioGroup, Select, Switch as BaseSwitch } from "nsh/base";
+import { Button as ShButton } from "nsh-shadcn";
+import type { ButtonSize as ShButtonSize, ButtonVariant as ShButtonVariant } from "nsh-shadcn";
+import { Radio, RadioGroup, Select, Switch as BaseSwitch } from "nsh/base";
 import { Icon } from "ui-native";
 
 export const inputClass =
@@ -20,6 +22,7 @@ export type BtnVariant =
   | "icon-sm"
   | "icon-danger";
 
+/** Unified button facade backed by `nsh-shadcn` `Button` (preserves all existing variants and testIDs). */
 export function Btn(props: {
   variant?: BtnVariant;
   active?: boolean;
@@ -31,60 +34,60 @@ export function Btn(props: {
   class?: string;
   children?: JSX.Element;
 }) {
-  const classes = () => {
-    const base = "flex-row items-center justify-center gap-1.5 transition duration-150 active:scale-[0.98] disabled:opacity-40";
+  const mapped = (): { variant: ShButtonVariant; size: ShButtonSize; className: string } => {
+    const active = !!props.active;
     switch (props.variant || "default") {
       case "primary":
-        return base + " rounded-[8px] border border-transparent bg-primary px-3 py-[7px] text-primary-foreground hover:opacity-90";
-      case "pill":
-        return (
-          base +
-          " h-[30px] rounded-[8px] border px-2.5 " +
-          (props.active
-            ? "border-primary bg-accent-weak text-accent"
-            : "border-border bg-surface text-foreground hover:border-border-strong hover:bg-surface-2")
-        );
-      case "icon":
-        return base + " h-[30px] w-[30px] rounded-[8px] text-muted-foreground hover:bg-surface-2 hover:text-foreground";
-      case "icon-sm":
-        return base + " h-[24px] w-[24px] rounded-[6px] text-muted-foreground hover:bg-surface-2 hover:text-foreground";
-      case "icon-danger":
-        return base + " h-[24px] w-[24px] rounded-[6px] text-faint hover:bg-danger-weak hover:text-danger";
-      case "nav":
-        return (
-          "flex-row items-center gap-[9px] rounded-[7px] px-[9px] py-[7px] transition duration-150 active:scale-[0.98] " +
-          (props.active ? "bg-accent-weak text-accent" : "text-muted-foreground hover:bg-surface hover:text-foreground")
-        );
-      case "item":
-        return (
-          "flex-row items-center gap-2 w-full rounded-[7px] px-2 py-[7px] text-left transition duration-150 " +
-          (props.active ? "bg-accent-weak text-accent" : "text-foreground hover:bg-surface-2")
-        );
-      case "suggest":
-        return base + " rounded-[8px] border border-border bg-surface px-[11px] py-[7px] text-foreground hover:border-border-strong hover:bg-surface-2";
-      case "send":
-        return base + " h-[30px] w-[30px] rounded-[8px] bg-primary text-primary-foreground hover:opacity-90";
-      case "stop":
-        return base + " h-[30px] w-[30px] rounded-[8px] bg-danger text-primary-foreground hover:opacity-90";
+        return { variant: "default", size: "sm", className: "rounded-[8px] bg-primary text-primary-foreground hover:opacity-90 px-3 font-medium" };
       case "danger":
-        return base + " rounded-[8px] border border-transparent bg-danger px-3 py-[7px] text-primary-foreground hover:opacity-90";
+        return { variant: "destructive", size: "sm", className: "rounded-[8px] font-medium" };
+      case "send":
+        return { variant: "default", size: "icon-sm", className: "rounded-[8px] bg-primary text-primary-foreground" };
+      case "stop":
+        return { variant: "destructive", size: "icon-sm", className: "rounded-[8px]" };
+      case "icon":
+        return { variant: "ghost", size: "icon-sm", className: "rounded-[7px] text-muted-foreground hover:bg-surface-2 hover:text-foreground" };
+      case "icon-sm":
+        return { variant: "ghost", size: "icon-xs", className: "rounded-[6px] text-muted-foreground hover:bg-surface-2 hover:text-foreground" };
+      case "icon-danger":
+        return { variant: "ghost", size: "icon-xs", className: "rounded-[6px] text-faint hover:bg-danger-weak hover:text-danger" };
+      case "nav":
+        return {
+          variant: "ghost",
+          size: "sm",
+          className: "w-full justify-start rounded-[7px] px-2.5 font-normal " + (active ? "bg-accent-weak text-accent font-medium hover:bg-accent-weak" : "text-muted-foreground hover:bg-surface"),
+        };
+      case "item":
+        return {
+          variant: "ghost",
+          size: "sm",
+          className: "w-full justify-start rounded-[7px] px-2.5 font-normal " + (active ? "bg-accent-weak text-accent hover:bg-accent-weak" : "text-foreground hover:bg-surface-2"),
+        };
+      case "pill":
+        return {
+          variant: active ? "secondary" : "outline",
+          size: "sm",
+          className: "h-[28px] rounded-[7px] px-2.5 font-medium " + (active ? "bg-accent-weak text-accent border-transparent" : "bg-surface border-border text-foreground hover:bg-surface-2"),
+        };
+      case "suggest":
+        return { variant: "outline", size: "sm", className: "rounded-[8px] bg-surface border-border text-foreground font-normal hover:bg-surface-2" };
       default:
-        return base + " rounded-[8px] border border-border bg-surface px-3 py-[7px] text-foreground hover:border-border-strong hover:bg-surface-2";
+        return { variant: "outline", size: "sm", className: "rounded-[8px] bg-surface border-border text-foreground font-medium hover:bg-surface-2" };
     }
   };
   return (
-    <Button
-      class={classes() + (props.class ? " " + props.class : "")}
+    <ShButton
+      variant={mapped().variant}
+      size={mapped().size}
+      class={mapped().className + (props.class ? " " + props.class : "")}
       style={props.style}
       disabled={props.disabled}
       accessibilityLabel={props.accessibilityLabel}
       testID={props.testID}
-      onPress={() => {
-        if (props.onPress) props.onPress();
-      }}
+      onPress={props.onPress}
     >
       {props.children}
-    </Button>
+    </ShButton>
   );
 }
 
@@ -105,7 +108,7 @@ export function IconBtn(props: {
       accessibilityLabel={props.label}
       testID={props.testID}
     >
-      <Icon name={props.name} size={props.size ?? 16} />
+      <Icon name={props.name} size={props.size ?? 15} />
     </Btn>
   );
 }
@@ -114,27 +117,28 @@ export function Chip(props: {
   label?: string;
   tone?: "default" | "success" | "accent" | "warning" | "danger";
 }) {
-  const box = () => {
+  const style = () => {
     switch (props.tone) {
-      case "success": return "bg-success-weak";
-      case "accent": return "bg-accent-weak";
-      case "warning": return "bg-warning-weak";
-      case "danger": return "bg-danger-weak";
-      default: return "border border-border bg-surface-2";
-    }
-  };
-  const text = () => {
-    switch (props.tone) {
-      case "success": return "text-success";
-      case "accent": return "text-accent";
-      case "warning": return "text-warning";
-      case "danger": return "text-danger";
-      default: return "text-muted-foreground";
+      case "success": return { bg: "#ecfdf3", fg: "#067647", border: "transparent" };
+      case "accent": return { bg: "#eef2ff", fg: "#4338ca", border: "transparent" };
+      case "warning": return { bg: "#fffaeb", fg: "#b54708", border: "transparent" };
+      case "danger": return { bg: "#fef3f2", fg: "#d92d20", border: "transparent" };
+      default: return { bg: "#f4f4f5", fg: "#52525b", border: "#e4e4e7" };
     }
   };
   return (
-    <View class={box() + " rounded-full px-[7px] py-[2px]"} style={{ flexShrink: 0 }}>
-      <Text class={text() + " text-[11px] whitespace-nowrap"}>{props.label || ""}</Text>
+    <View
+      class="flex-row items-center rounded-[6px] px-[7px] py-[2px]"
+      style={{
+        flexShrink: 0,
+        backgroundColor: style().bg,
+        borderWidth: props.tone && props.tone !== "default" ? 0 : 1,
+        borderColor: style().border,
+      }}
+    >
+      <Text class="text-[11px] whitespace-nowrap" style={{ color: style().fg, fontWeight: 500, lineHeight: 16 }}>
+        {props.label || ""}
+      </Text>
     </View>
   );
 }
@@ -225,7 +229,7 @@ export function ChoiceCard(props: {
 }) {
   const active = () => !!props.active;
   return (
-    <Button
+    <ShButton
       class={
         "flex-1 flex-row items-center gap-2.5 rounded-[10px] border px-2.5 py-2.5 text-left transition duration-150 active:scale-[0.99] " +
         (active() ? "border-primary bg-accent-weak" : "border-border-strong bg-surface hover:border-primary")
@@ -254,7 +258,7 @@ export function ChoiceCard(props: {
           <Icon name="check" size={15} />
         </View>
       </If>
-    </Button>
+    </ShButton>
   );
 }
 
@@ -391,7 +395,7 @@ export function ListRow(props: {
   children?: JSX.Element;
 }) {
   return (
-    <Button
+    <ShButton
       class={
         "flex-col items-start justify-start w-full px-3 py-2.5 text-left transition-colors duration-150 motion-reduce:transition-none " +
         (props.active ? "bg-accent-weak" : "bg-surface hover:bg-surface-2") +
@@ -404,6 +408,6 @@ export function ListRow(props: {
       }}
     >
       {props.children}
-    </Button>
+    </ShButton>
   );
 }

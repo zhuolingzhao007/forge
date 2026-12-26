@@ -1,60 +1,98 @@
-import { colorScheme, Text, token, View } from "nsh";
+import { colorScheme, Text, View } from "nsh";
 import { titleBar } from "nsh/desktop";
+import { Button, Separator } from "nsh-shadcn";
+import { Icon } from "ui-native";
 import type { AppState } from "../store";
-import { IconBtn } from "../ui/primitives";
 
-/** Custom hidden-title-bar shell: brand, runtime status and window actions. */
+/** Clean desktop titlebar shell built on nsh-shadcn buttons and semantic tokens. */
 export function TopBar(props: { state: AppState }) {
   const s = props.state;
-  const dotClass = () => {
-    if (!s.backendOk()) return "bg-danger";
-    if (s.anyBusy()) return "bg-primary animate-pulse";
-    return "bg-success";
-  };
   const activeTaskCount = () => s.activeRuns().length;
+  const statusTone = () => {
+    if (!s.backendOk()) return { bg: "#fef3f2", dot: "#e11d48", fg: "#d92d20", text: "后端未连接" };
+    if (s.anyBusy()) {
+      return {
+        bg: "#eef2ff",
+        dot: "#4f46e5",
+        fg: "#4338ca",
+        text: activeTaskCount() > 1 ? `执行中 · ${activeTaskCount()} 个任务` : "执行中",
+      };
+    }
+    return { bg: "#ecfdf3", dot: "#16a34a", fg: "#067647", text: "Runtime 就绪" };
+  };
+
   return (
     <View
-      class="flex-row items-center gap-2 border-b border-border bg-surface"
+      class="flex-row items-center bg-surface"
       desktop={{ windowDrag: true }}
       style={{
-        height: 52,
+        height: 48,
         flexShrink: 0,
-        paddingLeft: Math.max(titleBar().left, 78) + 12,
+        paddingLeft: Math.max(titleBar().left, 78) + 10,
         paddingRight: 12,
+        borderBottomWidth: 1,
+        borderBottomColor: "#e4e4e7",
       }}
     >
-      <View class="flex-row items-center gap-2 pr-1" style={{ flexShrink: 0 }}>
-        <Text class="text-[15px] text-foreground" style={{ fontWeight: 650, letterSpacing: -0.15 }}>Forge</Text>
-        <View class="bg-border" style={{ width: 1, height: 18, marginLeft: 4, marginRight: 2, flexShrink: 0 }} />
-        <Text class="text-[12px] text-faint">工作台</Text>
-      </View>
-
-      <View class="flex-1" />
-
-      <View class="flex-row items-center gap-[7px] h-[28px] rounded-full border border-border bg-surface-2 px-2.5">
+      <View class="flex-row items-center gap-2" style={{ flexShrink: 0 }}>
         <View
-          class={dotClass() + " rounded-full"}
-          style={{ width: 7, height: 7, boxShadow: `0 0 0 3px ${token("success-weak")}` }}
-        />
-        <Text class="text-[11.5px] text-muted-foreground whitespace-nowrap">
-          {!s.backendOk()
-            ? "后端未连接"
-            : activeTaskCount() > 1
-              ? `执行中 · ${activeTaskCount()} 个任务`
-              : s.activeRuns().length === 1 || s.busy()
-                ? "执行中"
-                : "Runtime 就绪"}
+          class="items-center justify-center rounded-[7px]"
+          style={{ width: 22, height: 22, backgroundColor: "#18181b" }}
+        >
+          <View class="text-primary-foreground"><Icon name="sparkles" size={12} /></View>
+        </View>
+        <Text class="text-[13px] text-foreground" style={{ fontWeight: 650, letterSpacing: -0.15 }}>
+          Forge
         </Text>
       </View>
 
-      <IconBtn name="sparkles" label="新手引导" onPress={() => s.openOnboarding()} testID="onboarding-open" />
-      <IconBtn
-        name={colorScheme() === "dark" ? "sun" : "moon"}
-        label="切换主题"
-        onPress={() => s.toggleTheme()}
-        testID="theme-toggle"
-      />
-      <IconBtn name="settings" label="设置" onPress={() => s.openSettings("general")} testID="settings-open" />
+      <Separator orientation="vertical" class="mx-2.5" style={{ height: 14 }} />
+      <Text class="text-[12px] text-muted-foreground">工作台</Text>
+
+      <View class="flex-1" />
+
+      <View
+        class="flex-row items-center gap-1.5 rounded-full px-2.5 mr-1.5"
+        style={{ height: 24, backgroundColor: statusTone().bg, flexShrink: 0 }}
+      >
+        <View class="rounded-full" style={{ width: 6, height: 6, backgroundColor: statusTone().dot }} />
+        <Text class="text-[11px] whitespace-nowrap" style={{ color: statusTone().fg, fontWeight: 550 }}>
+          {statusTone().text}
+        </Text>
+      </View>
+
+      <View class="flex-row items-center gap-0.5">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          accessibilityLabel="新手引导"
+          testID="onboarding-open"
+          onPress={() => s.openOnboarding()}
+          class="rounded-[7px] text-muted-foreground hover:text-foreground"
+        >
+          <Icon name="sparkles" size={15} />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          accessibilityLabel="切换主题"
+          testID="theme-toggle"
+          onPress={() => s.toggleTheme()}
+          class="rounded-[7px] text-muted-foreground hover:text-foreground"
+        >
+          <Icon name={colorScheme() === "dark" ? "sun" : "moon"} size={15} />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          accessibilityLabel="设置"
+          testID="settings-open"
+          onPress={() => s.openSettings("general")}
+          class="rounded-[7px] text-muted-foreground hover:text-foreground"
+        >
+          <Icon name="settings" size={15} />
+        </Button>
+      </View>
     </View>
   );
 }
