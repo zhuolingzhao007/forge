@@ -13,7 +13,7 @@ description: 本项目 Pi Node 运行时（runtime/pi，@forge/pi-runtime）开�
 
 ## 本项目的写法（附真实示例）
 - 协议：一行一条 JSON-RPC 2.0；stdout 只写协议帧，日志走 `console.error`（stderr）；`main.ts` 里 `peer.onRequest` 分发到 `adapter.handle(method, params)`，`runtime.shutdown` 先响应再退出
-- 方法集：`runtime.initialize`、`runtime.health`、`runtime.shutdown`、`models.list`、`session.create`、`session.prompt`、`session.abort`、`session.close`（见 `docs/RUNTIME_PROTOCOL.md`）
+- 方法与事件以 `docs/RUNTIME_PROTOCOL.md` 和 `PiRuntimeAdapter.handle` 为准。会话覆盖创建、提示、引导、压缩、取消与关闭，复用会话时按 `sessionId` 和 `invocationId` 区分每一轮。
 - 工具：仅暴露 Rust allowlist 中的自定义工具，`TOOL_SCHEMAS`（`runtime.ts`，ctx_* 在 `context-tools.ts` 的 `CONTEXT_TOOL_SCHEMAS`）用 `typebox` 定义参数；工具执行统一回给 Rust 的 `tool.execute`，不直接碰文件系统
 - Pi 配置：`createAgentSession` + 空 `ResourceLoader`（禁用自动发现扩展/技能/模板）；`SessionManager.create` / `continueRecent` 持久化到 Rust 传入目录
 - 事件：`agent.started`、`agent.textDelta {sequence,text}`、`agent.toolStarted`、`agent.toolFinished`、`agent.usage`、`agent.completed`、`agent.failed`、`agent.aborted`
@@ -23,9 +23,9 @@ description: 本项目 Pi Node 运行时（runtime/pi，@forge/pi-runtime）开�
 ### 新增 / 修改一个自定义工具
 1. `crates/forge-tools/src/lib.rs`：`TOOL_NAMES` 加名字 + 实现 handler（路径校验、写策略、审计）
 2. `crates/forge-protocol/src/tools.rs`：需要的 wire 类型
-3. `runtime/pi/src/runtime.ts`：`TOOL_SCHEMAS` 加 schema，并在 `defineTool` 注册（走 Rust `tool.execute` 调用）
+3. 在 `runtime/pi/src/runtime.ts` 的 `TOOL_SCHEMAS` 加 schema，`ctx_*` 使用 `context-tools.ts`。复用 `bridgeTool` 的 `defineTool` 注册与 `tool.execute` 调用。
 4. `docs/RUNTIME_PROTOCOL.md` 的工具列表同步
-5. 验证：`pnpm --filter @forge/pi-runtime test` + `pnpm build:runtime` + `PATH="$HOME/.cargo/bin:$PATH" cargo test --workspace`；`forge doctor` 确认 pi runtime 路径 ok
+5. 依次跑 `scripts/agent-test.sh run runtime` 和 `scripts/agent-test.sh run rust`，前者先构建再验证。`forge doctor` 可确认 Pi runtime 路径。
 
 ### 修改协议方法 / 事件
 1. 先改 `crates/forge-protocol/src/runtime.rs` 与 Rust 客户端 `crates/forge-runtime/src/client.rs` / `process.rs`

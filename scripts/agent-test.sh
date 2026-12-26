@@ -66,7 +66,9 @@ acquire_lock() {
 case "$SUBCMD" in
   list)
     conf_lines | while IFS='|' read -r k cmd rest; do
-      [ "${k#@}" = "$k" ] && echo "$k: $cmd"
+      if [[ "$k" != @* ]]; then
+        echo "$k: $cmd"
+      fi
     done
     ;;
   run)

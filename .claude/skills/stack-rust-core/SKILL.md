@@ -6,24 +6,25 @@ description: 本项目 Rust 核心（Cargo workspace crates、apps/cli）开发�
 # Rust 核心开发规范（本项目）
 
 ## 技术栈与位置
-- 框架 / 版本：Rust edition 2021，Cargo workspace（`Cargo.toml` 根，21 个 `crates/forge-*` + `apps/cli`，数量以 `ls crates | wc -l` 为准）；异步用 tokio（rt-multi-thread/macros/process/io-util/sync/time/signal/net），错误用 thiserror，序列化用 serde/serde_json，哈希 blake3，globset，similar（diff）
+- Rust edition 2021。工作区成员与共享依赖见根 `Cargo.toml`。异步用 tokio，错误用 thiserror，序列化用 serde/serde_json，哈希用 blake3。
 - 代码位置：`crates/forge-*/src/lib.rs`（大模块按职责拆成同目录 `.rs`，如 `forge-tools/src/{tools_read,tools_write,tools_run,tools_context,tools_codegraph}.rs`）；CLI 入口 `apps/cli/src/main.rs` 只留 `USAGE` 与分发，子命令拆到 `run_cmd.rs` / `team_run.rs` / `agent_cli.rs` / `fabric_cli.rs` / `lab_cli.rs` 等；`apps/desktop/ui` 被根 workspace `exclude`，不在 `cargo test` 范围内
 - 测试位置与写法：内联 `#[cfg(test)] mod tests` 或拆到同目录 `*_tests.rs`（大文件已拆出，如 `apps/cli/src/main_tests.rs`、`forge-tools/src/router_tests.rs`，用 `#[cfg(test)] #[path = "..."] mod tests;` 引入）；用 `assert!`/`assert_eq!`，不依赖外部服务；验证引擎/网关测试可用 `tempfile` 式临时目录或 `forge_runtime::mock::MockRuntime`
 
 ## 本项目的写法（附真实示例）
 - 错误类型：每个 crate 自己定义 `thiserror::Error` 枚举（如 `crates/forge-domain/src/error.rs` 的 `ForgeError`、`crates/forge-store/src/lib.rs` 的 `StorageError`）；CLI/桥接层用 `Result<T, String>` 并 `map_err(|e| e.to_string())`
-- 模块边界：Rust 是唯一状态与策略所有者。新工具 = `crates/forge-tools/src/lib.rs` 的 `TOOL_NAMES` + gateway handler + `forge-protocol` 类型 + `runtime/pi/src/runtime.ts` 的 `TOOL_SCHEMAS`（四处同步）
+- `forge-protocol` 定义 `ToolHandler`，`forge-runtime` 和 `forge-tools` 分别依赖该契约。新工具沿 [Pi 规范](../stack-runtime/SKILL.md) 更新允许列表、网关实现、协议类型与 Pi schema。
+- 桌面与 Mission 共用 `crates/forge-runtime/src/session.rs` 的会话循环。桌面租约归 `services/agent_session.rs`，Mission 的首事件超时和模型切换归 `crates/forge-mission-runner/src/runtime.rs`。回归参考同目录 `runtime_tests.rs`。
 - 持久化：通过 `crates/forge-store/src/lib.rs` 的 `Storage` 方法；不要绕过它直接开连接
 - 协议 / DTO：`crates/forge-protocol/src/*.rs`，serde `rename_all = "camelCase"`（如 `app.rs` 的 `CommandEnvelope`/`RunDto`）；状态枚举 `rename_all = "snake_case"`，字符串形式走 `as_str()`（参见 `crates/forge-verification/src/lib.rs` 的 `VerificationOutcome`）
-- 任务状态机：所有状态迁移走 `forge_execution::state_machine::transition`（`crates/forge-execution/src/state_machine.rs`），不要直接赋值
+- 普通 Run 通过 `crates/forge-application/src/app.rs` 的 `RunService` 创建与变更。恢复和带租约的终态提交复用 `recovery.rs` 的代次校验。Mission 命令由 `crates/forge-mission/src/service.rs` 的 `MissionService::execute` 交给 `decide.rs` 生成事件。
 - 验证：`forge_verification::VerificationEngine` 选择计划（`.agent/project.toml` → Cargo/npm 回退），结果 `Passed/Failed/Blocked/Inconclusive`
 - CLI 子命令：`apps/cli/src/main.rs` 里 `match` 分发，实现在各自 `*_cli.rs` / `run_cmd.rs` / `team_run.rs` 模块的 `cmd_*` 函数；新增子命令同步更新顶部 `USAGE`
-- 同步 / 并发：共享状态用 `Arc<Storage>`（内部 `Mutex<Connection>`）+ tokio `watch`/`Notify`；调度用 `SchedulerHandle`/Actor（`crates/forge-execution`）
+- 共享存储用 `Arc<Storage>`。团队调度规则放 `crates/forge-mission/src/scheduler.rs`，执行接入 `crates/forge-mission-runner/src/runner.rs` 的 `MissionRunner`。
 
 ## 配方：在本项目里怎么做
 ### 新增一个 crate / 模块
-1. 在根 `Cargo.toml` 的 `members` 添加 `crates/forge-xxx`（依赖用 `[workspace.dependencies]` 已有版本）
-2. 实现 `src/lib.rs`，错误枚举用 thiserror
+1. 优先在所属 crate 下新增模块并注册 `mod`。确需独立 crate 时才在根 `Cargo.toml` 的 `members` 添加路径，复用 `[workspace.dependencies]`。
+2. 对外导出放 `src/lib.rs`，错误枚举用 thiserror。
 3. 在 `src/lib.rs` 末尾加 `#[cfg(test)] mod tests`（大模块用同目录 `*_tests.rs` 并 `#[path]` 引入）覆盖行为
 4. 用 `scripts/agent-test.sh run rust` 或 `PATH="$HOME/.cargo/bin:$PATH" cargo test -p forge-xxx` 验证
 
@@ -36,7 +37,7 @@ description: 本项目 Rust 核心（Cargo workspace crates、apps/cli）开发�
 ### 修改运行时协议
 1. 先改 `crates/forge-protocol/src/runtime.rs`（或 `rpc.rs`）
 2. 同步 `runtime/pi/src/runtime.ts` / `rpc.ts` 与 `docs/RUNTIME_PROTOCOL.md`
-3. 跑 `pnpm build:runtime` + `cargo test --workspace`
+3. 依次跑 `scripts/agent-test.sh run runtime` 和 `scripts/agent-test.sh run rust`，改动桌面调用方时补 `ui`。
 
 ## 禁忌与坑
 - 不要用系统 `/opt/homebrew/bin/cargo`（不走共享缓存）；统一 `PATH="$HOME/.cargo/bin:$PATH"` 使用缓存版 cargo（共享 `~/.cargo/targets`）

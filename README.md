@@ -2,12 +2,14 @@
 
 Local-first software engineering agent platform (NSH + Pi SDK + Rust) implementing the Forge TDD.
 
+See the [AI development guide](AGENTS.md) for the change workflow, module entry points and test commands, and the [architecture overview](docs/ARCHITECTURE.md) for shared services and extension points.
+
 ```
 NSH Desktop (apps/desktop/ui, Rust)     CLI (apps/cli)
         │                                    │
         └──────────────┬─────────────────────┘
                        ▼
-Rust Core (forge-core / domain / storage / runtime / protocol)
+Rust Core (forge-application / forge-domain / forge-store / forge-runtime / forge-protocol)
   Adaptive tools, SQLite persistence, verification cache, task graph + scheduler,
   file ownership leases, resource pools, knowledge/experiences, retro, readiness audit
                        │ NDJSON JSON-RPC 2.0 over stdio
@@ -18,11 +20,10 @@ Pi Runtime (runtime/pi, @mariozechner/pi-coding-agent 0.73.1)
 ## Build & test
 
 ```bash
-pnpm install && pnpm build:runtime
-PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" cargo test --workspace
-PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" pnpm --filter @forge/pi-runtime test
-cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" nsh check  # NSH Rust app type/build check
-cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH" nsh test   # desktop unit + headless UI tests (see apps/desktop/ui/README.md)
+pnpm install --frozen-lockfile
+scripts/agent-test.sh run runtime  # build Pi, then run its Node tests
+scripts/agent-test.sh run rust     # Cargo workspace including the CLI
+scripts/agent-test.sh run ui       # macOS with NSH installed, includes ui-native
 ```
 
 ## CLI
