@@ -14,25 +14,32 @@ import type { AppState } from "../../store";
 import type { FileRow } from "./presenter";
 
 const ROW_HEIGHT = 26;
-const GUIDE_WIDTH = 16;
+const GUIDE_WIDTH = 14;
+const CHEVRON_WIDTH = 14;
 const GUIDE_LINE_COLOR = "#d4d4d8";
 const GUIDE_ACTIVE_COLOR = "#818cf8";
 
-/** Subtle per-extension icon tint (code / config / docs / default). */
-function fileIconClass(name: string): string {
+/** Per-file-type icon and tint (code / config / docs / scripts / images / default). */
+function fileVisual(name: string): { icon: string; cls: string } {
   const lower = name.toLowerCase();
   const dot = lower.lastIndexOf(".");
   const ext = dot >= 0 ? lower.slice(dot + 1) : "";
-  if (["ts", "tsx", "js", "jsx", "mjs", "cjs", "rs", "go", "py", "swift", "java", "kt", "c", "h", "cpp", "sh"].includes(ext)) {
-    return "text-accent";
+  if (["ts", "tsx", "js", "jsx", "mjs", "cjs", "rs", "go", "py", "swift", "java", "kt", "c", "h", "cpp", "hpp", "cs", "rb", "php"].includes(ext)) {
+    return { icon: "file-code", cls: "text-accent" };
   }
-  if (["json", "toml", "yaml", "yml", "lock", "env", "ini", "conf"].includes(ext)) {
-    return "text-warning";
+  if (["json", "toml", "yaml", "yml", "lock", "env", "ini", "conf", "xml", "plist"].includes(ext)) {
+    return { icon: "file-json", cls: "text-warning" };
   }
-  if (["md", "mdx", "txt", "rst", "pdf"].includes(ext)) {
-    return "text-muted-foreground";
+  if (["md", "mdx", "txt", "rst", "pdf", "doc", "docx"].includes(ext)) {
+    return { icon: "file-text", cls: "text-muted-foreground" };
   }
-  return "text-faint";
+  if (["sh", "bash", "zsh", "fish", "bat", "cmd", "ps1"].includes(ext)) {
+    return { icon: "file-terminal", cls: "text-success" };
+  }
+  if (["png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "bmp"].includes(ext)) {
+    return { icon: "file-image", cls: "text-muted-foreground" };
+  }
+  return { icon: "file", cls: "text-faint" };
 }
 
 /** Continuation column indices (0..visualDepth-2) for ancestors that still have following siblings. */
@@ -115,7 +122,7 @@ function TreeRow(props: {
               <View
                 class="absolute"
                 style={{
-                  left: 7,
+                  left: 6,
                   top: 0,
                   width: 1,
                   height: ROW_HEIGHT,
@@ -131,7 +138,7 @@ function TreeRow(props: {
           <View
             class="absolute"
             style={{
-              left: 7,
+              left: 6,
               top: 0,
               width: 1,
               height: 12,
@@ -141,9 +148,9 @@ function TreeRow(props: {
           <View
             class="absolute"
             style={{
-              left: 7,
+              left: 6,
               top: 12,
-              width: GUIDE_WIDTH - 8,
+              width: GUIDE_WIDTH - 6,
               height: 1,
               backgroundColor: pathActive() ? GUIDE_ACTIVE_COLOR : GUIDE_LINE_COLOR,
             }}
@@ -152,7 +159,7 @@ function TreeRow(props: {
             <View
               class="absolute"
               style={{
-                left: 7,
+                left: 6,
                 top: 13,
                 width: 1,
                 height: 13,
@@ -162,7 +169,7 @@ function TreeRow(props: {
           </If>
         </View>
       </If>
-      <View class="items-center justify-center" style={{ width: 18, height: ROW_HEIGHT, flexShrink: 0, position: "relative" }}>
+      <View class="items-center justify-center" style={{ width: CHEVRON_WIDTH, height: ROW_HEIGHT, flexShrink: 0, position: "relative" }}>
         <If when={dir()}>
           <View class="text-faint">
             <Icon name={props.expanded() ? "chevron-down" : "chevron-right"} size={11} />
@@ -172,7 +179,7 @@ function TreeRow(props: {
           <View
             class="absolute"
             style={{
-              left: 7,
+              left: 6,
               top: 13,
               width: 1,
               height: 13,
@@ -181,8 +188,11 @@ function TreeRow(props: {
           />
         </If>
       </View>
-      <View class={"mr-1.5 " + (dir() ? (props.expanded() ? "text-foreground" : "text-muted-foreground") : fileIconClass(props.node().name))} style={{ flexShrink: 0 }}>
-        <Icon name={dir() ? (props.expanded() ? "folder-open" : "folder") : "file"} size={13} />
+      <View
+        class={"mr-1 " + (dir() ? (props.expanded() ? "text-foreground" : "text-muted-foreground") : fileVisual(props.node().name).cls)}
+        style={{ flexShrink: 0 }}
+      >
+        <Icon name={dir() ? (props.expanded() ? "folder-open" : "folder") : fileVisual(props.node().name).icon} size={13} />
       </View>
       <Text
         class={
@@ -360,8 +370,8 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
                 accessibilityLabel={"文件 " + p()}
                 onPress={() => void s.openFileReview(p())}
               >
-                <View class={"mr-1.5 " + fileIconClass(basename(p()))} style={{ flexShrink: 0 }}>
-                  <Icon name="file" size={13} />
+                <View class={"mr-1 " + fileVisual(basename(p())).cls} style={{ flexShrink: 0 }}>
+                  <Icon name={fileVisual(basename(p())).icon} size={13} />
                 </View>
                 <View class="flex-col flex-1" style={{ minWidth: 0 }}>
                   <Text class="text-[12px] text-foreground truncate" style={{ lineHeight: 14 }}>
