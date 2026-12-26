@@ -63,7 +63,7 @@ UI development notes:
 
 ```bash
 forge run [--workspace DIR] [options] <prompt>
-  --read-only | --ask | --worktree (LayerFS isolated export kept after run) | --verify L1..L5
+  --read-only | --ask | --worktree (isolated source copy in $FORGE_DATA_DIR/worktrees, kept after run) | --verify L1..L5
   --context-mode               # expose ctx_* tools, index large output locally
   --resume SESSION_ID          # continue a persisted Pi session (history restored)
   --resume-run RUN_ID          # resume an interrupted run from its persisted checkpoint/lease
@@ -105,15 +105,15 @@ forge doctor [--workspace DIR]  # DB/Node/Pi entry/project preflight
   ],
   "tasks": [
     { "id": "contract", "objective": "Define the shared type", "write_scope": ["src/types.ts"], "acceptance": ["type compiles"] },
-    { "id": "impl", "objective": "Use the type", "depends_on": ["contract"], "consumes": ["api"], "write_scope": ["src/service.ts"], "resources": ["heavy_build"] },
-    { "id": "parallel-build", "objective": "Independent build-heavy task", "write_scope": ["src/other.ts"], "isolation": "layerfs", "affinity": "frontend" }
+    { "id": "impl", "objective": "Use the type", "depends_on": ["contract"], "consumes": ["api"], "write_scope": ["src/service.ts"], "kind": "implement" },
+    { "id": "parallel-build", "objective": "Independent build-heavy task", "write_scope": ["src/other.ts"], "isolation": "slot", "affinity": "frontend" }
   ]
 }
 ```
 
-The scheduler is event-driven: dependencies (including implicit owner dependency for non-frozen contracts), file ownership (overlapping write scopes serialize; actual writes are also scope-checked in the tool gateway), resource capacities, weighted critical-path priority with affinity tie-break, plan performance lint warnings, and blocked detection. Team workers run in pooled persistent Pi sessions (`worker-N`) with a stable system prefix and a per-task layered ContextPack; successful shared tasks can reuse the worker session until its task/context budget, failure, or contract change resets it. Sessions are persisted under `$FORGE_DATA_DIR/sessions/<id>`.
+The scheduler runs ready tasks as dependencies complete and serializes overlapping `write_scope` paths; actual writes are also scope-checked in the tool gateway. Tasks carry `kind`, `agent` presets and `acceptance` criteria, and `consumes` links them to declared contracts. Team workers run in pooled persistent Pi sessions with a stable system prefix and per-task context; sessions are persisted under `$FORGE_DATA_DIR/sessions/<id>`.
 
-Team isolation is unified on **LayerFS** (`isolation: "layerfs"`, the default; legacy `"worktree"` plans are routed through LayerFS; `"isolation": "shared"` remains an explicit opt-out). Forge imports the workspace once into a local LayerFS Store under `$FORGE_DATA_DIR/layerfs` (`LAYERFS_ROOT`), forks a Branch per task, mounts it as a host Workspace (loopback NFSv3 on macOS), commits the task's changes, merges into a per-run integration Branch, publishes to `main` and copies changed files back to the real workspace at the end. Conflicts fail the task with the conflicting paths (retry once with feedback). `.git` is hidden inside LayerFS projects because a live `.git` on the NFS mount stalls model requests and makes unmount busy on macOS; the real workspace keeps git. Prerequisite: build LayerFS v2.0.0 (`cargo build --locked -p layerfs-cli -p layerfs-daemon` in the layerfs repo) and put `layerfs` + `layerfs-daemon` on `PATH` or set `FORGE_LAYERFS_BIN`. `forge run --worktree` uses the same LayerFS project/branch flow and exports the branch to `$FORGE_DATA_DIR/layerfs/worktrees/<project>/<run>` (kept after the run).
+Team/Mission workspace isolation modes (`normalize_isolation` / `IsolationMode`): **`slot`** (the default; `slots`/`cow` and legacy `worktree` normalize to it) uses a fixed pool of copy-on-write workspace copies via `SlotPool` under `$FORGE_DATA_DIR/slots` (APFS `clonefile` via `cp -c` on macOS, regular copy fallback elsewhere), copying only tracked and unignored source files and symlinking `node_modules`; single-task or read-only tasks (`needs_isolation == false`) run directly in the project root. **`shared`** always runs in the shared project root, guarded by write scopes. **`layerfs`** is accepted as an opt-in legacy value (task workspaces still use the slot pool). External LayerFS daemons/NFS mounts are no longer used. `forge run --worktree` runs a single task in a separate source copy at `$FORGE_DATA_DIR/worktrees/<project>/<run>` that is kept after the run.
 
 ## Capabilities
 
@@ -124,7 +124,7 @@ Team isolation is unified on **LayerFS** (`isolation: "layerfs"`, the default; l
 - **Memory Center**: three layers — repository rules (`AGENTS.md`/`CLAUDE.md`/`.agent/memory.md` in the target project), project knowledge (`knowledge_items`), and automatic experiences — ranked by task query and agent/skills facets; `memory_search`/`memory_get` for on-demand retrieval; Playbook compilation (migration `0027`).
 - **Self-evolution**: retro candidates and `KnowledgeService::complete_evolution` after each run (confidence updates and promotion thresholds), plus the Evolution Engine (migrations `0019`/`0025`): opportunities, proposals, experiments, evidence-gated promotion and rollback; `forge evolution ...`.
 - **Fabric, CodeGraph and Lab**: BLAKE3 content-addressed object store and snapshots (`forge-artifacts`), local CodeGraph and Engineering Graph (`engineering_context`), frozen `ExecutionManifest` and observations, independent fixture evaluation (`forge evaluate`, fixtures in `benchmarks/fixtures/foundation`), workspace layers/materialization, Action Graph test impact (`forge actions`), and Forge Lab candidates/bundles/harness with macOS Seatbelt builds (`forge lab`, migration `0020`).
-- **Agents, conversations, teams**: versioned agents (`forge agent`, built-in presets), persistent conversations + attachments (`forge conversation`), team templates/instances, capability-based team recommendation (`forge team recommend`), durable mailbox/blackboard, pluggable workspace backends (`Shared`, `NativeClone`, `GitWorktree`, `LayerFS`).
+- **Agents, conversations, teams**: versioned agents (`forge agent`, built-in presets), persistent conversations + attachments (`forge conversation`), team templates/instances, capability-based team recommendation (`forge team recommend`), durable mailbox/blackboard, slot-pool / shared workspace isolation.
 - **Model providers and MCP**: Forge-managed `models.json` + `auth.json` shared by UI and CLI (`PI_CODING_AGENT_DIR`); stdio MCP client in `crates/forge-tools/src/mcp.rs` configured via project/global JSON.
 - **Remote host and provider SDK**: token-authenticated HTTP host (`forge serve`), `DiscoveryProvider` / `VerificationProvider` / `ContextProvider` traits (`forge-provider-sdk`, `.agent/providers.toml`, `forge providers list`).
 
@@ -138,7 +138,7 @@ crates/
   forge-store        SQLite migrations, repositories, durable events, edit journal, snapshots
   forge-runtime      Pi child process, RPC client, Mock/Replay runtime
   forge-tools        ToolGateway, policies/approvals, scoped tools, SessionToolRouter, MCP client
-  forge-workspace    LayerFS team workspace backend + WorkspaceBackend seam
+  forge-workspace    copy-on-write slot pool, VirtualWorkspace layers, materialization, change sets
   forge-verification VerificationEngine, cache + in-flight dedup
   forge-context      Context Engine + Skill Registry + layered ContextPack
   forge-knowledge    Knowledge/Experience/Retro/Readiness/Effectiveness
@@ -167,5 +167,5 @@ Local-only, gitignored (not committed): `docs/` design records, `design/` protot
 - Storage uses `rusqlite` (not SQLx); UUIDs are v4 string IDs.
 - Desktop Team mode matches the CLI on core safety gates but uses its own prompt/context path rather than the CLI ContextPack and contract registry readiness.
 - Lab candidate builds and bundles use macOS Seatbelt (`/usr/bin/sandbox-exec`); Seatbelt-dependent tests run only on macOS.
-- LayerFS team isolation requires `layerfs` + `layerfs-daemon` on `PATH` or `FORGE_LAYERFS_BIN`.
+- Slot isolation uses APFS CoW (`cp -c`) on macOS and falls back to regular file copies on filesystems without copy-on-write.
 - `nsh test` runs `ext/ui-native` cargo tests plus the NSH test files under `apps/desktop/ui` (`App.test.tsx`, `tests/unit/*.test.ts`, `tests/ui/*.test.tsx`); live model e2e tests are skipped by default.
