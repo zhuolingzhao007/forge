@@ -8,13 +8,15 @@ import {
 } from "nsh-shadcn";
 import { Icon } from "ui-native";
 import { isNewFileDiff } from "../../lib/diff";
-import { buildFileTree, defaultExpanded, visibleTreeRows, type FileTreeNode } from "../../lib/fileTree";
+import { buildFileTree, defaultExpanded, visibleTreeRowsWithGuides, type FileTreeNode } from "../../lib/fileTree";
 import { mergeChanges, uiToolsFromCalls } from "../../lib/turns";
 import type { AppState } from "../../store";
 import type { FileRow } from "./presenter";
 
 const ROW_HEIGHT = 26;
-const GUIDE_WIDTH = 14;
+const GUIDE_WIDTH = 16;
+const GUIDE_LINE_COLOR = "#d4d4d8";
+const GUIDE_ACTIVE_COLOR = "#818cf8";
 
 /** Subtle per-extension icon tint (code / config / docs / default). */
 function fileIconClass(name: string): string {
@@ -33,9 +35,10 @@ function fileIconClass(name: string): string {
   return "text-faint";
 }
 
-function guidesFor(depth: number): number[] {
+/** Continuation column indices (0..visualDepth-2) for ancestors that still have following siblings. */
+function contColumns(visualDepth: number): number[] {
   const out: number[] = [];
-  for (let i = 0; i < depth; i++) out.push(i);
+  for (let c = 0; c < visualDepth - 1; c++) out.push(c);
   return out;
 }
 
@@ -72,12 +75,28 @@ function TreeRow(props: {
   node: () => FileTreeNode;
   depth: () => number;
   expanded: () => boolean;
+  isLast: () => boolean;
+  ancestorLast: () => boolean[];
+  ancestorPaths: () => string[];
+  activePath: () => string | null;
   isChanged: () => string | null;
   selected: () => boolean;
   onToggle: () => void;
   onOpen: () => void;
 }) {
   const dir = () => props.node().dir;
+  const v = () => props.depth();
+  const pathActive = () => {
+    if (props.selected()) return true;
+    const active = props.activePath();
+    return !!active && active.startsWith(props.node().path + "/");
+  };
+  const contActive = (col: number) => {
+    const active = props.activePath();
+    const ancPath = props.ancestorPaths()[col + 1];
+    return !!active && !!ancPath && active.startsWith(ancPath + "/");
+  };
+  const contVisible = (col: number) => props.ancestorLast()[col + 1] === false;
   return (
     <View
       class={
@@ -89,18 +108,77 @@ function TreeRow(props: {
       accessibilityLabel={(dir() ? "文件夹 " : "文件 ") + props.node().path}
       onPress={() => (dir() ? props.onToggle() : props.onOpen())}
     >
-      <Each of={guidesFor(props.depth())} key={(i) => "g" + i}>
-        {() => (
-          <View class="items-center justify-center" style={{ width: GUIDE_WIDTH, height: ROW_HEIGHT, flexShrink: 0 }}>
-            <View style={{ width: 1, height: ROW_HEIGHT, backgroundColor: "#e4e4e7" }} />
+      <Each of={contColumns(v())} key={(c) => "c" + c}>
+        {(col) => (
+          <View style={{ width: GUIDE_WIDTH, height: ROW_HEIGHT, position: "relative", flexShrink: 0 }}>
+            <If when={contVisible(col())}>
+              <View
+                class="absolute"
+                style={{
+                  left: 7,
+                  top: 0,
+                  width: 1,
+                  height: ROW_HEIGHT,
+                  backgroundColor: contActive(col()) ? GUIDE_ACTIVE_COLOR : GUIDE_LINE_COLOR,
+                }}
+              />
+            </If>
           </View>
         )}
       </Each>
-      <View class="items-center justify-center" style={{ width: 18, height: ROW_HEIGHT, flexShrink: 0 }}>
+      <If when={v() >= 1}>
+        <View style={{ width: GUIDE_WIDTH, height: ROW_HEIGHT, position: "relative", flexShrink: 0 }}>
+          <View
+            class="absolute"
+            style={{
+              left: 7,
+              top: 0,
+              width: 1,
+              height: 12,
+              backgroundColor: pathActive() ? GUIDE_ACTIVE_COLOR : GUIDE_LINE_COLOR,
+            }}
+          />
+          <View
+            class="absolute"
+            style={{
+              left: 7,
+              top: 12,
+              width: GUIDE_WIDTH - 8,
+              height: 1,
+              backgroundColor: pathActive() ? GUIDE_ACTIVE_COLOR : GUIDE_LINE_COLOR,
+            }}
+          />
+          <If when={!props.isLast()}>
+            <View
+              class="absolute"
+              style={{
+                left: 7,
+                top: 13,
+                width: 1,
+                height: 13,
+                backgroundColor: pathActive() ? GUIDE_ACTIVE_COLOR : GUIDE_LINE_COLOR,
+              }}
+            />
+          </If>
+        </View>
+      </If>
+      <View class="items-center justify-center" style={{ width: 18, height: ROW_HEIGHT, flexShrink: 0, position: "relative" }}>
         <If when={dir()}>
           <View class="text-faint">
             <Icon name={props.expanded() ? "chevron-down" : "chevron-right"} size={11} />
           </View>
+        </If>
+        <If when={dir() && props.expanded() && props.node().children.length > 0}>
+          <View
+            class="absolute"
+            style={{
+              left: 7,
+              top: 13,
+              width: 1,
+              height: 13,
+              backgroundColor: pathActive() ? GUIDE_ACTIVE_COLOR : GUIDE_LINE_COLOR,
+            }}
+          />
         </If>
       </View>
       <View class={"mr-1.5 " + (dir() ? (props.expanded() ? "text-foreground" : "text-muted-foreground") : fileIconClass(props.node().name))} style={{ flexShrink: 0 }}>
@@ -144,7 +222,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
     const root = tree();
     if (!root) return [];
     // The project root is rendered as the panel header; skip its synthetic row.
-    return visibleTreeRows(root, expandedMap()).filter((r) => r.node.path !== "");
+    return visibleTreeRowsWithGuides(root, expandedMap()).filter((r) => r.node.path !== "");
   });
   const filteredFiles = computed(() => {
     const q = filter().trim().toLowerCase();
@@ -310,6 +388,10 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
                 node={() => row().node}
                 depth={() => row().depth - 1}
                 expanded={() => expandedMap()[row().node.path] === true}
+                isLast={() => row().isLast}
+                ancestorLast={() => row().ancestorLast}
+                ancestorPaths={() => row().ancestorPaths}
+                activePath={() => s.reviewPath()}
                 isChanged={() => (row().node.dir ? null : changeBadge(row().node.path))}
                 selected={() => !row().node.dir && s.reviewPath() === row().node.path}
                 onToggle={() => toggleFolder(row().node.path)}

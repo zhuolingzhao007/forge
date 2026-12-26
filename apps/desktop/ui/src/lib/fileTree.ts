@@ -65,6 +65,53 @@ export function visibleTreeRows(
   return out;
 }
 
+/** A visible tree row with connector-line metadata for tree guide rendering. */
+export type FileTreeGuideRow = {
+  node: FileTreeNode;
+  depth: number;
+  /** Whether this node is the last sibling under its parent (draws `└─` instead of `├─`). */
+  isLast: boolean;
+  /** `isLast` for ancestors at depth 1..depth-1 (index k = ancestor at depth k+1). */
+  ancestorLast: boolean[];
+  /** Paths for ancestors at depth 1..depth-1 (index k = ancestor at depth k+1). */
+  ancestorPaths: string[];
+};
+
+/**
+ * Flattens a tree into visible rows with sibling/ancestor metadata needed to draw
+ * crisp `├─` / `└─` branch connectors and active-path highlights.
+ */
+export function visibleTreeRowsWithGuides(
+  root: FileTreeNode,
+  expanded: Record<string, boolean>,
+): FileTreeGuideRow[] {
+  const out: FileTreeGuideRow[] = [];
+  const walk = (
+    node: FileTreeNode,
+    depth: number,
+    isLast: boolean,
+    ancestorLast: boolean[],
+    ancestorPaths: string[],
+  ) => {
+    out.push({ node, depth, isLast, ancestorLast, ancestorPaths });
+    if (node.dir && expanded[node.path || ""] === true) {
+      const kids = node.children;
+      kids.forEach((child, i) => {
+        const childIsLast = i === kids.length - 1;
+        walk(
+          child,
+          depth + 1,
+          childIsLast,
+          depth === 0 ? [] : [...ancestorLast, isLast],
+          depth === 0 ? [] : [...ancestorPaths, node.path],
+        );
+      });
+    }
+  };
+  walk(root, 0, true, [], []);
+  return out;
+}
+
 /** Default expansion: every folder expanded up to `maxDepth` levels (root = 0), the rest collapsed. */
 export function defaultExpanded(root: FileTreeNode, maxDepth = 2): Record<string, boolean> {
   const out: Record<string, boolean> = {};

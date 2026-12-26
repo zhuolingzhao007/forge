@@ -1,5 +1,5 @@
 import { describe, expect, test } from "nsh/test";
-import { buildFileTree, defaultExpanded, visibleTreeRows } from "../../src/lib/fileTree";
+import { buildFileTree, defaultExpanded, visibleTreeRows, visibleTreeRowsWithGuides } from "../../src/lib/fileTree";
 
 const PATHS = [
   "README.md",
@@ -66,5 +66,35 @@ describe("fileTree", () => {
     expect(expanded["src/components"]).toBe(false);
     expect(expanded["src/components/evolution"]).toBe(false);
     expect(expanded["docs"]).toBe(true);
+  });
+
+  test("visibleTreeRowsWithGuides reports last-sibling and ancestor metadata for connectors", () => {
+    const root = buildFileTree(PATHS, "Forge");
+    const rows = visibleTreeRowsWithGuides(root, {
+      "": true,
+      src: true,
+      "src/components": true,
+      "src/components/evolution": true,
+    });
+    const pick = (name: string) => rows.find((r) => r.node.name === name)!;
+    expect(pick("Forge").isLast).toBe(true);
+    // Root children: docs, src, README.md
+    expect(pick("docs").isLast).toBe(false);
+    expect(pick("src").isLast).toBe(false);
+    expect(pick("README.md").isLast).toBe(true);
+    // Depth-2 children of src: components, lib, store.ts
+    const components = pick("components");
+    expect(components.isLast).toBe(false);
+    expect(components.ancestorLast).toEqual([false]);
+    expect(components.ancestorPaths).toEqual(["src"]);
+    const store = pick("store.ts");
+    expect(store.isLast).toBe(true);
+    expect(store.ancestorLast).toEqual([false]);
+    // Depth-4 leaf: ancestorLast tracks depth-1..depth-3 siblings; ancestorPaths tracks their paths
+    const leaf = pick("EvolutionView.tsx");
+    expect(leaf.depth).toBe(4);
+    expect(leaf.isLast).toBe(true);
+    expect(leaf.ancestorLast).toEqual([false, false, false]);
+    expect(leaf.ancestorPaths).toEqual(["src", "src/components", "src/components/evolution"]);
   });
 });
