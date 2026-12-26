@@ -1,4 +1,4 @@
-import { computed, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, View } from "nsh";
 import {
   Button,
   InputGroup,
@@ -6,47 +6,33 @@ import {
   InputGroupInput,
   Separator,
 } from "nsh-shadcn";
-import { Icon } from "ui-native";
+import { Icon, SvgIcon } from "ui-native";
 import { isNewFileDiff } from "../../lib/diff";
+import { iconColorClass, resolveFileIcon, type FileIconPack } from "../../lib/fileIcons";
 import { buildFileTree, defaultExpanded, visibleTreeRowsWithGuides, type FileTreeNode } from "../../lib/fileTree";
 import { mergeChanges, uiToolsFromCalls } from "../../lib/turns";
+import { fetchFileIconPack } from "../../state/fileIcons";
 import type { AppState } from "../../store";
 import type { FileRow } from "./presenter";
 
 const ROW_HEIGHT = 26;
-const GUIDE_WIDTH = 14;
-const CHEVRON_WIDTH = 14;
-const GUIDE_LINE_COLOR = "#d4d4d8";
+const INDENT = 26;
+const ICON_PAD = 10;
+// 1px spine centered under the 13px icon (icon spans ICON_PAD..ICON_PAD+13).
+const SPINE_X = ICON_PAD + 6;
+const ARM_GAP = 6;
+const ELBOW_RADIUS = 6;
+const GUIDE_LINE_COLOR = "#e4e4e7";
 const GUIDE_ACTIVE_COLOR = "#818cf8";
 
-/** Per-file-type icon and tint (code / config / docs / scripts / images / default). */
-function fileVisual(name: string): { icon: string; cls: string } {
-  const lower = name.toLowerCase();
-  const dot = lower.lastIndexOf(".");
-  const ext = dot >= 0 ? lower.slice(dot + 1) : "";
-  if (["ts", "tsx", "js", "jsx", "mjs", "cjs", "rs", "go", "py", "swift", "java", "kt", "c", "h", "cpp", "hpp", "cs", "rb", "php"].includes(ext)) {
-    return { icon: "file-code", cls: "text-accent" };
-  }
-  if (["json", "toml", "yaml", "yml", "lock", "env", "ini", "conf", "xml", "plist"].includes(ext)) {
-    return { icon: "file-json", cls: "text-warning" };
-  }
-  if (["md", "mdx", "txt", "rst", "pdf", "doc", "docx"].includes(ext)) {
-    return { icon: "file-text", cls: "text-muted-foreground" };
-  }
-  if (["sh", "bash", "zsh", "fish", "bat", "cmd", "ps1"].includes(ext)) {
-    return { icon: "file-terminal", cls: "text-success" };
-  }
-  if (["png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "bmp"].includes(ext)) {
-    return { icon: "file-image", cls: "text-muted-foreground" };
-  }
-  return { icon: "file", cls: "text-faint" };
-}
-
-/** Continuation column indices (0..visualDepth-2) for ancestors that still have following siblings. */
-function contColumns(visualDepth: number): number[] {
-  const out: number[] = [];
-  for (let c = 0; c < visualDepth - 1; c++) out.push(c);
-  return out;
+/** Icon from the resource pack when loaded, else the built-in Lucide fallback. */
+function TreeIcon(props: { pack: () => FileIconPack | null; name: () => string; size: number }) {
+  const markup = () => props.pack()?.icons[props.name()] || "";
+  return (
+    <If when={markup() !== ""} else={<Icon name={props.name()} size={props.size} />}>
+      <SvgIcon markup={markup()} size={props.size} />
+    </If>
+  );
 }
 
 function basename(path: string): string {
@@ -88,6 +74,7 @@ function TreeRow(props: {
   activePath: () => string | null;
   isChanged: () => string | null;
   selected: () => boolean;
+  pack: () => FileIconPack | null;
   onToggle: () => void;
   onOpen: () => void;
 }) {
@@ -98,31 +85,54 @@ function TreeRow(props: {
     const active = props.activePath();
     return !!active && active.startsWith(props.node().path + "/");
   };
+  const lineColor = () => (pathActive() ? GUIDE_ACTIVE_COLOR : GUIDE_LINE_COLOR);
   const contActive = (col: number) => {
     const active = props.activePath();
-    const ancPath = props.ancestorPaths()[col + 1];
+    const ancPath = props.ancestorPaths()[col];
     return !!active && !!ancPath && active.startsWith(ancPath + "/");
   };
-  const contVisible = (col: number) => props.ancestorLast()[col + 1] === false;
+  const contVisible = (col: number) => props.ancestorLast()[col] === false;
+  const contColumns = () => {
+    const out: number[] = [];
+    for (let c = 0; c < v() - 1; c++) out.push(c);
+    return out;
+  };
+  // Branch spine sits under the parent folder icon center.
+  const branchX = () => (v() - 1) * INDENT + SPINE_X;
+  // Horizontal arm runs from the branch spine to ARM_GAP before the icon.
+  const armWidth = INDENT + ICON_PAD - ARM_GAP - SPINE_X;
+  const visual = () => resolveFileIcon(props.pack(), props.node().name);
+  const iconName = () =>
+    dir()
+      ? props.expanded()
+        ? props.pack()?.folders.open ?? "folder-open"
+        : props.pack()?.folders.closed ?? "folder"
+      : visual().icon;
+  const iconCls = () =>
+    dir() ? (props.expanded() ? "text-foreground" : "text-muted-foreground") : iconColorClass(visual().color);
   return (
     <View
       class={
         "flex-row items-center rounded-[6px] transition duration-150 " +
         (props.selected() ? "bg-accent-weak" : "hover:bg-surface-2")
       }
-      style={{ height: ROW_HEIGHT, paddingRight: 6, minWidth: 0 }}
+      style={{ height: ROW_HEIGHT, paddingRight: 6, minWidth: 0, position: "relative" }}
       role="button"
       accessibilityLabel={(dir() ? "文件夹 " : "文件 ") + props.node().path}
       onPress={() => (dir() ? props.onToggle() : props.onOpen())}
     >
-      <Each of={contColumns(v())} key={(c) => "c" + c}>
-        {(col) => (
-          <View style={{ width: GUIDE_WIDTH, height: ROW_HEIGHT, position: "relative", flexShrink: 0 }}>
+      {/* Connector lines only (no chevrons): continuation spines, branch arms, parent stubs. */}
+      <View
+        class="absolute"
+        style={{ left: 0, top: 0, width: "100%", height: ROW_HEIGHT, pointerEvents: "none" }}
+      >
+        <Each of={contColumns()} key={(c) => "c" + c}>
+          {(col) => (
             <If when={contVisible(col())}>
               <View
                 class="absolute"
                 style={{
-                  left: 6,
+                  left: col() * INDENT + SPINE_X,
                   top: 0,
                   width: 1,
                   height: ROW_HEIGHT,
@@ -130,69 +140,54 @@ function TreeRow(props: {
                 }}
               />
             </If>
-          </View>
-        )}
-      </Each>
-      <If when={v() >= 1}>
-        <View style={{ width: GUIDE_WIDTH, height: ROW_HEIGHT, position: "relative", flexShrink: 0 }}>
-          <View
-            class="absolute"
-            style={{
-              left: 6,
-              top: 0,
-              width: 1,
-              height: 12,
-              backgroundColor: pathActive() ? GUIDE_ACTIVE_COLOR : GUIDE_LINE_COLOR,
-            }}
-          />
-          <View
-            class="absolute"
-            style={{
-              left: 6,
-              top: 12,
-              width: GUIDE_WIDTH - 6,
-              height: 1,
-              backgroundColor: pathActive() ? GUIDE_ACTIVE_COLOR : GUIDE_LINE_COLOR,
-            }}
-          />
-          <If when={!props.isLast()}>
-            <View
-              class="absolute"
-              style={{
-                left: 6,
-                top: 13,
-                width: 1,
-                height: 13,
-                backgroundColor: pathActive() ? GUIDE_ACTIVE_COLOR : GUIDE_LINE_COLOR,
-              }}
-            />
-          </If>
-        </View>
-      </If>
-      <View class="items-center justify-center" style={{ width: CHEVRON_WIDTH, height: ROW_HEIGHT, flexShrink: 0, position: "relative" }}>
-        <If when={dir()}>
-          <View class="text-faint">
-            <Icon name={props.expanded() ? "chevron-down" : "chevron-right"} size={11} />
-          </View>
+          )}
+        </Each>
+        <If when={v() >= 1}>
+          <>
+            <If when={!props.isLast()}>
+              <View
+                class="absolute"
+                style={{ left: branchX(), top: 0, width: 1, height: ROW_HEIGHT, backgroundColor: lineColor() }}
+              />
+              <View
+                class="absolute"
+                style={{ left: branchX(), top: 12.5, width: armWidth, height: 1, backgroundColor: lineColor() }}
+              />
+            </If>
+            <If when={props.isLast()}>
+              <View
+                class="absolute"
+                style={{
+                  left: branchX(),
+                  top: 0,
+                  width: armWidth,
+                  height: 13.5,
+                  borderLeftWidth: 1,
+                  borderBottomWidth: 1,
+                  borderBottomLeftRadius: ELBOW_RADIUS,
+                  borderColor: lineColor(),
+                }}
+              />
+            </If>
+          </>
         </If>
         <If when={dir() && props.expanded() && props.node().children.length > 0}>
           <View
             class="absolute"
             style={{
-              left: 6,
-              top: 13,
+              left: v() * INDENT + SPINE_X,
+              // Starts at the bottom edge of the 13px icon (centered in the row), not behind it.
+              top: 18,
               width: 1,
-              height: 13,
-              backgroundColor: pathActive() ? GUIDE_ACTIVE_COLOR : GUIDE_LINE_COLOR,
+              height: ROW_HEIGHT - 18,
+              backgroundColor: lineColor(),
             }}
           />
         </If>
       </View>
-      <View
-        class={"mr-1 " + (dir() ? (props.expanded() ? "text-foreground" : "text-muted-foreground") : fileVisual(props.node().name).cls)}
-        style={{ flexShrink: 0 }}
-      >
-        <Icon name={dir() ? (props.expanded() ? "folder-open" : "folder") : fileVisual(props.node().name).icon} size={13} />
+      <View style={{ width: v() * INDENT + ICON_PAD, height: ROW_HEIGHT, flexShrink: 0 }} />
+      <View class={"mr-1 " + iconCls()} style={{ flexShrink: 0 }}>
+        <TreeIcon pack={props.pack} name={iconName} size={13} />
       </View>
       <Text
         class={
@@ -215,6 +210,17 @@ function TreeRow(props: {
 export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
   const s = props.s;
   const filter = signal("");
+  const iconPack = signal<FileIconPack | null>(null);
+
+  effect(() => {
+    if (iconPack()) return;
+    const timer = setTimeout(() => {
+      void fetchFileIconPack().then((pack) => {
+        if (pack) iconPack.set(pack);
+      });
+    }, 0);
+    return () => clearTimeout(timer);
+  });
 
   const tree = computed(() => {
     const files = s.projectTree();
@@ -370,8 +376,15 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
                 accessibilityLabel={"文件 " + p()}
                 onPress={() => void s.openFileReview(p())}
               >
-                <View class={"mr-1 " + fileVisual(basename(p())).cls} style={{ flexShrink: 0 }}>
-                  <Icon name={fileVisual(basename(p())).icon} size={13} />
+                <View
+                  class={"mr-1 " + iconColorClass(resolveFileIcon(iconPack(), basename(p())).color)}
+                  style={{ flexShrink: 0 }}
+                >
+                  <TreeIcon
+                    pack={() => iconPack()}
+                    name={() => resolveFileIcon(iconPack(), basename(p())).icon}
+                    size={13}
+                  />
                 </View>
                 <View class="flex-col flex-1" style={{ minWidth: 0 }}>
                   <Text class="text-[12px] text-foreground truncate" style={{ lineHeight: 14 }}>
@@ -404,6 +417,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
                 activePath={() => s.reviewPath()}
                 isChanged={() => (row().node.dir ? null : changeBadge(row().node.path))}
                 selected={() => !row().node.dir && s.reviewPath() === row().node.path}
+                pack={() => iconPack()}
                 onToggle={() => toggleFolder(row().node.path)}
                 onOpen={() => void s.openFileReview(row().node.path)}
               />

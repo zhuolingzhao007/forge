@@ -34,6 +34,7 @@ mod evolution_eval;
 mod evolution_insights;
 mod evolution_scope;
 mod export;
+mod file_icons;
 mod files;
 mod git;
 mod git_ai;
@@ -55,6 +56,7 @@ mod tool_retry;
 fn native(registry: &mut Registry) {
     registry.module::<ForgeApi>();
     registry.register::<Icon>();
+    registry.register::<SvgIcon>();
 }
 
 /// `/open_path` may reveal the data dir or anything inside an opened project root
@@ -100,6 +102,25 @@ pub struct IconProps {
 #[component]
 pub fn Icon(props: IconProps) -> impl IntoElement {
     let markup = icon_markup(&props.name.get());
+    svg(ImageSrc::svg_markup(&markup))
+        .size(px(props.size.get()))
+        .flex_shrink_0()
+        .accessibility_elements_hidden(true)
+}
+
+#[derive(Debug, Clone, PartialEq, Props)]
+pub struct SvgIconProps {
+    /// Full SVG markup from a resource pack (e.g. `resources/file-icons/*.svg`).
+    pub markup: Prop<SharedString>,
+    /// Size in points (default 16).
+    #[prop(default = 16.0)]
+    pub size: Prop<f32>,
+}
+
+/// An inline SVG icon rendered from resource-pack markup in the surrounding text color.
+#[component]
+pub fn SvgIcon(props: SvgIconProps) -> impl IntoElement {
+    let markup = props.markup.get();
     svg(ImageSrc::svg_markup(&markup))
         .size(px(props.size.get()))
         .flex_shrink_0()
@@ -713,6 +734,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         "/run/steps" => history::steps_route(&data_dir, &params),
         "/run/rollback-step" => history::rollback_step_route(&data_dir, &params),
         "/skills" => skills::list_route(&data_dir),
+        "/file-icons" => file_icons::route(&data_dir),
         "/skills/save" => skills::save_route(&data_dir, &params),
         "/skills/delete" => skills::delete_route(&data_dir, &params),
         "/agents" => agents::list_route(&data_dir),
