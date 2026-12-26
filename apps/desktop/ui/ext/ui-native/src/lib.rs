@@ -608,6 +608,11 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                     settings.theme = Some(v.to_string());
                 }
             }
+            if let Some(v) = params.get("codeTheme").and_then(|x| x.as_str()) {
+                if valid_code_theme(v) {
+                    settings.code_theme = Some(v.to_string());
+                }
+            }
             if let Some(v) = params.get("defaultApprovalPolicy").and_then(|x| x.as_str()) {
                 if valid_approval_policy(v) {
                     settings.default_approval_policy = Some(v.to_string());

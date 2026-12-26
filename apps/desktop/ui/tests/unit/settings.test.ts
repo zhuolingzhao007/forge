@@ -35,6 +35,8 @@ describe("settings section metadata and search", () => {
     expect(filterSettingsSections("sandbox")[0].id).toBe("permissions");
     expect(filterSettingsSections("沙箱")[0].id).toBe("permissions");
     expect(filterSettingsSections("跟随系统").some((s) => s.id === "general")).toBe(true);
+    expect(filterSettingsSections("代码主题")[0].id).toBe("general");
+    expect(filterSettingsSections("syntax")[0].id).toBe("general");
     expect(filterSettingsSections("skills").some((s) => s.id === "skills")).toBe(true);
     expect(filterSettingsSections("不存在的设置词xyz")).toEqual([]);
     expect(groupSettingsSections(filterSettingsSections("沙箱")).map((g) => g.group)).toEqual(["基础"]);

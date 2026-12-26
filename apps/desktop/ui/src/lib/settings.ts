@@ -33,8 +33,8 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
     group: "基础",
     label: "通用",
     icon: "sliders-horizontal",
-    description: "外观主题、输入体验、新手引导与工作区位置。",
-    keywords: "主题 外观 浅色 深色 跟随系统 快捷键 提示 新手引导 工作区 项目 theme appearance",
+    description: "外观主题、代码语法配色、输入体验、新手引导与工作区位置。",
+    keywords: "主题 外观 浅色 深色 跟随系统 代码主题 语法 高亮 快捷键 提示 新手引导 工作区 项目 theme appearance syntax codeTheme",
   },
   {
     id: "models",

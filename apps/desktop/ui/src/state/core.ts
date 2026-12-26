@@ -37,6 +37,7 @@ export const DEFAULT_SETTINGS: UiSettings = {
   model: "auto",
   projectId: null,
   theme: null,
+  codeTheme: "default",
   contextMode: false,
   showShortcutHints: false,
   thinkingLevel: "medium",

@@ -1,4 +1,4 @@
-import { colorScheme, setColorScheme, signal } from "nsh";
+import { colorScheme, setColorScheme, setTheme, signal } from "nsh";
 import { api } from "../api";
 import type {
   ApprovalOverview,
@@ -11,12 +11,15 @@ import type {
   SystemInfo,
   UiSettings,
 } from "../types";
+import { buildThemedAppTheme, codeThemeById, DEFAULT_CODE_THEME_ID } from "../lib/codeThemes";
 import type { McpScope, SettingsSectionId } from "../lib/settings";
 import { DEFAULT_SETTINGS, type StoreCore } from "./core";
+import themeJson from "../../theme.json";
 
 export type SettingsPatch = {
   model?: string;
   theme?: string;
+  codeTheme?: string;
   projectId?: string;
   contextMode?: boolean;
   showShortcutHints?: boolean;
@@ -47,6 +50,20 @@ function isMissionConfirmMode(v: string): v is "auto" | "key" | "strict" {
 
 function applyThemeScheme(theme: string | null | undefined): void {
   if (theme === "light" || theme === "dark" || theme === "system") setColorScheme(theme);
+}
+
+/** Applies a code theme preset on top of theme.json's tokens; "default" restores NSH's built-in palette. */
+function applyCodeTheme(id: string | null | undefined): void {
+  const preset = codeThemeById(id);
+  if (preset.id === DEFAULT_CODE_THEME_ID) {
+    setTheme(null);
+    return;
+  }
+  try {
+    setTheme(buildThemedAppTheme(themeJson, preset) as any);
+  } catch {
+    setTheme(null);
+  }
 }
 
 function stringList(v: unknown): string[] {
@@ -190,6 +207,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
         approvalPolicy.set(nextSettings.defaultApprovalPolicy || "allow");
         if (isMissionConfirmMode(nextSettings.missionConfirmMode)) missionConfirmMode.set(nextSettings.missionConfirmMode);
         applyThemeScheme(nextSettings.theme);
+        applyCodeTheme(nextSettings.codeTheme);
         const saved = nextProjects.find((p) => p.id === nextSettings.projectId);
         if (saved) {
           project.set(saved);
@@ -224,6 +242,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
 
   const applySideEffects = (patch: SettingsPatch) => {
     if (patch.theme !== undefined) applyThemeScheme(patch.theme);
+    if (patch.codeTheme !== undefined) applyCodeTheme(patch.codeTheme);
     if (patch.missionConfirmMode && isMissionConfirmMode(patch.missionConfirmMode)) {
       missionConfirmMode.set(patch.missionConfirmMode);
     }
@@ -256,6 +275,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
         const next: UiSettings = { ...DEFAULT_SETTINGS, ...data.settings };
         settings.set(next);
         if (next.theme === "light" || next.theme === "dark" || next.theme === "system") applyThemeScheme(next.theme);
+        applyCodeTheme(next.codeTheme);
         if (isMissionConfirmMode(next.missionConfirmMode)) missionConfirmMode.set(next.missionConfirmMode);
       }
       return true;
@@ -263,6 +283,7 @@ export function createSettings(core: StoreCore, deps: { clearAttachments: () => 
       if (seq === saveSeq) {
         settings.set(prevSettings);
         applyThemeScheme(prevSettings.theme);
+        applyCodeTheme(prevSettings.codeTheme);
         if (isMissionConfirmMode(prevSettings.missionConfirmMode)) missionConfirmMode.set(prevSettings.missionConfirmMode);
         approvalPolicy.set(prevApproval);
         model.set(prevModel);

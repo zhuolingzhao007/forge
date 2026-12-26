@@ -60,6 +60,7 @@ export type UiSettings = {
   model: string;
   projectId: string | null;
   theme: string | null;
+  codeTheme?: string;
   contextMode: boolean;
   showShortcutHints: boolean;
   thinkingLevel: string;

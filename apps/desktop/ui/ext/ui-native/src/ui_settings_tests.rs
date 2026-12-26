@@ -241,3 +241,34 @@ fn invalid_models_json_surfaces_config_error() {
     assert!(model_config_error(&data_dir).unwrap().contains("providers"));
     let _ = std::fs::remove_dir_all(base);
 }
+
+#[test]
+fn code_theme_setting_roundtrip_and_validation() {
+    let base = temp_dir("code-theme");
+    let data_dir = base.join("data");
+    let settings = load_ui_settings(&data_dir);
+    assert_eq!(settings_json(&settings)["codeTheme"], "default");
+
+    let mut settings = settings;
+    settings.code_theme = Some("dracula".into());
+    save_ui_settings(&data_dir, &settings).unwrap();
+    let loaded = load_ui_settings(&data_dir);
+    assert_eq!(loaded.code_theme.as_deref(), Some("dracula"));
+    assert_eq!(settings_json(&loaded)["codeTheme"], "dracula");
+
+    // Invalid values are rejected on load and fall back in settings_json.
+    std::fs::write(settings_path(&data_dir), r#"{"codeTheme":"bad value!"}"#).unwrap();
+    let loaded = load_ui_settings(&data_dir);
+    assert_eq!(loaded.code_theme, None);
+    assert_eq!(settings_json(&loaded)["codeTheme"], "default");
+
+    // Invalid values are not written back.
+    let mut bad = UiSettings { code_theme: Some("../evil".into()), ..UiSettings::default() };
+    save_ui_settings(&data_dir, &bad).unwrap();
+    let text = std::fs::read_to_string(settings_path(&data_dir)).unwrap();
+    assert!(!text.contains("codeTheme"));
+    bad.code_theme = Some("tokyo-night".into());
+    save_ui_settings(&data_dir, &bad).unwrap();
+    assert!(std::fs::read_to_string(settings_path(&data_dir)).unwrap().contains("tokyo-night"));
+    let _ = std::fs::remove_dir_all(base);
+}

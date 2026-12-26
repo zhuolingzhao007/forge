@@ -1,15 +1,63 @@
-import { Text, View } from "nsh";
+import { colorScheme, Text, View } from "nsh";
+import { Icon } from "ui-native";
+import { CODE_PREVIEW_MARKDOWN, CODE_THEME_ROWS, codeThemeById, paletteSwatches, type CodeTheme } from "../../lib/codeThemes";
 import { THEME_OPTIONS } from "../../lib/settings";
 import type { AppState } from "../../store";
+import { MarkdownText } from "../../ui/markdown";
 import { Btn, SegmentedChoice, Switch } from "../../ui/primitives";
 import { GroupSection, SettingRow, SettingsPage } from "./parts";
 
+function CodeThemeCard(props: { s: AppState; theme: CodeTheme; dark: boolean; active: boolean }) {
+  const swatches = () => paletteSwatches(props.theme, !!props.dark);
+  const active = () => !!props.active;
+  return (
+    <View
+      class={
+        "flex-1 flex-row items-center gap-2.5 rounded-[8px] border px-2.5 py-2 transition duration-150 " +
+        (active() ? "border-accent bg-accent-weak" : "border-border bg-surface hover:bg-surface-2")
+      }
+      style={{ minWidth: 0 }}
+      role="button"
+      accessibilityLabel={"代码主题 " + props.theme.label}
+      testID={"settings-code-theme-" + props.theme.id}
+      onPress={() => void props.s.saveSettings({ codeTheme: props.theme.id })}
+    >
+      <If
+        when={swatches().length > 0}
+        else={
+          <View class="text-muted-foreground" style={{ flexShrink: 0 }}>
+            <Icon name="file-code" size={14} />
+          </View>
+        }
+      >
+        <View class="flex-row items-center gap-[2px]" style={{ flexShrink: 0 }}>
+          <Each of={swatches()} key={(c, i) => "sw" + i}>
+            {(c) => <View style={{ width: 4, height: 16, borderRadius: 2, backgroundColor: c() }} />}
+          </Each>
+        </View>
+      </If>
+      <View class="flex-col flex-1" style={{ minWidth: 0 }}>
+        <Text class="text-[12.5px] text-foreground truncate" style={{ fontWeight: 550 }}>
+          {props.theme.label}
+        </Text>
+        <Text class="text-[11px] text-muted-foreground truncate">{props.theme.description}</Text>
+      </View>
+      <If when={active()}>
+        <View class="text-accent" style={{ flexShrink: 0 }} testID={"settings-code-theme-selected-" + props.theme.id}>
+          <Icon name="check" size={13} />
+        </View>
+      </If>
+    </View>
+  );
+}
+
 export function GeneralTab(props: { s: AppState }) {
   const s = props.s;
+  const selectedThemeId = () => codeThemeById(s.settings().codeTheme).id;
   return (
     <SettingsPage
       title="通用"
-      description="外观主题、输入体验、新手引导与工作区位置。"
+      description="外观主题、代码语法配色、输入体验、新手引导与工作区位置。"
       saving={s.settingsSaving()}
       error={s.settingsSaveError()}
       onDismissError={s.clearSettingsSaveError}
@@ -24,6 +72,35 @@ export function GeneralTab(props: { s: AppState }) {
             testIDPrefix="settings-theme"
           />
         </SettingRow>
+      </GroupSection>
+
+      <GroupSection
+        title="代码主题"
+        icon="file-code"
+        footnote="应用于对话代码块、文件审查与差异视图；每个主题包含浅色/深色两套语法配色，随「主题」自动切换。"
+      >
+        <View class="flex-col gap-1.5 p-3">
+          <Each of={CODE_THEME_ROWS} key={(row) => row.map((t) => t.id).join("-")}>
+            {(row) => (
+              <View class="flex-row gap-1.5">
+                <Each of={row()} key={(t) => t.id}>
+                  {(t) => (
+                    <CodeThemeCard
+                      s={s}
+                      theme={t()}
+                      dark={colorScheme() === "dark"}
+                      active={selectedThemeId() === t().id}
+                    />
+                  )}
+                </Each>
+              </View>
+            )}
+          </Each>
+        </View>
+        <View class="border-t border-border px-3.5 py-3">
+          <Text class="text-[11px] text-muted-foreground pb-2">实时预览</Text>
+          <MarkdownText text={() => CODE_PREVIEW_MARKDOWN} />
+        </View>
       </GroupSection>
 
       <GroupSection title="输入与界面" icon="message-square">

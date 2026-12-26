@@ -9,6 +9,7 @@ pub(crate) struct UiSettings {
     pub(crate) model: Option<String>,
     pub(crate) project_id: Option<String>,
     pub(crate) theme: Option<String>,
+    pub(crate) code_theme: Option<String>,
     pub(crate) context_mode: Option<bool>,
     pub(crate) show_shortcut_hints: Option<bool>,
     pub(crate) thinking_level: Option<String>,
@@ -44,6 +45,13 @@ pub(crate) fn valid_sandbox_tier(v: &str) -> bool {
     matches!(v, "off" | "workspace" | "strict")
 }
 
+/// Code theme ids are lowercase slugs (`default`, `github`, `tokyo-night`, ...).
+pub(crate) fn valid_code_theme(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 32
+        && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
     let Ok(text) = std::fs::read_to_string(settings_path(data_dir)) else {
         return UiSettings::default();
@@ -65,6 +73,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
     let mission_confirm_mode =
         s("missionConfirmMode").filter(|m| matches!(m.as_str(), "auto" | "key" | "strict"));
     let theme = s("theme").filter(|t| matches!(t.as_str(), "light" | "dark" | "system"));
+    let code_theme = s("codeTheme").filter(|t| valid_code_theme(t));
     let default_approval_policy = s("defaultApprovalPolicy").filter(|p| valid_approval_policy(p));
     let default_max_agents = v
         .get("defaultMaxAgents")
@@ -75,6 +84,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
         model: s("model"),
         project_id: s("projectId"),
         theme,
+        code_theme,
         context_mode,
         show_shortcut_hints,
         thinking_level,
@@ -98,6 +108,9 @@ pub(crate) fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result
     }
     if let Some(theme) = &settings.theme {
         obj.insert("theme".into(), Value::String(theme.clone()));
+    }
+    if let Some(code_theme) = settings.code_theme.as_deref().filter(|t| valid_code_theme(t)) {
+        obj.insert("codeTheme".into(), Value::String(code_theme.to_string()));
     }
     if let Some(context_mode) = settings.context_mode {
         obj.insert("contextMode".into(), json!(context_mode));
@@ -144,6 +157,7 @@ pub(crate) fn settings_json(settings: &UiSettings) -> Value {
         "model": settings.model.clone().unwrap_or_else(|| "auto".into()),
         "projectId": settings.project_id,
         "theme": settings.theme.clone().filter(|t| matches!(t.as_str(), "light" | "dark" | "system")),
+        "codeTheme": settings.code_theme.clone().filter(|t| valid_code_theme(t)).unwrap_or_else(|| "default".into()),
         "contextMode": settings.context_mode.unwrap_or(false),
         "showShortcutHints": settings.show_shortcut_hints.unwrap_or(false),
         "thinkingLevel": settings.thinking_level.clone().filter(|v| valid_thinking_level(v)).unwrap_or_else(|| "medium".into()),
