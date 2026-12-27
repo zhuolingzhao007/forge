@@ -1,5 +1,6 @@
 {
   "name": "forge",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "build:runtime": "pnpm --filter @forge/pi-runtime build"

@@ -2,6 +2,7 @@
 name = "forge-intelligence"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 forge-domain = { path = "../forge-domain" }

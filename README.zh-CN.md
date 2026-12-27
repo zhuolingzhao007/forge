@@ -1,0 +1,96 @@
+<p align="center"><img src="apps/desktop/ui/icon.png" width="84" alt=""></p>
+<h1 align="center">Forge</h1>
+
+<p align="center">
+  <strong>面向 macOS 的本地优先编程助手</strong><br>
+  <a href="README.md">English</a> · <a href="#构建与测试">快速开始</a> · <a href="#架构">架构</a> · <a href="LICENSE">MIT 许可证</a>
+</p>
+
+打开代码仓库，直接提问或交给 Forge 一项修改任务。你可以在同一个窗口里查看工具调用、逐块审阅代码差异、核对测试结果。改动涉及多个模块时，可以创建**团队任务（Mission）**，让多个 Agent 并行处理，再集中审阅。
+
+![Forge 桌面端展示搜索结果乱序的修复过程、两个改动文件、验收条件和测试结果](.github/assets/forge-workbench.png)
+
+*截图来自 NSH 桌面客户端，使用示例项目数据。*
+
+## 构建与测试
+
+### 从源码启动
+
+在 macOS 上安装 [Rust 稳定版](https://rustup.rs/)、[Node.js 24](https://nodejs.org/) 和 [pnpm 10](https://pnpm.io/installation)。首次安装 [NSH](https://nsh.dev/) 时，运行下面的命令安装与 CI 一致的版本，并按提示配置 `PATH`。
+
+```sh
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.10.1 sh
+```
+
+如果已有旧版 Forge 在运行，复用同一数据目录前请先退出旧版。[迁移 0034](migrations/0034_mission_leases.sql) 会把原先处于运行中的团队任务标记为待恢复。
+
+```sh
+git clone https://github.com/zhuolingzhao007/forge.git
+cd forge
+pnpm install --frozen-lockfile
+pnpm build:runtime
+cd apps/desktop/ui
+nsh run .
+```
+
+### 试跑只读任务
+
+1. **打开项目。** 在新手引导中点「打开项目」，或在输入框下方点「选择项目 → 选择文件夹…」，选中刚克隆的 `forge` 根目录。
+2. **配置模型。** 进入「设置 → 模型 → 新增供应商」，填写供应商 ID、Base URL、API 类型和 API Key，模型 ID 每行一个。点「保存供应商」，再选择默认模型。已有 Pi 配置时也可以点「从 Pi 导入」。
+3. **切换到只读模式。** 在输入框下方选择「审批 → 只读模式」，禁止本次对话写入文件和执行命令。回到「对话」，发送下面这段话。
+
+   > 只使用文件读取和搜索。从点击发送一条对话消息开始，沿着 `/run` 追踪到启动本次运行的 Rust 服务，按调用顺序列出文件路径和函数名。
+
+可以跟着回答核对三个位置，从前端的 [`startTurn`](apps/desktop/ui/src/state/chat.ts) 到原生桥的 [`start_run`](apps/desktop/ui/ext/ui-native/src/handlers.rs)，再到应用层的 [`PreparedTurn::start`](crates/forge-application/src/execution.rs)。
+
+**审批策略。** 初始配置会自动允许项目内写入和命令执行。希望逐次确认时，在当前对话选择「每次写入前询问」。新对话的默认策略可以在「设置 → 权限与安全」中修改。
+
+<details>
+<summary>运行测试</summary>
+
+构建 Pi 运行时后，从仓库根目录执行以下命令。NSH 命令逐条运行。
+
+```sh
+cargo test --workspace --locked
+pnpm --filter @forge/pi-runtime test
+cd apps/desktop/ui
+nsh check
+nsh test
+```
+
+`nsh test` 覆盖 Rust 原生桥、TypeScript 单元测试和无头界面测试。真实模型测试需单独开启。详见[桌面测试说明](apps/desktop/ui/README.md)和 [CI 配置](.github/workflows/ci.yml)。
+
+</details>
+
+## 工作台
+
+| 入口 | 可以做什么 |
+| --- | --- |
+| **对话** | 输入 `@` 引用文件或符号，查看工具调用，逐块审阅代码改动。 |
+| **团队** | 审阅计划、反馈修改意见，并行执行独立任务。默认 `slot` 模式使用隔离的工作区副本，合并前检查冲突。`shared` 模式直接操作项目目录。 |
+| **工程** | 在「代码图」查找调用方，在「验证」运行项目检查，在「Git」查看改动。 |
+| **设置** | 添加技能和 stdio MCP 服务器，查看项目记忆。在「上下文与索引」启用 Context Mode 后，可以在本地检索较长的工具输出。 |
+
+### 本地数据与模型访问
+
+对话历史和运行状态保存在 `~/.forge/forge.db`。供应商配置和凭据分别保存在 `~/.forge/pi/models.json` 和 `~/.forge/pi/auth.json`。启动前可通过 `FORGE_DATA_DIR` 指定其他数据目录。调用模型时，Forge 会把提示词和相关上下文发给你选择的供应商，内容可能包括源代码和工具输出。
+
+### 运行打包版本
+
+解压桌面 ZIP 时，将 `Forge.app`、`runtime/pi` 和 `resources` 放在同一目录下，并确保 `PATH` 中可以找到 Node.js。需要移动运行时或资源目录时，分别设置 `FORGE_RUNTIME_DIR` 和 `FORGE_RESOURCES_DIR`。[打包工作流](.github/workflows/package.yml)支持手动构建 ZIP，推送 `v*` 标签时会将产物发布到 GitHub Releases。
+
+## 架构
+
+NSH 桌面端负责交互和当前选择，Rust 负责执行、权限与状态持久化，Node.js 子进程通过 Pi 调用模型。普通对话和团队任务各自管理生命周期，共用工具网关和模型会话执行逻辑。
+
+| 源码入口 | 职责 |
+| --- | --- |
+| [NSH 状态](apps/desktop/ui/src/state) → [API](apps/desktop/ui/src/api.ts) → [Rust 原生桥](apps/desktop/ui/ext/ui-native/src/lib.rs) | 通过 `ForgeApi.request` 分发请求。前端增量拉取更新，切换项目或任务后丢弃过期响应。 |
+| [对话执行](crates/forge-application/src/execution.rs) | `PreparedTurn` 在同一事务里写入运行记录、对话线程、事件与恢复信息。`RunExecution` 保存最终对话和状态后再通知界面完成。 |
+| [团队调度](crates/forge-mission) → [任务执行](crates/forge-mission-runner) | 按依赖调度、执行和审阅任务。写入时校验事件序号和租约，避免旧执行者覆盖恢复后的进度。 |
+| [共享会话](crates/forge-runtime/src/session.rs) ↔ [Pi 适配器](runtime/pi/src/runtime.ts) | `run_prompt_turn` 通过逐行 JSON 与 Pi 通信，按会话和调用标识分发事件。 |
+| [工具](crates/forge-tools) · [存储](crates/forge-store) · [数据库迁移](migrations) | 工具网关校验审批、写入范围与文件哈希。存储层把状态变更和对应事件一起提交到 SQLite。 |
+
+## 许可证
+
+Forge 采用 [MIT 许可证](LICENSE)。[文件图标](resources/file-icons/LICENSE)和[改编自 pstack 的内置技能](resources/skills/LICENSE-pstack.txt)保留各自的授权声明。

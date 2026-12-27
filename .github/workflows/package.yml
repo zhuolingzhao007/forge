@@ -60,6 +60,7 @@ jobs:
           pnpm --filter @forge/pi-runtime deploy --prod --legacy "${ROOT}/runtime/pi"
           rm -rf "${ROOT}/runtime/pi/src" "${ROOT}/runtime/pi/test" "${ROOT}/runtime/pi/tsconfig.json"
           cp -R resources "${ROOT}/resources"
+          cp LICENSE "${ROOT}/"
           ditto -c -k --keepParent "${ROOT}" "dist/${NAME}.zip"
       - uses: actions/upload-artifact@v4
         with:
