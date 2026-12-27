@@ -22,7 +22,7 @@
 curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.10.1 sh
 ```
 
-如果已有旧版 Forge 在运行，复用同一数据目录前请先退出旧版。[迁移 0034](migrations/0034_mission_leases.sql) 会把原先处于运行中的团队任务标记为待恢复。
+如果已有旧版 Forge 在运行，复用同一数据目录前请先退出旧版。[迁移 0034](migrations/0034_mission_leases.sql) 会把原先处于运行中的团队任务标记为待恢复。[迁移 0035](migrations/0035_mission_merges.sql) 为待合并的工作区变更新增日志表。
 
 ```sh
 git clone https://github.com/zhuolingzhao007/forge.git
@@ -67,9 +67,15 @@ nsh test
 | 入口 | 可以做什么 |
 | --- | --- |
 | **对话** | 输入 `@` 引用文件或符号，查看工具调用，逐块审阅代码改动。 |
-| **团队** | 审阅计划、反馈修改意见，并行执行独立任务。默认 `slot` 模式使用隔离的工作区副本，合并前检查冲突。`shared` 模式直接操作项目目录。 |
+| **团队** | 审阅计划、反馈修改意见，并行执行独立任务。默认 `slot` 模式为并行写入任务分配隔离的工作区副本，合并前检查冲突。`shared` 模式直接操作项目目录。 |
 | **工程** | 在「代码图」查找调用方，在「验证」运行项目检查，在「Git」查看改动。 |
 | **设置** | 添加技能和 stdio MCP 服务器，查看项目记忆。在「上下文与索引」启用 Context Mode 后，可以在本地检索较长的工具输出。 |
+
+### 恢复中断的合并
+
+从隔离工作区合并前，Forge 会保存验证过的文件，并记录每个文件的原始版本和目标版本。合并中断后，L0、L1 团队任务等待你点击「继续」，L2 及以上在有合并日志时自动恢复。恢复时会跳过已经写好的文件，只补齐剩余变更。
+
+如果某个文件与两个版本都不符，任务会暂停。先把自己的改动另存，再把冲突文件恢复到原始版本或目标版本，点击「继续」。如需放弃这次合并，点击「停止」，已经写入的文件会保留。旧版提交缺少合并日志时，任务也可能暂停，等待你检查工作区。
 
 ### 本地数据与模型访问
 
@@ -85,9 +91,9 @@ NSH 桌面端负责交互和当前选择，Rust 负责执行、权限与状态�
 
 | 源码入口 | 职责 |
 | --- | --- |
-| [NSH 状态](apps/desktop/ui/src/state) → [API](apps/desktop/ui/src/api.ts) → [Rust 原生桥](apps/desktop/ui/ext/ui-native/src/lib.rs) | 通过 `ForgeApi.request` 分发请求。前端增量拉取更新，切换项目或任务后丢弃过期响应。 |
+| [NSH 状态](apps/desktop/ui/src/state) → [API](apps/desktop/ui/src/api.ts) → [Rust 原生桥](apps/desktop/ui/ext/ui-native/src/lib.rs) | 客户端和测试桩共用[类型化路由表](apps/desktop/ui/README.md#route-contracts)。收到变更通知后增量读取，定期核对其他实例的更新，切换任务后丢弃过期响应。 |
 | [对话执行](crates/forge-application/src/execution.rs) | `PreparedTurn` 在同一事务里写入运行记录、对话线程、事件与恢复信息。`RunExecution` 保存最终对话和状态后再通知界面完成。 |
-| [团队调度](crates/forge-mission) → [任务执行](crates/forge-mission-runner) | 按依赖调度、执行和审阅任务。写入时校验事件序号和租约，避免旧执行者覆盖恢复后的进度。 |
+| [团队调度](crates/forge-mission) → [任务执行](crates/forge-mission-runner) | 按依赖调度、执行和审阅任务。[合并执行器](crates/forge-mission-runner/src/runner/merge.rs) 依据日志恢复文件，写入与验收前核对租约和执行记录。 |
 | [共享会话](crates/forge-runtime/src/session.rs) ↔ [Pi 适配器](runtime/pi/src/runtime.ts) | `run_prompt_turn` 通过逐行 JSON 与 Pi 通信，按会话和调用标识分发事件。 |
 | [工具](crates/forge-tools) · [存储](crates/forge-store) · [数据库迁移](migrations) | 工具网关校验审批、写入范围与文件哈希。存储层把状态变更和对应事件一起提交到 SQLite。 |
 
