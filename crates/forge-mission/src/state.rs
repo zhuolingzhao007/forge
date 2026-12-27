@@ -68,6 +68,8 @@ pub struct AttemptState {
     pub reserved_cost_usd: f64,
     #[serde(default)]
     pub changed_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_id: Option<String>,
     #[serde(default)]
     pub summary: String,
     #[serde(default)]
@@ -78,6 +80,12 @@ pub struct AttemptState {
     pub takeover_summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verification: Option<super::events::AttemptVerification>,
+}
+
+impl AttemptState {
+    pub fn pending_merge(&self) -> bool {
+        self.status == "submitted" && self.merge_id.is_some()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -275,6 +283,33 @@ pub struct TriageRecord {
 }
 
 impl MissionState {
+    pub(crate) fn require_no_pending_merge(&self) -> Result<(), String> {
+        if let Some(attempt) = self.attempts.iter().find(|a| a.pending_merge()) {
+            return Err(format!(
+                "finish or cancel the pending workspace merge for {} before replacing mission state",
+                attempt.id
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn require_forkable(&self) -> Result<(), String> {
+        self.require_no_pending_merge()?;
+        // The worker, its lease and the slot belong exclusively to this Mission.
+        if let Some(attempt) = self.attempts.iter().find(|attempt| {
+            matches!(
+                attempt.status.as_str(),
+                "running" | "takeover" | "submitted"
+            )
+        }) {
+            return Err(format!(
+                "任务 {} 的执行步骤 {} 尚未结束，请暂停任务或等执行结束后再分叉或采纳",
+                self.id, attempt.id
+            ));
+        }
+        Ok(())
+    }
+
     pub fn blocking_inbox(&self) -> usize {
         self.inbox
             .iter()

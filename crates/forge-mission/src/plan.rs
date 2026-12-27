@@ -108,6 +108,17 @@ pub fn evaluate_plan_proposal(state: &MissionState, proposal: &PlanProposal) -> 
         }
         other => return Err(format!("unsupported plan proposal kind: {other}")),
     }
+    // TaskAdded replaces the task and resets it to ready/blocked. Recheck even
+    // on approval: the worker may have submitted after the proposal was opened.
+    for task in &emit_tasks {
+        if state
+            .attempts
+            .iter()
+            .any(|a| a.pending_merge() && a.task_id.as_ref() == Some(&task.id))
+        {
+            return Err(format!("task {} has a pending workspace merge", task.id));
+        }
+    }
     if !cards.is_empty() {
         let locked = scheduler::locked_patterns(state);
         scheduler::validate_plan(&cards, &[], &locked)?;

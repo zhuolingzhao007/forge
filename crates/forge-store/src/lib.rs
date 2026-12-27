@@ -17,7 +17,11 @@ mod index_store;
 mod knowledge_store;
 mod lab;
 mod layers;
+mod mission_changes;
+pub use mission_changes::MissionChange;
 mod mission_learning_store;
+mod mission_merge;
+pub use mission_merge::{MergeFile, MergeVersion, MissionMerge, WorkspaceMerge};
 mod mission_store;
 pub use mission_learning_store::{CalibrationRow, PlaybookRecord, TriggerRecord};
 mod resume;
@@ -168,11 +172,16 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0034_mission_leases",
         include_str!("../../../migrations/0034_mission_leases.sql"),
     ),
+    (
+        "0035_mission_merges",
+        include_str!("../../../migrations/0035_mission_merges.sql"),
+    ),
 ];
 
 pub struct Storage {
     conn: Mutex<Connection>,
     path: Option<PathBuf>,
+    mission_notifier: std::sync::OnceLock<Box<dyn Fn(MissionChange) + Send + Sync>>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -374,6 +383,7 @@ impl Storage {
         let storage = Self {
             conn: Mutex::new(conn),
             path,
+            mission_notifier: Default::default(),
         };
         storage.migrate()?;
         Ok(storage)

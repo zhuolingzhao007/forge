@@ -3,7 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Storage, StorageError};
+use crate::{MissionChange, MissionMerge, Storage, StorageError};
 
 #[derive(Debug)]
 pub struct MissionLease {
@@ -34,6 +34,55 @@ fn last_seq(conn: &Connection, id: &str) -> Result<i64, StorageError> {
         params![id],
         |r| r.get(0),
     )?)
+}
+
+fn archive_mission(conn: &Connection, id: &str, now: i64) -> Result<bool, StorageError> {
+    let pending: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM mission_merges WHERE mission_id=?1)",
+        params![id],
+        |r| r.get(0),
+    )?;
+    if pending {
+        return Err(StorageError::InvalidValue(format!(
+            "mission {id} has a pending workspace merge"
+        )));
+    }
+    let changed = conn.execute(
+        "UPDATE missions SET archived_at=?2, updated_at=?2 WHERE id=?1 AND archived_at IS NULL",
+        params![id, now],
+    )?;
+    if changed > 0 {
+        conn.execute(
+            "UPDATE mission_leases SET expires_at=0 WHERE mission_id=?1",
+            params![id],
+        )?;
+    }
+    Ok(changed > 0)
+}
+
+fn archive_adopted_fork(
+    conn: &Connection,
+    parent: &MissionRow,
+    event: &NewMissionEvent,
+) -> Result<(), StorageError> {
+    let child = event.payload["child_id"].as_str().unwrap_or_default();
+    let expected = event.payload["snapshot"]["lastSeq"].as_i64();
+    let related: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM missions WHERE id=?1 AND parent_id=?2 AND project_id=?3)",
+        params![child, parent.id, parent.project_id],
+        |r| r.get(0),
+    )?;
+    if !related || expected != Some(last_seq(conn, child)?) {
+        return Err(StorageError::InvalidValue(format!(
+            "fork {child} changed while adopting"
+        )));
+    }
+    if !archive_mission(conn, child, event.ts)? {
+        return Err(StorageError::InvalidValue(format!(
+            "fork {child} already archived"
+        )));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -197,7 +246,8 @@ impl Storage {
         let mut stmt = conn.prepare(
             "SELECT m.id FROM missions m LEFT JOIN mission_leases l ON l.mission_id=m.id
              WHERE m.status='running' AND m.archived_at IS NULL
-             AND (l.expires_at IS NULL OR (l.expires_at<=?1 AND (?2 OR l.expires_at>0)))",
+             AND (l.expires_at IS NULL OR (l.expires_at<=?1 AND (?2 OR l.expires_at>0 OR
+                  EXISTS(SELECT 1 FROM mission_merges mm WHERE mm.mission_id=m.id))))",
         )?;
         let rows = stmt.query_map(params![now_millis(), startup], |r| r.get(0))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -288,7 +338,7 @@ impl Storage {
         events: &[NewMissionEvent],
         projections: &MissionProjections,
     ) -> Result<Vec<StoredMissionEvent>, StorageError> {
-        self.mission_commit_inner(mission, events, projections, true, None)
+        self.mission_commit_inner(mission, events, projections, true, None, None)
     }
 
     /// Commits to an existing mission only; fails without writing if the mission was deleted.
@@ -298,7 +348,7 @@ impl Storage {
         events: &[NewMissionEvent],
         projections: &MissionProjections,
     ) -> Result<Vec<StoredMissionEvent>, StorageError> {
-        self.mission_commit_inner(mission, events, projections, false, None)
+        self.mission_commit_inner(mission, events, projections, false, None, None)
     }
 
     pub fn mission_commit_owned(
@@ -307,12 +357,23 @@ impl Storage {
         events: &[NewMissionEvent],
         lease: &MissionLease,
     ) -> Result<Vec<StoredMissionEvent>, StorageError> {
+        self.mission_commit_with_merge(mission, events, lease, None)
+    }
+
+    pub fn mission_commit_with_merge(
+        &self,
+        mission: &MissionRow,
+        events: &[NewMissionEvent],
+        lease: &MissionLease,
+        merge: Option<&MissionMerge>,
+    ) -> Result<Vec<StoredMissionEvent>, StorageError> {
         self.mission_commit_inner(
             mission,
             events,
             &MissionProjections::default(),
             false,
             Some(lease),
+            merge,
         )
     }
 
@@ -323,6 +384,7 @@ impl Storage {
         projections: &MissionProjections,
         insert_if_missing: bool,
         lease: Option<&MissionLease>,
+        merge: Option<&MissionMerge>,
     ) -> Result<Vec<StoredMissionEvent>, StorageError> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -345,8 +407,16 @@ impl Storage {
                     return Err(StorageError::MissionConflict(mission.id.clone()));
                 }
             }
+            // A new fork replays historical adoption events. Only a live adoption
+            // can retire its child, under the same write lock as the parent event.
+            if let Some(event) = events
+                .first()
+                .filter(|e| e.event_type == "mission.fork_adopted")
+            {
+                archive_adopted_fork(&tx, mission, event)?;
+            }
             let updated = tx.execute(
-                "UPDATE missions SET title=?2, objective=?3, pipeline=?4, autonomy=?5, status=?6, pause_reason=?7, priority=?8, policy_json=?9, budget_json=?10, updated_at=?11, finished_at=?12, archived_at=?13 WHERE id=?1",
+                "UPDATE missions SET title=?2, objective=?3, pipeline=?4, autonomy=?5, status=?6, pause_reason=?7, priority=?8, policy_json=?9, budget_json=?10, updated_at=?11, finished_at=?12, archived_at=?13 WHERE id=?1 AND archived_at IS NULL",
                 params![
                     mission.id, mission.title, mission.objective, mission.pipeline, mission.autonomy,
                     mission.status, mission.pause_reason, mission.priority, mission.policy_json,
@@ -355,11 +425,12 @@ impl Storage {
             )?;
             if updated == 0 {
                 return Err(StorageError::InvalidValue(format!(
-                    "mission not found: {}",
+                    "mission not found or already archived: {}",
                     mission.id
                 )));
             }
         }
+        crate::mission_merge::commit_merges(&tx, mission, events, lease, merge)?;
         if mission.status != "running" {
             tx.execute(
                 "UPDATE mission_leases SET expires_at=0 WHERE mission_id=?1",
@@ -454,6 +525,8 @@ impl Storage {
             }
         }
         tx.commit()?;
+        drop(conn);
+        self.notify_mission_change(MissionChange::State);
         Ok(stored)
     }
 
@@ -608,21 +681,39 @@ impl Storage {
         }
         let changed = tx.execute("DELETE FROM missions WHERE id=?1", params![mission_id])?;
         tx.commit()?;
+        drop(conn);
+        if changed > 0 {
+            self.notify_mission_change(MissionChange::State);
+        }
         Ok(changed > 0)
     }
 
-    pub fn mission_archive(&self, mission_id: &str, now: i64) -> Result<(), StorageError> {
+    pub fn mission_fork_adopted(
+        &self,
+        parent: &str,
+        child: &str,
+        seq: i64,
+    ) -> Result<bool, StorageError> {
         let conn = self.conn.lock().unwrap();
-        let tx = conn.unchecked_transaction()?;
-        tx.execute(
-            "UPDATE missions SET archived_at=?2, updated_at=?2 WHERE id=?1",
-            params![mission_id, now],
-        )?;
-        tx.execute(
-            "UPDATE mission_leases SET expires_at=0 WHERE mission_id=?1",
-            params![mission_id],
-        )?;
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM mission_events e JOIN missions c ON c.parent_id=e.mission_id
+             WHERE e.mission_id=?1 AND c.id=?2 AND c.archived_at IS NOT NULL
+             AND e.type='mission.fork_adopted' AND json_extract(e.payload,'$.child_id')=?2
+             AND json_extract(e.payload,'$.snapshot.lastSeq')=?3)",
+            params![parent, child, seq],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn mission_archive(&self, mission_id: &str, now: i64) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = archive_mission(&tx, mission_id, now)?;
         tx.commit()?;
+        drop(conn);
+        if changed {
+            self.notify_mission_change(MissionChange::State);
+        }
         Ok(())
     }
 }
@@ -638,10 +729,14 @@ impl Storage {
         text: &str,
     ) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute(
+        let changed = conn.execute(
             "INSERT INTO mission_attempt_trace(mission_id, attempt_id, ts, kind, tool, text) SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE EXISTS (SELECT 1 FROM missions WHERE id=?1)",
             params![mission_id, attempt_id, ts, kind, tool, text],
         )?;
+        drop(conn);
+        if changed > 0 {
+            self.notify_mission_change(MissionChange::Trace);
+        }
         Ok(())
     }
 

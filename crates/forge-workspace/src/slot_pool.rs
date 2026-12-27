@@ -7,13 +7,17 @@
 //!   caches warm without leaking unbounded `~/.cargo/targets/<hash>` directories.
 //! - Copies ONLY tracked + unignored source files (skipping `target/`, `node_modules/`, `.nsh/`,
 //!   `.codegraph/`, `dist/`, `.forge/`) and symlinks `node_modules` when present.
-//! - Zero external daemon processes; failed attempts discard cleanly without dirtying `project_root`.
+//! - Mission merges pin the verified result independently of slot reuse.
 
 use std::collections::HashMap;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 
-use forge_domain::ForgeError;
+use forge_domain::{ContentId, ForgeError};
+use forge_store::MergeVersion;
+
+mod merge;
+pub use merge::MergeWorkspace;
 
 const SKIP_DIRS: &[&str] = &[
     ".git",
@@ -37,7 +41,8 @@ pub struct SlotPool {
 #[derive(Debug)]
 pub struct WorkspaceSlot {
     _lock: File,
-    baseline: HashMap<PathBuf, blake3::Hash>,
+    baseline: HashMap<PathBuf, MergeVersion>,
+    root_identity: Option<(u64, u64)>,
     slot_index: usize,
     pub path: PathBuf,
     pub project_root: PathBuf,
@@ -59,54 +64,10 @@ impl WorkspaceSlot {
         changed_files: &[String],
         check_owner: impl Fn() -> Result<(), ForgeError>,
     ) -> Result<usize, ForgeError> {
-        // Serialize merges across hosts, including preflight of the entire change set.
+        let merge = self.capture(changed_files, None)?;
         let lock = open_lock(self.path.with_file_name("merge.lock"))?;
         lock.lock()?;
-        let mut changes = Vec::new();
-        for raw in changed_files {
-            let rel = normalize_rel(raw)?;
-            let src = self.path.join(&rel);
-            let dst = self.project_root.join(&rel);
-            reject_symlinks(&self.path, &rel)?;
-            reject_symlinks(&self.project_root, &rel)?;
-            if file_hash(&dst)? != self.baseline.get(&rel).copied() {
-                return Err(ForgeError::Other(format!(
-                    "workspace changed during task: {raw}"
-                )));
-            }
-            let source = match src.symlink_metadata() {
-                Ok(meta) if meta.is_file() => Some(src),
-                Ok(_) => return Err(ForgeError::InvalidInput(format!("not a file: {raw}"))),
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-                Err(err) => return Err(err.into()),
-            };
-            changes.push((source, dst));
-        }
-        let mut applied = 0;
-        for (src, dst) in changes {
-            check_owner()?;
-            if let Some(src) = src {
-                if let Some(parent) = dst.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                let staged = dst.with_file_name(format!(".forge-{}", uuid::Uuid::new_v4()));
-                let replace = || -> Result<(), ForgeError> {
-                    copy_file_cow(&src, &staged)?;
-                    check_owner()?;
-                    std::fs::rename(&staged, &dst)?;
-                    Ok(())
-                };
-                if let Err(err) = replace() {
-                    let _ = std::fs::remove_file(staged);
-                    return Err(err);
-                }
-                applied += 1;
-            } else if dst.is_file() {
-                std::fs::remove_file(&dst)?;
-                applied += 1;
-            }
-        }
-        Ok(applied)
+        merge::install(&merge, |_, rel| self.path.join(rel), check_owner, false)
     }
 
     pub fn release(self) {
@@ -150,11 +111,7 @@ impl SlotPool {
 
     fn try_acquire(&self, project_root: &Path) -> Result<Option<WorkspaceSlot>, ForgeError> {
         let root = project_root.canonicalize()?;
-        let project_hash = blake3::hash(root.to_string_lossy().as_bytes())
-            .to_hex()
-            .to_string()[..12]
-            .to_string();
-        let pool_key = self.base_dir.join(&project_hash);
+        let pool_key = pool_dir(&self.base_dir, &root);
         std::fs::create_dir_all(&pool_key)?;
         for slot_index in 0..self.max_slots {
             let lock = open_lock(pool_key.join(format!("slot-{slot_index}.lock")))?;
@@ -170,6 +127,7 @@ impl SlotPool {
             return Ok(Some(WorkspaceSlot {
                 _lock: lock,
                 baseline,
+                root_identity: merge::root_identity(&root)?,
                 slot_index,
                 path,
                 project_root: root,
@@ -177,6 +135,11 @@ impl SlotPool {
         }
         Ok(None)
     }
+}
+
+fn pool_dir(base: &Path, root: &Path) -> PathBuf {
+    let hash = blake3::hash(root.to_string_lossy().as_bytes()).to_hex();
+    base.join(&hash[..12])
 }
 
 fn open_lock(path: PathBuf) -> std::io::Result<File> {
@@ -189,9 +152,10 @@ fn open_lock(path: PathBuf) -> std::io::Result<File> {
 }
 
 fn normalize_rel(raw: &str) -> Result<PathBuf, ForgeError> {
-    let clean = raw.trim().replace('\\', "/");
-    let rel = Path::new(&clean);
-    if rel.file_name().is_none()
+    let rel = Path::new(raw);
+    if raw.trim() != raw
+        || (cfg!(unix) && raw.contains('\\'))
+        || rel.file_name().is_none()
         || rel.components().any(|segment| {
             !matches!(
                 segment,
@@ -260,7 +224,7 @@ fn git_source_files(root: &Path) -> Option<Vec<PathBuf>> {
 fn sync_source_tree(
     src_root: &Path,
     dst_root: &Path,
-) -> Result<HashMap<PathBuf, blake3::Hash>, ForgeError> {
+) -> Result<HashMap<PathBuf, MergeVersion>, ForgeError> {
     std::fs::create_dir_all(dst_root)?;
     let mut baseline = HashMap::new();
     let source_files = git_source_files(src_root).unwrap_or_else(|| {
@@ -272,12 +236,12 @@ fn sync_source_tree(
     for rel in &source_files {
         let src = src_root.join(rel);
         let dst = dst_root.join(rel);
-        let Some(hash) = file_hash(&src)? else {
+        let Some(hash) = file_version(&src)? else {
             continue;
         };
         baseline.insert(rel.clone(), hash);
         reject_symlinks(dst_root, rel)?;
-        if file_hash(&dst)? != Some(hash) {
+        if file_version(&dst)? != Some(hash) {
             if let Some(parent) = dst.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -325,13 +289,27 @@ fn collect_source_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn file_hash(path: &Path) -> Result<Option<blake3::Hash>, ForgeError> {
-    let file = match File::open(path) {
-        Ok(file) => file,
+fn file_version(path: &Path) -> Result<Option<MergeVersion>, ForgeError> {
+    let metadata = match path.symlink_metadata() {
+        Ok(metadata) => metadata,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err.into()),
     };
-    Ok(Some(blake3::Hasher::new().update_reader(file)?.finalize()))
+    if !metadata.is_file() {
+        return Err(ForgeError::InvalidInput(format!(
+            "not a regular file: {}",
+            path.display()
+        )));
+    }
+    #[cfg(unix)]
+    let mode = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o777;
+    #[cfg(not(unix))]
+    let mode = if metadata.permissions().readonly() { 0o444 } else { 0o644 };
+    let hash = blake3::Hasher::new().update_reader(File::open(path)?)?.finalize();
+    Ok(Some(MergeVersion {
+        content: ContentId::from_raw(*hash.as_bytes()),
+        mode,
+    }))
 }
 
 fn copy_file_cow(src: &Path, dst: &Path) -> Result<(), ForgeError> {
@@ -360,7 +338,7 @@ fn copy_file_cow(src: &Path, dst: &Path) -> Result<(), ForgeError> {
     Ok(())
 }
 
-fn prune_stale_files(root: &Path, dir: &Path, expected: &HashMap<PathBuf, blake3::Hash>) {
+fn prune_stale_files(root: &Path, dir: &Path, expected: &HashMap<PathBuf, MergeVersion>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -393,6 +371,44 @@ fn prune_stale_files(root: &Path, dir: &Path, expected: &HashMap<PathBuf, blake3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merge_rechecks_the_destination_after_ownership_validation() {
+        use std::{cell::Cell, fs};
+        let base = std::env::temp_dir().join(format!("forge-merge-{}", uuid::Uuid::new_v4()));
+        let project = base.join("repo");
+        fs::create_dir_all(&project).unwrap();
+        let file = project.join("source");
+        fs::write(&file, "original").unwrap();
+        let slot = SlotPool::new(base.join("slots"), 1).acquire(&project).unwrap();
+        fs::write(slot.path.join("source"), "worker").unwrap();
+        let checks = Cell::new(0);
+        let result = slot.merge_checked(&["source".into()], || {
+            checks.set(checks.get() + 1);
+            if checks.get() == 2 {
+                let saved = project.join("editor-save");
+                fs::write(&saved, "modified")?;
+                fs::rename(saved, &file)?;
+            }
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"modified");
+        assert_eq!(fs::read_dir(&project).unwrap().count(), 1);
+        assert!(normalize_rel(" source").is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert!(normalize_rel(r"a\b").is_err());
+            fs::write(&file, "original").unwrap();
+            let mode = fs::metadata(&file).unwrap().permissions().mode() ^ 0o100;
+            fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+            assert!(slot.merge_back(&["source".into()]).is_err());
+            assert_eq!(fs::metadata(&file).unwrap().permissions().mode(), mode);
+        }
+        drop(slot);
+        fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn slot_pool_isolates_parallel_edits_discards_failures_and_reuses_fixed_paths() {

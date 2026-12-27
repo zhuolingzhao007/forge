@@ -204,16 +204,9 @@ impl Storage {
     /// Delete a CAS object row only when no references point at it.
     pub fn delete_unreferenced_cas_object(&self, content_id: &ContentId) -> Result<bool, StorageError> {
         let conn = self.conn.lock().unwrap();
-        let refs: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM cas_references WHERE content_id=?1",
-            params![content_id.to_hex()],
-            |row| row.get(0),
-        )?;
-        if refs > 0 {
-            return Ok(false);
-        }
         let changed = conn.execute(
-            "DELETE FROM cas_objects WHERE content_id=?1",
+            "DELETE FROM cas_objects WHERE content_id=?1
+             AND NOT EXISTS (SELECT 1 FROM cas_references WHERE content_id=?1)",
             params![content_id.to_hex()],
         )?;
         Ok(changed > 0)

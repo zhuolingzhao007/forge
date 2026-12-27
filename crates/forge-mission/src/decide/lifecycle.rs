@@ -89,10 +89,12 @@ pub(super) fn handle(
             let pause_reason = reason.clone().unwrap_or_else(|| "user".to_string());
             let mut events = Vec::new();
             for a in s.attempts.iter().filter(|a| {
-                matches!(
-                    a.status.as_str(),
-                    "queued" | "running" | "takeover" | "submitted"
-                )
+                // Resume the same verified result, including partially installed files.
+                !a.pending_merge()
+                    && matches!(
+                        a.status.as_str(),
+                        "queued" | "running" | "takeover" | "submitted"
+                    )
             }) {
                 events.push(MissionEvent::AttemptAborted {
                     attempt_id: a.id.clone(),

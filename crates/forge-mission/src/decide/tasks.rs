@@ -177,6 +177,7 @@ pub(super) fn handle(
                             attempt_id: attempt_id.clone(),
                             changed_files: changed_files.clone(),
                             summary: summary.clone(),
+                            merge_id: None,
                         },
                         MissionEvent::BudgetSpent {
                             attempt_id: attempt_id.clone(),
@@ -261,6 +262,11 @@ pub(super) fn handle(
         Command::RejectAttempt { attempt_id, reason } => {
             let s = state.ok_or_else(|| "mission not found".to_string())?;
             let attempt = find_attempt(s, attempt_id)?;
+            if attempt.pending_merge() {
+                return Err(format!(
+                    "attempt {attempt_id} has a pending workspace merge"
+                ));
+            }
             if attempt.status != "submitted" {
                 return Err(format!(
                     "attempt {attempt_id} is {}, expected submitted",
@@ -392,6 +398,7 @@ pub(super) fn handle(
             reason,
         } => {
             let s = state.ok_or_else(|| "mission not found".to_string())?;
+            s.require_no_pending_merge()?;
             let target = s
                 .stages
                 .iter()
@@ -429,12 +436,20 @@ pub(super) fn handle(
             Ok(events)
         }
         Command::AdoptFork { child_id, snapshot } => {
+            let parent = state.ok_or_else(|| "mission not found".to_string())?;
+            parent.require_forkable()?;
             if child_id.trim().is_empty() {
                 return Err("childId is required".into());
             }
-            if serde_json::from_value::<MissionState>(snapshot.clone()).is_err() {
+            let child = serde_json::from_value::<MissionState>(snapshot.clone())
+                .map_err(|_| "invalid fork snapshot".to_string())?;
+            if &child.id != child_id
+                || child.parent_id.as_ref() != Some(&parent.id)
+                || child.project_id != parent.project_id
+            {
                 return Err("invalid fork snapshot".into());
             }
+            child.require_forkable()?;
             Ok(vec![MissionEvent::ForkAdopted {
                 child_id: child_id.clone(),
                 snapshot: snapshot.clone(),

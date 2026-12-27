@@ -1,6 +1,7 @@
 //! Mission DAG scheduling and execution. A database lease spans the complete worker tree.
 
 mod attempt;
+mod merge;
 mod planner;
 mod review_gate;
 mod warm;
@@ -189,6 +190,13 @@ impl Execution {
         forge: &Arc<Forge>,
         state: &MissionState,
     ) {
+        if state.status != STATUS_RUNNING {
+            return;
+        }
+        if let Some(attempt) = state.attempts.iter().find(|a| a.pending_merge()) {
+            self.resume_merge(rt, forge, &state.id, &attempt.id);
+            return;
+        }
         self.maybe_plan(rt, forge, state);
         self.maybe_review(rt, forge, state);
 
@@ -265,7 +273,7 @@ mod tests {
     use forge_tools::SessionToolRouter;
     use serde_json::json;
 
-    struct TestHooks;
+    pub(super) struct TestHooks;
 
     #[async_trait::async_trait]
     impl RunnerHooks for TestHooks {

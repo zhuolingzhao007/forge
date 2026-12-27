@@ -80,6 +80,23 @@ impl ObjectStore {
         &self.storage
     }
 
+    fn gc_lock(&self) -> Result<File, ForgeError> {
+        std::fs::create_dir_all(&self.root)?;
+        Ok(File::options()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(self.root.join("gc.lock"))?)
+    }
+
+    /// Hold until the transaction that references the published objects commits.
+    pub fn hold_gc(&self) -> Result<File, ForgeError> {
+        let guard = self.gc_lock()?;
+        guard.lock_shared()?;
+        Ok(guard)
+    }
+
     pub fn object_path(&self, content_id: &ContentId) -> PathBuf {
         let hex = content_id.to_hex();
         self.root.join("b3").join(&hex[..2]).join(&hex[2..])
@@ -609,6 +626,14 @@ impl ObjectStore {
                 }
             }
         }
+        // Keep SQLite deletion and unlink together with respect to merge publication.
+        let _sweep = if dry_run {
+            None
+        } else {
+            let guard = self.gc_lock()?;
+            guard.lock()?;
+            Some(guard)
+        };
         let mut report = CasGcReport { dry_run, ..Default::default() };
         for obj in self.storage.list_cas_objects(None, 1_000_000)? {
             if reachable.contains(&obj.content_id) {

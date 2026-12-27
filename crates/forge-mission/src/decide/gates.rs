@@ -288,23 +288,27 @@ pub(super) fn handle(
                     .map(str::to_string);
                 if matches!(lower.as_str(), "pause" | "暂停") {
                     if s.status == STATUS_RUNNING {
-                        events.push(MissionEvent::MissionPaused {
-                            reason: if note.is_empty() {
-                                "人工处理选择暂停任务".into()
-                            } else {
-                                note.to_string()
-                            },
-                        });
+                        let reason = if note.is_empty() {
+                            "人工处理选择暂停任务"
+                        } else {
+                            note
+                        };
+                        let pause = Command::Pause {
+                            reason: Some(reason.into()),
+                        };
+                        events.extend(super::lifecycle::handle(state, &pause)?);
                     }
                 } else if matches!(lower.as_str(), "abort" | "cancel" | "reject" | "取消" | "终止") {
                     if !is_terminal(&s.status) {
-                        events.push(MissionEvent::MissionCancelled {
-                            reason: Some(if note.is_empty() {
-                                "人工处理选择终止任务".into()
-                            } else {
-                                note.to_string()
-                            }),
-                        });
+                        let reason = if note.is_empty() {
+                            "人工处理选择终止任务"
+                        } else {
+                            note
+                        };
+                        let cancel = Command::Cancel {
+                            reason: Some(reason.into()),
+                        };
+                        events.extend(super::lifecycle::handle(state, &cancel)?);
                     }
                 } else if matches!(lower.as_str(), "skip" | "跳过") {
                     if let Some(tid) = task_id {

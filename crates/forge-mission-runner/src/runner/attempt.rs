@@ -1,10 +1,10 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use forge_application::Forge;
-use forge_mission::decide::{decide, Command};
+use forge_mission::decide::Command;
 use forge_mission::service::MissionService;
 use forge_mission::state::{MissionState, STATUS_RUNNING};
 use forge_tools::{ToolGateway, WriteGuard};
@@ -391,10 +391,7 @@ impl Execution {
                                         .and_then(|v| v.as_str())
                                         .unwrap_or(name)
                                         .to_string();
-                                    pending_writes.insert(
-                                        call_id,
-                                        path.trim_start_matches("./").to_string(),
-                                    );
+                                    pending_writes.insert(call_id, path.to_string());
                                 }
                             }
                         }
@@ -415,10 +412,8 @@ impl Execution {
                                     .and_then(|v| v.as_str())
                                     .unwrap_or(name)
                                     .to_string();
-                                if let Some(p) = pending_writes.remove(&call_id) {
-                                    if !changed.contains(&p) {
-                                        changed.push(p);
-                                    }
+                                if let Some(path) = pending_writes.remove(&call_id) {
+                                    record_changed_path(&mut changed, &path);
                                 }
                             }
                         }
@@ -679,44 +674,35 @@ impl Execution {
                 final_turn_text.trim()
             };
             let summary: String = summary_src.chars().take(400).collect();
-            // Persist the validated change list before touching the project root.
-            svc.execute(
-                &mission_id,
-                Command::SubmitAttempt {
-                    attempt_id: attempt_id.clone(),
-                    changed_files: changed.clone(),
-                    summary,
-                    tokens: run.usage.total as i64,
-                    cost_usd: run.usage.cost_usd,
-                },
-                "runner",
-                None,
-            )?;
-            let accept = Command::AcceptAttempt {
+            let submit = Command::SubmitAttempt {
                 attempt_id: attempt_id.clone(),
+                changed_files: changed,
+                summary,
+                tokens: run.usage.total as i64,
+                cost_usd: run.usage.cost_usd,
             };
-            if task_ws.is_isolated() {
-                if !svc.renew()? {
-                    return Err("mission execution lease lost before merge".into());
+            let accepted_state = match task_ws {
+                TaskWorkspace::Slot(slot) => {
+                    let forge = forge.clone();
+                    let service = svc.clone();
+                    tokio::task::spawn_blocking(move || {
+                        super::merge::submit_slot(&forge, &service, slot, submit)
+                    })
+                    .await
+                    .map_err(|e| e.to_string())??
                 }
-                let owner = svc.clone();
-                let mid = mission_id.clone();
-                let preflight = accept.clone();
-                let result = task_ws.merge_back(&changed, move || {
-                    let current = owner.state(&mid)?;
-                    decide(Some(&current), &preflight).map(|_| ())
-                }).await;
-                if let Err(reason) = result {
+                TaskWorkspace::Direct(_) => {
+                    svc.execute(&mission_id, submit, "runner", None)?;
                     svc.execute(
                         &mission_id,
-                        Command::RejectAttempt { attempt_id: attempt_id.clone(), reason },
+                        Command::AcceptAttempt {
+                            attempt_id: attempt_id.clone(),
+                        },
                         "runner",
                         None,
-                    )?;
-                    return Ok(());
+                    )?
                 }
-            }
-            let accepted_state = svc.execute(&mission_id, accept, "runner", None)?;
+            };
             let merged = accepted_state
                 .tasks
                 .iter()
@@ -745,6 +731,24 @@ impl Execution {
         }
         result
     }
+}
+
+fn record_changed_path(changed: &mut Vec<String>, raw: &str) {
+    // Fold repeated separators and /./ without resolving .. or following symlinks.
+    let path = Path::new(raw);
+    let path = path.strip_prefix(".").unwrap_or(path);
+    if !changed.iter().any(|seen| Path::new(seen) == path) {
+        changed.push(path.to_string_lossy().into_owned());
+    }
+}
+
+#[test]
+fn writes_to_the_same_path_have_one_merge_entry() {
+    let mut changed = Vec::new();
+    for raw in ["./src/a", "src//a", "src/./a", "src/b", "src/../a"] {
+        record_changed_path(&mut changed, raw);
+    }
+    assert_eq!(changed, ["src/a", "src/b", "src/../a"]);
 }
 
 pub(super) fn recent_messages(state: &MissionState) -> String {

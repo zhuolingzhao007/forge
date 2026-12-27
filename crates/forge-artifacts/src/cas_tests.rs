@@ -134,7 +134,10 @@
         store.retain("test", "owner", &kept).unwrap();
         let orphan_bytes = b"orphan";
         let store2 = ObjectStore::new(&base, storage.clone());
+        let publication = store2.hold_gc().unwrap();
+        assert!(matches!(store.gc_lock().unwrap().try_lock(), Err(std::fs::TryLockError::WouldBlock)));
         let orphan = store2.put_blob_bytes(orphan_bytes).unwrap();
+        drop(publication);
         assert!(store2.has_object(&orphan));
         let report = store.gc(0, true).unwrap();
         assert!(report.unreferenced_objects >= 1 || report.reachable_objects >= 1);

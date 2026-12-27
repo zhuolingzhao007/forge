@@ -343,6 +343,8 @@ pub enum MissionEvent {
         attempt_id: String,
         changed_files: Vec<String>,
         summary: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        merge_id: Option<String>,
     },
     AttemptAccepted {
         attempt_id: String,

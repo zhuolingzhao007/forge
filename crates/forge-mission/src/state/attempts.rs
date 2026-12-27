@@ -58,6 +58,7 @@ pub(super) fn apply(state: &mut MissionState, event: &MissionEvent, ts: i64) {
                 reserved_tokens: 0,
                 reserved_cost_usd: 0.0,
                 changed_files: Vec::new(),
+                merge_id: None,
                 summary: String::new(),
                 reason: None,
                 steered: Vec::new(),
@@ -81,10 +82,12 @@ pub(super) fn apply(state: &mut MissionState, event: &MissionEvent, ts: i64) {
             attempt_id,
             changed_files,
             summary,
+            merge_id,
         } => {
             if let Some(attempt) = state.attempts.iter_mut().find(|a| &a.id == attempt_id) {
                 attempt.status = "submitted".to_string();
                 attempt.changed_files = changed_files.clone();
+                attempt.merge_id = merge_id.clone();
                 attempt.summary = summary.clone();
                 attempt.ended_at = Some(ts);
                 if let Some(task_id) = attempt.task_id.clone() {

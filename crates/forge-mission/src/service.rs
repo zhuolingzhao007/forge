@@ -4,8 +4,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use forge_application::Forge;
 use forge_store::{
-    AttemptRow, GateRow, InboxRow, MissionLease, MissionProjections, MissionRow, NewMissionEvent,
-    StageRow, Storage, StorageError, StoredMissionEvent, TaskRow,
+    AttemptRow, GateRow, InboxRow, MissionLease, MissionMerge, MissionProjections, MissionRow,
+    NewMissionEvent, StageRow, Storage, StorageError, StoredMissionEvent, TaskRow,
 };
 use serde_json::{json, Value};
 
@@ -13,7 +13,7 @@ use super::decide::{decide, Command};
 use super::events::MissionEvent;
 use super::gates;
 use super::scheduler;
-use super::state::{reduce, replay, MissionState, STATUS_RUNNING};
+use super::state::{is_terminal, reduce, replay, MissionState, STATUS_CANCELLED, STATUS_RUNNING};
 use crate::now_ms;
 
 pub const MISSION_LEASE_TTL_MS: i64 = 30_000;
@@ -113,6 +113,96 @@ impl MissionService {
         self.storage()
             .check_mission_lease(id, lease)
             .map_err(|e| e.to_string())
+    }
+
+    /// Pin the verified slot contents in the same transaction as AttemptSubmitted.
+    pub fn submit_merge(
+        &self,
+        submit: Command,
+        workspace: forge_store::WorkspaceMerge,
+    ) -> Result<MissionMerge, String> {
+        let lease = self.lease.as_ref().ok_or("missing execution lease")?;
+        let Command::SubmitAttempt {
+            attempt_id,
+            changed_files,
+            ..
+        } = &submit
+        else {
+            return Err("expected a submission".into());
+        };
+        if !workspace
+            .files
+            .iter()
+            .map(|f| &f.path)
+            .eq(changed_files.iter())
+        {
+            return Err("merge paths differ from submission".into());
+        }
+        let merge = MissionMerge {
+            mission_id: lease.mission_id.clone(),
+            attempt_id: attempt_id.clone(),
+            project_id: self.state(&lease.mission_id)?.project_id,
+            generation: lease.generation,
+            workspace,
+        };
+        let state = self.execute_inner(&lease.mission_id, submit, "runner", None, Some(&merge))?;
+        self.check_merge(&state, &merge)?;
+        Ok(merge)
+    }
+
+    pub fn check_merge(&self, state: &MissionState, merge: &MissionMerge) -> Result<(), String> {
+        let lease = self.lease.as_ref().ok_or("missing execution lease")?;
+        let attempt = state
+            .attempts
+            .iter()
+            .find(|a| a.id == merge.attempt_id)
+            .ok_or("merge attempt missing")?;
+        let digest = merge.id().map_err(|e| e.to_string())?.to_hex();
+        if state.id != lease.mission_id
+            || merge.mission_id != state.id
+            || merge.project_id != state.project_id
+            || merge.generation <= 0
+            || merge.generation > lease.generation
+            || attempt.merge_id.as_ref() != Some(&digest)
+            || !merge
+                .workspace
+                .files
+                .iter()
+                .map(|f| &f.path)
+                .eq(attempt.changed_files.iter())
+        {
+            return Err("merge identity mismatch".into());
+        }
+        let task = state
+            .tasks
+            .iter()
+            .find(|t| Some(&t.id) == attempt.task_id.as_ref())
+            .ok_or("merge task missing")?;
+        crate::guard::check_changes(
+            &attempt.profile,
+            &task.card.write_scope,
+            &attempt.changed_files,
+            &scheduler::locked_patterns(state),
+        )?;
+        decide(
+            Some(state),
+            &Command::AcceptAttempt {
+                attempt_id: merge.attempt_id.clone(),
+            },
+        )?;
+        Ok(())
+    }
+
+    pub fn accept_merge(&self, merge: &MissionMerge) -> Result<MissionState, String> {
+        self.execute_inner(
+            &merge.mission_id,
+            Command::AcceptAttempt {
+                attempt_id: merge.attempt_id.clone(),
+            },
+            "runner",
+            None,
+            Some(merge),
+        )
     }
 
     pub fn check_attempt(&self, id: &str, attempt_id: &str) -> Result<(), String> {
@@ -373,6 +463,17 @@ impl MissionService {
         actor: &str,
         idem_key: Option<&str>,
     ) -> Result<MissionState, String> {
+        self.execute_inner(id, command, actor, idem_key, None)
+    }
+
+    fn execute_inner(
+        &self,
+        id: &str,
+        command: Command,
+        actor: &str,
+        idem_key: Option<&str>,
+        merge: Option<&MissionMerge>,
+    ) -> Result<MissionState, String> {
         let lock = lock_for(id);
         let _guard = lock.lock().unwrap();
         // Another host may have answered an Inbox item after we read the state.
@@ -391,10 +492,51 @@ impl MissionService {
                 }
             }
             let state = self.load_state(id)?;
-            let events = decide(Some(&state), &command)?;
-            match self.commit_events(state, events, actor, idem_key) {
+            let mut events = decide(Some(&state), &command)?;
+            let mut intent = None;
+            let mut rejection = None;
+            match (events.first_mut(), merge) {
+                (Some(MissionEvent::AttemptSubmitted { merge_id, .. }), Some(m)) => {
+                    *merge_id = Some(m.id().map_err(|e| e.to_string())?.to_hex());
+                    intent = Some(m);
+                }
+                (Some(MissionEvent::AttemptRejected { attempt_id, reason }), _)
+                    if self.lease.is_some() && matches!(command, Command::SubmitAttempt { .. }) =>
+                {
+                    // The runner cannot accept or retry a policy rejection. Pause atomically
+                    // with it, after releasing this attempt's reservation exactly once.
+                    let message = format!("提交 {attempt_id} 被拒绝：{reason}");
+                    let mut rejected = state.clone();
+                    let ts = now_ms();
+                    for (index, event) in events.iter().enumerate() {
+                        reduce(&mut rejected, event, state.last_seq + index as i64 + 1, ts);
+                    }
+                    events.extend(decide(
+                        Some(&rejected),
+                        &Command::Pause {
+                            reason: Some(message.clone()),
+                        },
+                    )?);
+                    rejection = Some(message);
+                }
+                (Some(MissionEvent::AttemptAccepted { attempt_id }), _) => {
+                    if let Some(m) = merge {
+                        self.check_merge(&state, m)?;
+                        intent = Some(m);
+                    } else if state
+                        .attempts
+                        .iter()
+                        .any(|a| a.id == *attempt_id && a.pending_merge())
+                    {
+                        return Err("workspace merge still pending".into());
+                    }
+                }
+                _ => {}
+            }
+            match self.commit_events(state, events, actor, idem_key, intent) {
                 Err(StorageError::MissionConflict(_)) if retries > 0 => retries -= 1,
-                result => return result.map_err(|e| e.to_string()),
+                Err(error) => return Err(error.to_string()),
+                Ok(post) => return rejection.map_or(Ok(post), Err),
             }
         }
     }
@@ -405,6 +547,7 @@ impl MissionService {
         mut events: Vec<MissionEvent>,
         actor: &str,
         idem_key: Option<&str>,
+        merge: Option<&MissionMerge>,
     ) -> Result<MissionState, StorageError> {
         let id = &state.id;
         if events.is_empty() {
@@ -432,6 +575,28 @@ impl MissionService {
             }
             events.extend(extra);
         }
+        // Gate feedback and reconciliation can also roll back or end a mission.
+        // Only explicit cancellation and confirmed installation retire a pending batch.
+        for pending in state.attempts.iter().filter(|a| a.pending_merge()) {
+            if post.status == STATUS_CANCELLED || merge.is_some_and(|m| m.attempt_id == pending.id)
+            {
+                continue;
+            }
+            let submitted = post
+                .attempts
+                .iter()
+                .any(|a| a.id == pending.id && a.pending_merge() && a.merge_id == pending.merge_id);
+            let verifying = post
+                .tasks
+                .iter()
+                .any(|t| Some(&t.id) == pending.task_id.as_ref() && t.status == "verifying");
+            if is_terminal(&post.status) || !submitted || !verifying {
+                return Err(StorageError::InvalidValue(format!(
+                    "attempt {} has a pending workspace merge",
+                    pending.id
+                )));
+            }
+        }
         let new_events: Vec<NewMissionEvent> = events
             .iter()
             .enumerate()
@@ -456,9 +621,10 @@ impl MissionService {
         let pre_event_count = state.event_count;
         let row = row_from_state(&post, None);
         let result = match &self.lease {
-            Some(lease) => self
-                .storage()
-                .mission_commit_owned(&row, &new_events, lease),
+            Some(lease) => {
+                self.storage()
+                    .mission_commit_with_merge(&row, &new_events, lease, merge)
+            }
             None => self.storage().mission_commit_existing(
                 &row,
                 &new_events,
@@ -505,17 +671,25 @@ impl MissionService {
         {
             return Ok(state.status == STATUS_RUNNING);
         }
+        // A pre-journal submission with writes may already have reached the root.
+        let legacy = state.attempts.iter().any(|a| {
+            a.status == "submitted" && a.merge_id.is_none() && !a.changed_files.is_empty()
+        });
         let mut events = decide(
             Some(&state),
             &Command::Pause {
-                reason: Some("interrupted".into()),
+                reason: Some(if legacy {
+                    "中断的提交缺少合并清单，请检查工作区后继续".into()
+                } else {
+                    "interrupted".into()
+                }),
             },
         )?;
-        if state.autonomy >= 2 {
+        if state.autonomy >= 2 && !legacy {
             events.push(MissionEvent::MissionResumed);
         }
         let recovered = self
-            .commit_events(state, events, "kernel", None)
+            .commit_events(state, events, "kernel", None, None)
             .map_err(|e| e.to_string())?;
         Ok(recovered.status == STATUS_RUNNING)
     }
@@ -719,6 +893,7 @@ impl MissionService {
             return Err("fork limit reached (max 3 active forks)".into());
         }
         let parent_state = self.load_state(parent_id)?;
+        parent_state.require_forkable()?;
         if let Some(target) = &at_stage_id {
             if !parent_state
                 .stages
@@ -739,6 +914,9 @@ impl MissionService {
             .map_err(|e| e.to_string())?;
         if parent_events.is_empty() {
             return Err(format!("parent mission has no events: {parent_id}"));
+        }
+        if parent_events.last().map(|e| e.seq) != Some(parent_state.last_seq) {
+            return Err(format!("parent mission {parent_id} changed while forking"));
         }
         let child_id = new_mission_id();
         let mut child = MissionState {
@@ -821,7 +999,7 @@ impl MissionService {
             .clone()
             .ok_or_else(|| "mission is not a fork".to_string())?;
         let snapshot = serde_json::to_value(&child).map_err(|e| e.to_string())?;
-        let parent = self.execute(
+        let result = self.execute(
             &parent_id,
             Command::AdoptFork {
                 child_id: child_id.to_string(),
@@ -829,11 +1007,18 @@ impl MissionService {
             },
             "user",
             None,
-        )?;
-        self.storage()
-            .mission_archive(child_id, now_ms())
-            .map_err(|e| e.to_string())?;
-        Ok(parent)
+        );
+        // A repeated adoption, including a legacy one without an idempotency key,
+        // returns current parent progress. A manually archived fork is different.
+        if result.is_err()
+            && self
+                .storage()
+                .mission_fork_adopted(&parent_id, child_id, child.last_seq)
+                .map_err(|e| e.to_string())?
+        {
+            return self.load_state(&parent_id);
+        }
+        result
     }
 
     pub fn compare(&self, parent_id: &str, child_id: &str) -> Result<Value, String> {
