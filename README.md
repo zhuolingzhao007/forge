@@ -1,50 +1,49 @@
 # Forge
 
-Local-first software engineering agent platform: an NSH desktop workbench and a CLI on top of a shared Rust core, with Pi running the model loop in a managed Node.js child process.
-
-- Rust owns execution policy, tool execution and durable state (SQLite via `rusqlite`).
-- The desktop app and the CLI compose the same Rust services (`forge-application`).
-- Pi (`runtime/pi`, `@mariozechner/pi-coding-agent` 0.73.1) runs model calls and the agent loop in a managed Node.js child process, speaking NDJSON JSON-RPC 2.0 over stdio.
+Forge is a local-first software engineering agent for the macOS NSH desktop. Open a project, start a conversation or team mission, review tool calls and changes, and verify the result in the same workbench.
 
 ## Architecture
 
-```
-NSH Desktop (apps/desktop/ui, Rust)     CLI (apps/cli)
-        │                                    │
-        └──────────────┬─────────────────────┘
-                       ▼
-Rust Core (forge-application / forge-domain / forge-store / forge-runtime / forge-protocol)
-  Adaptive tools, SQLite persistence, verification cache, task graph + scheduler,
-  file ownership leases, resource pools, knowledge/experiences, retro, readiness audit
-                       │ NDJSON JSON-RPC 2.0 over stdio
-Pi Runtime (runtime/pi, @mariozechner/pi-coding-agent 0.73.1)
-  multi-session, persistent/resumable sessions, allowlisted custom tools only
+```text
+NSH views → state modules → api → ForgeApi.request (ui-native)
+                                  ├─ forge-application   ordinary runs and project services
+                                  ├─ forge-mission       decisions and scheduling
+                                  └─ forge-mission-runner  planning, execution and review
+                                         │
+               Shared Rust services ─────┼─ forge-store → SQLite
+                                         ├─ forge-tools → scoped tools and approvals
+                                         └─ forge-runtime ↔ Pi (Node.js child over NDJSON)
 ```
 
-Desktop and CLI share the same SQLite store (`$FORGE_DATA_DIR`, default `~/.forge`). Tool calls go through the Rust `ToolGateway` with path confinement, approval policy, write scopes, hash guards and an audit trail.
+- Views own interaction state. The native bridge resolves desktop settings, routes requests and projects progress. Put reusable execution rules in the owning Rust service so another host can use the same contracts.
+- Ordinary chat uses `PreparedTurn` and `RunExecution` in `forge-application`. Starting a turn commits the run, thread, events, checkpoint, recovery cursor and lease together. Completion commits the transcript, terminal status and cursor before publishing the final live frame. Continuing interrupted chat starts a new turn on the existing thread.
+- Missions use their own event stream. SQLite checks the expected sequence and worker lease on writes. Expired ownership triggers recovery for that mission. The default `slot` mode uses locked workspace copies for isolated tasks, checks the baseline before merging edits and reports conflicts. `shared` runs directly in the project.
+- Both paths use `forge_runtime::session::run_prompt_turn`. Pi runs the model loop. Rust routes tools by session, enforces the allowlist, approvals, path and write scopes, and checks `expected_hash` before edits.
+
+Forge stores state under `$FORGE_DATA_DIR` (default `~/.forge`). Migration `0034` marks previously running missions for one recovery pass. Close older Forge instances before opening the same data directory with this version.
 
 ## Build & test
 
-Prerequisites: Rust toolchain, Node.js 24 + pnpm 10, and NSH for the desktop app (`curl -fsSL https://nsh.dev/install.sh | sh`, version `0.10.1`).
+Prerequisites: current stable Rust (1.89+ for file locks), Node.js 24 + pnpm 10, and NSH for the desktop app (`curl -fsSL https://nsh.dev/install.sh | sh`, version `0.10.1`).
 
 ```bash
 pnpm install --frozen-lockfile
 pnpm build:runtime                     # build runtime/pi/dist/main.js
-cargo test --workspace                 # Rust core + CLI
+cargo test --workspace --locked        # Rust services
 pnpm --filter @forge/pi-runtime test   # Pi runtime Node tests
-cd apps/desktop/ui && nsh check && nsh test   # desktop UI (macOS)
+cd apps/desktop/ui
+nsh check
+nsh test                               # native bridge, TS units and headless UI
+nsh run .                              # macOS workbench
 ```
 
 `scripts/agent-test.sh run <rust|ui|runtime|full>` wraps the same scopes with a result cache; it requires a local `.claude/agent-test.conf` (not tracked).
 
 ## CI and packaging
 
-GitHub Actions runs on pushes to `master`/`main`, pull requests and `v*` tags:
+[CI](.github/workflows/ci.yml) checks the Rust workspace on Linux, builds and tests Pi, and checks the desktop app and its tests on macOS. The [Package workflow](.github/workflows/package.yml) runs on `v*` tags or manual dispatch. It packages the macOS app with `nsh package`, stages the production Pi runtime and resources, and uploads one desktop zip. A tag also publishes the zip to GitHub Releases.
 
-- `CI` ([.github/workflows/ci.yml](.github/workflows/ci.yml)): Rust workspace `cargo check` + `cargo test` on Linux, Pi runtime build + tests, and `nsh check` + `nsh test` on macOS (NSH `0.10.1`).
-- `Package` ([.github/workflows/package.yml](.github/workflows/package.yml)): runs on `v*` tags and manual `workflow_dispatch` (not on every push, to avoid contending with CI for macOS runners). Builds CLI bundles for Linux and macOS (`forge` binary + production `runtime/pi` + `resources`), packages the macOS desktop app (`nsh package --target macos`) with `runtime/pi` and `resources` beside the `.app`, and uploads them as workflow artifacts. Pushing a `v*` tag also publishes a GitHub Release with the archives.
-
-Packaged bundles find `runtime/pi` and `resources` next to the executable (or via `FORGE_RUNTIME_DIR` / `FORGE_RESOURCES_DIR`) and still require Node.js on `PATH`.
+Keep `runtime/pi` and `resources` beside the extracted `.app`, or set `FORGE_RUNTIME_DIR` and `FORGE_RESOURCES_DIR`. Node.js must be on `PATH`.
 
 ## Desktop
 
@@ -56,82 +55,24 @@ UI development notes:
 - Start the dev host with the cached Cargo fork so builds reuse `~/.cargo/targets`:
   `cd apps/desktop/ui && PATH="$HOME/.cargo/bin:$PATH" nsh run .`
 - TSX edits hot-reload in place; Rust edits rebuild while the app keeps running and are applied in place. Do not restart the host for code changes: `scripts/restart-ui.sh` triggers an in-place rebuild when a host is alive and launches one when it is not.
-- Layered components: `src/store.ts` (composition root), `src/state/` (reactive slices), `src/lib/` (pure helpers), `src/ui/` (primitives/page layout/format), `src/api.ts`, `src/types.ts`, page shells in `src/components/` and feature groups `src/components/{chat,inspector,settings,team}/`.
+- Layered components: `src/store.ts` (composition root), `src/state/` (reactive slices), `src/lib/` (pure helpers), `src/ui/` (primitives/page layout/format), `src/api.ts`, `src/types.ts`, page shells in `src/components/` and feature groups `src/components/{chat,inspector,settings,mission}/`.
 - See [apps/desktop/ui/README.md](apps/desktop/ui/README.md).
-
-## CLI
-
-```bash
-forge run [--workspace DIR] [options] <prompt>
-  --read-only | --ask | --worktree (isolated source copy in $FORGE_DATA_DIR/worktrees, kept after run) | --verify L1..L5
-  --context-mode               # expose ctx_* tools, index large output locally
-  --resume SESSION_ID          # continue a persisted Pi session (history restored)
-  --resume-run RUN_ID          # resume an interrupted run from its persisted checkpoint/lease
-  --provider P --model M       # default: remembered model in ui-settings.json, else first available Pi model
-  --agent ID                   # use a registered agent's instructions, model policy, skills and tools
-  --conversation ID            # attach to a persisted conversation (history, images, new messages)
-forge agent list|create --manifest FILE|inspect <id>|update <id> --manifest FILE|duplicate|activate|archive|revisions|run <id> ...
-forge conversation create|list|show|send ...   # persistent messages + CAS attachments
-forge attachment import <path>
-forge codegraph context|impact|search|index ...  # local CodeGraph provider + project index
-forge fabric capture|snapshots|show|diff|read|verify|staging-clean|gc ...   # CAS trees/snapshots/change sets
-forge fabric layer fork|list|show|stat|read|write|replace-symbol-body|delete|diff|checkpoint|discard|materialize|context ...
-forge manifest show <run-id>|list              # frozen execution manifest (agent/model/skills/tools/snapshot/policy)
-forge observations collect <run-id>|analyze <run-id>|list   # deterministic execution observations
-forge evaluate fixture <fixture-dir> --workspace DIR | prepare <fixture-dir> <dir> | compare <samples.json> ...
-forge team list|create|inspect|update|instantiate|temporary|instances|add-member|remove-member|replace-member|save-template|recommend ...
-forge team post|board|ask|answer|inbox|consume|handoff ...   # blackboard, durable mailbox, question resolver, handoffs
-forge team --plan plan.json [--team TEAM_ID|--team-instance ID] [--max-agents N] [--resource KEY=CAP] [--verify L2] [--read-only|--ask] [--context-mode]
-forge team --resume-run RUN_ID     # resume an interrupted team run (skips succeeded tasks, restores handoffs/contracts)
-forge verify [--workspace DIR] [--level L1..L5] [--changed PATH] [--no-cache]
-forge runs | forge snapshot --json
-forge knowledge add --kind fact --title T --content C | forge knowledge list | forge knowledge effectiveness
-forge inspect <run-id>         # metrics/span report incl. model timing, tokens, output breakdown, waste
-forge run profile|critical-path|waste|tools|timeline <run-id> [--json]
-forge run compare <baseline> <candidate> [--json]
-forge retro <run-id>           # deterministic retro -> candidate experiences
-forge experience list [--status active] | approve <id> | reject <id>
-forge audit [--workspace DIR] [--deep]   # readiness score + .agent/readiness.md
-forge recover [--data-dir DIR] [--mark-paused] [--workspace DIR] [--resume RUN_ID]
-forge doctor [--workspace DIR]  # DB/Node/Pi entry/project preflight
-```
-
-### Team plan (`plan.json`)
-
-```json
-{
-  "contracts": [
-    { "id": "api", "owner": "contract", "version": "v1", "paths": ["src/types.ts"], "frozen": true, "consumers": ["impl"] }
-  ],
-  "tasks": [
-    { "id": "contract", "objective": "Define the shared type", "write_scope": ["src/types.ts"], "acceptance": ["type compiles"] },
-    { "id": "impl", "objective": "Use the type", "depends_on": ["contract"], "consumes": ["api"], "write_scope": ["src/service.ts"], "kind": "implement" },
-    { "id": "parallel-build", "objective": "Independent build-heavy task", "write_scope": ["src/other.ts"], "isolation": "slot", "affinity": "frontend" }
-  ]
-}
-```
-
-The scheduler runs ready tasks as dependencies complete and serializes overlapping `write_scope` paths; actual writes are also scope-checked in the tool gateway. Tasks carry `kind`, `agent` presets and `acceptance` criteria, and `consumes` links them to declared contracts. Team workers run in pooled persistent Pi sessions with a stable system prefix and per-task context; sessions are persisted under `$FORGE_DATA_DIR/sessions/<id>`.
-
-Team/Mission workspace isolation modes (`normalize_isolation` / `IsolationMode`): **`slot`** (the default; `slots`/`cow` and legacy `worktree` normalize to it) uses a fixed pool of copy-on-write workspace copies via `SlotPool` under `$FORGE_DATA_DIR/slots` (APFS `clonefile` via `cp -c` on macOS, regular copy fallback elsewhere), copying only tracked and unignored source files and symlinking `node_modules`; single-task or read-only tasks (`needs_isolation == false`) run directly in the project root. **`shared`** always runs in the shared project root, guarded by write scopes. **`layerfs`** is accepted as an opt-in legacy value (task workspaces still use the slot pool). External LayerFS daemons/NFS mounts are no longer used. `forge run --worktree` runs a single task in a separate source copy at `$FORGE_DATA_DIR/worktrees/<project>/<run>` that is kept after the run.
 
 ## Capabilities
 
 - **Tools**: `read_file` (chunked with `nextOffset`, duplicate-read dedup), `read_files`, `read_ranges`, `query_json`, `get_file_outline`, `read_symbols`, `get_public_api`, `read_reference`, `codegraph_context`, `codegraph_impact`, `engineering_context`, `replace_symbol_body`, `list_files`, `search_code`, `write_file`, `edit_file` (blake3 `expected_hash` guard), `run_command` (program+args, timeout, env filter, resource leases, supervised process group + journal), `get_project_info`, `team_publish`/`team_inbox`. Team `implement` workers fail without a successful write/edit; `submit_result` with `blocked`/`failed` overrides a clean exit.
-- **Context Mode (opt-in)**: `ctx_execute`, `ctx_batch`, `ctx_index`, `ctx_search`, `ctx_stats`, `ctx_purge` through the same `ToolGateway`; large outputs are indexed into a per-workspace SQLite store (migration `0022_context_mode`) and only bounded previews return to the model. Enabled via Settings → 通用 (`contextMode`) or `--context-mode`.
-- **Durable execution and recovery**: resume cursors, append-only checkpoints, cross-process leases with heartbeat and generation fencing (migration `0023_run_resume`); `forge recover` and `--resume-run` reconcile edit intents and resume CLI and desktop runs. Team resume keeps `succeeded`/`skipped` tasks and restores handoffs and contracts.
-- **Verification**: `.agent/project.toml` `[[commands]]` capabilities (`type-check`, `lint`, `targeted-test`, `test`, `integration-test`, `verify`) with Cargo/npm fallback; L1–L5 plans, structured results and content-addressed cache. Resource leases, check-level incremental cache and `forge inspect` / `forge run profile|critical-path|waste|tools|timeline|compare` observability. `forge-environment` provides the process supervisor and resource coordinator; `forge-intelligence` facts/contracts/probes/handoffs/worker pool/model router.
+- **Context Mode (opt-in)**: `ctx_execute`, `ctx_batch`, `ctx_index`, `ctx_search`, `ctx_stats`, `ctx_purge` through the same `ToolGateway`; large outputs are indexed into a per-workspace SQLite store (migration `0022_context_mode`) and only bounded previews return to the model. Enable `contextMode` in 设置 → 上下文与记忆.
+- **Verification**: `.agent/project.toml` `[[commands]]` capabilities (`type-check`, `lint`, `targeted-test`, `test`, `integration-test`, `verify`) with Cargo/npm fallback; L1–L5 plans, structured results and content-addressed cache. The desktop shows check results and per-run tool and model metrics. `forge-environment` provides the process supervisor and resource coordinator; `forge-intelligence` facts/contracts/probes/handoffs/worker pool/model router.
 - **Memory Center**: three layers — repository rules (`AGENTS.md`/`CLAUDE.md`/`.agent/memory.md` in the target project), project knowledge (`knowledge_items`), and automatic experiences — ranked by task query and agent/skills facets; `memory_search`/`memory_get` for on-demand retrieval; Playbook compilation (migration `0027`).
-- **Self-evolution**: retro candidates and `KnowledgeService::complete_evolution` after each run (confidence updates and promotion thresholds), plus the Evolution Engine (migrations `0019`/`0025`): opportunities, proposals, experiments, evidence-gated promotion and rollback; `forge evolution ...`.
-- **Fabric, CodeGraph and Lab**: BLAKE3 content-addressed object store and snapshots (`forge-artifacts`), local CodeGraph and Engineering Graph (`engineering_context`), frozen `ExecutionManifest` and observations, independent fixture evaluation (`forge evaluate`, fixtures in `benchmarks/fixtures/foundation`), workspace layers/materialization, Action Graph test impact (`forge actions`), and Forge Lab candidates/bundles/harness with macOS Seatbelt builds (`forge lab`, migration `0020`).
-- **Agents, conversations, teams**: versioned agents (`forge agent`, built-in presets), persistent conversations + attachments (`forge conversation`), team templates/instances, capability-based team recommendation (`forge team recommend`), durable mailbox/blackboard, slot-pool / shared workspace isolation.
-- **Model providers and MCP**: Forge-managed `models.json` + `auth.json` shared by UI and CLI (`PI_CODING_AGENT_DIR`); stdio MCP client in `crates/forge-tools/src/mcp.rs` configured via project/global JSON.
-- **Remote host and provider SDK**: token-authenticated HTTP host (`forge serve`), `DiscoveryProvider` / `VerificationProvider` / `ContextProvider` traits (`forge-provider-sdk`, `.agent/providers.toml`, `forge providers list`).
+- **Self-evolution**: retro candidates and `KnowledgeService::complete_evolution` after each run (confidence updates and promotion thresholds), plus the Evolution Engine (migrations `0019`/`0025`): opportunities, proposals, experiments, evidence-gated promotion and rollback.
+- **Fabric, CodeGraph and Lab**. Capture a project snapshot and fork a virtual workspace in 设置 → 虚拟工作层. Lab builds an isolated `ui-native` test host for evaluations and uses NSH output for desktop bundles. The test executable stays in the build slot. Desktop source activation uses the development host. Changes to Rust core crates require rebuilding the host and Pi source changes require a built runtime.
+- **Agents, conversations and teams** support versioned presets, persistent history, attachments, task dependencies and human review.
+- **Providers and MCP** use Forge-managed `models.json` and `auth.json` (`PI_CODING_AGENT_DIR`) and the stdio MCP client in `crates/forge-tools/src/mcp.rs`. Configure servers in settings or through project/global JSON.
 
 ## Project layout
 
 ```
-apps/cli, apps/desktop/ui (NSH)   runtime/pi (Pi SDK adapter)   migrations/ (SQL)
+apps/desktop/ui (NSH + ui-native)   runtime/pi (Pi SDK adapter)   migrations/ (SQL)
 crates/
   forge-domain       ids/models/state enums/planning/paths/errors, TaskGraph
   forge-protocol     JSON-RPC runtime + tool wire types, app DTOs
@@ -143,7 +84,6 @@ crates/
   forge-context      Context Engine + Skill Registry + layered ContextPack
   forge-knowledge    Knowledge/Experience/Retro/Readiness/Effectiveness
   forge-project      project inventory/discovery/index
-  forge-execution    DAG scheduler, Actor, state machine, progress, replanning
   forge-mission      mission decisions and scheduling
   forge-mission-runner mission plan execution with isolation, verification and review
   forge-environment  process supervisor/journal, resource coordinator, sandbox, preflight
@@ -154,8 +94,8 @@ crates/
   forge-evaluation   benchmark fixture/variant runner
   forge-observability spans/analytics/waste/profile/compare
   forge-provider-sdk discovery/verification/context providers
-  forge-host         token-authenticated HTTP host
-  forge-nsh          NSH DTO bridge (transactional snapshot + dispatch)
+  forge-host         optional authenticated HTTP host library
+  forge-nsh          library for transactional snapshots and dispatch
 ```
 
 Also in the repository: `resources/` (skills, profiles, policies, file-icon pack), `benchmarks/` (fixtures + benchmark plan), `scripts/`, `.github/workflows/` (CI and packaging).
@@ -165,7 +105,6 @@ Local-only, gitignored (not committed): `docs/` design records, `design/` protot
 ## Status and known limitations
 
 - Storage uses `rusqlite` (not SQLx); UUIDs are v4 string IDs.
-- Desktop Team mode matches the CLI on core safety gates but uses its own prompt/context path rather than the CLI ContextPack and contract registry readiness.
 - Lab candidate builds and bundles use macOS Seatbelt (`/usr/bin/sandbox-exec`); Seatbelt-dependent tests run only on macOS.
 - Slot isolation uses APFS CoW (`cp -c`) on macOS and falls back to regular file copies on filesystems without copy-on-write.
 - `nsh test` runs `ext/ui-native` cargo tests plus the NSH test files under `apps/desktop/ui` (`App.test.tsx`, `tests/unit/*.test.ts`, `tests/ui/*.test.tsx`); live model e2e tests are skipped by default.

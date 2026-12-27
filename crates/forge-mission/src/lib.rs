@@ -37,7 +37,7 @@ pub fn now_ms() -> i64 {
 mod tests;
 
 
-/// Runtime hook installed by a host (desktop/CLI) to spawn queued attempts after
+/// Runtime hook installed by the desktop host to spawn queued attempts after
 /// commands/reconciliation. Kernel stays independent from any specific runner.
 static SCHEDULE_HOOK: OnceLock<Mutex<Option<fn(&Arc<Forge>, &MissionState)>>> = OnceLock::new();
 
@@ -48,9 +48,10 @@ pub fn set_schedule_hook(hook: fn(&Arc<Forge>, &MissionState)) {
 }
 
 pub fn auto_schedule(forge: &Arc<Forge>, state: &MissionState) {
-    if let Ok(slot) = SCHEDULE_HOOK.get_or_init(|| Mutex::new(None)).lock() {
-        if let Some(hook) = *slot {
-            hook(forge, state);
-        }
+    let hook = SCHEDULE_HOOK
+        .get()
+        .and_then(|slot| slot.lock().ok().and_then(|guard| *guard));
+    if let Some(hook) = hook {
+        hook(forge, state);
     }
 }

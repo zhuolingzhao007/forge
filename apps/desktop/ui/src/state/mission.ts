@@ -1,5 +1,5 @@
-import { api } from "../api";
-import type { MissionDetail, MissionEventItem, MissionSummary, MissionTraceItem, UiTool } from "../types";
+import { api as forgeApi } from "../api";
+import type { MissionDetail, MissionSummary, UiTool } from "../types";
 import { autonomyForMode, type ConfirmMode } from "../lib/timeline";
 import type { StoreCore } from "./core";
 import { missionApprovalItems } from "../lib/approvalReview";
@@ -22,7 +22,7 @@ function summaryOf(m: MissionDetail): MissionSummary {
   };
 }
 
-export function createMission(core: StoreCore) {
+export function createMission(core: StoreCore, api = forgeApi) {
   const {
     missions,
     missionDetail,
@@ -52,72 +52,79 @@ export function createMission(core: StoreCore) {
     settings,
   } = core;
 
-  let lastDetailSeq = 0;
-  let refreshInFlight = false;
+  let requestSeq = 0;
+  let selectedAt = 0;
+  let appliedAt = 0;
+  let refreshing: number | null = null;
+  let listSeq = 0;
   const loadingAttempts = new Set<string>();
+  const saveConfirmMode = (mode: ConfirmMode) => api("/settings", { missionConfirmMode: mode }).catch(() => undefined);
 
-  const loadEvents = async (id: string, incremental = false) => {
+  // Only explicit navigation can change the selection, including A → B → A.
+  const selectMission = (id: string | null) => {
+    selectedAt = ++requestSeq;
+    approvalSideDismissed.set(false);
+    approvalDetailOpen.set(false);
+    approvalDetailItem.set(null);
+    missionDetail.set(null);
+    missionEvents.set([]);
+    missionTrace.set([]);
+    missionAttemptTools.set({});
+    loadingAttempts.clear();
+    selectedMissionId.set(id);
+    return selectedAt;
+  };
+
+  const loadEvents = async (mission: MissionDetail) => {
+    const selection = selectedAt;
+    const since = missionEvents().at(-1)?.seq || 0;
+    if (since >= mission.lastSeq) return;
     try {
-      const existing = incremental ? missionEvents() : [];
-      const since = incremental && existing.length > 0 ? existing[existing.length - 1].seq : 0;
-      const res = await api("/mission/events", { id, since });
-      if (selectedMissionId() !== id) return;
-      const incoming = (res.events || []) as MissionEventItem[];
-      if (!incremental || since === 0) {
-        missionEvents.set(incoming);
-      } else if (incoming.length > 0) {
-        const seen = new Set(existing.map((e) => e.seq));
-        missionEvents.set([...existing, ...incoming.filter((e) => !seen.has(e.seq))]);
-      }
+      const res = await api("/mission/events", { id: mission.id, since });
+      if (selectedAt !== selection) return;
+      const last = missionEvents().at(-1)?.seq || 0;
+      const incoming = (res.events || []).filter((event) => event.seq > last);
+      if (incoming.length) missionEvents.update((list) => [...list, ...incoming]);
     } catch {
       // keep previous events
     }
   };
 
-  const loadTrace = async (id: string, since = 0) => {
+  const loadTrace = async (id: string) => {
+    const selection = selectedAt;
     try {
-      const res = await api("/mission/trace", { id, since, limit: 1000 });
-      if (selectedMissionId() !== id) return;
-      const items = (res.trace || []) as MissionTraceItem[];
-      if (items.length === 0) {
-        if (since === 0) missionTrace.set([]);
-        return;
-      }
-      if (since === 0) missionTrace.set(items);
-      else {
-        const known = new Set(missionTrace().map((x) => x.id));
-        missionTrace.update((list) => [...list, ...items.filter((x) => !known.has(x.id))].slice(-1200));
-      }
+      const since = missionTrace().at(-1)?.id || 0;
+      const limit = 1000;
+      const res = await api("/mission/trace", { id, since, limit });
+      if (selectedAt !== selection) return;
+      const last = missionTrace().at(-1)?.id || 0;
+      const items = (res.trace || []).filter((item) => item.id > last);
+      if (!items.length) return;
+      missionTrace.update((list) => [...list, ...items].slice(-1200));
+      if (res.trace.length === limit) void loadTrace(id);
     } catch {
       // trace is best-effort
     }
   };
 
-  const applyDetail = (m: MissionDetail, force = false) => {
-    // Guard against stale out-of-order responses or identical-seq no-op polls.
-    if (!force && selectedMissionId() && selectedMissionId() !== m.id) return;
-    const prevSeq = missionDetail()?.id === m.id ? missionDetail()!.lastSeq || 0 : -1;
-    if (!force && m.lastSeq && prevSeq >= m.lastSeq) return;
+  const applyDetail = (m: MissionDetail, request: number) => {
+    if (request < selectedAt || selectedMissionId() !== m.id) return false;
+    const current = missionDetail();
+    if (current && m.lastSeq < current.lastSeq) return false;
+    if (current && m.lastSeq === current.lastSeq && request <= appliedAt) return false;
+    appliedAt = request;
     missionDetail.set(m);
-    lastDetailSeq = m.lastSeq || prevSeq;
-    syncSideApprovalPanel();
-    selectedMissionId.set(m.id);
+    if (nav() === "team") syncSideApprovalPanel();
+    listSeq += 1;
     missions.update((list) => [summaryOf(m), ...list.filter((x) => x.id !== m.id)]);
+    void loadEvents(m);
+    void loadTrace(m.id);
+    return true;
   };
 
-  const remember = (m: MissionDetail, clearAttemptCache = false) => {
-    const sameMission = missionDetail()?.id === m.id;
-    if (clearAttemptCache) missionAttemptTools.set({});
-    applyDetail(m, true);
-    if (!sameMission) {
-      missionTrace.set([]);
-      void loadEvents(m.id, false);
-      void loadTrace(m.id, 0);
-    } else {
-      const last = missionTrace().length > 0 ? missionTrace()[missionTrace().length - 1].id : 0;
-      void loadEvents(m.id, true);
-      void loadTrace(m.id, last);
-    }
+  const showMission = (m: MissionDetail) => {
+    const request = selectMission(m.id);
+    applyDetail(m, request);
   };
 
   const syncSideApprovalPanel = (dismissed = false) => {
@@ -140,11 +147,12 @@ export function createMission(core: StoreCore) {
   };
 
   const refreshMissions = async () => {
+    const seq = ++listSeq;
     try {
       const res = await api("/mission/list", {});
-      missions.set((res.missions || []) as MissionSummary[]);
+      if (seq === listSeq) missions.set(res.missions || []);
     } catch (err) {
-      setNotice("读取团队任务失败: " + String(err));
+      if (seq === listSeq) setNotice("读取团队任务失败: " + String(err));
     }
   };
 
@@ -158,6 +166,9 @@ export function createMission(core: StoreCore) {
       setNotice("请描述团队任务的目标");
       return;
     }
+    const selection = selectedAt;
+    const origin = nav();
+    const pending = attachments();
     try {
       const mode = confirmMode || missionConfirmMode() || "auto";
       const policy = {
@@ -167,7 +178,7 @@ export function createMission(core: StoreCore) {
         agent: agent(),
         confirmMode: mode,
         maxAgents: settings().defaultMaxAgents || 6,
-        attachments: attachments().map((a) => ({
+        attachments: pending.map((a) => ({
           name: a.name,
           kind: a.kind,
           mimeType: a.mimeType,
@@ -183,83 +194,72 @@ export function createMission(core: StoreCore) {
         confirmMode: mode,
         policy,
       });
-      if (attachments().length > 0) attachments.set([]);
+      if (selection !== selectedAt || project()?.id !== p.id || nav() !== origin) {
+        void refreshMissions();
+        return;
+      }
+      if (pending.length && attachments() === pending) attachments.set([]);
       const m = res.mission as MissionDetail;
-      remember(m, true);
       nav.set("team");
+      showMission(m);
       setNotice("");
-      void settings_save_mode(core, mode);
+      void saveConfirmMode(mode);
       return m;
     } catch (err) {
-      setNotice("创建团队任务失败: " + String(err));
+      if (selection === selectedAt && project()?.id === p.id && nav() === origin) setNotice("创建团队任务失败: " + String(err));
     }
   };
 
   const openMission = async (id: string) => {
-    approvalSideDismissed.set(false);
-    approvalDetailOpen.set(false);
-    approvalDetailItem.set(null);
-    selectedMissionId.set(id);
-    missionAttemptTools.set({});
+    const request = selectMission(id);
     nav.set("team");
     try {
       const res = await api("/mission/detail", { id });
-      remember(res.mission as MissionDetail);
+      if (request !== selectedAt) return;
+      if (res.changed === false || res.mission?.id !== id) throw new Error("任务详情与选择不一致");
+      applyDetail(res.mission, request);
     } catch (err) {
+      if (request !== selectedAt) return;
+      selectMission(null);
       setNotice("读取团队任务失败: " + String(err));
     }
   };
 
   const refreshActiveMission = async () => {
-    const id = selectedMissionId();
-    if (!id || refreshInFlight) return;
     const current = missionDetail();
-    // Stop polling terminal missions once loaded; off-tab polls also skip idle/terminal missions.
-    if (current && current.id === id && ["completed", "failed", "cancelled"].includes(current.status)) {
+    if (!current || refreshing === selectedAt) return;
+    const id = current.id;
+    // The event cursor may lag a terminal detail after a failed request.
+    if (nav() === "team") void loadEvents(current);
+    if (["completed", "failed", "cancelled"].includes(current.status)) {
       return;
     }
-    if (nav() !== "team" && (!current || current.status !== "running")) {
+    if (nav() !== "team" && current.status !== "running") {
       return;
     }
-    refreshInFlight = true;
+    const selection = selectedAt;
+    refreshing = selection;
     try {
-      const sinceSeq = current && current.id === id && current.lastSeq ? current.lastSeq : undefined;
-      const res = await api("/mission/detail", sinceSeq ? { id, sinceSeq } : { id });
-      if (selectedMissionId() !== id) return;
-      if (res.changed === false) {
-        // State unchanged — only fetch incremental trace while running.
-        if (current && current.status === "running") {
-          const last = missionTrace().length > 0 ? missionTrace()[missionTrace().length - 1].id : 0;
-          void loadTrace(id, last);
-        }
-        return;
-      }
-      if (res.mission) {
-        const next = res.mission as MissionDetail;
-        const prevDetail = missionDetail();
-        applyDetail(next);
-        const last = missionTrace().length > 0 ? missionTrace()[missionTrace().length - 1].id : 0;
-        void loadTrace(id, last);
-        if (!prevDetail || prevDetail.eventCount !== next.eventCount) {
-          void loadEvents(id, true);
-        }
-      }
+      const res = await api("/mission/detail", { id, sinceSeq: current.lastSeq || undefined });
+      if (selectedAt !== selection) return;
+      if (res.changed !== false && applyDetail(res.mission, selection)) return;
+      if (missionDetail()?.status === "running") void loadTrace(id);
     } catch {
       // mission may have been archived or the host is restarting
     } finally {
-      refreshInFlight = false;
+      if (refreshing === selection) refreshing = null;
     }
   };
 
-  const action = async (route: string, extra?: Record<string, unknown>) => {
-    const id = selectedMissionId();
-    if (!id) return;
+  const action = async (route: string, extra?: Record<string, unknown>, failure = "操作失败") => {
+    const id = missionDetail()?.id;
+    if (!id || id !== selectedMissionId()) return;
+    const request = ++requestSeq;
     try {
-      const res = await api(route, { id, ...(extra || {}) });
-      remember(res.mission as MissionDetail);
-      return res.mission as MissionDetail;
+      const { mission } = await api(route, { id, ...extra });
+      if (applyDetail(mission, request)) return mission as MissionDetail;
     } catch (err) {
-      setNotice("操作失败: " + String(err));
+      if (request >= selectedAt && request >= appliedAt) setNotice(failure + ": " + String(err));
     }
   };
 
@@ -269,36 +269,23 @@ export function createMission(core: StoreCore) {
   const cancelMission = () => action("/mission/cancel", { reason: "user" });
 
   const sendMessage = async (text: string) => {
-    const id = selectedMissionId();
     const t = text.trim();
-    if (!id || !t) return;
     const current = missionDetail();
-    const isDraftPlan = current?.status === "draft" || (current?.status === "running" && current.stages.some((s) => s.kind === "plan" && s.status === "gating"));
-    try {
-      const res = await api("/mission/message", {
-        id,
-        text: t,
-        model: model(),
-        thinkingLevel: thinkingLevel(),
-        approvalPolicy: approvalPolicy(),
-      });
-      remember(res.mission as MissionDetail);
-      const after = res.mission as MissionDetail;
-      const noticeText = isDraftPlan
-        ? "已带着你的修改意见重新调整计划"
-        : current?.status === "running"
-        ? "补充要求已发送给正在执行的成员"
-        : "已按你的新要求规划增量任务（已完成的任务保持不变）";
-      setNotice(noticeText);
-      if (current?.status === "running" && !isDraftPlan) {
-        // Emit a local steer note immediately so the user sees feedback even before workers run next tick.
-        setNotice("已发送给正在执行的成员，他们会在当前步骤结束后立即调整");
-      }
-      void after;
-      return after;
-    } catch (err) {
-      setNotice("发送指令失败: " + String(err));
-    }
+    if (!current || !t) return;
+    const isDraftPlan = current.status === "draft" || (current.status === "running" && current.stages.some((s) => s.kind === "plan" && s.status === "gating"));
+    const after = await action("/mission/message", {
+      text: t,
+      model: model(),
+      thinkingLevel: thinkingLevel(),
+      approvalPolicy: approvalPolicy(),
+    }, "发送指令失败");
+    if (!after) return;
+    setNotice(isDraftPlan
+      ? "已带着你的修改意见重新调整计划"
+      : current.status === "running"
+      ? "已发送给正在执行的成员，他们会在当前步骤结束后立即调整"
+      : "已按你的新要求规划增量任务（已完成的任务保持不变）");
+    return after;
   };
 
   const answerInbox = (inboxId: string, decision: "pass" | "fail", feedback?: string) =>
@@ -315,7 +302,7 @@ export function createMission(core: StoreCore) {
 
   const setConfirmMode = async (mode: ConfirmMode) => {
     missionConfirmMode.set(mode);
-    void settings_save_mode(core, mode);
+    void saveConfirmMode(mode);
     if (missionDetail()) {
       const m = await action("/mission/confirm-mode", { mode });
       if (m) setNotice("已切换确认频率：" + (mode === "auto" ? "全自动执行" : mode === "strict" ? "逐步确认" : "关键节点确认"));
@@ -323,13 +310,13 @@ export function createMission(core: StoreCore) {
   };
 
   const loadAttemptTools = async (attemptId: string) => {
-    if (!attemptId || missionAttemptTools()[attemptId] || loadingAttempts.has(attemptId)) return;
+    const missionId = missionDetail()?.id;
+    if (!missionId || !attemptId || missionAttemptTools()[attemptId] || loadingAttempts.has(attemptId)) return;
+    const selection = selectedAt;
     loadingAttempts.add(attemptId);
     try {
-      const res = await api("/mission/attempt/tools", {
-        missionId: selectedMissionId() || "",
-        attemptId,
-      });
+      const res = await api("/mission/attempt/tools", { missionId, attemptId });
+      if (selection !== selectedAt) return;
       const calls = (res.tools || []) as Record<string, unknown>[];
       const tools: UiTool[] = calls.map((c, i) => ({
         key: String(c.toolCallId || c.id || i),
@@ -346,7 +333,7 @@ export function createMission(core: StoreCore) {
     } catch {
       // best effort
     } finally {
-      loadingAttempts.delete(attemptId);
+      if (selection === selectedAt) loadingAttempts.delete(attemptId);
     }
   };
 
@@ -358,53 +345,51 @@ export function createMission(core: StoreCore) {
     action("/mission/rollback", { targetStageId, reason: "rollback from mission control" });
 
   const forkMission = async (variant = "plan_override") => {
-    const id = selectedMissionId();
+    const id = missionDetail()?.id;
     if (!id) return;
+    const selection = selectedAt;
     try {
       const res = await api("/mission/fork", { id, variant, reason: "what-if" });
-      remember(res.mission as MissionDetail, true);
+      if (selection !== selectedAt) return;
+      showMission(res.mission);
       setNotice("已创建分叉任务（what-if）");
     } catch (err) {
-      setNotice("分叉失败: " + String(err));
+      if (selection === selectedAt) setNotice("分叉失败: " + String(err));
     }
   };
 
   const adoptFork = async (childId?: string) => {
-    const id = childId || selectedMissionId();
-    if (!id) return;
+    const id = childId || missionDetail()?.id;
+    if (!id || id !== missionDetail()?.id) return;
+    const selection = selectedAt;
     try {
       const res = await api("/mission/fork/adopt", { id });
-      remember(res.mission as MissionDetail, true);
+      if (selection !== selectedAt) return;
+      showMission(res.mission);
       setNotice("已采纳分叉结果，原分叉已归档");
     } catch (err) {
-      setNotice("采纳分叉失败: " + String(err));
+      if (selection === selectedAt) setNotice("采纳分叉失败: " + String(err));
     }
   };
 
   const archiveMission = async () => {
-    const id = selectedMissionId();
+    const id = missionDetail()?.id;
     if (!id) return;
+    const selection = selectedAt;
     try {
       await api("/mission/archive", { id });
+      listSeq += 1;
       missions.update((list) => list.filter((x) => x.id !== id));
-      missionDetail.set(null);
-      missionEvents.set([]);
-      missionTrace.set([]);
-      selectedMissionId.set(null);
+      if (selection !== selectedAt) return;
+      selectMission(null);
       setNotice("团队任务已归档");
     } catch (err) {
-      setNotice("归档失败: " + String(err));
+      if (selection === selectedAt) setNotice("归档失败: " + String(err));
     }
   };
 
   const newMission = () => {
-    approvalSideDismissed.set(false);
-    approvalDetailOpen.set(false);
-    approvalDetailItem.set(null);
-    selectedMissionId.set(null);
-    missionDetail.set(null);
-    missionEvents.set([]);
-    missionTrace.set([]);
+    selectMission(null);
     nav.set("team");
   };
 
@@ -445,6 +430,7 @@ export function createMission(core: StoreCore) {
     deleteError.set("");
     try {
       await api("/mission/delete", { id: target.id });
+      listSeq += 1;
       missions.update((list) => list.filter((x) => x.id !== target.id));
       taskAlerts.update((map) => {
         if (!(target.id in map)) return map;
@@ -465,6 +451,7 @@ export function createMission(core: StoreCore) {
   };
 
   return {
+    resetMission: () => selectMission(null),
     refreshMissions,
     createMission,
     createMissionFromPlan,
@@ -492,10 +479,6 @@ export function createMission(core: StoreCore) {
     cancelDeleteMission,
     confirmDeleteMission,
   };
-}
-
-function settings_save_mode(core: StoreCore, mode: ConfirmMode) {
-  return api("/settings", { missionConfirmMode: mode }).catch(() => undefined);
 }
 
 function hasActionableApproval(m: MissionDetail): boolean {

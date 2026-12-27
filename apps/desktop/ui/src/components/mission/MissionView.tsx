@@ -129,7 +129,10 @@ export function MissionView(props: { state: AppState }) {
           onCloseDiagnostics={() => diagOpen.set(false)}
         />
       </If>
-      <If when={detail() === null}>
+      <If when={detail() === null && s.selectedMissionId() !== null}>
+        <Text class="text-[12px] text-muted-foreground p-3">正在读取团队任务…</Text>
+      </If>
+      <If when={s.selectedMissionId() === null}>
         <MissionHome s={s} />
       </If>
     </View>

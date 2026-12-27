@@ -1,11 +1,40 @@
-use rusqlite::{params, OptionalExtension};
+use forge_domain::{now_millis, LeaseId};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{Storage, StorageError};
 
-static MISSION_DELETE_EPOCH: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+#[derive(Debug)]
+pub struct MissionLease {
+    pub mission_id: String,
+    pub owner: String,
+    pub generation: i64,
+    pub interrupted: bool,
+}
+
+fn check_lease(conn: &Connection, id: &str, lease: &MissionLease) -> Result<(), StorageError> {
+    let held: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM mission_leases
+         WHERE mission_id=?1 AND owner=?2 AND generation=?3 AND expires_at>?4)",
+        params![id, lease.owner, lease.generation, now_millis()],
+        |r| r.get(0),
+    )?;
+    if !held || id != lease.mission_id {
+        return Err(StorageError::InvalidValue(format!(
+            "mission {id} execution lease lost"
+        )));
+    }
+    Ok(())
+}
+
+fn last_seq(conn: &Connection, id: &str) -> Result<i64, StorageError> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(MAX(seq), 0) FROM mission_events WHERE mission_id=?1",
+        params![id],
+        |r| r.get(0),
+    )?)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MissionRow {
@@ -163,6 +192,95 @@ pub struct MissionProjections {
 }
 
 impl Storage {
+    pub fn mission_recovery_ids(&self, startup: bool) -> Result<Vec<String>, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT m.id FROM missions m LEFT JOIN mission_leases l ON l.mission_id=m.id
+             WHERE m.status='running' AND m.archived_at IS NULL
+             AND (l.expires_at IS NULL OR (l.expires_at<=?1 AND (?2 OR l.expires_at>0)))",
+        )?;
+        let rows = stmt.query_map(params![now_millis(), startup], |r| r.get(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn acquire_mission_lease(
+        &self,
+        id: &str,
+        ttl_ms: i64,
+    ) -> Result<Option<MissionLease>, StorageError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = now_millis();
+        let previous = tx
+            .query_row(
+                "SELECT COALESCE(l.generation, 0), COALESCE(l.expires_at, 0)
+             FROM missions m LEFT JOIN mission_leases l ON l.mission_id=m.id
+             WHERE m.id=?1 AND m.status='running' AND m.archived_at IS NULL",
+                params![id],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .optional()?;
+        let Some((generation, expires_at)) = previous else {
+            return Ok(None);
+        };
+        if expires_at > now {
+            return Ok(None);
+        }
+        let lease = MissionLease {
+            mission_id: id.to_string(),
+            owner: LeaseId::new().to_string(),
+            generation: generation + 1,
+            interrupted: expires_at > 0,
+        };
+        tx.execute(
+            "INSERT INTO mission_leases(mission_id, owner, generation, expires_at) VALUES (?1,?2,?3,?4)
+             ON CONFLICT(mission_id) DO UPDATE SET owner=excluded.owner,
+             generation=excluded.generation, expires_at=excluded.expires_at",
+            params![id, lease.owner, lease.generation, now.saturating_add(ttl_ms.max(1))],
+        )?;
+        tx.commit()?;
+        Ok(Some(lease))
+    }
+
+    pub fn renew_mission_lease(
+        &self,
+        lease: &MissionLease,
+        ttl_ms: i64,
+    ) -> Result<bool, StorageError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = now_millis();
+        let changed = tx.execute(
+            "UPDATE mission_leases SET expires_at=?4
+             WHERE mission_id=?1 AND owner=?2 AND generation=?3 AND expires_at>?5",
+            params![
+                lease.mission_id,
+                lease.owner,
+                lease.generation,
+                now.saturating_add(ttl_ms.max(1)),
+                now
+            ],
+        )?;
+        tx.commit()?;
+        Ok(changed != 0)
+    }
+
+    pub fn release_mission_lease(&self, lease: &MissionLease) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        // Keep the generation. Zero denotes a clean release, a positive past deadline a crash.
+        let changed = conn.execute(
+            "UPDATE mission_leases SET expires_at=0
+             WHERE mission_id=?1 AND owner=?2 AND generation=?3 AND expires_at>?4",
+            params![
+                lease.mission_id,
+                lease.owner,
+                lease.generation,
+                now_millis()
+            ],
+        )?;
+        Ok(changed != 0)
+    }
+
     /// Append events and rewrite the mission's projections in one transaction.
     pub fn mission_commit(
         &self,
@@ -170,7 +288,7 @@ impl Storage {
         events: &[NewMissionEvent],
         projections: &MissionProjections,
     ) -> Result<Vec<StoredMissionEvent>, StorageError> {
-        self.mission_commit_inner(mission, events, projections, true)
+        self.mission_commit_inner(mission, events, projections, true, None)
     }
 
     /// Commits to an existing mission only; fails without writing if the mission was deleted.
@@ -180,7 +298,22 @@ impl Storage {
         events: &[NewMissionEvent],
         projections: &MissionProjections,
     ) -> Result<Vec<StoredMissionEvent>, StorageError> {
-        self.mission_commit_inner(mission, events, projections, false)
+        self.mission_commit_inner(mission, events, projections, false, None)
+    }
+
+    pub fn mission_commit_owned(
+        &self,
+        mission: &MissionRow,
+        events: &[NewMissionEvent],
+        lease: &MissionLease,
+    ) -> Result<Vec<StoredMissionEvent>, StorageError> {
+        self.mission_commit_inner(
+            mission,
+            events,
+            &MissionProjections::default(),
+            false,
+            Some(lease),
+        )
     }
 
     fn mission_commit_inner(
@@ -189,9 +322,13 @@ impl Storage {
         events: &[NewMissionEvent],
         projections: &MissionProjections,
         insert_if_missing: bool,
+        lease: Option<&MissionLease>,
     ) -> Result<Vec<StoredMissionEvent>, StorageError> {
-        let conn = self.conn.lock().unwrap();
-        let tx = conn.unchecked_transaction()?;
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(lease) = lease {
+            check_lease(&tx, &mission.id, lease)?;
+        }
         if insert_if_missing {
             tx.execute(
                 "INSERT INTO missions (id, project_id, parent_id, fork_seq, title, objective, pipeline, autonomy, status, pause_reason, priority, policy_json, budget_json, playbook_id, trigger_id, created_at, updated_at, finished_at, archived_at)\n                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)\n                 ON CONFLICT(id) DO UPDATE SET title=excluded.title, objective=excluded.objective, pipeline=excluded.pipeline, autonomy=excluded.autonomy, status=excluded.status, pause_reason=excluded.pause_reason, priority=excluded.priority, policy_json=excluded.policy_json, budget_json=excluded.budget_json, updated_at=excluded.updated_at, finished_at=excluded.finished_at, archived_at=excluded.archived_at",
@@ -203,6 +340,11 @@ impl Storage {
                 ],
             )?;
         } else {
+            if let Some(expected) = events.first().and_then(|event| event.causation) {
+                if last_seq(&tx, &mission.id)? != expected {
+                    return Err(StorageError::MissionConflict(mission.id.clone()));
+                }
+            }
             let updated = tx.execute(
                 "UPDATE missions SET title=?2, objective=?3, pipeline=?4, autonomy=?5, status=?6, pause_reason=?7, priority=?8, policy_json=?9, budget_json=?10, updated_at=?11, finished_at=?12, archived_at=?13 WHERE id=?1",
                 params![
@@ -217,6 +359,12 @@ impl Storage {
                     mission.id
                 )));
             }
+        }
+        if mission.status != "running" {
+            tx.execute(
+                "UPDATE mission_leases SET expires_at=0 WHERE mission_id=?1",
+                params![mission.id],
+            )?;
         }
         let mut stored = Vec::with_capacity(events.len());
         for e in events {
@@ -378,16 +526,11 @@ impl Storage {
     }
 
     pub fn mission_last_seq(&self, mission_id: &str) -> Result<i64, StorageError> {
-        let conn = self.conn.lock().unwrap();
-        let seq: Option<i64> = conn
-            .query_row(
-                "SELECT MAX(seq) FROM mission_events WHERE mission_id=?1",
-                params![mission_id],
-                |r| r.get(0),
-            )
-            .optional()?
-            .flatten();
-        Ok(seq.unwrap_or(0))
+        last_seq(&self.conn.lock().unwrap(), mission_id)
+    }
+
+    pub fn check_mission_lease(&self, id: &str, lease: &MissionLease) -> Result<(), StorageError> {
+        check_lease(&self.conn.lock().unwrap(), id, lease)
     }
 
     pub fn mission_event_by_idem(
@@ -465,22 +608,21 @@ impl Storage {
         }
         let changed = tx.execute("DELETE FROM missions WHERE id=?1", params![mission_id])?;
         tx.commit()?;
-        if changed > 0 {
-            MISSION_DELETE_EPOCH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }
         Ok(changed > 0)
-    }
-
-    pub fn mission_delete_epoch(&self) -> u64 {
-        MISSION_DELETE_EPOCH.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn mission_archive(&self, mission_id: &str, now: i64) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
-        conn.execute(
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
             "UPDATE missions SET archived_at=?2, updated_at=?2 WHERE id=?1",
             params![mission_id, now],
         )?;
+        tx.execute(
+            "UPDATE mission_leases SET expires_at=0 WHERE mission_id=?1",
+            params![mission_id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 }

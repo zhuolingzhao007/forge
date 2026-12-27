@@ -161,7 +161,7 @@ export function TeamConceptsPopover(props: {
                       </Btn>
                     </If>
                   </View>
-                  <Text class="text-[11px] text-muted-foreground pt-1">下面是「验证」页与验证引擎（forge verify）实际执行的检查阶梯：</Text>
+                  <Text class="text-[11px] text-muted-foreground pt-1">「验证」页按以下级别执行检查</Text>
                   <Each of={VERIFY_LEVELS} key={(l) => l.value}>
                     {(l) => (
                       <View class="flex-row items-start gap-2.5 rounded-[8px] bg-surface-2 px-2.5 py-2">

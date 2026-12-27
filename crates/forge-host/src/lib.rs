@@ -178,7 +178,7 @@ mod tests {
         let project_path = dir.join("proj");
         std::fs::create_dir_all(&project_path).unwrap();
         let command = json!({
-            "commandId": "c1", "clientId": "cli",
+            "commandId": "c1", "clientId": "test",
             "command": {"type": "open_project", "payload": {"path": project_path.to_string_lossy()}}
         });
         let (status, body) = request(addr, "POST", "/command", Some("secret"), &command.to_string()).await;

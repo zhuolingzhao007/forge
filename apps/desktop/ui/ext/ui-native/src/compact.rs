@@ -6,18 +6,13 @@ use super::*;
 
 fn latest_model_ref(forge: &Forge, run_ids: &[String]) -> Option<forge_protocol::runtime::ModelRef> {
     for id in run_ids {
-        let Ok(events) = forge.runs.events(id, 0, 500) else { continue };
-        for event in events.iter().rev() {
-            if event.event_type != "agent.transcript" {
-                continue;
-            }
-            let Ok(v) = serde_json::from_str::<Value>(&event.payload_json) else { continue };
-            let Some(mr) = v.get("modelRef").filter(|x| x.is_object()) else { continue };
-            let provider = mr.get("provider").and_then(|x| x.as_str()).unwrap_or("");
-            let model_id = mr.get("id").and_then(|x| x.as_str()).unwrap_or("");
-            if !provider.is_empty() && !model_id.is_empty() {
-                return Some(forge_protocol::runtime::ModelRef { provider: provider.into(), id: model_id.into() });
-            }
+        let Ok((_, Some(event), _)) = forge.storage.run_detail_transcript(id) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&event.payload_json) else { continue };
+        let Some(model) = v.get("modelRef") else { continue };
+        let provider = model["provider"].as_str().unwrap_or("");
+        let model_id = model["id"].as_str().unwrap_or("");
+        if !provider.is_empty() && !model_id.is_empty() {
+            return Some(forge_protocol::runtime::ModelRef { provider: provider.into(), id: model_id.into() });
         }
     }
     None
@@ -40,6 +35,7 @@ pub(crate) async fn compact_thread_route(data_dir: &Path, params: &Value) -> Res
         .filter(|s| !s.is_empty())
         .map(|s| truncate_chars(s, 2000));
 
+    let _session_lease = crate::services::agent_session::acquire_session_lease(data_dir, thread_id)?;
     let forge = forge_for(data_dir)?;
     let entries = forge
         .storage
@@ -66,8 +62,6 @@ pub(crate) async fn compact_thread_route(data_dir: &Path, params: &Value) -> Res
     if !has_session_files(&session_dir) {
         return Err("这个任务还没有可压缩的会话记录".into());
     }
-    let mut session_lease =
-        crate::services::agent_session::acquire_session_lease(data_dir, &session_id)?;
     let settings = load_ui_settings(data_dir);
     let thinking_level = settings
         .thinking_level
@@ -116,15 +110,14 @@ pub(crate) async fn compact_thread_route(data_dir: &Path, params: &Value) -> Res
         "done": true,
     });
     let payload = json!({"segment": segment, "contextUsage": context_usage});
-    let _ = forge.storage.append_event(NewEvent {
+    forge.storage.append_event(NewEvent {
         project_id: Some(latest_run.project_id.to_string()),
         run_id: Some(latest_run.id.to_string()),
         task_id: None,
         attempt_id: None,
         event_type: "thread.compacted".into(),
         payload_json: payload.to_string(),
-    });
-    session_lease.release();
+    }).map_err(|err| format!("压缩已完成，记录保存失败: {err}"))?;
     Ok(json!({
         "ok": true,
         "summary": summary,

@@ -39,7 +39,7 @@ export function createAppState() {
   const git = createGit(core);
   const skills = createSkills(core);
   const observability = createObservability(core);
-  const mission = createMission(core);
+  const { resetMission, ...mission } = createMission(core);
   const { refreshRunLists, ...settings } = createSettings(core, { resetProjectState });
   const { resetChat, newTask, finishRun, finishSaveFailure, viewVersion, ...chat } = createChat(core, {
     clearAttachments,
@@ -51,6 +51,7 @@ export function createAppState() {
 
   function resetProjectState() {
     resetChat();
+    resetMission();
     resetFabric();
     resetProjectTree();
     files.closeFileReview();

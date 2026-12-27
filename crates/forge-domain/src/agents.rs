@@ -104,8 +104,7 @@ pub struct ModelPolicy {
     pub preferred_tier: String,
     #[serde(default = "default_true")]
     pub allow_fallback: bool,
-    /// Optional explicit model binding. When present (and the CLI did not pass
-    /// `--provider/--model`), the runtime uses this provider/model pair.
+    /// Model binding used when the caller leaves the model unspecified.
     #[serde(default)]
     pub provider: Option<String>,
     #[serde(default)]
@@ -399,8 +398,7 @@ fn default_importance() -> f32 {
     1.0
 }
 
-/// Durable, user-facing scalar summary of an agent revision (used in CLI/UI
-/// listings without deserializing the whole manifest).
+/// Display an agent revision without deserializing the full manifest.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AgentRevisionSummary {
     pub agent_id: AgentId,

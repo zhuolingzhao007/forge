@@ -99,7 +99,7 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
             当前激活：bundle rev {s.codeActiveBundle()!.revision} · {s.codeActiveBundle()!.label} · v{s.codeActiveBundle()!.version}
           </Text>
           <Text class="font-mono text-[10.5px] text-faint truncate">
-            binary: {String(s.codeActiveBundle()!.manifest?.binary?.path || s.codeActiveBundle()!.manifest?.slot_path || "")}
+            产物目录 {String(s.codeActiveBundle()!.manifest?.desktop_ui?.bundle_dir || s.codeActiveBundle()!.manifest?.slot_path || "")}
           </Text>
           <If when={s.codeActiveBundle()!.manifest?.desktop_ui?.built === true}>
             <Text class="text-[10.5px] text-faint">
@@ -115,7 +115,7 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
         </If>
       </View>
       <Text class="text-[10.5px] text-muted-foreground" style={{ lineHeight: 15.5 }}>
-        生效时机说明：激活/回滚后，① 新启动的 forge CLI 进程立即执行激活二进制（BLAKE3 校验后切换）；② 新创建的 Pi 会话立即使用激活 bundle 的 runtime/pi；③ 桌面 UI：bundle 携带的桌面 UI 源文件会写入 apps/desktop/ui（旧文件已备份，回滚可还原），nsh run 开发服务器自动重建并热重载界面（TSX 原地热更新；ext/ui-native Rust 改动自动重建宿主并重启应用）；④ 当前桌面宿主进程的 Rust 核心不会热替换，需重启 Forge 桌面端后才在宿主进程中生效。候选补丁全程在隔离层，不直接改写你的工作区文件。
+        激活时会备份并更新包内的桌面源文件，开发宿主会重新加载。回滚会还原备份。Rust 核心和 Pi 源码改动需合并后分别重建客户端和运行时。
       </Text>
 
       <If when={s.codeNotice() !== ""}>
@@ -138,7 +138,7 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
           autoCapitalize="none"
           style={{ minHeight: 72 }}
           value={instruction()}
-          placeholder="描述要改 Forge 的哪个行为（例：让 forge doctor 输出一行当前激活的 runtime bundle 版本号，未激活则输出 none）"
+          placeholder="描述要改 Forge 的哪个行为（例：在设置页显示当前激活的运行时包版本号）"
           testID="code-draft-instruction"
           onChange={(e) => instruction.set(e.value)}
         />
@@ -168,7 +168,7 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
             <Input
               class={inputClass + " h-[30px] w-full"}
               value={pathsInput()}
-              placeholder="指定源码文件（可选，逗号分隔，如 apps/cli/src/misc_cli.rs；留空由模型挑选）"
+              placeholder="指定源码文件（可选，逗号分隔，如 apps/desktop/ui/src/components/LabView.tsx；留空由模型挑选）"
               testID="code-draft-paths-input"
               onChange={(e) => pathsInput.set(e.value)}
             />

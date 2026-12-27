@@ -98,6 +98,12 @@ fn list_groups_runs_and_delete_task_removes_thread() {
     let policy_path = data_dir.join("policies").join(format!("{}.json", first.id));
     assert!(policy_path.exists());
 
+    let lease = crate::services::agent_session::acquire_session_lease(&data_dir, first.id.as_str()).unwrap();
+    assert!(delete_task_route(&data_dir, &json!({"taskId": first.id.as_str()})).is_err());
+    assert!(forge.storage.get_run(first.id.as_str()).unwrap().is_some());
+    assert!(session_dir.exists());
+    drop(lease);
+
     // A live running task is cancelled first and then deleted.
     insert_live_run(
         second.id.as_str(),

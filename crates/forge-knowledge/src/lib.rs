@@ -599,7 +599,7 @@ impl KnowledgeService {
             let title = "Verify targeted scope before finishing";
             self.add_experience_candidate(
                 title,
-                "Run forge verify at the required level and fix failures before reporting completion.",
+                "Run the project checks at the required verification level and fix failures before reporting completion.",
                 scope.clone(),
                 json!({"runId": run_id, "verificationOutcomes": verification_outcomes}),
             )?;

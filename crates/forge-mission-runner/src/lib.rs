@@ -1,4 +1,4 @@
-//! Unified Mission/Team execution engine shared by both Desktop Mission 2.0 and CLI `forge team`.
+//! Mission execution engine for the desktop host.
 //!
 //! Owns the single Pi session pump, `<50ms` deterministic Task Context Packet builder,
 //! fixed-slot APFS CoW isolation adapter, shift-left `VerificationEngine` runner,
@@ -16,10 +16,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use forge_application::Forge;
+use forge_mission::service::MissionService;
 use forge_mission::state::{MissionState, TaskState};
 use forge_protocol::runtime::ModelRef;
 use forge_runtime::PiRuntime;
-use forge_tools::{SandboxTier, SessionToolRouter, WriteGuard, WritePolicy};
+use forge_tools::{SandboxTier, SessionToolRouter, WritePolicy};
 use serde_json::Value;
 
 pub use isolation::IsolationMode;
@@ -60,7 +61,7 @@ impl Default for ExecutionProfile {
     }
 }
 
-/// Environment hooks separating Desktop UI / CLI concerns from the core orchestration loop.
+/// Desktop integration points for the orchestration loop.
 #[async_trait]
 pub trait RunnerHooks: Send + Sync {
     async fn runtime(&self, data_dir: &Path) -> Result<Arc<PiRuntime>, String>;
@@ -80,7 +81,7 @@ pub trait RunnerHooks: Send + Sync {
 
     fn write_policy(
         &self,
-        _forge: &Arc<Forge>,
+        _service: &Arc<MissionService>,
         _mission_id: &str,
         _attempt_id: &str,
         profile: &ExecutionProfile,
@@ -89,15 +90,6 @@ pub trait RunnerHooks: Send + Sync {
             "readonly" => WritePolicy::Deny,
             _ => WritePolicy::Allow,
         }
-    }
-
-    fn write_guard(
-        &self,
-        _forge: &Arc<Forge>,
-        _mission_id: &str,
-        _attempt_id: &str,
-    ) -> Option<Arc<dyn WriteGuard>> {
-        None
     }
 
     fn on_trace(

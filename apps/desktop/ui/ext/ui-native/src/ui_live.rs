@@ -152,6 +152,8 @@ impl PendingPlan {
 #[derive(Clone)]
 pub(crate) struct LiveRun {
     pub(crate) running: bool,
+    pub(crate) save_failed: bool,
+    revision: u64,
     pub(crate) status: String,
     pub(crate) text: String,
     pub(crate) segments: Vec<LiveSegment>,
@@ -174,6 +176,8 @@ impl LiveRun {
     pub(crate) fn new(session_id: String, thread_id: String) -> Self {
         Self {
             running: true,
+            save_failed: false,
+            revision: 1,
             status: "正在启动 Agent…".into(),
             text: String::new(),
             segments: Vec::new(),
@@ -269,6 +273,8 @@ impl LiveRun {
         let elapsed = self.finished_at.unwrap_or_else(now_ms) - self.started_at;
         json!({
             "running": self.running,
+            "saveFailed": self.save_failed,
+            "revision": self.revision,
             "status": self.status,
             "text": self.text,
             "segments": self.segments_json(),
@@ -298,6 +304,7 @@ pub(crate) fn update_live(run_id: &str, f: impl FnOnce(&mut LiveRun)) {
     if let Ok(mut map) = live_map().lock() {
         if let Some(live) = map.get_mut(run_id) {
             f(live);
+            live.revision += 1;
         }
     }
 }
@@ -315,6 +322,39 @@ pub(crate) fn live_json() -> Value {
     let map = live_map().lock().unwrap();
     let obj: serde_json::Map<String, Value> = map.iter().map(|(id, l)| (id.clone(), l.json())).collect();
     Value::Object(obj)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LiveQuery {
+    run_ids: Option<HashSet<String>>,
+    #[serde(default)]
+    since: HashMap<String, u64>,
+}
+
+pub(crate) fn live_snapshot(params: Value) -> Result<Value, String> {
+    let query: LiveQuery = serde_json::from_value(params).map_err(|e| format!("invalid /live query: {e}"))?;
+    let Some(ids) = query.run_ids else {
+        return Ok(json!({"runs": live_json()}));
+    };
+    let mut result = json!({"runs": {}, "unchanged": {}});
+    let mut changed = Vec::new();
+    {
+        let map = live_map().lock().map_err(|e| e.to_string())?;
+        for id in ids {
+            let Some(run) = map.get(&id) else { continue };
+            // Terminal frames must be retried until the UI confirms durable state via /events.
+            if run.running && query.since.get(&id) == Some(&run.revision) {
+                result["unchanged"][id] = json!((now_ms() - run.started_at).max(0));
+            } else {
+                changed.push((id, run.clone()));
+            }
+        }
+    }
+    for (id, run) in changed {
+        result["runs"][id] = run.json();
+    }
+    Ok(result)
 }
 
 pub(crate) fn cancel_set() -> &'static Mutex<HashSet<String>> {

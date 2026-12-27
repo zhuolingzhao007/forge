@@ -45,14 +45,44 @@ async function openEvolutionWith(routes: Record<string, any>) {
 }
 
 describe("Evolution L1-L5 closed loop UI", () => {
+  test("Lab builds and packages a desktop candidate without publishing it", async () => {
+    let built = false;
+    const mock = createForgeMock({
+      bootstrap: { settings: { onboardingDone: true } },
+      routes: {
+        "/lab/candidates": { candidates: [{ id: "c1", status: "created", base_snapshot_id: "base", slot_path: "/lab/slots/c1", updated_at: 1 }] },
+        "/lab/releases": () => ({
+          bundles: built ? [{ id: "b1", candidate_id: "c1", target_id: "forge", revision: 1, status: "candidate", manifest_hash: "123456" }] : [],
+          active: [],
+        }),
+        "/lab/candidate/build": { jobId: "lab-job" },
+        "/evolution/job/status": () => {
+          built = true;
+          return { status: "completed", result: { bundleId: "b1" } };
+        },
+      },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:settings-open");
+    await app.waitFor("id:settings-tab-lab");
+    await app.press("id:settings-tab-lab");
+    await app.waitFor("id:lab-build-c1");
+    await app.press("id:lab-build-c1");
+    await app.waitFor("id:lab-promote-b1");
+    expect(mock.last("/lab/candidate/build")?.body).toEqual({ candidate_id: "c1" });
+    expect(mock.last("/evolution/job/status")?.body).toEqual({ jobId: "lab-job" });
+    expect(mock.count("/lab/promote")).toBe(0);
+  });
+
   test("level cards filter proposals and quick workflow config creates a proposal", async () => {
     let proposals = [
       proposal("p-l1", "knowledge"),
       proposal("p-l2", "workflow", { config: { pipeline: "quick" } }),
       proposal("p-l5", "runtime_component", {
         code_patch: {
-          summary: "改进 doctor",
-          files: [{ path: "apps/cli/src/misc_cli.rs", content: "fn x() {}\n" }],
+          summary: "改进项目列表",
+          files: [{ path: "apps/desktop/ui/ext/ui-native/src/history.rs", content: "fn x() {}\n" }],
         },
       }),
     ];
@@ -103,9 +133,9 @@ describe("Evolution L1-L5 closed loop UI", () => {
 
   test("code patch proposal hides generic promote and runs build/promote/rollback via bundle routes", async () => {
     const codePatchPayload = {
-      summary: "让 doctor 显示 bundle 版本",
-      files: [{ path: "apps/cli/src/misc_cli.rs", content: "fn doctor() {}\n" }],
-      diffs: [{ path: "apps/cli/src/misc_cli.rs", isNew: false, addedLines: 1, removedLines: 1, diff: "-fn old\n+fn doctor() {}\n" }],
+      summary: "让项目列表显示运行时包版本",
+      files: [{ path: "apps/desktop/ui/ext/ui-native/src/history.rs", content: "fn history() {}\n" }],
+      diffs: [{ path: "apps/desktop/ui/ext/ui-native/src/history.rs", isNew: false, addedLines: 1, removedLines: 1, diff: "-fn old\n+fn history() {}\n" }],
       last_build: { success: true, exit_code: 0, duration_ms: 42000, stderr_tail: "Finished dev profile", sandboxed: true },
       desktop_ui_build: {
         success: true,
@@ -146,7 +176,7 @@ describe("Evolution L1-L5 closed loop UI", () => {
         return {
           promotion: { id: "promo-1" },
           bundle: { id: "b-1", revision: 1, label: "自举" },
-          activationNotice: "已激活 Forge bundle rev 1。新启动的 forge CLI 进程立即生效。",
+          activationNotice: "已激活 Forge bundle rev 1。桌面开发宿主将重新加载。",
         };
       },
       "/evolution/code/rollback": () => {
@@ -169,7 +199,7 @@ describe("Evolution L1-L5 closed loop UI", () => {
     await app.waitFor("id:code-build-eval-p-code");
     // Generic promote must not exist for code patches.
     expect(app.shows("id:promote-p-code")).toBe(false);
-    // Desktop UI build evidence is shown alongside the CLI sandbox build.
+    // Desktop UI build evidence is shown alongside the native module build.
     expect(app.shows("id:code-ui-build-row-p-code")).toBe(true);
     expect(textIncludes(app, "nsh build 通过")).toBe(true);
 
@@ -184,7 +214,7 @@ describe("Evolution L1-L5 closed loop UI", () => {
     await app.waitUntil(() => mock.count("/evolution/code/promote") === 1);
     expect(mock.last("/evolution/code/promote")?.body.proposalId).toBe("p-code");
     expect(typeof mock.last("/evolution/code/promote")?.body.overrideReason).toBe("string");
-    await waitText(app, "新启动的 forge CLI 进程立即生效");
+    await waitText(app, "桌面开发宿主将重新加载");
     await waitText(app, "已热更新桌面 UI · 1 文件");
 
     // Once promoted, the card offers rollback through /evolution/code/rollback.

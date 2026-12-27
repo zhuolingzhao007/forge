@@ -1,29 +1,25 @@
-use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use forge_application::Forge;
 use forge_mission::decide::Command;
 use forge_mission::events::TaskCard;
-use forge_mission::service::MissionService;
 use forge_mission::state::{MissionState, STATUS_RUNNING};
 use forge_tools::{ToolGateway, WritePolicy};
 use serde_json::{json, Value};
 
 use super::attempt::recent_messages;
-use super::{MissionRunner, WorkerGuard};
+use super::{Execution, WorkerGuard};
 use crate::review::readonly_tools;
 use crate::runtime::{
     record_usage_span, run_prompt_turn_with_failover, LoopControl, SessionSpec,
 };
 use crate::{event_field, summarize_tool_detail};
 
-static PLANNERS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
-
-impl MissionRunner {
+impl Execution {
     pub(super) fn maybe_plan(
-        &self,
+        self: &Arc<Self>,
         rt: &tokio::runtime::Handle,
         forge: &Arc<Forge>,
         state: &MissionState,
@@ -37,14 +33,14 @@ impl MissionRunner {
                 .iter()
                 .any(|t| t.plan_version >= state.plan_version);
             if !has_drafting {
-                let key = format!("{}:delta:{}", state.id, state.plan_version);
-                if PLANNERS.lock().unwrap().insert(key.clone()) {
+                let key = format!("planner:delta:{}", state.plan_version);
+                if let Some(guard) = self.reserve(&state.id, key) {
                     self.spawn_planner(
                         rt,
                         forge.clone(),
                         state.id.clone(),
                         "delta".into(),
-                        key,
+                        guard,
                         true,
                     );
                 }
@@ -71,34 +67,34 @@ impl MissionRunner {
         {
             return;
         }
-        let key = format!("{}:{}:i{}", state.id, stage.id, stage.iteration);
-        if !PLANNERS.lock().unwrap().insert(key.clone()) {
+        let key = format!("planner:{}:i{}", stage.id, stage.iteration);
+        let Some(guard) = self.reserve(&state.id, key) else {
             return;
-        }
+        };
         self.spawn_planner(
             rt,
             forge.clone(),
             state.id.clone(),
             stage.id.clone(),
-            key,
+            guard,
             false,
         );
     }
 
     fn spawn_planner(
-        &self,
+        self: &Arc<Self>,
         rt: &tokio::runtime::Handle,
         forge: Arc<Forge>,
         mission_id: String,
         stage_id: String,
-        key: String,
+        guard: WorkerGuard,
         is_delta: bool,
     ) {
         let runner = self.clone();
         let rt_clone = rt.clone();
         rt.spawn(async move {
-            let _worker_guard = WorkerGuard::enter(&mission_id);
-            let svc = MissionService::new(&forge);
+            let _worker_guard = guard;
+            let svc = &runner.svc;
             if let Err(err) = runner
                 .run_planner(
                     &rt_clone,
@@ -148,19 +144,18 @@ impl MissionRunner {
                     );
                 }
             }
-            PLANNERS.lock().unwrap().remove(&key);
         });
     }
 
     async fn run_planner(
-        &self,
+        self: &Arc<Self>,
         rt: &tokio::runtime::Handle,
         forge: Arc<Forge>,
         mission_id: String,
         stage_id: String,
         is_delta: bool,
     ) -> Result<(), String> {
-        let svc = MissionService::new(&forge);
+        let svc = &self.svc;
         let state = svc.state(&mission_id)?;
         let projects = forge.storage.list_projects().map_err(|e| e.to_string())?;
         let project = projects
@@ -297,6 +292,7 @@ impl MissionRunner {
             let invocation_id = format!("mission-plan-{}-{}", mission_id, stage_id);
             let mut buf = String::new();
             let mut last_flush = Instant::now();
+            svc.check_execution(&mission_id)?;
             let run = run_prompt_turn_with_failover(
                 runtime,
                 &session_id,

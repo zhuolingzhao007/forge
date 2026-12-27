@@ -234,7 +234,7 @@ export function CodePatchSection(props: { state: EvolutionState; proposal: () =>
             label={"已激活 bundle rev " + String(patch().active_bundle_revision || patch().bundle_revision || "")}
             tone="success"
           />
-          <Text class="text-[10.5px] text-muted-foreground flex-1">新 forge CLI 进程与新 Pi 会话正在使用该版本</Text>
+          <Text class="text-[10.5px] text-muted-foreground flex-1">已切换运行时包，桌面源文件更新由开发宿主重新加载</Text>
           <If when={uiHotUpdate() !== null}>
             <Chip
               label={"已热更新桌面 UI · " + String((uiHotUpdate()!.files as string[] | undefined)?.length || 0) + " 文件"}

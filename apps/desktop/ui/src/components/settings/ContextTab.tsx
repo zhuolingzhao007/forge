@@ -40,7 +40,7 @@ export function ContextTab(props: { s: AppState }) {
         </SettingRow>
         <SettingRow
           label="当前状态与作用范围"
-          description="对普通对话、团队任务生效；CLI 未显式传 --context-mode 时沿用此设置。"
+          description="适用于普通对话和团队任务。"
           divided
         >
           <Chip

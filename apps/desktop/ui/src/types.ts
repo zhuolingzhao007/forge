@@ -173,6 +173,8 @@ export type PendingPlan = {
 
 export type LiveRun = {
   running: boolean;
+  revision?: number;
+  saveFailed?: boolean;
   status: string;
   text: string;
   segments?: TurnSegment[];
@@ -189,6 +191,25 @@ export type LiveRun = {
   pendingApproval: PendingApproval | null;
   pendingQuestion?: PendingQuestion | null;
   pendingPlan?: PendingPlan | null;
+};
+
+export type LiveSnapshot = {
+  runs: Record<string, LiveRun>;
+  /** Elapsed milliseconds for running snapshots already held by the caller. */
+  unchanged?: Record<string, number>;
+};
+
+export type RunRequest = {
+  workspace: string;
+  prompt: string;
+  model?: Pick<ModelInfo, "provider" | "id"> | null;
+  threadId?: string;
+  approvalPolicy?: string;
+  thinkingLevel?: string;
+  agent?: string;
+  skills?: string[];
+  contextPrefix?: string;
+  attachments?: (AttachmentMeta & { dataBase64: string })[];
 };
 
 export type EventItem = { seq: number; type: string; createdAt: number };
@@ -710,7 +731,12 @@ export type FabricSnapshot = {
   root_tree: string;
   parent?: string | null;
   source: string;
-  metadata?: any;
+  metadata?: {
+    file_count?: number;
+    skipped_large?: string[];
+    skipped_unreadable?: string[];
+    skipped_non_utf8?: number;
+  };
   created_at: number;
 };
 

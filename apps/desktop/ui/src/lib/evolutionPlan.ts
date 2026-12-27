@@ -40,7 +40,7 @@ export function promotionImpact(
       consumer: "Forge 自举代码补丁（promote_bundle 切换）",
       where: "隔离层编译产物与激活的 Forge RuntimeBundle（不是普通配置指针）",
       detail:
-        "在隔离层应用源码补丁 → macOS Seatbelt 沙箱离线编译 → LabHarness 对照评测 → 人工确认激活 bundle。新 forge 子进程与新 Pi 会话立即生效；桌面主进程 Rust 需重启宿主。",
+        "在隔离层应用源码补丁 → macOS Seatbelt 沙箱离线编译 → LabHarness 对照评测 → 人工确认激活 bundle。开发宿主会重新加载桌面源码，Rust 核心改动需重新构建客户端。",
       live: true,
     };
   }
@@ -66,7 +66,7 @@ export function promotionImpact(
       const budget = proposal.proposed_change?.config?.max_total_tokens;
       return {
         consumer: "上下文组装预算",
-        where: "后续桌面对话 / 团队规划与执行 / CLI 的上下文组装",
+        where: "后续对话、团队规划与执行的上下文组装",
         detail: `将 max_total_tokens ${budget ? `调整为 ${budget}` : "按提案值调整"}（限制在 1500–32000 安全区间；只调上下文预算，不放宽审批或沙箱权限）。`,
         live: true,
       };
@@ -103,7 +103,7 @@ export function promotionImpact(
     case "tool":
       return {
         consumer: "ToolGateway 工具参数",
-        where: "所有新会话（单聊 / 团队 worker / CLI）的 ToolGateway",
+        where: "普通对话与团队成员新会话的 ToolGateway",
         detail:
           "max_read_chars 调整 read_file 字符上限（2k–32k）；default_command_timeout_secs 调整命令默认超时（10–300s）。不改动 WritePolicy / 沙箱 / 审批策略。",
         live: true,
@@ -119,7 +119,7 @@ export function promotionImpact(
     case "runtime_component":
       return {
         consumer: "团队并发执行参数",
-        where: "Mission 调度循环与 CLI 团队 WorkerPool",
+        where: "Mission 调度与团队执行器",
         detail:
           "max_concurrency 收紧同时运行的子 agent 数量（限制在 1–16 且不超过团队 maxAgents 上限），只能收紧不放宽。",
         live: true,

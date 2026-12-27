@@ -65,7 +65,9 @@ export function createForgeMock(options: ForgeMockOptions = {}): ForgeMock {
     },
   };
   const routes: Record<string, MockRoute> = {
-    "/bootstrap": bootstrap,
+    "/bootstrap": (body: { listsOnly?: boolean }) => body.listsOnly
+      ? { projects: bootstrap.projects, runs: bootstrap.runs }
+      : bootstrap,
     "/agents": { agents: [] },
     "/skills": { skills: [] },
     "/live": { runs: {} },

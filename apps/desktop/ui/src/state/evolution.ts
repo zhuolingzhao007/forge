@@ -357,7 +357,7 @@ export function createEvolution(core: ProjectContext) {
         workspace: project.root,
       });
       const candidateId = String(res.candidate?.id || "");
-      core.setNotice("已创建 Lab 候选 " + candidateId.slice(0, 8) + "，可在提案详情中构建与评测");
+      core.setNotice("已创建 Lab 候选 " + candidateId.slice(0, 8) + "，可在「实验发布」中构建并打包");
       await loadEvolution();
     } catch (err) {
       core.setNotice("送入实验室失败: " + String(err));
@@ -647,7 +647,7 @@ export function createEvolution(core: ProjectContext) {
       });
       const notice = String(res.activationNotice || "已激活 bundle");
       codeNotice.set(notice);
-      core.setNotice("Forge 自举 bundle 已激活（新 forge 子进程与新 Pi 会话立即生效）");
+      core.setNotice("Forge 自举运行时包已激活");
       await loadEvolution();
     } catch (err) {
       codeNotice.set("激活失败：" + String(err));

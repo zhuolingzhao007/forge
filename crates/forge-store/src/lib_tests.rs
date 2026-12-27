@@ -51,6 +51,35 @@ fn migrations_apply_once_and_roundtrip_run_and_events() {
 }
 
 #[test]
+fn migration_0034_marks_only_legacy_running_missions_for_takeover() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage.conn.lock().unwrap().execute_batch(
+        "DROP TABLE mission_leases;
+         DELETE FROM schema_migrations WHERE version = '0034_mission_leases';
+         INSERT INTO missions (id, project_id, title, objective, pipeline, status, created_at, updated_at)
+         VALUES ('live', 'p', 't', 'o', 'standard', 'running', 1, 1),
+                ('idle', 'p', 't', 'o', 'standard', 'paused', 1, 1);",
+    ).unwrap();
+    storage.migrate().unwrap();
+    assert_eq!(storage.mission_recovery_ids(true).unwrap(), ["live"]);
+    let lease = storage
+        .acquire_mission_lease("live", 30_000)
+        .unwrap()
+        .unwrap();
+    assert!(lease.interrupted);
+    storage.migrate().unwrap();
+    assert!(storage.mission_recovery_ids(true).unwrap().is_empty());
+    assert!(storage.release_mission_lease(&lease).unwrap());
+    assert!(storage.mission_recovery_ids(false).unwrap().is_empty());
+    let next = storage
+        .acquire_mission_lease("live", 30_000)
+        .unwrap()
+        .unwrap();
+    assert!(!next.interrupted);
+    assert!(next.generation > lease.generation);
+}
+
+#[test]
 fn migration_0032_repairs_legacy_single_column_projection_pk() {
     let storage = Storage::open_in_memory().unwrap();
     storage

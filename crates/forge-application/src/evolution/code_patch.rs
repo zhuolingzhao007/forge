@@ -1,5 +1,5 @@
 //! L5 self-bootstrap ("Forge updates Forge") proposal payload, sandboxed build bridge
-//! and real binary evaluation subjects.
+//! and isolated desktop validation subjects.
 //!
 //! Safety invariants enforced here:
 //! - Patch paths are restricted to source subdirectories; `migrations/`, `.git/`, credentials
@@ -9,11 +9,11 @@
 //! - Builds run through `LabService::build_candidate` (macOS Seatbelt sandbox, no network,
 //!   offline cargo). Bundles require `built` + `sandboxed` + matching BLAKE3 hashes.
 //! - Evaluation samples come from `LabHarness` + `CommandIndependentEvaluator` on real runs
-//!   of the compiled baseline and candidate binaries.
+//!   of the baseline and candidate desktop native modules.
 
 use super::*;
 use crate::lab::{BuildSpec, LabService};
-use crate::lab_harness::{SubjectExecution, SubjectKind, SubjectRequest, SubjectRuntime};
+use crate::lab_harness::{CommandSubject, SubjectExecution, SubjectKind, SubjectRequest, SubjectRuntime};
 use forge_artifacts::{CaptureOptions, ObjectStore};
 use forge_domain::LabCandidate;
 use forge_evaluation::{load_independent_fixture, IndependentFixture};
@@ -21,7 +21,6 @@ use serde::{Deserialize, Serialize};
 use similar::TextDiff;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
 pub const CODE_PATCH_KIND: &str = "code_patch";
 pub const CODE_PATCH_TARGET_ID: &str = "forge";
@@ -108,14 +107,13 @@ pub fn validate_patch_path(path: &str) -> Result<String, ForgeError> {
     }
     let allowed_prefixes = [
         "crates/",
-        "apps/cli/",
         "apps/desktop/ui/src/",
         "apps/desktop/ui/ext/ui-native/src/",
         "runtime/pi/src/",
     ];
     if !allowed_prefixes.iter().any(|p| trimmed.starts_with(p)) {
         return Err(ForgeError::InvalidInput(format!(
-            "路径不在允许修改的 Forge 源码目录内（仅允许 crates/、apps/cli/、runtime/pi/src/、apps/desktop/ui/src/ 与 ext/ui-native/src/）：{trimmed}"
+            "路径不在允许修改的 Forge 源码目录内（仅允许 crates/、runtime/pi/src/、apps/desktop/ui/src/ 与 ext/ui-native/src/）：{trimmed}"
         )));
     }
     let ext = Path::new(trimmed)
@@ -237,21 +235,7 @@ pub fn find_forge_repo_root(
 }
 
 pub fn sandbox_code_build_spec() -> BuildSpec {
-    BuildSpec {
-        program: "cargo".into(),
-        args: vec![
-            "build".into(),
-            "-p".into(),
-            "forge-cli".into(),
-            "--offline".into(),
-        ],
-        env: BTreeMap::new(),
-        timeout_secs: 2400,
-        binary_rel: Some("target/debug/forge".into()),
-        artifact_paths: Vec::new(),
-        sandbox: true,
-        allow_network: false,
-    }
+    BuildSpec { timeout_secs: 2400, ..Default::default() }
 }
 
 fn unified_diff(path: &str, before: &str, after: &str) -> (usize, usize, String) {
@@ -521,20 +505,12 @@ impl EvolutionService {
         Ok((candidate, diffs, repo_root))
     }
 
-    pub fn code_candidate_binary_path(&self, proposal_id: &str) -> Result<PathBuf, ForgeError> {
+    pub fn code_candidate(&self, proposal_id: &str) -> Result<LabCandidate, ForgeError> {
         let proposal = self.get_proposal(proposal_id)?;
-        let patch = proposal
-            .proposed_change
-            .get("code_patch")
-            .cloned()
-            .unwrap_or(Value::Null);
-        let candidate_id = patch
-            .get("lab_candidate_id")
-            .and_then(|v| v.as_str())
+        let candidate_id = proposal.proposed_change["code_patch"]["lab_candidate_id"]
+            .as_str()
             .ok_or_else(|| ForgeError::InvalidInput("提案尚未生成 Lab 候选".into()))?;
-        let lab = LabService::new(self.storage.clone(), &self.data_dir);
-        let candidate = lab.get_candidate(candidate_id)?;
-        Ok(PathBuf::from(candidate.slot_path).join("target/debug/forge"))
+        LabService::new(self.storage.clone(), &self.data_dir).get_candidate(candidate_id)
     }
 
     /// Record build outcome onto the proposal for UI inspection.
@@ -578,7 +554,7 @@ impl EvolutionService {
     }
 
     /// Dedicated deterministic self-test fixture (external evaluator directory separate
-    /// from the workspace) used to compare baseline vs candidate Forge binaries without LLM.
+    /// from the workspace) used to compare baseline vs candidate desktop modules without an LLM.
     pub fn forge_selftest_fixture(&self) -> Result<IndependentFixture, ForgeError> {
         let dir = self
             .data_dir
@@ -596,16 +572,16 @@ impl EvolutionService {
         };
         write(
             "fixture.toml",
-            "[fixture]\nid = \"forge-selftest\"\nversion = \"1.0.0\"\ncategory = \"self-bootstrap\"\ndescription = \"Run the compiled Forge binary on doctor/snapshot and validate JSON output\"\ntimeout_seconds = 120\n\n[repository]\nsource = \"source\"\nbaseline = \"pinned\"\n\n[request]\nfile = \"request.md\"\n\n[budget]\nmax_duration_seconds = 120\nmax_model_requests = 1\n\n[evaluation]\nindependent = true\nrequired_checks = [\"selftest\"]\n",
+            "[fixture]\nid = \"forge-selftest\"\nversion = \"2.0.0\"\ncategory = \"self-bootstrap\"\ndescription = \"Validate desktop bootstrap and project state from the compiled native module\"\ntimeout_seconds = 120\n\n[repository]\nsource = \"source\"\nbaseline = \"pinned\"\n\n[request]\nfile = \"request.md\"\n\n[budget]\nmax_duration_seconds = 120\nmax_model_requests = 1\n\n[evaluation]\nindependent = true\nrequired_checks = [\"selftest\"]\n",
         )?;
         write(
             "source/README.md",
-            "# Forge selftest sample workspace\nUsed to verify CLI startup and snapshot serialization.\n",
+            "# Forge selftest sample workspace\nUsed to verify desktop bootstrap and project state.\n",
         )?;
         write("source/src/lib.rs", "pub fn answer() -> u32 { 42 }\n")?;
         write(
             "request.md",
-            "Run the Forge binary self-checks (help, doctor, snapshot) in this workspace.",
+            "Open this project in Forge and verify the desktop bootstrap response.",
         )?;
         write(
             "evaluator.toml",
@@ -621,22 +597,14 @@ report_path = ws / "selftest-result.json"
 if not report_path.is_file():
     raise SystemExit("missing selftest-result.json (subject did not produce report)")
 report = json.loads(report_path.read_text())
-help_r = report.get("help", {})
-snap_r = report.get("snapshot", {})
-if help_r.get("exit_code") != 0 or help_r.get("timed_out"):
-    raise SystemExit(f"forge --help failed: {help_r}")
-if snap_r.get("exit_code") != 0 or snap_r.get("timed_out"):
-    raise SystemExit(f"forge snapshot failed: exit={snap_r.get('exit_code')} stderr={str(snap_r.get('stderr_tail'))[:300]}")
-try:
-    snap = json.loads(snap_r.get("stdout", ""))
-except Exception as e:
-    raise SystemExit(f"snapshot stdout is not valid JSON: {e}")
-if not isinstance(snap, dict) or "runs" not in snap or "sequence" not in snap:
-    raise SystemExit(f"snapshot JSON missing required keys: {list(snap)[:8] if isinstance(snap, dict) else type(snap)}")
-# Binary BLAKE3 / version evidence must be present so the report is bound to the tested binary.
-if not report.get("binary_blake3"):
-    raise SystemExit("report missing binary_blake3 binding")
-print("forge selftest passed; snapshot sequence=", snap.get("sequence"))
+if not report.get("appVersion") or not isinstance(report.get("runs"), list):
+    raise SystemExit("invalid desktop bootstrap response")
+projects = report.get("projects", [])
+if not any(Path(p["root"]).resolve() == ws.resolve() for p in projects):
+    raise SystemExit("fixture project missing from desktop bootstrap")
+if not isinstance(report.get("sequence"), int) or len(report.get("binary_blake3", "")) != 64:
+    raise SystemExit("missing event sequence or desktop test digest")
+print("desktop bootstrap passed", report["appVersion"])
 "#,
         )?;
         load_independent_fixture(&dir).map_err(ForgeError::Other)
@@ -662,7 +630,7 @@ print("forge selftest passed; snapshot sequence=", snap.get("sequence"))
         Ok(())
     }
 
-    /// Build a candidate bundle only from a sandboxed `built` Lab candidate whose binary hash matches.
+    /// Build a candidate bundle only from a sandboxed `built` Lab candidate whose artifacts match their recorded hashes.
     pub fn package_code_bundle(
         &self,
         proposal_id: &str,
@@ -894,61 +862,24 @@ print("forge selftest passed; snapshot sequence=", snap.get("sequence"))
     }
 }
 
-fn tail_chars(text: &str, max: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let start = chars.len().saturating_sub(max);
-    chars[start..].iter().collect()
+// The test host is only used by LabHarness. The released desktop payload comes from NSH.
+fn desktop_test(path: &Path, id: &str, kind: SubjectKind, test: &str) -> CommandSubject {
+    CommandSubject::new(
+        id,
+        kind,
+        path.to_string_lossy(),
+        vec!["--ignored".into(), "--exact".into(), format!("evolution_code::tests::{test}"), "--nocapture".into()],
+    )
 }
 
-fn sha_file(path: &Path) -> String {
-    std::fs::read(path)
-        .map(|b| blake3::hash(&b).to_hex().to_string())
-        .unwrap_or_default()
-}
-
-async fn run_binary_capture(
-    binary: &Path,
-    args: &[String],
-    cwd: &Path,
-    timeout_secs: u64,
-) -> (Option<i32>, bool, String, String, u64) {
-    let bin = binary.to_path_buf();
-    let a = args.to_vec();
-    let dir = cwd.to_path_buf();
-    let fut = tokio::process::Command::new(&bin)
-        .args(&a)
-        .current_dir(&dir)
-        .env("FORGE_NO_BUNDLE_REEXEC", "1")
-        .output();
-    match tokio::time::timeout(Duration::from_secs(timeout_secs.max(5)), fut).await {
-        Ok(Ok(out)) => {
-            let code = out.status.code();
-            let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-            let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-            (code, false, stdout, stderr, 0)
-        }
-        Ok(Err(e)) => (None, false, String::new(), format!("spawn failed: {e}"), 0),
-        Err(_) => (
-            None,
-            true,
-            String::new(),
-            "command timed out".into(),
-            timeout_secs * 1000,
-        ),
-    }
-}
-
-/// Subject that runs the tested Forge binary's deterministic CLI commands inside the fixture
-/// workspace and writes a BLAKE3-bound report for the external evaluator to judge.
-pub struct BinaryContractSubject {
+pub struct DesktopContractSubject {
     pub binary_path: PathBuf,
     pub subject_id: String,
     pub kind: SubjectKind,
-    pub pi_runtime_dir: PathBuf,
 }
 
 #[async_trait::async_trait]
-impl SubjectRuntime for BinaryContractSubject {
+impl SubjectRuntime for DesktopContractSubject {
     fn id(&self) -> &str {
         &self.subject_id
     }
@@ -958,83 +889,29 @@ impl SubjectRuntime for BinaryContractSubject {
     }
 
     async fn run(&self, request: &SubjectRequest) -> Result<SubjectExecution, ForgeError> {
-        let started = Instant::now();
-        let ws = &request.workspace;
-        let data_dir = ws.join(".forge-selftest-data");
-        std::fs::create_dir_all(&data_dir)?;
-
-        let help = run_binary_capture(&self.binary_path, &["--help".into()], ws, 30).await;
-        let doctor_args = vec![
-            "doctor".into(),
-            "--data-dir".into(),
-            data_dir.to_string_lossy().into_owned(),
-            "--runtime-dir".into(),
-            self.pi_runtime_dir.to_string_lossy().into_owned(),
-        ];
-        let doctor = run_binary_capture(&self.binary_path, &doctor_args, ws, 45).await;
-        let snap_args = vec![
-            "snapshot".into(),
-            "--workspace".into(),
-            ws.to_string_lossy().into_owned(),
-            "--data-dir".into(),
-            data_dir.to_string_lossy().into_owned(),
-            "--json".into(),
-        ];
-        let snapshot = run_binary_capture(&self.binary_path, &snap_args, ws, 60).await;
-
-        let entry = |r: &(Option<i32>, bool, String, String, u64)| {
-            json!({
-                "exit_code": r.0,
-                "timed_out": r.1,
-                "stdout": tail_chars(&r.2, 20_000),
-                "stderr_tail": tail_chars(&r.3, 1200),
-            })
-        };
-        let report = json!({
-            "binary": self.binary_path.to_string_lossy(),
-            "binary_blake3": sha_file(&self.binary_path),
-            "help": entry(&help),
-            "doctor": entry(&doctor),
-            "snapshot": entry(&snapshot),
-        });
-        std::fs::write(
-            ws.join("selftest-result.json"),
-            serde_json::to_string_pretty(&report).unwrap_or_default(),
-        )?;
-
-        let completed_all =
-            !help.1 && !doctor.1 && !snapshot.1 && help.0.is_some() && snapshot.0.is_some();
-        let duration_ms = started.elapsed().as_millis() as u64;
-        Ok(SubjectExecution {
-            // Execution success means the binary ran without crashing to spawn/timeout;
-            // acceptance (exit codes, valid JSON) is judged independently by check.py.
-            success: completed_all,
-            exit_code: if completed_all { Some(0) } else { snapshot.0 },
-            duration_ms,
-            stdout_tail: format!(
-                "selftest report written (blake3={})",
-                report["binary_blake3"]
-            ),
-            stderr_tail: tail_chars(&format!("{}{}", doctor.3, snapshot.3), 800),
-            self_reported: BTreeMap::new(),
-        })
+        let hash = blake3::hash(&std::fs::read(&self.binary_path)?);
+        let data_dir = request.workspace.join(".forge-selftest-data");
+        desktop_test(&self.binary_path, self.id(), self.kind(), "desktop_bootstrap_contract")
+            .with_env("FORGE_DATA_DIR", data_dir.to_string_lossy())
+            .with_env("FORGE_SELFTEST_BLAKE3", hash.to_hex().to_string())
+            .with_sandbox(true)
+            .with_timeout(120)
+            .run(request)
+            .await
     }
 }
 
-/// Subject that runs `forge run <prompt>` with the tested binary against the fixture copy.
-/// Used for real LLM task replay comparisons (network used only by the agent's model API).
-pub struct BinaryAgentReplaySubject {
+pub struct DesktopAgentReplaySubject {
     pub binary_path: PathBuf,
     pub subject_id: String,
     pub kind: SubjectKind,
     pub host_data_dir: PathBuf,
     pub pi_runtime_dir: PathBuf,
     pub model_override: Option<String>,
-    pub timeout_secs: u64,
 }
 
 #[async_trait::async_trait]
-impl SubjectRuntime for BinaryAgentReplaySubject {
+impl SubjectRuntime for DesktopAgentReplaySubject {
     fn id(&self) -> &str {
         &self.subject_id
     }
@@ -1044,77 +921,28 @@ impl SubjectRuntime for BinaryAgentReplaySubject {
     }
 
     async fn run(&self, request: &SubjectRequest) -> Result<SubjectExecution, ForgeError> {
-        let started = Instant::now();
-        let isolated_data = request.workspace.join(".forge-agent-data");
-        std::fs::create_dir_all(&isolated_data)?;
-        // Copy only non-secret settings + model definitions so the run does not pollute user runs.
-        let settings_src = self.host_data_dir.join("ui-settings.json");
-        if settings_src.is_file() {
-            let _ = std::fs::copy(&settings_src, isolated_data.join("ui-settings.json"));
-        }
-        for rel in ["models.json", "auth.json"] {
-            let src = self.host_data_dir.join("pi").join(rel);
-            if src.is_file() {
-                let dst_dir = isolated_data.join("pi");
-                std::fs::create_dir_all(&dst_dir)?;
-                let _ = std::fs::copy(&src, dst_dir.join(rel));
+        // Keep provider files outside the workspace visible to the agent and evaluator.
+        let data = request.workspace.with_file_name(format!("replay-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&data)?;
+        let result = async {
+            std::fs::create_dir(data.join("pi"))?;
+            for rel in ["ui-settings.json", "pi/models.json", "pi/auth.json"] {
+                let src = self.host_data_dir.join(rel);
+                if src.is_file() {
+                    std::fs::copy(src, data.join(rel))?;
+                }
             }
-        }
-        let mut args = vec![
-            "run".to_string(),
-            request.prompt.clone(),
-            "--workspace".to_string(),
-            request.workspace.to_string_lossy().into_owned(),
-            "--data-dir".to_string(),
-            isolated_data.to_string_lossy().into_owned(),
-        ];
-        if let Some(m) = &self.model_override {
-            if let Some((prov, id)) = m.split_once("::") {
-                args.push("--provider".into());
-                args.push(prov.into());
-                args.push("--model".into());
-                args.push(id.into());
-            }
-        }
-        let fut = tokio::process::Command::new(&self.binary_path)
-            .args(&args)
-            .current_dir(&request.workspace)
-            .env("FORGE_NO_BUNDLE_REEXEC", "1")
-            .env("FORGE_RUNTIME_DIR", &self.pi_runtime_dir)
-            .output();
-        let timeout_secs = self.timeout_secs.clamp(60, 900);
-        let res = tokio::time::timeout(Duration::from_secs(timeout_secs), fut).await;
-        let duration_ms = started.elapsed().as_millis() as u64;
-        match res {
-            Ok(Ok(out)) => {
-                let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-                let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-                Ok(SubjectExecution {
-                    success: out.status.success(),
-                    exit_code: out.status.code(),
-                    duration_ms,
-                    stdout_tail: tail_chars(&stdout, 4000),
-                    stderr_tail: tail_chars(&stderr, 2000),
-                    self_reported: BTreeMap::new(),
-                })
-            }
-            Ok(Err(e)) => Ok(SubjectExecution {
-                success: false,
-                exit_code: None,
-                duration_ms,
-                stdout_tail: String::new(),
-                stderr_tail: format!("spawn forge failed: {e}"),
-                self_reported: BTreeMap::new(),
-            }),
-            Err(_) => Ok(SubjectExecution {
-                success: false,
-                exit_code: None,
-                duration_ms,
-                stdout_tail: String::new(),
-                stderr_tail: format!("forge run timed out after {timeout_secs}s"),
-                self_reported: BTreeMap::new(),
-            }),
-        }
+            desktop_test(&self.binary_path, self.id(), self.kind(), "desktop_agent_replay")
+                .with_env("FORGE_DATA_DIR", data.to_string_lossy())
+                .with_env("FORGE_RUNTIME_DIR", self.pi_runtime_dir.to_string_lossy())
+                .with_env("FORGE_REPLAY_PROMPT", request.prompt.as_str())
+                .with_env("FORGE_REPLAY_MODEL", self.model_override.as_deref().unwrap_or_default())
+                .with_timeout(450)
+                .run(request)
+                .await
+        }.await;
+        std::fs::remove_dir_all(data)?;
+        result
     }
 }
 
@@ -1126,7 +954,6 @@ mod tests {
     fn patch_path_validator_blocks_escape_and_sensitive_paths() {
         for ok in [
             "crates/forge-application/src/evolution/replay.rs",
-            "apps/cli/src/main.rs",
             "runtime/pi/src/runtime.ts",
             "apps/desktop/ui/src/components/Sidebar.tsx",
             "apps/desktop/ui/ext/ui-native/src/engineering.rs",
@@ -1146,7 +973,7 @@ mod tests {
             "Cargo.lock",
             "crates/forge-tools/Cargo.toml",
             "scripts/build.sh",
-            "target/debug/forge",
+            "target/debug/build-output",
             "resources/skills/x/SKILL.md",
             "runtime/pi/../package.json",
         ] {
@@ -1160,7 +987,9 @@ mod tests {
         assert!(spec.sandbox);
         assert!(!spec.allow_network);
         assert!(spec.args.iter().any(|a| a == "--offline"));
-        assert_eq!(spec.binary_rel.as_deref(), Some("target/debug/forge"));
+        assert!(spec.args.iter().any(|a| a == "--no-run"));
+        assert!(spec.args.iter().any(|a| a == "apps/desktop/ui/ext/ui-native/Cargo.toml"));
+        assert!(spec.binary_rel.is_none());
     }
 
     #[test]
@@ -1184,11 +1013,11 @@ mod tests {
             .is_err());
 
         let good = CodePatchSpec {
-            summary: "改进 doctor 输出".into(),
+            summary: "改进项目列表".into(),
             forge_repo: None,
             files: vec![CodePatchFile {
-                path: "apps/cli/src/main.rs".into(),
-                content: "fn main() {}\n".into(),
+                path: "apps/desktop/ui/ext/ui-native/src/history.rs".into(),
+                content: "fn history() {}\n".into(),
                 expected_blake3: None,
             }],
         };
@@ -1199,7 +1028,7 @@ mod tests {
         assert_eq!(p.status, "candidate");
         assert_eq!(p.risk, "high");
         let parsed = parse_code_patch(&p.proposed_change).unwrap();
-        assert_eq!(parsed.files[0].path, "apps/cli/src/main.rs");
+        assert_eq!(parsed.files[0].path, "apps/desktop/ui/ext/ui-native/src/history.rs");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1217,7 +1046,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// Real Seatbelt-sandboxed offline cargo build of Forge CLI from an isolated slot.
+    /// Real Seatbelt-sandboxed offline build of the desktop test host from an isolated slot.
     #[test]
     #[ignore = "runs a real multi-minute sandboxed cargo build"]
     fn real_sandbox_forge_build() {
@@ -1231,12 +1060,12 @@ mod tests {
             let repo_root = find_forge_repo_root(&dir, None).unwrap();
             eprintln!("[selftest] repo_root={}", repo_root.display());
 
-            let rel = "apps/cli/src/self_boot.rs";
+            let rel = "crates/forge-application/src/app.rs";
             let abs = repo_root.join(rel);
             let orig = std::fs::read_to_string(&abs).unwrap();
             let patched = orig.replace(
-                "pub(crate) fn maybe_reexec_active_bundle() {",
-                "// self-bootstrap e2e marker\npub(crate) fn maybe_reexec_active_bundle() {",
+                "pub fn default_data_dir() -> PathBuf {",
+                "// self-bootstrap e2e marker\npub fn default_data_dir() -> PathBuf {",
             );
             assert_ne!(patched, orig);
             let spec = CodePatchSpec {
@@ -1272,7 +1101,7 @@ mod tests {
                 .contains("self-bootstrap e2e marker"));
 
             let lab = LabService::new(forge.storage.clone(), &dir);
-            let started = Instant::now();
+            let started = std::time::Instant::now();
             let built = lab
                 .build_candidate(cand.id.as_str(), sandbox_code_build_spec())
                 .await
@@ -1294,16 +1123,15 @@ mod tests {
                 );
                 panic!("sandbox build failed");
             }
-            let bin = slot.join("target/debug/forge");
+            let bin = crate::lab::desktop_test_path(&built).unwrap();
             assert!(bin.is_file());
             let fixture = evo.forge_selftest_fixture().unwrap();
             let ws = dir.join("ws-check");
             forge_evaluation::prepare_fixture_workspace(&fixture, &ws).unwrap();
-            let subject = BinaryContractSubject {
+            let subject = DesktopContractSubject {
                 binary_path: bin,
                 subject_id: "candidate".into(),
                 kind: SubjectKind::Candidate,
-                pi_runtime_dir: repo_root.join("runtime/pi"),
             };
             let eval = crate::LabHarness
                 .evaluate(&subject, &fixture, &ws, "selftest")

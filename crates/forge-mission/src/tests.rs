@@ -243,13 +243,94 @@ fn replay_from_events_matches_incremental_state() {
     assert_eq!(state, rebuilt);
 }
 
+fn recover_expired(forge: &Arc<Forge>, id: &str) {
+    let lease = forge.storage.acquire_mission_lease(id, 1).unwrap().unwrap();
+    let old_row = forge.storage.mission_get(id).unwrap().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    assert!(!forge.storage.renew_mission_lease(&lease, 60_000).unwrap());
+    assert!(forge
+        .storage
+        .mission_recovery_ids(false)
+        .unwrap()
+        .contains(&id.to_string()));
+    let _owner = MissionService::claim(forge, id).unwrap();
+    assert!(forge
+        .storage
+        .mission_commit_owned(&old_row, &[], &lease)
+        .is_err());
+    assert!(!forge.storage.release_mission_lease(&lease).unwrap());
+}
+
+#[test]
+fn active_execution_is_exclusive_and_remote_pause_fences_its_workers() {
+    let dir = std::env::temp_dir().join(format!("forge-lease-{}", forge_domain::LeaseId::new()));
+    let first = Arc::new(Forge::open(&dir).unwrap());
+    let second = Arc::new(Forge::open(&dir).unwrap());
+    let ui = MissionService::new(&first);
+    let remote = MissionService::new(&second);
+    let id = create(&ui, 2, None);
+    let started = ui.execute(&id, Command::Start, "user", None).unwrap();
+    let old = MissionService::claim(&first, &id).unwrap().unwrap();
+    assert!(old.renew().unwrap());
+    assert!(second
+        .storage
+        .mission_recovery_ids(true)
+        .unwrap()
+        .is_empty());
+    assert!(MissionService::claim(&second, &id).unwrap().is_none());
+    assert_eq!(remote.state(&id).unwrap(), started);
+    ui.invalidate_cache(&id);
+    assert_eq!(
+        ui.detail_if_changed(&id, Some(started.last_seq)).unwrap()["changed"],
+        false
+    );
+
+    remote
+        .execute(&id, Command::Pause { reason: None }, "user", None)
+        .unwrap();
+    let stale = forge_store::NewMissionEvent {
+        ts: super::now_ms(),
+        actor: "stale".into(),
+        event_type: "stale".into(),
+        payload: json!({}),
+        causation: Some(started.last_seq),
+        correlation: None,
+        idem_key: None,
+    };
+    let row = super::service::row_from_state(&started, None);
+    assert!(matches!(
+        first
+            .storage
+            .mission_commit_existing(&row, &[stale], &Default::default()),
+        Err(forge_store::StorageError::MissionConflict(_))
+    ));
+    assert_eq!(ui.state(&id).unwrap().status, STATUS_PAUSED);
+    assert_eq!(
+        ui.detail_if_changed(&id, Some(started.last_seq)).unwrap()["status"],
+        STATUS_PAUSED
+    );
+    let resumed = remote.execute(&id, Command::Resume, "user", None).unwrap();
+    let new = MissionService::claim(&second, &id).unwrap().unwrap();
+    assert!(!old.renew().unwrap());
+    assert!(old
+        .execute(&id, Command::Cancel { reason: None }, "runner", None)
+        .is_err());
+    drop(old);
+    assert!(new.renew().unwrap());
+    assert_eq!(new.state(&id).unwrap(), resumed);
+    drop(new);
+    assert!(MissionService::claim(&first, &id).unwrap().is_some());
+    drop((ui, remote, first, second));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn crash_recovery_only_requeues_inflight_attempts_and_keeps_idle_missions() {
     let forge = test_forge();
     let svc = MissionService::new(&forge);
     let idle = create(&svc, 1, None);
     svc.execute(&idle, Command::Start, "user", None).unwrap();
-    assert_eq!(MissionService::new(&forge).recover_running().unwrap(), 0);
+    recover_expired(&forge, &idle);
     assert_eq!(svc.load_state(&idle).unwrap().status, STATUS_RUNNING);
 
     let active = create(&svc, 2, None);
@@ -269,8 +350,7 @@ fn crash_recovery_only_requeues_inflight_attempts_and_keeps_idle_missions() {
     let before = svc.load_state(&active).unwrap();
     assert!(before.attempts.iter().any(|a| a.status == "queued"));
 
-    let recovered = MissionService::new(&forge).recover_running().unwrap();
-    assert_eq!(recovered, 1);
+    recover_expired(&forge, &active);
     let after = svc.load_state(&active).unwrap();
     assert_eq!(after.status, STATUS_RUNNING);
     assert_eq!(after.attempts[0].status, "aborted");
@@ -3296,7 +3376,7 @@ fn crash_recovery_keeps_l1_paused_without_new_attempt() {
     let before = svc.state(&id).unwrap();
     assert!(before.attempts.iter().any(|a| a.status == "queued"));
 
-    assert_eq!(MissionService::new(&forge).recover_running().unwrap(), 1);
+    recover_expired(&forge, &id);
     let after = svc.state(&id).unwrap();
     assert_eq!(after.status, STATUS_PAUSED);
     assert_eq!(after.attempts.len(), before.attempts.len());

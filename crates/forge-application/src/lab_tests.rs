@@ -76,9 +76,9 @@ async fn candidate_layer_materialize_build_bundle_and_promotion_rollback() {
                     program: "sh".into(),
                     args: vec![
                         "-c".into(),
-                        "mkdir -p target/debug && printf '#!/bin/sh\\necho candidate-ok\\n' > target/debug/forge && chmod +x target/debug/forge".into(),
+                        "mkdir -p target/debug && printf '#!/bin/sh\\necho candidate-ok\\n' > target/debug/custom-app && chmod +x target/debug/custom-app".into(),
                     ],
-                    binary_rel: Some("target/debug/forge".into()),
+                    binary_rel: Some("target/debug/custom-app".into()),
                     ..Default::default()
                 },
             )
@@ -144,10 +144,10 @@ async fn candidate_layer_materialize_build_bundle_and_promotion_rollback() {
                 program: "sh".into(),
                 args: vec![
                     "-c".into(),
-                    "mkdir -p target/debug && printf '#!/bin/sh\\necho v2\\n' > target/debug/forge"
+                    "mkdir -p target/debug && printf '#!/bin/sh\\necho v2\\n' > target/debug/custom-app"
                         .into(),
                 ],
-                binary_rel: Some("target/debug/forge".into()),
+                binary_rel: Some("target/debug/custom-app".into()),
                 ..Default::default()
             },
         )
@@ -215,9 +215,9 @@ async fn first_bundle_rollback_deactivates_to_baseline() {
                     program: "sh".into(),
                     args: vec![
                         "-c".into(),
-                        "mkdir -p target/debug && printf '#!/bin/sh\\necho v1\\n' > target/debug/forge && chmod +x target/debug/forge".into(),
+                        "mkdir -p target/debug && printf '#!/bin/sh\\necho v1\\n' > target/debug/custom-app && chmod +x target/debug/custom-app".into(),
                     ],
-                    binary_rel: Some("target/debug/forge".into()),
+                    binary_rel: Some("target/debug/custom-app".into()),
                     ..Default::default()
                 },
             )
@@ -292,10 +292,10 @@ async fn runtime_bundle_requires_sandboxed_build_and_unchanged_binary() {
                 program: "sh".into(),
                 args: vec![
                     "-c".into(),
-                    "mkdir -p target/debug && printf '#!/bin/sh\\necho v1\\n' > target/debug/forge"
+                    "mkdir -p target/debug && printf '#!/bin/sh\\necho v1\\n' > target/debug/custom-app"
                         .into(),
                 ],
-                binary_rel: Some("target/debug/forge".into()),
+                binary_rel: Some("target/debug/custom-app".into()),
                 sandbox: false,
                 ..Default::default()
             },
@@ -316,10 +316,10 @@ async fn runtime_bundle_requires_sandboxed_build_and_unchanged_binary() {
                 program: "sh".into(),
                 args: vec![
                     "-c".into(),
-                    "mkdir -p target/debug && printf '#!/bin/sh\\necho v2\\n' > target/debug/forge"
+                    "mkdir -p target/debug && printf '#!/bin/sh\\necho v2\\n' > target/debug/custom-app"
                         .into(),
                 ],
-                binary_rel: Some("target/debug/forge".into()),
+                binary_rel: Some("target/debug/custom-app".into()),
                 ..Default::default()
             },
         )
@@ -328,7 +328,7 @@ async fn runtime_bundle_requires_sandboxed_build_and_unchanged_binary() {
     assert_eq!(built.status, "built", "manifest: {}", built.manifest);
     assert_eq!(built.manifest["build"]["sandboxed"], true);
     let slot = PathBuf::from(&built.slot_path);
-    std::fs::write(slot.join("target/debug/forge"), "tampered").unwrap();
+    std::fs::write(slot.join("target/debug/custom-app"), "tampered").unwrap();
     let err = service
         .create_runtime_bundle(candidate.id.as_str(), "forge", "tampered", "0.1.1")
         .unwrap_err();
@@ -357,9 +357,8 @@ fn bundle_pi_runtime_dir_requires_node_modules() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn bundle_carries_desktop_ui_and_promotion_hot_updates_it() {
+#[test]
+fn bundle_carries_desktop_ui_and_promotion_hot_updates_it() {
     let dir = temp_dir("desktop-ui-bundle");
     let data_dir = dir.join("data");
     let repo_root = dir.join("repo");
@@ -387,45 +386,38 @@ async fn bundle_carries_desktop_ui_and_promotion_hot_updates_it() {
     service
         .materialize_candidate(candidate.id.as_str())
         .unwrap();
-    let built = service
-        .build_candidate(
-            candidate.id.as_str(),
-            BuildSpec {
-                program: "sh".into(),
-                args: vec![
-                    "-c".into(),
-                    "mkdir -p target/debug && printf '#!/bin/sh\\necho candidate-ok\\n' > target/debug/forge && chmod +x target/debug/forge".into(),
-                ],
-                binary_rel: Some("target/debug/forge".into()),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(built.status, "built", "manifest: {}", built.manifest);
-
-    // Simulate the sandboxed `nsh build` output inside the candidate slot.
-    let slot = PathBuf::from(&built.slot_path);
+    // Simulate sandboxed NSH output with no standalone executable.
+    let mut candidate = service.get_candidate(candidate.id.as_str()).unwrap();
+    let slot = PathBuf::from(&candidate.slot_path);
     let out_dir = slot.join(".forge-desktop-ui-out");
     std::fs::create_dir_all(&out_dir).unwrap();
     std::fs::write(out_dir.join("bundle.nshc"), b"nshc-bytes").unwrap();
     std::fs::write(out_dir.join("bundle.js"), b"js-bytes").unwrap();
     std::fs::write(out_dir.join("app.json"), b"{\"name\":\"ui\"}").unwrap();
-    let mut candidate = service.get_candidate(candidate.id.as_str()).unwrap();
+    let artifacts = ["bundle.nshc", "bundle.js", "app.json"].map(|name| {
+        let bytes = std::fs::read(out_dir.join(name)).unwrap();
+        json!({"name": name, "blake3": blake3::hash(&bytes).to_hex().to_string()})
+    });
+    candidate.status = "built".into();
+    candidate.manifest["build"] = json!({"sandboxed": true, "success": true});
     candidate.manifest["desktop_ui_build"] = json!({
         "success": true,
         "exit_code": 0,
         "duration_ms": 150,
         "out_dir": out_dir.to_string_lossy(),
-        "artifacts": [{"name": "bundle.nshc", "bytes": 10}],
+        "artifacts": artifacts,
         "assets_count": 0,
         "sandboxed": true,
     });
     service.storage.update_lab_candidate(&candidate).unwrap();
+    std::fs::write(out_dir.join("bundle.nshc"), b"changed").unwrap();
+    assert!(service.create_runtime_bundle(candidate.id.as_str(), "forge", "bad", "0.1.2").is_err());
+    std::fs::write(out_dir.join("bundle.nshc"), b"nshc-bytes").unwrap();
 
     let bundle = service
         .create_runtime_bundle(candidate.id.as_str(), "forge", "ui-bundle", "0.1.2")
         .unwrap();
+    assert!(bundle.manifest["binary"].is_null());
     let ui = &bundle.manifest["desktop_ui"];
     assert_eq!(ui["built"], true);
     assert_eq!(ui["files"].as_array().unwrap().len(), 1);

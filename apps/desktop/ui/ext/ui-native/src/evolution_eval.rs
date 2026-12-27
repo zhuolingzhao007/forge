@@ -130,7 +130,7 @@ where
             });
         })
     };
-    tokio::spawn(async move {
+    crate::tokio_rt().spawn(async move {
         let outcome = runner(log).await;
         update_job(&job_id, |v| {
             v.finished_at = Some(forge_domain::now_millis());
@@ -229,7 +229,7 @@ pub(crate) fn default_fixture_display_dir(data_dir: &Path) -> String {
     }
 }
 
-fn model_ref_for_replay(data_dir: &Path) -> Option<ModelRef> {
+pub(crate) fn model_ref_for_replay(data_dir: &Path) -> Option<ModelRef> {
     let (models, _providers) = crate::load_models(data_dir);
     models
         .first()
@@ -253,6 +253,18 @@ pub(crate) struct PiReplaySubject {
     pub timeout: Duration,
 }
 
+fn fixture_gateway(workspace: &Path, data_dir: &Path) -> Result<Arc<forge_tools::ToolGateway>, String> {
+    scoped_gateway_with_storage(
+        workspace,
+        data_dir,
+        WritePolicy::Allow,
+        Some(vec!["**".into()]),
+        SandboxTier::Workspace,
+        None,
+        None,
+    )
+}
+
 #[async_trait::async_trait]
 impl SubjectRuntime for PiReplaySubject {
     fn id(&self) -> &str {
@@ -264,6 +276,16 @@ impl SubjectRuntime for PiReplaySubject {
     }
 
     async fn run(&self, request: &forge_application::SubjectRequest) -> Result<forge_application::SubjectExecution, forge_domain::ForgeError> {
+        self.run_in_workspace(&request.workspace, &request.prompt).await
+    }
+}
+
+impl PiReplaySubject {
+    pub(crate) async fn run_in_workspace(
+        &self,
+        workspace: &Path,
+        prompt: &str,
+    ) -> Result<forge_application::SubjectExecution, forge_domain::ForgeError> {
         let started = Instant::now();
         let session_id = format!("evo-replay-{}", unique_tag());
         let mut tools: Vec<String> = forge_tools::TOOL_NAMES
@@ -274,16 +296,8 @@ impl SubjectRuntime for PiReplaySubject {
         tools.sort();
         tools.dedup();
 
-        let gateway = scoped_gateway_with_storage(
-            &request.workspace,
-            &self.data_dir,
-            WritePolicy::Allow,
-            Some(vec![".".into()]),
-            SandboxTier::Workspace,
-            None,
-            None,
-        )
-        .map_err(forge_domain::ForgeError::Other)?;
+        let gateway = fixture_gateway(workspace, &self.data_dir)
+            .map_err(forge_domain::ForgeError::Other)?;
         tool_router()
             .register(&session_id, gateway)
             .map_err(forge_domain::ForgeError::Other)?;
@@ -310,7 +324,7 @@ impl SubjectRuntime for PiReplaySubject {
         let spec = SessionSpec {
             session_id: session_id.clone(),
             workspace_id: format!("evo-replay-{}", self.subject_id),
-            cwd: request.workspace.to_string_lossy().into_owned(),
+            cwd: workspace.to_string_lossy().into_owned(),
             system_prompt,
             model: self.model.clone(),
             thinking_level: None,
@@ -325,7 +339,7 @@ impl SubjectRuntime for PiReplaySubject {
             &data_dir,
             spec,
             &invocation_id,
-            &request.prompt,
+            prompt,
             Vec::new(),
             timeout,
             |_method, _params, _state| LoopControl::Continue,
@@ -718,14 +732,30 @@ pub(crate) fn start_replay_job(
 mod tests {
     use super::*;
 
-    #[test]
-    fn builtin_independent_fixture_loads_and_evaluates() {
+    #[tokio::test]
+    async fn builtin_independent_fixture_loads_and_evaluates() {
+        use forge_protocol::tools::{ToolExecuteParams, ToolHandler};
+
         let root = std::env::temp_dir().join(format!("forge-evo-fixture-{}", unique_tag()));
         fs::create_dir_all(&root).unwrap();
         let dir = write_builtin_independent_fixture(&root).unwrap();
         let fixture = load_independent_fixture(&dir).unwrap();
         assert_eq!(fixture.id, "concurrent-edits");
         assert_eq!(fixture.checks.len(), 1);
+        let workspace = root.join("workspace");
+        prepare_fixture_workspace(&fixture, &workspace).unwrap();
+        let gateway = fixture_gateway(&workspace, &root).unwrap();
+        let write = |path: &str| ToolExecuteParams {
+            session_id: "replay".into(),
+            invocation_id: "turn".into(),
+            tool_call_id: "write".into(),
+            name: "write_file".into(),
+            arguments: json!({"path": path, "content": "ok"}),
+        };
+        assert!(gateway.execute(write("src/new.txt")).await.success);
+        assert_eq!(fs::read_to_string(workspace.join("src/new.txt")).unwrap(), "ok");
+        assert!(!gateway.execute(write("../outside.txt")).await.success);
+        assert!(!root.join("outside.txt").exists());
         let _ = fs::remove_dir_all(root);
     }
 

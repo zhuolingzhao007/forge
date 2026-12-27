@@ -1,5 +1,7 @@
-use super::{limit_param, str_param};
+use super::{limit_param, resolve_workspace, str_param};
 use crate::forge_for;
+use forge_artifacts::{CaptureOptions, ObjectStore};
+use forge_domain::ProjectId;
 use forge_workspace::{Materializer, VirtualWorkspace};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -18,6 +20,14 @@ fn safe_segment(raw: &str) -> Result<&str, String> {
 pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<String, String> {
     let forge = forge_for(data_dir)?;
     match route {
+        "/fabric/capture" => {
+            let id = str_param(params, "project_id").ok_or("missing project_id")?;
+            let root = resolve_workspace(&forge, &json!({"project_id": id}))?;
+            let snapshot = ObjectStore::new(data_dir, forge.storage.clone())
+                .capture_snapshot(&ProjectId::from(id), root, &CaptureOptions::default())
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"snapshot": snapshot}).to_string())
+        }
         "/fabric/snapshots" => {
             let project_id = str_param(params, "project_id");
             let limit = limit_param(params, 50, 500);

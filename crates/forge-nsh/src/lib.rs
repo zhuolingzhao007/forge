@@ -102,7 +102,7 @@ impl NshBridge {
                 }
             }
             AppCommand::ResolveApproval { approval_id, .. } => {
-                // approvals are resolved through CLI prompts today; the bridge reports it untracked
+                // Interactive approval gates belong to the desktop session.
                 Err(format!("approval {approval_id} is not registered in this bridge"))
             }
         };

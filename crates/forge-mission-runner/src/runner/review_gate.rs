@@ -1,19 +1,15 @@
-use std::collections::HashSet;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::Arc;
 
 use forge_application::Forge;
 use forge_mission::decide::Command;
-use forge_mission::service::MissionService;
 use forge_mission::state::{MissionState, STATUS_RUNNING};
 
-use super::{MissionRunner, WorkerGuard};
+use super::Execution;
 use crate::review;
 
-static REVIEWERS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
-
-impl MissionRunner {
+impl Execution {
     pub(super) fn maybe_review(
-        &self,
+        self: &Arc<Self>,
         rt: &tokio::runtime::Handle,
         forge: &Arc<Forge>,
         state: &MissionState,
@@ -26,10 +22,9 @@ impl MissionRunner {
             .iter()
             .filter(|g| g.status == "waiting_review" && matches!(g.name.as_str(), "architect_review" | "redteam"))
         {
-            let key = format!("{}:{}", state.id, gate.id);
-            if !REVIEWERS.lock().unwrap().insert(key.clone()) {
+            let Some(guard) = self.reserve(&state.id, format!("review:{}", gate.id)) else {
                 continue;
-            }
+            };
             let runner = self.clone();
             let forge_c = forge.clone();
             let mission_id = state.id.clone();
@@ -37,10 +32,10 @@ impl MissionRunner {
             let gate_name = gate.name.clone();
             let rt_clone = rt.clone();
             rt.spawn(async move {
-                let _worker_guard = WorkerGuard::enter(&mission_id);
-                let svc = MissionService::new(&forge_c);
+                let svc = &runner.svc;
                 if let Err(err) = review::run_review_gate(
                     &forge_c,
+                    svc,
                     &runner.hooks,
                     &mission_id,
                     &gate_id,
@@ -65,7 +60,7 @@ impl MissionRunner {
                         }
                     }
                 }
-                REVIEWERS.lock().unwrap().remove(&key);
+                drop(guard);
                 if let Ok(st) = svc.state(&mission_id) {
                     runner.schedule_on(&rt_clone, &forge_c, &st);
                 }

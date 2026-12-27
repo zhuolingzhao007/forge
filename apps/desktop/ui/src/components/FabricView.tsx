@@ -7,7 +7,7 @@ import { relativeTime } from "../ui/format";
 import { Btn, Chip, inputClass } from "../ui/primitives";
 import { InlineNotice, SettingsPage } from "./settings/parts";
 
-export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice"> }) {
+export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice" | "project"> }) {
   const s = props.state;
   const layerPath = signal("src/notes.md");
   const layerContent = signal("");
@@ -16,11 +16,19 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
   return (
     <SettingsPage
       title="虚拟工作层"
-      description={`${s.layers().length} 个层 · ${s.snapshots().length} 个快照 · Fabric 逻辑层与物化，非项目目录设置`}
+      description={`${s.layers().length} 个工作层 · ${s.project()?.name || "全部项目"} 的快照 ${s.snapshots().length} 个`}
     >
       <InlineNotice message={() => s.notice()} />
       <View class="flex-col gap-3.5">
         <View class="flex-row items-center gap-2 flex-wrap">
+          <Btn
+            variant="pill"
+            disabled={s.fabricBusy() || !s.project()}
+            onPress={() => void s.captureSnapshot()}
+            testID="fabric-capture"
+          >
+            <Text class="text-[12px]">抓取快照</Text>
+          </Btn>
           <Btn
             variant="primary"
             disabled={s.fabricBusy() || s.snapshots().length === 0}
@@ -29,7 +37,7 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
           >
             <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>新建工作层</Text>
           </Btn>
-          <Btn variant="pill" onPress={() => void s.loadFabric()} testID="fabric-refresh">
+          <Btn variant="pill" disabled={s.fabricBusy()} onPress={() => void s.loadFabric()} testID="fabric-refresh">
             <Icon name="refresh-cw" size={13} />
             <Text class="text-[12px]">刷新</Text>
           </Btn>
@@ -38,7 +46,7 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
           <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>逻辑工作层 (Layers)</Text>
           <If when={s.layers().length === 0}>
             <Text class="text-[12.5px] text-muted-foreground">
-              还没有虚拟层。通过 `forge fabric layer fork &lt;snapshot-id&gt;` 创建工作层后，可在这里查看差异并物化。
+              还没有虚拟层。点击「新建工作层」将使用最新快照。
             </Text>
           </If>
           <Each of={s.layers()} key={(l) => l.id}>
@@ -144,7 +152,9 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
         <View class="flex-col gap-2">
           <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>项目快照 (Snapshots)</Text>
           <If when={s.snapshots().length === 0}>
-            <Text class="text-[12.5px] text-muted-foreground">还没有快照。运行 `forge fabric capture --workspace DIR` 抓取当前工作树。</Text>
+            <Text class="text-[12.5px] text-muted-foreground">
+              {s.project() ? "还没有快照。点击「抓取快照」保存当前工作树。" : "请先选择项目，再抓取快照。"}
+            </Text>
           </If>
           <Each of={s.snapshots()} key={(snap) => snap.id}>
             {(snap) => (

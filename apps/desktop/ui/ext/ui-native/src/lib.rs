@@ -4,7 +4,9 @@
 use async_trait::async_trait;
 use forge_application::{default_data_dir, Forge};
 use forge_context::{assemble_context, ContextItem};
-use forge_domain::{ExecutionStrategy, RiskLevel, RunStatus, VerificationLevel};
+#[cfg(test)]
+use forge_domain::{ExecutionStrategy, RiskLevel};
+use forge_domain::{RunStatus, VerificationLevel};
 use forge_observability::build_run_report;
 use forge_protocol::runtime::{PromptImage, SessionPersistence};
 use forge_runtime::{PiRuntime, RuntimeOptions};
@@ -578,8 +580,13 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                 .map(|p| json!({"id": p.id, "name": p.name, "root": p.root, "updatedAt": p.updated_at}))
                 .collect();
             let runs = list_runs_json(&forge)?;
+            if params["listsOnly"] == true {
+                return Ok(json!({"projects": projects, "runs": runs}).to_string());
+            }
             mission::runner::enable();
-            let _ = mission::runner::ensure_recovered(&forge);
+            if let Err(err) = mission::runner::ensure_recovered(&forge) {
+                eprintln!("[forge] mission startup recovery failed: {err}");
+            }
             let missions = mission::api::list_json(&forge, None, 100)?;
             let (models, providers) = load_models(&data_dir);
             let settings = {
@@ -777,7 +784,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             save_thread_policy(&data_dir, thread_id, policy)?;
             Ok(json!({"ok": true, "policy": policy}).to_string())
         }
-        "/live" => Ok(json!({"runs": live_json()}).to_string()),
+        "/live" => Ok(live_snapshot(params)?.to_string()),
         "/cancel" => {
             let run_id = params.get("run_id").and_then(|v| v.as_str()).ok_or("missing run_id")?;
             cancel_set().lock().map_err(|e| e.to_string())?.insert(run_id.to_string());

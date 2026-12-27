@@ -180,8 +180,7 @@ pub fn sandbox_available() -> bool {
     cfg!(target_os = "macos") && Path::new(SANDBOX_EXEC).is_file()
 }
 
-/// Quick health check that spawns a trivial sandboxed process. Intended for
-/// `forge doctor`, Lab preflight and shift-left startup checks.
+/// Run a trivial sandboxed process during Lab and execution preflight.
 pub fn sandbox_preflight() -> Result<String, SandboxError> {
     #[cfg(target_os = "macos")]
     {

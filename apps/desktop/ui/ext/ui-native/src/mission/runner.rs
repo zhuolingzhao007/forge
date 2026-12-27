@@ -1,30 +1,28 @@
 //! Desktop adapter over the unified `forge-mission-runner` engine.
 //!
 //! Supplies desktop-specific hooks (`shared_runtime`, `ui-settings`, `MissionApprovalGate`,
-//! `MissionWriteGuard`, cached workspace context, and detached observation/evolution triggers)
+//! cached workspace context, and detached observation/evolution triggers)
 //! while delegating all planning, scheduling, isolation, verification, and review execution to
 //! `forge_mission_runner::MissionRunner`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use forge_application::Forge;
-use forge_mission::service::MissionService;
+use forge_mission::service::{MissionService, MISSION_LEASE_TTL_MS};
 use forge_mission::state::{MissionState, TaskState};
 use forge_mission_runner::{ExecutionProfile, IsolationMode, MissionRunner, RunnerHooks};
 use forge_runtime::PiRuntime;
-use forge_tools::{SandboxTier, SessionToolRouter, WriteGuard, WritePolicy};
+use forge_tools::{SandboxTier, SessionToolRouter, WritePolicy};
 use serde_json::Value;
 
-use super::approval::{self, MissionApprovalGate, MissionWriteGuard};
+use super::approval::{self, MissionApprovalGate};
 use crate::services::context::rendered_workspace_context;
 use crate::services::profile::resolve_execution;
 use crate::{shared_runtime, tokio_rt, tool_router};
-
-static ENABLED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Hash, PartialEq, Eq)]
 struct ContextCacheKey {
@@ -141,7 +139,7 @@ impl RunnerHooks for DesktopRunnerHooks {
 
     fn write_policy(
         &self,
-        forge: &Arc<Forge>,
+        service: &Arc<MissionService>,
         mission_id: &str,
         attempt_id: &str,
         profile: &ExecutionProfile,
@@ -149,25 +147,12 @@ impl RunnerHooks for DesktopRunnerHooks {
         match profile.approval_policy.as_str() {
             "readonly" => WritePolicy::Deny,
             "ask" => WritePolicy::Ask(Arc::new(MissionApprovalGate::new(
-                forge.clone(),
+                Arc::downgrade(service),
                 mission_id.to_string(),
                 attempt_id.to_string(),
             ))),
             _ => WritePolicy::Allow,
         }
-    }
-
-    fn write_guard(
-        &self,
-        forge: &Arc<Forge>,
-        mission_id: &str,
-        attempt_id: &str,
-    ) -> Option<Arc<dyn WriteGuard>> {
-        Some(Arc::new(MissionWriteGuard::new(
-            forge.clone(),
-            mission_id.to_string(),
-            attempt_id.to_string(),
-        )))
     }
 
     fn on_release_mission(&self, mission_id: &str) {
@@ -192,24 +177,33 @@ pub(crate) fn active_worker_count(mission_id: &str) -> usize {
 
 /// Enable automatic Pi worker spawning (called once when the desktop app boots).
 pub fn enable() {
-    ENABLED.store(true, Ordering::SeqCst);
-    forge_mission::set_schedule_hook(|forge, state| schedule(forge, state));
+    forge_mission::set_schedule_hook(schedule);
 }
 
-/// Runs kernel recovery once and re-schedules queued attempts of running missions.
+/// An owner may have crashed just before startup, while its lease is still live.
 pub fn ensure_recovered(forge: &Arc<Forge>) -> Result<(), String> {
-    forge_mission::service::ensure_recovered(forge)?;
-    for state in forge_mission::service::running_states(forge)? {
-        auto_schedule(forge, &state);
+    static WATCHED: Mutex<Weak<Forge>> = Mutex::new(Weak::new());
+    let weak = Arc::downgrade(forge);
+    {
+        let mut watched = WATCHED.lock().unwrap();
+        if watched.ptr_eq(&weak) {
+            return Ok(());
+        }
+        *watched = weak.clone();
     }
-    Ok(())
-}
-
-/// Auto-schedule queued attempts only when the app has enabled the runner.
-pub fn auto_schedule(forge: &Arc<Forge>, state: &MissionState) {
-    if ENABLED.load(Ordering::SeqCst) {
-        schedule(forge, state);
-    }
+    let rt = tokio_rt();
+    rt.spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(MISSION_LEASE_TTL_MS as u64 / 3)).await;
+            let Some(forge) = weak.upgrade() else {
+                return;
+            };
+            if let Err(err) = DESKTOP_RUNNER.recover_on(tokio_rt().handle(), &forge, false) {
+                eprintln!("mission recovery failed: {err}");
+            }
+        }
+    });
+    DESKTOP_RUNNER.recover_on(rt.handle(), forge, true)
 }
 
 /// Spawn Pi SDK workers/planners/reviewers for every ready item. Idempotent per id.
@@ -335,5 +329,5 @@ fn observe_terminal_attempt(forge: &Arc<Forge>, mission_id: &str, attempt_id: &s
     if let Err(err) = forge.evolution().aggregate_opportunities() {
         eprintln!("[mission-observe] aggregate failed: {err}");
     }
-    crate::evolution_auto::schedule_auto_draft();
+    crate::evolution_auto::schedule_auto_draft(forge);
 }

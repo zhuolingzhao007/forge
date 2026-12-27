@@ -1,12 +1,11 @@
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use forge_application::Forge;
 use forge_store::{
-    AttemptRow, GateRow, InboxRow, MissionProjections, MissionRow, NewMissionEvent, StageRow,
-    Storage, StoredMissionEvent, TaskRow,
+    AttemptRow, GateRow, InboxRow, MissionLease, MissionProjections, MissionRow, NewMissionEvent,
+    StageRow, Storage, StorageError, StoredMissionEvent, TaskRow,
 };
 use serde_json::{json, Value};
 
@@ -14,9 +13,10 @@ use super::decide::{decide, Command};
 use super::events::MissionEvent;
 use super::gates;
 use super::scheduler;
-use super::state::{reduce, replay, AttemptState, MissionState, STATUS_RUNNING};
+use super::state::{reduce, replay, MissionState, STATUS_RUNNING};
 use crate::now_ms;
 
+pub const MISSION_LEASE_TTL_MS: i64 = 30_000;
 const SNAPSHOT_INTERVAL: i64 = 200;
 const MAX_CACHED_MISSIONS: usize = 128;
 
@@ -25,10 +25,8 @@ static NEXT_MISSION_ID: AtomicU64 = AtomicU64::new(1);
 static LOCKS: LazyLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Write-through in-memory cache of reduced `MissionState`, keyed by `(storage_ptr, mission_id)`
-/// and validated against `Storage::mission_delete_epoch()`. Eliminates O(E) SQLite event-log
-/// replays on every `state()`/`detail()`/tick/write-guard read.
-static STATE_CACHE: LazyLock<Mutex<HashMap<(usize, String), (u64, Arc<MissionState>)>>> =
+// Validate the cached event sequence against the database, including writes by another host.
+static STATE_CACHE: LazyLock<Mutex<HashMap<(usize, String), Arc<MissionState>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn lock_for(id: &str) -> Arc<Mutex<()>> {
@@ -40,18 +38,96 @@ fn lock_for(id: &str) -> Arc<Mutex<()>> {
 
 fn new_mission_id() -> String {
     let n = NEXT_MISSION_ID.fetch_add(1, Ordering::SeqCst);
-    format!("mission-{:x}-{:x}", crate::now_ms(), n)
+    format!(
+        "mission-{:x}-{:x}-{:x}",
+        crate::now_ms(),
+        std::process::id(),
+        n
+    )
 }
 
 pub struct MissionService {
     forge: Arc<Forge>,
+    lease: Option<MissionLease>,
+}
+
+impl Drop for MissionService {
+    fn drop(&mut self) {
+        if let Some(lease) = &self.lease {
+            let _ = self.storage().release_mission_lease(lease);
+        }
+    }
 }
 
 impl MissionService {
     pub fn new(forge: &Arc<Forge>) -> Self {
         Self {
             forge: forge.clone(),
+            lease: None,
         }
+    }
+
+    /// Bind all worker reads and writes to a single execution generation.
+    pub fn claim(forge: &Arc<Forge>, id: &str) -> Result<Option<Self>, String> {
+        let Some(lease) = forge
+            .storage
+            .acquire_mission_lease(id, MISSION_LEASE_TTL_MS)
+            .map_err(|e| e.to_string())?
+        else {
+            return Ok(None);
+        };
+        let interrupted = lease.interrupted;
+        let mut service = Self {
+            forge: forge.clone(),
+            lease: Some(lease),
+        };
+        if interrupted {
+            match service.recover_interrupted(id) {
+                Ok(true) => {}
+                Ok(false) => return Ok(None),
+                Err(error) => {
+                    // Preserve the interrupted marker for the next recovery pass.
+                    service.lease.take();
+                    return Err(error);
+                }
+            }
+        }
+        Ok(Some(service))
+    }
+
+    pub fn renew(&self) -> Result<bool, String> {
+        let lease = self
+            .lease
+            .as_ref()
+            .ok_or("mission has no execution lease")?;
+        self.storage()
+            .renew_mission_lease(lease, MISSION_LEASE_TTL_MS)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn check_execution(&self, id: &str) -> Result<(), String> {
+        let lease = self
+            .lease
+            .as_ref()
+            .ok_or("mission has no execution lease")?;
+        self.storage()
+            .check_mission_lease(id, lease)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn check_attempt(&self, id: &str, attempt_id: &str) -> Result<(), String> {
+        let state = self.state(id)?;
+        if state.status != STATUS_RUNNING
+            || !state
+                .attempts
+                .iter()
+                .any(|a| a.id == attempt_id && matches!(a.status.as_str(), "running" | "takeover"))
+        {
+            return Err(format!(
+                "mission {id} attempt {attempt_id} no longer active"
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn forge(&self) -> &Arc<Forge> {
@@ -72,27 +148,36 @@ impl MissionService {
         (Arc::as_ptr(&self.forge.storage) as usize, id.to_string())
     }
 
-    fn cache_get(&self, id: &str) -> Option<Arc<MissionState>> {
-        let epoch = self.storage().mission_delete_epoch();
-        let key = self.cache_key(id);
-        let mut map = STATE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((cached_epoch, state)) = map.get(&key) {
-            if *cached_epoch == epoch {
-                return Some(state.clone());
-            }
-            map.remove(&key);
+    fn current_seq(&self, id: &str) -> Result<i64, String> {
+        if self.lease.is_some() {
+            self.check_execution(id)?;
         }
-        None
+        let seq = self
+            .storage()
+            .mission_last_seq(id)
+            .map_err(|e| e.to_string())?;
+        if seq == 0 {
+            return Err(format!("mission not found: {id}"));
+        }
+        Ok(seq)
+    }
+
+    fn cached_state(&self, id: &str) -> Result<Option<Arc<MissionState>>, String> {
+        let seq = self.current_seq(id)?;
+        let map = STATE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(map
+            .get(&self.cache_key(id))
+            .filter(|st| st.last_seq == seq)
+            .cloned())
     }
 
     fn cache_put(&self, state: &MissionState) {
-        let epoch = self.storage().mission_delete_epoch();
         let key = self.cache_key(&state.id);
         let mut map = STATE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         if map.len() >= MAX_CACHED_MISSIONS && !map.contains_key(&key) {
             map.clear();
         }
-        map.insert(key, (epoch, Arc::new(state.clone())));
+        map.insert(key, Arc::new(state.clone()));
     }
 
     pub fn invalidate_cache(&self, id: &str) {
@@ -103,7 +188,7 @@ impl MissionService {
     }
 
     pub fn load_state(&self, id: &str) -> Result<MissionState, String> {
-        if let Some(cached) = self.cache_get(id) {
+        if let Some(cached) = self.cached_state(id)? {
             return Ok((*cached).clone());
         }
         let state = self.load_state_from_storage(id)?;
@@ -180,14 +265,14 @@ impl MissionService {
         detail_value(&state)
     }
 
-    /// Seq-gated detail poll: returns `{"changed":false,"lastSeq":N}` in O(1) without
-    /// serializing the full `MissionState` when the client already has the latest sequence.
+    /// Unchanged polls only read the indexed cursor, even after cache eviction.
     pub fn detail_if_changed(&self, id: &str, since_seq: Option<i64>) -> Result<Value, String> {
-        let state = self.load_state(id)?;
-        if since_seq == Some(state.last_seq) {
-            return Ok(json!({ "changed": false, "lastSeq": state.last_seq }));
+        if let Some(seq) = since_seq {
+            if self.current_seq(id)? == seq {
+                return Ok(json!({ "changed": false, "lastSeq": seq }));
+            }
         }
-        let mut val = detail_value(&state)?;
+        let mut val = self.detail(id)?;
         if let Some(obj) = val.as_object_mut() {
             obj.insert("changed".into(), json!(true));
         }
@@ -195,15 +280,7 @@ impl MissionService {
     }
 
     pub fn events(&self, id: &str, since: i64) -> Result<Vec<StoredMissionEvent>, String> {
-        if self.cache_get(id).is_none()
-            && self
-                .storage()
-                .mission_get(id)
-                .map_err(|e| e.to_string())?
-                .is_none()
-        {
-            return Err(format!("mission not found: {id}"));
-        }
+        self.current_seq(id)?;
         self.storage()
             .mission_load_events(id, since)
             .map_err(|e| e.to_string())
@@ -296,22 +373,40 @@ impl MissionService {
         actor: &str,
         idem_key: Option<&str>,
     ) -> Result<MissionState, String> {
-        if let Some(key) = idem_key {
-            if let Some(existing) = self
-                .storage()
-                .mission_event_by_idem(key)
-                .map_err(|e| e.to_string())?
-            {
-                if existing.mission_id != id {
-                    return Err("idempotency key belongs to another mission".into());
-                }
-                return self.load_state(id);
-            }
-        }
         let lock = lock_for(id);
         let _guard = lock.lock().unwrap();
-        let state = self.load_state(id)?;
-        let mut events = decide(Some(&state), &command)?;
+        // Another host may have answered an Inbox item after we read the state.
+        let mut retries = 2;
+        loop {
+            if let Some(key) = idem_key {
+                if let Some(existing) = self
+                    .storage()
+                    .mission_event_by_idem(key)
+                    .map_err(|e| e.to_string())?
+                {
+                    if existing.mission_id != id {
+                        return Err("idempotency key belongs to another mission".into());
+                    }
+                    return self.load_state(id);
+                }
+            }
+            let state = self.load_state(id)?;
+            let events = decide(Some(&state), &command)?;
+            match self.commit_events(state, events, actor, idem_key) {
+                Err(StorageError::MissionConflict(_)) if retries > 0 => retries -= 1,
+                result => return result.map_err(|e| e.to_string()),
+            }
+        }
+    }
+
+    fn commit_events(
+        &self,
+        state: MissionState,
+        mut events: Vec<MissionEvent>,
+        actor: &str,
+        idem_key: Option<&str>,
+    ) -> Result<MissionState, StorageError> {
+        let id = &state.id;
         if events.is_empty() {
             return Ok(state);
         }
@@ -359,15 +454,22 @@ impl MissionService {
             })
             .collect();
         let pre_event_count = state.event_count;
-        let stored = match self.storage().mission_commit_existing(
-            &row_from_state(&post, None),
-            &new_events,
-            &MissionProjections::default(),
-        ) {
+        let row = row_from_state(&post, None);
+        let result = match &self.lease {
+            Some(lease) => self
+                .storage()
+                .mission_commit_owned(&row, &new_events, lease),
+            None => self.storage().mission_commit_existing(
+                &row,
+                &new_events,
+                &MissionProjections::default(),
+            ),
+        };
+        let stored = match result {
             Ok(stored) => stored,
             Err(e) => {
                 self.invalidate_cache(id);
-                return Err(e.to_string());
+                return Err(e);
             }
         };
         if let Some(last) = stored.last() {
@@ -377,10 +479,11 @@ impl MissionService {
             // Persist snapshot whenever event_count crosses a SNAPSHOT_INTERVAL boundary
             // (fixing modulo skip on multi-event batch commits).
             if post.event_count / SNAPSHOT_INTERVAL > pre_event_count / SNAPSHOT_INTERVAL {
-                let snapshot = serde_json::to_string(&post).map_err(|e| e.to_string())?;
-                let _ = self
-                    .storage()
-                    .mission_save_snapshot(id, post.last_seq, &snapshot);
+                if let Ok(snapshot) = serde_json::to_string(&post) {
+                    let _ = self
+                        .storage()
+                        .mission_save_snapshot(id, post.last_seq, &snapshot);
+                }
             }
         } else {
             self.cache_put(&post);
@@ -388,123 +491,33 @@ impl MissionService {
         Ok(post)
     }
 
-    /// Pause + optionally resume any mission left running by a previous process.
-    /// Missions at autonomy >= L2 resume automatically; lower levels stay paused
-    /// with reason `interrupted` for the user.
-    pub fn recover_running(&self) -> Result<usize, String> {
-        let rows = self.list(None, 1000)?;
-        let mut recovered = 0;
-        for row in rows.into_iter().filter(|r| r.status == STATUS_RUNNING) {
-            let lock = lock_for(&row.id);
-            let _guard = lock.lock().unwrap();
-            let Ok(mut state) = self.load_state(&row.id) else {
-                continue;
-            };
-            if state.status != STATUS_RUNNING {
-                continue;
-            }
-            let lost: Vec<AttemptState> = state
-                .attempts
-                .iter()
-                .filter(|a| {
-                    matches!(
-                        a.status.as_str(),
-                        "queued" | "running" | "takeover" | "submitted"
-                    )
-                })
-                .cloned()
-                .collect();
-            if lost.is_empty() {
-                continue;
-            }
-            let ts = crate::now_ms();
-            let mut all_events = Vec::new();
-            for a in &lost {
-                all_events.push(MissionEvent::AttemptAborted {
-                    attempt_id: a.id.clone(),
-                    reason: "interrupted by host restart".into(),
-                });
-                if a.reserved_tokens != 0 || a.reserved_cost_usd != 0.0 {
-                    all_events.push(MissionEvent::BudgetReleased {
-                        attempt_id: a.id.clone(),
-                        tokens: a.reserved_tokens,
-                        cost_usd: a.reserved_cost_usd,
-                    });
-                }
-                if let Some(task) = state
-                    .tasks
-                    .iter()
-                    .find(|t| Some(&t.id) == a.task_id.as_ref())
-                {
-                    if matches!(task.status.as_str(), "running" | "verifying") {
-                        all_events.push(MissionEvent::TaskReady {
-                            task_id: task.id.clone(),
-                        });
-                    }
-                }
-            }
-            all_events.push(MissionEvent::MissionPaused {
-                reason: "interrupted".into(),
-            });
-            let auto_resume = state.autonomy >= 2;
-            if auto_resume {
-                all_events.push(MissionEvent::MissionResumed);
-            }
-            let mut post = state.clone();
-            let mut next_seq = state.last_seq + 1;
-            for event in &all_events {
-                reduce(&mut post, event, next_seq, ts);
-                next_seq += 1;
-            }
-            if auto_resume {
-                for _ in 0..16 {
-                    let mut extra = scheduler::reconcile_events(&post);
-                    if extra.is_empty() {
-                        extra = gates::reconcile_events(&post);
-                    }
-                    if extra.is_empty() {
-                        break;
-                    }
-                    for event in &extra {
-                        reduce(&mut post, event, next_seq, ts);
-                        next_seq += 1;
-                    }
-                    all_events.extend(extra);
-                }
-            }
-            let new_events: Vec<NewMissionEvent> = all_events
-                .iter()
-                .map(|event| NewMissionEvent {
-                    ts,
-                    actor: "kernel".into(),
-                    event_type: event.event_type().to_string(),
-                    payload: serde_json::to_value(event).unwrap_or(Value::Null),
-                    causation: Some(state.last_seq),
-                    correlation: None,
-                    idem_key: None,
-                })
-                .collect();
-            let stored = self
-                .storage()
-                .mission_commit_existing(
-                    &row_from_state(&post, None),
-                    &new_events,
-                    &MissionProjections::default(),
+    fn recover_interrupted(&self, id: &str) -> Result<bool, String> {
+        let lock = lock_for(id);
+        let _guard = lock.lock().unwrap();
+        let state = self.load_state(id)?;
+        if state.status != STATUS_RUNNING
+            || !state.attempts.iter().any(|a| {
+                matches!(
+                    a.status.as_str(),
+                    "queued" | "running" | "takeover" | "submitted"
                 )
-                .map_err(|e| e.to_string())?;
-            if let Some(last) = stored.last() {
-                state.last_seq = last.seq;
-                post.last_seq = last.seq;
-                self.cache_put(&post);
-                if let Ok(snapshot) = serde_json::to_string(&post) {
-                    let _ =
-                        self.storage()
-                            .mission_save_snapshot(&post.id, post.last_seq, &snapshot);
-                }
-            }
-            recovered += 1;
+            })
+        {
+            return Ok(state.status == STATUS_RUNNING);
         }
-        Ok(recovered)
+        let mut events = decide(
+            Some(&state),
+            &Command::Pause {
+                reason: Some("interrupted".into()),
+            },
+        )?;
+        if state.autonomy >= 2 {
+            events.push(MissionEvent::MissionResumed);
+        }
+        let recovered = self
+            .commit_events(state, events, "kernel", None)
+            .map_err(|e| e.to_string())?;
+        Ok(recovered.status == STATUS_RUNNING)
     }
 
     pub fn state(&self, id: &str) -> Result<MissionState, String> {
@@ -529,37 +542,6 @@ fn detail_value(state: &MissionState) -> Result<Value, String> {
         );
     }
     Ok(value)
-}
-
-/// Run crash recovery once per data dir per process.
-pub fn ensure_recovered(forge: &Arc<Forge>) -> Result<(), String> {
-    static SEEN: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
-    let key = forge.data_dir.clone();
-    if SEEN.lock().unwrap().contains(&key) {
-        return Ok(());
-    }
-    MissionService::new(forge).recover_running()?;
-    SEEN.lock().unwrap().insert(key);
-    Ok(())
-}
-
-/// Returns the current states of all running missions (used by runtimes to
-/// re-schedule queued attempts after recovery).
-pub fn running_states(forge: &Arc<Forge>) -> Result<Vec<MissionState>, String> {
-    let svc = MissionService::new(forge);
-    let mut out = Vec::new();
-    for row in forge
-        .storage
-        .mission_list(None, 1000)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .filter(|r| r.status == STATUS_RUNNING)
-    {
-        if let Ok(state) = svc.state(&row.id) {
-            out.push(state);
-        }
-    }
-    Ok(out)
 }
 
 pub fn mission_summary(row: &MissionRow) -> Value {

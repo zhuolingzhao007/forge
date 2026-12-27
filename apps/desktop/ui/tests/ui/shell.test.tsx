@@ -160,6 +160,31 @@ describe("App shell and navigation", () => {
 });
 
 describe("Settings dialog", () => {
+  test("Fabric captures the selected project and forks the new snapshot", async () => {
+    const project = { id: "selected", name: "Demo", root: "/tmp/demo" };
+    const snapshot = { id: "snap-1", project_id: project.id, root_tree: "tree-1", source: "full", created_at: 1 };
+    const layer = { id: "layer-1", base_snapshot: snapshot.id, status: "active", revision: 1 };
+    let captured = false;
+    const { app, mock } = await openShell({
+      "/fabric/capture": () => {
+        captured = true;
+        return { snapshot };
+      },
+      "/fabric/snapshots": () => ({ snapshots: captured ? [snapshot] : [] }),
+      "/fabric/layer/fork": { layer },
+      "/fabric/layer/diff": { layer, diff: { fingerprint: "forked", changes: [] } },
+    }, { projects: [{ id: "other", name: "Other", root: "/tmp/other" }, project], settings: { projectId: project.id } });
+    await app.press("id:settings-open");
+    await app.press("id:settings-tab-fabric");
+    await waitText(app, "还没有快照");
+    await app.press("id:fabric-capture");
+    await waitText(app, "tree tree-1");
+    expect(mock.last("/fabric/capture")!.body).toEqual({ project_id: project.id });
+    await app.press("id:fabric-fork");
+    await waitText(app, "fingerprint forked");
+    expect(mock.last("/fabric/layer/fork")!.body.snapshot_id).toBe(snapshot.id);
+  });
+
   test("Fabric uses the selected layer for both the displayed diff and the write", async () => {
     const layers = ["a", "b"].map((id) => ({ id, base_snapshot: "base", status: "active", revision: 1 }));
     const diff = (index: number) => ({ layer: layers[index], diff: { fingerprint: layers[index].id, changes: [] } });

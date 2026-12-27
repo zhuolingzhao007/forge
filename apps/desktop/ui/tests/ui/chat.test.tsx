@@ -60,6 +60,7 @@ async function openPendingQuestion(question: Record<string, unknown>) {
       "/live": () => ({
         runs: {
           "run-1": {
+            revision: 7,
             running: true,
             status: "正在调用模型",
             text: "",
@@ -93,6 +94,59 @@ async function openPendingQuestion(question: Record<string, unknown>) {
 }
 
 describe("Chat composer interaction dock", () => {
+  test("shows the answer committed as a task is reopened", async () => {
+    let committed = false;
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], runs: [RUN_ROW] },
+      routes: {
+        "/live": () => {
+          committed = true;
+          return { runs: { "run-1": { running: false } } };
+        },
+        "/events": () => committed
+          ? { ...RUN_DETAIL, run: { ...RUN_DETAIL.run, status: "completed" }, transcript: "刚保存的回答" }
+          : RUN_DETAIL,
+      },
+    });
+    const app = await openForge(mock);
+    await app.waitFor("id:task-open-thread-1");
+    await app.press("id:task-open-thread-1");
+    await waitText(app, "刚保存的回答");
+  });
+
+  test("polls only active runs, keeps unchanged snapshots and checks missing runs against history", async () => {
+    const { app, mock } = await openPendingQuestion({ id: "uq-1", question: "你喜欢哪种方案？", options: ["A", "B"] });
+    mock.set("/live", { runs: {}, unchanged: { "run-1": 600 } });
+    await app.waitUntil(() => mock.last("/live")?.body.since?.["run-1"] === 7);
+    expect(mock.last("/live")!.body.runIds).toEqual(["run-1"]);
+    expect(mock.count("/events")).toBe(1);
+    expect(app.shows("id:question-option-A")).toBe(true);
+    mock.set("/events", { ...RUN_DETAIL, run: { ...RUN_DETAIL.run, status: "completed" } });
+    mock.set("/live", { runs: {} });
+    await app.waitUntil(() => mock.count("/events") === 2);
+    await app.waitUntil(() => !app.shows("id:question-option-A"));
+  });
+
+  test("handles a failed save independently of the status text", async () => {
+    const { app, mock } = await openPendingQuestion({ id: "uq-1", question: "你喜欢哪种方案？", options: ["A", "B"] });
+    mock.set("/live", {
+      runs: { "run-1": { running: false, saveFailed: true, status: "failed", error: "disk busy", text: "待保存内容", tools: [] } },
+    });
+    await app.waitUntil(() => mock.count("/bootstrap") === 2);
+    expect(mock.last("/bootstrap")!.body).toEqual({ listsOnly: true });
+    await waitText(app, "disk busy");
+    await waitText(app, "待保存内容");
+    expect(mock.count("/events")).toBe(1);
+    await app.press("id:new-task");
+    await app.press("id:task-open-thread-1");
+    await waitText(app, "待保存内容");
+    expect(mock.last("/live")!.body).toEqual({ runIds: ["run-1"] });
+    mock.set("/events", { ...RUN_DETAIL, run: { ...RUN_DETAIL.run, status: "completed" }, transcript: "已恢复内容" });
+    await app.press("id:task-open-thread-1");
+    await waitText(app, "已恢复内容");
+    expect(textIncludes(app, "disk busy")).toBe(false);
+  });
+
   test("switching projects clears the chat and reopening history follows the task project", async () => {
     const project = { id: "proj-2", name: "Other", root: "/tmp/other" };
     const mock = createForgeMock({

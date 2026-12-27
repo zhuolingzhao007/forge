@@ -1,37 +1,42 @@
 use super::*;
 use forge_knowledge::MemoryBriefOptions;
 
+pub(crate) struct ChatInput {
+    pub project_id: String,
+    pub thread_id: String,
+    pub session_id: String,
+    pub workspace: PathBuf,
+    pub prompt: String,
+    pub model_prompt: String,
+    pub model: Option<(String, String)>,
+    pub restore: bool,
+    pub images: Vec<PromptImage>,
+    pub attachment_meta: Vec<Value>,
+    pub context_mode: bool,
+    pub thinking_level: String,
+    pub approval_policy: String,
+    pub agent: Option<forge_domain::AgentRevision>,
+    pub selected_skills: Vec<String>,
+}
+
 pub(crate) async fn run_agent_background(
-    data_dir: PathBuf,
-    project_id: String,
-    run_id: String,
-    thread_id: String,
-    session_id: String,
-    workspace: PathBuf,
-    prompt: String,
-    model_prompt: String,
-    model: Option<(String, String)>,
-    restore: bool,
-    images: Vec<PromptImage>,
-    attachment_meta: Vec<Value>,
-    context_mode: bool,
-    thinking_level: String,
-    approval_policy: String,
-    agent: Option<forge_domain::AgentRevision>,
-    selected_skills: Vec<String>,
-    mut lease_guard: forge_application::RunLeaseGuard,
-    mut session_lease: crate::services::agent_session::SessionLease,
+    forge: Arc<Forge>,
+    execution: forge_application::RunExecution,
+    input: ChatInput,
+    session_lease: std::fs::File,
 ) {
+    let ChatInput {
+        project_id, thread_id, session_id, workspace, prompt, model_prompt, model, restore,
+        images, attachment_meta, context_mode, thinking_level, approval_policy, agent, selected_skills,
+    } = input;
+    let data_dir = forge.data_dir.clone();
+    let run_id = execution.run_id().to_string();
     let requested_model = model.clone();
     let agent_id_value = agent.as_ref().map(|r| r.agent_id.to_string());
     let selected_skills_payload = selected_skills.clone();
-    let generation = lease_guard.generation();
-    let owner = lease_guard.owner().to_string();
     let mut used_skills: Vec<String> = Vec::new();
     let mut registered_gateway: Option<Arc<ToolGateway>> = None;
     let result: Result<RunStatus, String> = async {
-        let forge = forge_for(&data_dir)?;
-        let recovery = forge.recovery();
         let policy = match approval_policy.as_str() {
             "readonly" => WritePolicy::Deny,
             "ask" => WritePolicy::Ask(Arc::new(UiApprovalGate {
@@ -59,7 +64,7 @@ pub(crate) async fn run_agent_background(
         tool_router()
             .register(&session_id, gateway.clone())
             .map_err(|e| e.to_string())?;
-        registered_gateway = Some(gateway);
+        registered_gateway = Some(gateway.clone());
         let invocation_id = format!("invocation-{run_id}");
         let registry = skills::load_registry_for_project(&data_dir, Some(project_id.as_str())).unwrap_or_default();
         const BASE_INSTRUCTIONS: &str = "You are Forge's coding agent. Read files before editing; read_file returns a `[metadata]` JSON line whose `sha256` field (BLAKE3, whole file) must be passed verbatim as expected_hash to edit_file/write_file. Never compute hashes externally. Never modify source files through run_command (no python/sed heredocs, redirection or tee): always use edit_file/write_file so write scope, conflict checks and the edit journal apply. Stay inside the workspace. Be efficient: search first and read only relevant line ranges with read_file offset/limit; implement the change and run tests instead of reading unrelated files. For multi-step tasks or changes touching multiple files, call submit_plan first with a concise plan; the user approves or rejects it before you edit, so wait for the result and revise on rejection. Whenever you need to ask the user anything (a clarification, a choice, or confirmation), you MUST call the ask_user tool with a concise question and 2-6 short options — never ask the user in plain text and end your turn; ask_user blocks until the user answers. Do not stop until the requested task is complete. If external tools or resources are needed, discover configured MCP servers with mcp_list_tools / mcp_list_resources, then use mcp_call / mcp_read_resource. Keep answers concise.";
@@ -174,23 +179,11 @@ pub(crate) async fn run_agent_background(
             l.model = model_label.clone();
             l.status = if model_label.is_empty() { "正在调用模型".into() } else { format!("正在调用模型 {model_label}") };
         });
-        if let Err(err) = recovery.checkpoint_fenced(
-            &run_id,
-            &owner,
-            generation,
-            "session_created",
-            None,
-            Some(&session_id),
-            None,
-            &json!({"restore": restore, "source": "desktop"}),
-        ) {
-            eprintln!("[forge] checkpoint failed: {err}");
-        }
-
-        let loop_state: std::sync::Mutex<(RunStatus, Option<String>)> =
-            std::sync::Mutex::new((RunStatus::Completed, None));
-        let last_heartbeat = std::sync::Mutex::new(std::time::Instant::now());
-        let last_lease_ok = std::sync::Mutex::new(std::time::Instant::now());
+        execution.checkpoint("session_created", &json!({"restore": restore, "source": "desktop"}))
+            .map_err(|err| err.to_string())?;
+        let mut heartbeat = execution.heartbeat();
+        let mut aborted = false;
+        let mut cancelled = false;
         let run_result = crate::services::agent_session::run_prompt_session(
             &data_dir,
             spec,
@@ -282,22 +275,8 @@ pub(crate) async fn run_agent_background(
                             }
                             l.status = "模型正在处理…".into();
                         });
-                        if matches!(
-                            name.as_str(),
-                            "write_file" | "edit_file" | "replace_symbol_body" | "run_command"
-                        ) {
-                            if let Err(err) = recovery.checkpoint_fenced(
-                                &run_id,
-                                &owner,
-                                generation,
-                                "tool_finished",
-                                None,
-                                Some(&session_id),
-                                None,
-                                &json!({"tool": name, "tool_call_id": id, "is_error": !ok}),
-                            ) {
-                                eprintln!("[forge] checkpoint failed: {err}");
-                            }
+                        if let Err(err) = execution.tool_finished(&name, &id, !ok) {
+                            return LoopControl::Fail(err.to_string());
                         }
                     }
                     "agent.retryStart" => {
@@ -334,6 +313,7 @@ pub(crate) async fn run_agent_background(
                         });
                     }
                     "agent.compactionEnd" => {
+                        gateway.clear_read_ledger(&session_id);
                         let reason = event_field(params, "reason").to_string();
                         let aborted = params.get("aborted").and_then(|v| v.as_bool()).unwrap_or(false);
                         let error = params
@@ -367,104 +347,32 @@ pub(crate) async fn run_agent_background(
                         record_usage_span(&forge.storage, &run_id, None, params);
                     }
                     "agent.completed" => {
-                        if let Err(err) = recovery.checkpoint_fenced(
-                            &run_id,
-                            &owner,
-                            generation,
-                            "agent_completed",
-                            None,
-                            Some(&session_id),
-                            None,
-                            &json!({"source": "desktop"}),
-                        ) {
-                            eprintln!("[forge] checkpoint failed: {err}");
+                        if let Err(err) = execution.checkpoint("agent_completed", &json!({"source": "desktop"})) {
+                            return LoopControl::Fail(err.to_string());
                         }
-                        return LoopControl::Break;
                     }
                     "agent.aborted" => {
-                        if let Ok(mut state) = loop_state.lock() {
-                            state.0 = RunStatus::Cancelled;
-                        }
-                        return LoopControl::Break;
-                    }
-                    "agent.failed" => {
-                        if let Ok(mut state) = loop_state.lock() {
-                            state.0 = RunStatus::Failed;
-                            state.1 = Some(event_field(params, "error").to_string());
-                        }
+                        aborted = true;
                         return LoopControl::Break;
                     }
                     _ => {}
                 }
                 LoopControl::Continue
             },
-            |_state| {
+            |_| {
                 use crate::services::agent_session::LoopControl;
                 if is_cancelled(&run_id) {
-                    if let Ok(mut state) = loop_state.lock() {
-                        state.0 = RunStatus::Cancelled;
-                    }
-                    return Some(LoopControl::Fail("__cancelled__".into()));
+                    cancelled = true;
+                    return Some(LoopControl::Fail("已取消".into()));
                 }
-                let mut hb = last_heartbeat.lock().unwrap();
-                if hb.elapsed() >= Duration::from_secs(5) {
-                    match recovery.renew_lease(&run_id, &owner, generation, 30_000) {
-                        Ok(true) => {
-                            if let Ok(mut ok) = last_lease_ok.lock() {
-                                *ok = std::time::Instant::now();
-                            }
-                        }
-                        Ok(false) => {
-                            if let Ok(mut state) = loop_state.lock() {
-                                state.0 = RunStatus::Failed;
-                                state.1 = Some("租约丢失，已停止执行".into());
-                            }
-                            return Some(LoopControl::Fail("__lease_lost__".into()));
-                        }
-                        Err(err) => {
-                            eprintln!("[forge] lease renewal failed for run {run_id}: {err}");
-                            let expired = last_lease_ok
-                                .lock()
-                                .map(|ok| ok.elapsed() >= Duration::from_millis(30_000))
-                                .unwrap_or(true);
-                            if expired {
-                                if let Ok(mut state) = loop_state.lock() {
-                                    state.0 = RunStatus::Failed;
-                                    state.1 = Some("租约续期失败且已过期，已停止执行".into());
-                                }
-                                return Some(LoopControl::Fail("__lease_lost__".into()));
-                            }
-                        }
-                    }
-                    *hb = std::time::Instant::now();
-                }
-                None
+                heartbeat().err().map(|err| LoopControl::Fail(err.to_string()))
             },
         )
         .await;
-        let (mut outcome, mut error_msg) = loop_state
-            .into_inner()
-            .unwrap_or((RunStatus::Failed, Some("loop state poisoned".into())));
-        match run_result {
-            Ok(_) => {}
-            Err(err) if err == "__cancelled__" => {
-                outcome = RunStatus::Cancelled;
-            }
-            Err(err) if err == "__lease_lost__" => {
-                outcome = RunStatus::Failed;
-                if error_msg.is_none() {
-                    error_msg = Some("租约丢失，已停止执行".into());
-                }
-            }
-            Err(err) => {
-                error_msg = Some(err);
-                outcome = RunStatus::Failed;
-            }
+        if cancelled || aborted {
+            return Ok(RunStatus::Cancelled);
         }
-        if let Some(err) = &error_msg {
-            update_live(&run_id, |l| l.error = Some(err.clone()));
-        }
-        Ok(outcome)
+        run_result.map(|_| RunStatus::Completed)
     }
     .await;
 
@@ -488,40 +396,25 @@ pub(crate) async fn run_agent_background(
         Ok(other) => other.as_str().to_string(),
         Err(err) => format!("失败: {err}"),
     };
-    let (snapshot_text, snapshot_segments, snapshot_usage, snapshot_model, snapshot_context_usage, snapshot_error) = live_map()
+    let snapshot = live_map()
         .lock()
-        .ok()
-        .and_then(|map| map.get(&run_id).cloned())
-        .map(|l| {
-            let segments = l.segments_json();
-            (l.text, segments, l.usage, l.model, l.context_usage, l.error.or_else(|| result.as_ref().err().cloned()))
-        })
-        .unwrap_or_else(|| {
-            (
-                String::new(),
-                Vec::new(),
-                TokenUsage::default(),
-                String::new(),
-                None,
-                result.as_ref().err().cloned(),
-            )
-        });
-    let duration_ms = live_map()
-        .lock()
-        .ok()
-        .and_then(|map| map.get(&run_id).map(|l| (now_ms() - l.started_at).max(0)))
-        .unwrap_or(0);
-
+        .unwrap_or_else(|err| err.into_inner())
+        .get(&run_id)
+        .cloned();
+    let Some(snapshot) = snapshot else {
+        // The user deleted this task during cancellation.
+        return;
+    };
     let payload = json!({
-        "text": snapshot_text,
-        "segments": snapshot_segments,
+        "text": snapshot.text,
+        "segments": snapshot.segments_json(),
         "sessionId": session_id,
         "threadId": thread_id,
-        "model": snapshot_model,
-        "usage": usage_json(&snapshot_usage),
-        "contextUsage": snapshot_context_usage,
-        "durationMs": duration_ms,
-        "error": snapshot_error,
+        "model": snapshot.model,
+        "usage": usage_json(&snapshot.usage),
+        "contextUsage": snapshot.context_usage,
+        "durationMs": (now_ms() - snapshot.started_at).max(0),
+        "error": snapshot.error.as_ref().or_else(|| result.as_ref().err()),
         "attachments": attachment_meta,
         "approvalPolicy": approval_policy,
         "thinkingLevel": thinking_level,
@@ -530,77 +423,37 @@ pub(crate) async fn run_agent_background(
         "agentId": agent_id_value,
         "modelRef": requested_model.map(|(provider, id)| json!({"provider": provider, "id": id})),
     });
-    let forge = forge_for(&data_dir);
-    let commit_result: Result<(), String> = match &forge {
-        Ok(forge) => {
-            let run_payload = json!({"status": final_status.as_str()});
-            let finish_payload = json!({"source": "desktop"});
-            let mut attempt = 0;
-            loop {
-                match forge.recovery().commit_completion_fenced(
-                    &run_id,
-                    &owner,
-                    generation,
-                    final_status.as_str(),
-                    final_status.as_str(),
-                    &payload,
-                    &run_payload,
-                    &finish_payload,
-                ) {
-                    Ok(()) => break Ok(()),
-                    Err(err)
-                        if attempt < 2
-                            && matches!(err, forge_domain::ForgeError::Storage(_)) =>
-                    {
-                        attempt += 1;
-                        std::thread::sleep(Duration::from_millis(100));
-                    }
-                    Err(err) => break Err(err.to_string()),
-                }
-            }
-        }
-        Err(err) => Err(err.clone()),
-    };
-
-    match &commit_result {
-        Ok(()) => {
-            update_live(&run_id, |l| {
-                l.running = false;
-                l.status = status_label.clone();
-                l.finished_at = Some(now_ms());
-                l.pending_approval = None;
-                l.pending_question = None;
-                l.pending_plan = None;
-                if let Err(err) = &result {
-                    l.error = Some(err.clone());
-                    l.text.push_str(&format!("\n错误: {err}"));
-                }
-            });
-            if let Ok(forge) = &forge {
-                let _ = forge.knowledge().complete_evolution(&run_id);
-                if let Err(err) = forge.observe_run_facts(&run_id) {
-                    eprintln!("[forge] observation collection unavailable for {run_id}: {err}");
-                }
-                crate::evolution_auto::schedule_auto_draft();
-            }
-        }
-        Err(err) => {
+    let commit_result = execution.complete(final_status, &payload, "desktop").await;
+    update_live(&run_id, |live| {
+        live.running = false;
+        live.finished_at = Some(now_ms());
+        live.pending_approval = None;
+        live.pending_question = None;
+        live.pending_plan = None;
+        if let Err(err) = &commit_result {
             let save_error = format!("结果保存失败: {err}");
-            update_live(&run_id, |l| {
-                l.running = false;
-                l.status = "保存失败（待恢复）".to_string();
-                l.finished_at = Some(now_ms());
-                l.pending_approval = None;
-                l.pending_question = None;
-                l.pending_plan = None;
-                l.error = Some(match &result {
-                    Err(model_err) => format!("{model_err}; {save_error}"),
-                    Ok(_) => save_error,
-                });
+            live.save_failed = true;
+            live.status = "保存失败（待恢复）".to_string();
+            live.error = Some(match &result {
+                Err(model_err) => format!("{model_err}; {save_error}"),
+                Ok(_) => save_error,
             });
-            eprintln!("[forge] failed to commit completion for {run_id}: {err}");
+        } else {
+            live.status = status_label;
+            if let Err(err) = &result {
+                live.error = Some(err.clone());
+                live.text.push_str(&format!("\n错误: {err}"));
+            }
         }
+    });
+    drop(session_lease);
+    if let Err(err) = commit_result {
+        eprintln!("[forge] failed to commit completion for {run_id}: {err}");
+        return;
     }
-    lease_guard.release();
-    session_lease.release();
+    let _ = forge.knowledge().complete_evolution(&run_id);
+    if let Err(err) = forge.observe_run_facts(&run_id) {
+        eprintln!("[forge] observation collection unavailable for {run_id}: {err}");
+    }
+    crate::evolution_auto::schedule_auto_draft(&forge);
 }

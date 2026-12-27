@@ -237,6 +237,38 @@
     }
 
     #[test]
+    fn live_poll_filters_snapshots_and_repeats_terminal_frames() {
+        let id = "live-poll-test";
+        insert_live_run(id, "sid".into(), "thread".into(), "running");
+        let poll = |body: Value| -> Value {
+            serde_json::from_str(&handle("/live", &body.to_string()).unwrap()).unwrap()
+        };
+        let initial = poll(json!({}));
+        let revision = &initial["runs"][id]["revision"];
+        assert!(revision.is_number());
+        assert_eq!(poll(json!({"runIds": []}))["runs"], json!({}));
+        let query = json!({"runIds": [id, "missing"], "since": {(id): revision}});
+        let idle = poll(query.clone());
+        assert_eq!(idle["runs"], json!({}));
+        assert!(idle["unchanged"][id].is_number());
+        assert!(idle["unchanged"].get("missing").is_none());
+
+        update_live(id, |run| run.push_text("result"));
+        let changed = poll(query.clone());
+        assert_eq!(changed["runs"][id]["text"], "result");
+        update_live(id, |run| {
+            run.running = false;
+            run.save_failed = true;
+        });
+        let mut retry = query.clone();
+        retry["since"][id] = poll(query)["runs"][id]["revision"].clone();
+        let finished = poll(retry);
+        assert_eq!(finished["runs"][id]["saveFailed"], true);
+        live_map().lock().unwrap().remove(id);
+        assert!(handle("/live", r#"{"runIds":[false]}"#).is_err());
+    }
+
+    #[test]
     fn live_run_segments_keep_chronological_order() {
         let mut live = LiveRun::new("session-1".into(), "thread-1".into());
         live.push_text("first ");

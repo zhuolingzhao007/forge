@@ -212,7 +212,7 @@ pub struct RunLeaseGuard {
 }
 
 impl RunLeaseGuard {
-    fn new(storage: Arc<Storage>, run_id: String, owner: String, generation: u64) -> Self {
+    pub(crate) fn new(storage: Arc<Storage>, run_id: String, owner: String, generation: u64) -> Self {
         Self {
             storage,
             run_id,

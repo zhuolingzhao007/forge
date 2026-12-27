@@ -10,5 +10,5 @@ description: Implement a scoped change with safe edit and verification practice.
 5. Validate external input once at the boundary and parse it into a typed value; model the domain so invalid states cannot be represented, then trust the types inside.
 6. Work in small verifiable units: run the narrowest check that proves each unit before moving on.
 7. Tests assert observable behavior, not internals. Write the failing regression test first when it is cheap.
-8. Prove it works: run the real thing (tests, CLI, app, inspect the diff and real output), not a proxy. After edits, run the smallest meaningful verification (forge verify or declared test command).
+8. Prove it works: run the real thing (tests, CLI, app, inspect the diff and real output), not a proxy. After edits, run the smallest declared project check that covers the change.
 9. Report what was verified and what was not.

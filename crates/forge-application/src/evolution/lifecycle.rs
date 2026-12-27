@@ -80,7 +80,7 @@ impl EvolutionService {
         if validated {
             if proposal.status == "awaiting_approval" && approver_missing {
                 return Err(ForgeError::InvalidInput(
-                    "promotion requires explicit approval (--approved-by NAME)".into(),
+                    "promotion requires an explicit approver".into(),
                 ));
             }
         } else {
@@ -97,7 +97,7 @@ impl EvolutionService {
             }
             if approver_missing {
                 return Err(ForgeError::InvalidInput(
-                    "promotion requires explicit approval (--approved-by NAME)".into(),
+                    "promotion requires an explicit approver".into(),
                 ));
             }
         }

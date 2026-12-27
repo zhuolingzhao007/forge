@@ -48,6 +48,24 @@ export function createFabric(core: ProjectContext) {
     }
   };
 
+  const captureSnapshot = async () => {
+    const projectId = core.project()?.id;
+    if (!projectId || fabricBusy()) return;
+    fabricBusy.set(true);
+    try {
+      const { snapshot }: { snapshot: FabricSnapshot } = await api("/fabric/capture", { project_id: projectId });
+      if (core.project()?.id !== projectId) return;
+      const skipped = (snapshot.metadata?.skipped_large?.length || 0)
+        + (snapshot.metadata?.skipped_unreadable?.length || 0) + (snapshot.metadata?.skipped_non_utf8 || 0);
+      core.setNotice("已抓取快照 " + snapshot.id.slice(0, 8) + (skipped ? "，跳过 " + skipped + " 个文件" : ""));
+      await loadFabric();
+    } catch (err) {
+      if (core.project()?.id === projectId) core.setNotice("抓取快照失败: " + String(err));
+    } finally {
+      fabricBusy.set(false);
+    }
+  };
+
   const selectLayer = async (layerId: string) => {
     const seq = ++diffSeq;
     layerDiff.set(null);
@@ -111,7 +129,7 @@ export function createFabric(core: ProjectContext) {
 
   return {
     snapshots, layers, selectedLayerId, layerDiff, fabricBusy,
-    resetFabric, loadFabric, forkLayer, selectLayer, writeLayerFile, materializeLayer,
+    resetFabric, loadFabric, captureSnapshot, forkLayer, selectLayer, writeLayerFile, materializeLayer,
   };
 }
 

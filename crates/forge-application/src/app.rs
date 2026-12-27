@@ -217,16 +217,15 @@ pub struct RunService {
 }
 
 impl RunService {
-    pub fn create_run(
-        &self,
+    pub(crate) fn new_run(
         project_id: &ProjectId,
         request: &str,
         strategy: ExecutionStrategy,
         risk: RiskLevel,
         base_revision: Option<String>,
-    ) -> Result<Run, ForgeError> {
+    ) -> Run {
         let now = now_millis();
-        let run = Run {
+        Run {
             id: RunId::new(),
             project_id: project_id.clone(),
             request: request.to_string(),
@@ -237,19 +236,32 @@ impl RunService {
             plan_revision: 0,
             created_at: now,
             updated_at: now,
-        };
+        }
+    }
+
+    pub fn create_run(
+        &self,
+        project_id: &ProjectId,
+        request: &str,
+        strategy: ExecutionStrategy,
+        risk: RiskLevel,
+        base_revision: Option<String>,
+    ) -> Result<Run, ForgeError> {
+        let run = Self::new_run(project_id, request, strategy, risk, base_revision);
         let payload = serde_json::json!({"strategy": run.strategy.as_str()}).to_string();
         self.storage.insert_run_with_event(&run, &payload)?;
         Ok(run)
     }
 
     pub fn transition(&self, run: &mut Run, status: RunStatus) -> Result<(), ForgeError> {
-        run.status = status;
-        run.updated_at = now_millis();
+        let mut next = run.clone();
+        next.status = status;
+        next.updated_at = now_millis();
         let event_type = format!("run.{}", status.as_str());
         let payload = serde_json::json!({"status": status.as_str()}).to_string();
         self.storage
-            .transition_run_with_event(run, &event_type, &payload)?;
+            .transition_run_with_event(&next, &event_type, &payload)?;
+        *run = next;
         Ok(())
     }
 

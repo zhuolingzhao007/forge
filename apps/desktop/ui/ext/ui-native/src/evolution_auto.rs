@@ -18,7 +18,8 @@ fn model_from_settings(data_dir: &Path) -> Option<(String, String)> {
         .map(|(p, m)| (p.to_string(), m.to_string()))
 }
 
-fn run_one_cycle(forge: &Arc<Forge>, data_dir: &Path) {
+fn run_one_cycle(forge: &Forge) {
+    let data_dir = &forge.data_dir;
     let settings = load_ui_settings(data_dir);
     if !settings.auto_evolve.unwrap_or(true) {
         return;
@@ -75,25 +76,22 @@ fn run_one_cycle(forge: &Arc<Forge>, data_dir: &Path) {
     }
 }
 
-fn sender() -> &'static Sender<()> {
-    static TX: OnceLock<Sender<()>> = OnceLock::new();
+fn sender() -> &'static Sender<Arc<Forge>> {
+    static TX: OnceLock<Sender<Arc<Forge>>> = OnceLock::new();
     TX.get_or_init(|| {
-        let (tx, rx) = channel::<()>();
+        let (tx, rx) = channel::<Arc<Forge>>();
         std::thread::Builder::new()
             .name("forge-evolution-drafter".into())
             .spawn(move || {
-                while rx.recv().is_ok() {
-                    // Coalesce all triggers queued while a cycle ran.
-                    while rx.try_recv().is_ok() {}
-                    let data_dir = default_data_dir();
-                    let forge = match forge_for(&data_dir) {
-                        Ok(f) => f,
-                        Err(err) => {
-                            eprintln!("[evolve] background drafter forge unavailable: {err}");
-                            continue;
-                        }
-                    };
-                    run_one_cycle(&forge, &data_dir);
+                while let Ok(first) = rx.recv() {
+                    // Coalesce by store, keeping each completion in its originating data directory.
+                    let mut pending = std::collections::HashMap::new();
+                    for forge in std::iter::once(first).chain(rx.try_iter()) {
+                        pending.insert(forge.data_dir.clone(), forge);
+                    }
+                    for forge in pending.into_values() {
+                        run_one_cycle(&forge);
+                    }
                 }
             })
             .expect("spawn evolution auto drafter thread");
@@ -103,6 +101,6 @@ fn sender() -> &'static Sender<()> {
 
 /// Enqueue a non-blocking request for LLM-assisted proposal drafting.
 /// Runs are coalesced so bursts of task completions share one LLM call.
-pub(crate) fn schedule_auto_draft() {
-    let _ = sender().send(());
+pub(crate) fn schedule_auto_draft(forge: &Arc<Forge>) {
+    let _ = sender().send(forge.clone());
 }

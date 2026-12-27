@@ -44,6 +44,39 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                 .map_err(|e| e.to_string())?;
             Ok(json!({"candidate": candidate}).to_string())
         }
+        "/lab/candidate/build" => {
+            let id = str_param(params, "candidate_id").ok_or("missing candidate_id")?.to_string();
+            let lab = forge.lab();
+            let job_id = crate::evolution_eval::start_job("lab_build", "", move |log| async move {
+                let _guard = crate::evolution_code::code_build_lock().lock().await;
+                let candidate = lab.get_candidate(&id).map_err(|e| e.to_string())?;
+                if Path::new(&candidate.slot_path) != lab.data_dir().join("lab/slots").join(&id) {
+                    return Err("该候选由进化中心管理，请从对应提案构建与评测".into());
+                }
+                if !matches!(candidate.status.as_str(), "created" | "materialized" | "failed" | "built") {
+                    return Err("该候选已结束".into());
+                }
+                if candidate.status != "built" || candidate.manifest["desktop_ui_build"]["success"] != true {
+                    log("正在隔离工作区构建桌面应用…");
+                    lab.materialize_candidate(&id).map_err(|e| e.to_string())?;
+                    let built = lab.build_candidate_desktop_ui(&id).await.map_err(|e| e.to_string())?;
+                    if built.status != "built" {
+                        let build = &built.manifest["desktop_ui_build"];
+                        return Err(build["error"].as_str().or_else(|| build["stderr_tail"].as_str())
+                            .filter(|s| !s.is_empty()).unwrap_or("桌面构建失败").into());
+                    }
+                }
+                log("正在校验并打包桌面产物…");
+                let bundle = lab.create_runtime_bundle(
+                    &id,
+                    forge_application::evolution::CODE_PATCH_TARGET_ID,
+                    &format!("桌面候选 {}", id.chars().take(8).collect::<String>()),
+                    env!("CARGO_PKG_VERSION"),
+                ).map_err(|e| e.to_string())?;
+                Ok(json!({"bundleId": bundle.id}))
+            })?;
+            Ok(json!({"jobId": job_id}).to_string())
+        }
         "/lab/releases" => {
             let target = str_param(params, "target");
             let bundles = forge

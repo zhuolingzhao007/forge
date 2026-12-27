@@ -247,7 +247,7 @@ mod tests {
             revision: 1,
             label: "candidate-1".into(),
             version: "0.1.0".into(),
-            manifest: json!({"binary": "/tmp/slot/target/debug/forge"}),
+            manifest: json!({"desktop_ui": {"built": true}}),
             manifest_hash: "hash".into(),
             status: "candidate".into(),
             created_at: now,

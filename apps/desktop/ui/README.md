@@ -1,75 +1,18 @@
-# Forge desktop UI (macOS only)
+# Forge desktop UI (macOS)
 
-This NSH app targets the macOS native host (`nsh run .`). There is no web target: the native bridge
-(`ext/ui-native`) links Rust crates such as tokio and SQLite that do not compile to wasm, so the
-`--target web` examples below are template documentation and are not used for Forge.
-
-A TSX app extended with Rust. `App.tsx` is the app (split it into modules under `src/` as it grows), and its Rust lives
-in `ext/`: `ext/ui-native` is an [nshm](https://nsh.dev/docs/nshm) of the app's own, listed in `nsh.json` `"dependencies"` by
-path, whose `#[native_module("ui-native")]` exports a component (`Badge`), a module (`Format`) and a class
-(`Counter`) that `App.tsx` imports from `ui-native`.
-
-```text
-App.tsx              the entry
-src/                 the app's TSX modules
-ext/                 the app's Rust: one nshm crate per directory
-└── ui-native/
-    ├── Cargo.toml
-    └── src/lib.rs
-nsh.json             "dependencies": { "ui-native": { "path": "ext/ui-native" } }
-```
-
-Add another crate with `cargo new --lib ext/<name>` and `nsh add --path ext/<name>`.
+Build the Pi runtime from the repository root using the [setup instructions](../../../README.md#build--test). Run these commands in `apps/desktop/ui`.
 
 ```sh
-nsh run                      # this machine's backend; --target ios, android, web, macos, linux, windows or gpui
-nsh check                    # type checks App.tsx against the declarations generated from it
-nsh test                     # App.test.tsx, headless (cargo test in ext/<crate> for the Rust); --target to run it on a platform
-nsh package --target web     # or ios, android, macos, linux, windows
+nsh check
+nsh test
+nsh run .
 ```
 
-`nsh` describes the crate's exports with a small program of the crate and builds the app's hosts with it linked in.
-TSX edits are hot updates; Rust edits rebuild while the app keeps running and are applied in place (do not restart the host for code changes; `scripts/restart-ui.sh --force` is only for a stuck host). The first build writes the crate's TypeScript declarations into
-`.nsh/types/ui-native.d.ts`, doc comments included.
+`App.tsx` registers pages. `src/store.ts` composes feature state from `src/state/`. `src/api.ts` sends JSON through `ForgeApi.request` to the Rust bridge in `ext/ui-native/src/lib.rs`. The bridge is a path dependency in `nsh.json`. NSH generates declarations in `.nsh/types` and builds the native module separately from the root Cargo workspace.
 
-A function or a member runs the way its Rust signature says: one that is not `async` runs inside the TSX call and
-returns its value (`Format.times(2)`, `counter.count`); an `async fn` returns a Promise and runs as a task with NSH's
-services; a module function taking `cx: &mut ModuleCx` reaches the platform in order with the UI and returns a Promise.
-Register more in `ext/ui-native/src/lib.rs` with `registry.register::<…>()` (components), `registry.module::<…>()` and
-`registry.class::<…>()`.
-
-The `nsh` commands build the app's hosts with the nshm linked in, from the NSH crates its `Cargo.toml` depends on: crates.io's at the version of the
-`nsh` you run (keep the `nsh-*` dependencies at that version when you upgrade `nsh`), or an NSH checkout's by path.
-
-## A title bar of your own
-
-The window keeps the system's title bar. To draw your own in its place (the window's background up to its top edge,
-your controls beside the window's), hide the system's and lay out a `TitleBar` row at the top: it moves the window
-and keeps its content clear of the window controls where it meets them, so a bar over each pane of a split view only
-steps aside on the pane at the window's edge.
-
-```tsx
-import { mount, Text, View } from "nsh";
-import { TitleBar } from "nsh/base";
-import { Window } from "nsh/desktop";
-
-mount(() => (
-  <Window id="main" titleBar={{ style: "hidden" }}>
-    <View class="flex-1">
-      <TitleBar class="h-11 border-b border-border">
-        <Text class="px-3 font-semibold">ui</Text>
-      </TitleBar>
-    </View>
-  </Window>
-));
-```
-
-Its own padding goes on a view inside it; see [TitleBar](https://nsh.dev/elements/title-bar).
-
-NSH-generated files stay in `.nsh/`: runner sources in `.nsh/rust/` and default packages in `.nsh/out/`.
-Cargo keeps its normal `target/` directory and respects your existing `CARGO_TARGET_DIR`.
-
-Use the cached Cargo fork (`~/.cargo/bin/cargo`) in PATH for fast shared builds: `PATH="$HOME/.cargo/bin:$PATH" nsh run .`
+- Chat uses `/run` to start, `/live` with `runIds` and `since` to poll, then `/events` for persisted details. Use `saveFailed` to display a locally retained answer after a failed commit.
+- Mission selection guards both responses and commands with the selection that issued them. The detail, event and trace routes maintain separate cursors. Keep project changes and delayed responses covered in tests.
+- Run one NSH command at a time. The development host reloads TSX and rebuilds Rust in place. `scripts/restart-ui.sh` from the repository root triggers a rebuild on the existing host or launches one. Use `--force` only to recover a stuck host.
 
 ## Tests
 

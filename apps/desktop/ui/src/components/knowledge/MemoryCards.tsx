@@ -9,7 +9,7 @@ const SOURCE_LABELS: Record<string, string> = {
   chat: "来自对话",
   "team-plan": "来自团队规划",
   "team-worker": "来自团队 Worker",
-  "cli-run": "来自 CLI 运行",
+  "cli-run": "历史命令行任务",
 };
 
 /** Compiled memory playbook: active revision plus the "curate" action. */

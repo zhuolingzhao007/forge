@@ -27,8 +27,7 @@ large live Sanguo repository and model credentials remain outside this repositor
 
 Record for every run: accuracy/acceptance pass, model requests, input/output tokens,
 wall time, critical-path length, build/verify time, rework, duplicate reads, probes.
-`forge run profile <run-id>` emits these; `forge run compare <baseline> <candidate>`
-emits deltas.
+Use the per-run reports and comparison functions in `forge-observability` for these metrics.
 
 ## Pre-refactor approximate baseline (Sanguo refactor, earlier session)
 
@@ -57,8 +56,8 @@ in-flight dedup), `forge-tools` (source tools, read dedup, probe limit, cache gu
 
 ## Team mode clean-workspace benchmark
 
-See [`team/README.md`](team/README.md) for the small real-model `forge team` vs single
-`forge run` comparison (parallel, contract+agent, worktree isolation) on fresh temp
+See [`team/README.md`](team/README.md) for the small real-model team vs single-agent
+comparison (parallel, contract+agent, worktree isolation) on fresh temp
 repositories, including recorded wall time / requests / tokens and the two defects the
 benchmark exposed and fixed (`source.edit` missing `write_file`; `bash -lc` combined
 flag bypassing the shell-edit guard).

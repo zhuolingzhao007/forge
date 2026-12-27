@@ -2,7 +2,6 @@
 resolver = "2"
 exclude = ["apps/desktop/ui"]
 members = [
-    "apps/cli",
     "crates/forge-domain",
     "crates/forge-protocol",
     "crates/forge-runtime",

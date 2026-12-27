@@ -34,6 +34,8 @@ pub enum StorageError {
     Io(#[from] std::io::Error),
     #[error("invalid stored value: {0}")]
     InvalidValue(String),
+    #[error("mission {0} changed while applying command")]
+    MissionConflict(String),
 }
 
 const MIGRATIONS: &[(&str, &str)] = &[
@@ -161,6 +163,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0033_opportunity_project_scope",
         include_str!("../../../migrations/0033_opportunity_project_scope.sql"),
+    ),
+    (
+        "0034_mission_leases",
+        include_str!("../../../migrations/0034_mission_leases.sql"),
     ),
 ];
 

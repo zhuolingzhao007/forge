@@ -21,15 +21,14 @@ pub struct BuildSpec {
     pub env: BTreeMap<String, String>,
     #[serde(default = "default_build_timeout")]
     pub timeout_secs: u64,
-    /// Path relative to the slot of the built binary (default target/debug/forge).
+    /// Optional custom executable, relative to the slot. Desktop bundles use NSH artifacts.
     #[serde(default)]
     pub binary_rel: Option<String>,
     /// Additional artifact paths relative to the slot to record.
     #[serde(default)]
     pub artifact_paths: Vec<String>,
     /// Wrap the build command in the macOS Seatbelt sandbox (no network, writes
-    /// limited to the slot, data dir, cargo home and temp dir). Defaults to on
-    /// (shift-left); pass `--no-sandbox` in the CLI to opt out.
+    /// limited to the slot, data dir, cargo home and temp dir). Defaults to on.
     #[serde(default = "default_sandbox_enabled")]
     pub sandbox: bool,
     /// Allow network access inside the sandbox (default false). Recorded in
@@ -67,10 +66,19 @@ impl Default for BuildSpec {
     fn default() -> Self {
         Self {
             program: "cargo".into(),
-            args: vec!["build".into(), "-p".into(), "forge-cli".into()],
+            args: vec![
+                "test".into(),
+                "--manifest-path".into(),
+                "apps/desktop/ui/ext/ui-native/Cargo.toml".into(),
+                "--lib".into(),
+                "--no-run".into(),
+                "--offline".into(),
+                "--locked".into(),
+                "--message-format=json-render-diagnostics".into(),
+            ],
             env: BTreeMap::new(),
             timeout_secs: default_build_timeout(),
-            binary_rel: Some("target/debug/forge".into()),
+            binary_rel: None,
             artifact_paths: Vec::new(),
             sandbox: default_sandbox_enabled(),
             allow_network: false,
@@ -112,6 +120,43 @@ fn artifact_metadata(slot: &Path, rel: &str) -> Result<Option<Value>, ForgeError
         "bytes": bytes.len(),
         "blake3": hash,
     })))
+}
+
+// Cargo hashes test executable names. Only accept the ui-native output from this build.
+fn desktop_test_artifact(slot: &Path, output: &str) -> Result<Value, ForgeError> {
+    let target = slot.join("target").canonicalize()?;
+    for line in output.lines().rev() {
+        let Ok(row) = serde_json::from_str::<Value>(line) else { continue };
+        if row["reason"] != "compiler-artifact" || row["target"]["name"] != "ui_native"
+            || row["profile"]["test"] != true
+        {
+            continue;
+        }
+        let Some(exe) = row["executable"].as_str() else { continue };
+        let path = Path::new(exe).canonicalize()?;
+        if let Ok(suffix) = path.strip_prefix(&target) {
+            let rel = Path::new("target").join(suffix);
+            if let Some(meta) = artifact_metadata(slot, &rel.to_string_lossy())? {
+                return Ok(meta);
+            }
+        }
+    }
+    Err(ForgeError::InvalidInput("未找到本次编译的桌面验证程序".into()))
+}
+
+pub fn desktop_test_path(candidate: &LabCandidate) -> Result<PathBuf, ForgeError> {
+    let meta = &candidate.manifest["build"]["desktop_test"];
+    let rel = meta["path"].as_str().ok_or_else(|| {
+        ForgeError::InvalidInput("请先运行桌面隔离构建与评测".into())
+    })?;
+    let slot = Path::new(&candidate.slot_path);
+    if candidate.manifest["build"]["sandboxed"] != true
+        || candidate.manifest["build"]["success"] != true
+        || artifact_metadata(slot, rel)?.as_ref() != Some(meta)
+    {
+        return Err(ForgeError::InvalidInput("桌面验证程序已变更，请重新构建".into()));
+    }
+    Ok(slot.join(rel))
 }
 
 impl LabService {
@@ -265,7 +310,6 @@ impl LabService {
                 slot.display()
             )));
         }
-        let spec = spec;
         // Keep the build's writable surface to the candidate slot (plus a
         // slot-local TMPDIR). Toolchain/cargo homes are read-only inputs.
         let tmp_dir = slot.join(".forge-tmp");
@@ -368,7 +412,7 @@ impl LabService {
         let supervisor = ProcessSupervisor::new(Some(self.data_dir.clone()));
         let started = std::time::Instant::now();
         let outcome = supervisor.run(process).await;
-        let (success, exit_code, stdout, stderr, duration_ms, error_text) = match outcome {
+        let (mut success, exit_code, stdout, mut stderr, duration_ms, mut error_text) = match outcome {
             Ok(output) => (
                 output.exit_code == Some(0),
                 output.exit_code,
@@ -386,6 +430,17 @@ impl LabService {
                 Some(err.to_string()),
             ),
         };
+        let mut desktop_test = None;
+        if success && spec.program == "cargo" && spec.args == BuildSpec::default().args {
+            match desktop_test_artifact(&slot, &stdout) {
+                Ok(artifact) => desktop_test = Some(artifact),
+                Err(err) => {
+                    success = false;
+                    stderr.push_str(&err.to_string());
+                    error_text = Some(err.to_string());
+                }
+            }
+        }
         let full_log = format!(
             "$ {} {}\n--- stdout ---\n{}\n--- stderr ---\n{}\n{}",
             spec.program,
@@ -402,6 +457,8 @@ impl LabService {
         } else {
             "failed".into()
         };
+        candidate.manifest["binary_rel"] = Value::Null;
+        candidate.manifest["desktop_ui_build"] = Value::Null;
         let mut manifests = Vec::new();
         if success {
             if let Some(rel) = &spec.binary_rel {
@@ -430,6 +487,7 @@ impl LabService {
             "stderr_tail": tail(&stderr, 4000),
             "log_blob": log_blob.to_hex(),
             "artifacts": manifests,
+            "desktop_test": desktop_test,
             "sandboxed": spec.sandbox,
             "network_allowed": spec.allow_network && spec.sandbox,
             "built_at": now_millis(),
@@ -550,6 +608,11 @@ impl LabService {
             "sandboxed": true,
             "built_at": now_millis(),
         });
+        if candidate.manifest["build"]["desktop_test"].is_null() {
+            candidate.manifest["build"] = summary.clone();
+        }
+        candidate.manifest["binary_rel"] = Value::Null;
+        candidate.status = if success { "built" } else { "failed" }.into();
         candidate.manifest["desktop_ui_build"] = summary;
         candidate.updated_at = now_millis();
         self.storage.update_lab_candidate(&candidate)?;
@@ -577,36 +640,32 @@ impl LabService {
             )));
         }
         let slot = PathBuf::from(&candidate.slot_path);
-        let binary_rel = candidate
-            .manifest
-            .get("binary_rel")
-            .and_then(|v| v.as_str())
-            .unwrap_or("target/debug/forge");
-        let binary_rel = safe_rel(binary_rel)?.to_string();
-        let binary_abs = slot.join(&binary_rel);
-        if !binary_abs.is_file() {
-            return Err(ForgeError::InvalidInput(format!(
-                "candidate binary not found in slot: {}",
-                binary_abs.display()
-            )));
-        }
-        let binary_meta = artifact_metadata(&slot, &binary_rel)?.ok_or_else(|| {
-            ForgeError::InvalidInput(format!("candidate binary not found in slot: {binary_rel}"))
-        })?;
-        let recorded_hash = candidate.manifest["build"]["artifacts"]
-            .as_array()
-            .and_then(|artifacts| {
-                artifacts
-                    .iter()
-                    .find(|a| a.get("path").and_then(|p| p.as_str()) == Some(binary_rel.as_str()))
+        let binary = if let Some(rel) = candidate.manifest["binary_rel"].as_str() {
+            let meta = artifact_metadata(&slot, rel)?.ok_or_else(|| {
+                ForgeError::InvalidInput(format!("candidate binary not found in slot: {rel}"))
+            })?;
+            if !candidate.manifest["build"]["artifacts"]
+                .as_array()
+                .is_some_and(|artifacts| artifacts.contains(&meta))
+            {
+                return Err(ForgeError::InvalidInput(format!(
+                    "candidate binary {rel} changed after build; rebuild before creating a runtime bundle"
+                )));
+            }
+            json!({
+                "rel": rel,
+                "path": slot.join(rel),
+                "exists": true,
+                "bytes": meta["bytes"],
+                "blake3": meta["blake3"],
             })
-            .and_then(|a| a.get("blake3"))
-            .and_then(|h| h.as_str());
-        if recorded_hash != binary_meta.get("blake3").and_then(|h| h.as_str()) {
-            return Err(ForgeError::InvalidInput(format!(
-                "candidate binary {binary_rel} changed after build; rebuild before creating a runtime bundle"
-            )));
-        }
+        } else {
+            let build = &candidate.manifest["desktop_ui_build"];
+            if build["success"] != true || build["sandboxed"] != true {
+                return Err(ForgeError::InvalidInput("请先在沙箱中构建桌面应用".into()));
+            }
+            Value::Null
+        };
         let bundle_id = RuntimeBundleId::new();
         // Desktop UI payload: built artifacts (`nsh build`) plus the desktop-UI
         // source files modified by the patch, copied into the bundle's own dir
@@ -656,29 +715,31 @@ impl LabService {
                     "bundle_path": dst.to_string_lossy(),
                 }));
             }
-            let out_dir = PathBuf::from(
-                ui_build
-                    .get("out_dir")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(""),
-            );
+            let out_dir = slot.join(".forge-desktop-ui-out");
             let mut out_artifacts: Vec<Value> = Vec::new();
+            let artifacts = ui_build["artifacts"].as_array().ok_or_else(|| {
+                ForgeError::InvalidInput("缺少桌面构建产物清单".into())
+            })?;
             for name in ["bundle.nshc", "bundle.js", "app.json"] {
-                let src = out_dir.join(name);
-                if !src.is_file() {
+                let expected = artifacts.iter().find(|item| item["name"] == name);
+                if expected.is_none() && name != "bundle.nshc" {
                     continue;
                 }
-                let dst = out_bundle_dir.join(name);
-                if let Some(parent) = dst.parent() {
-                    std::fs::create_dir_all(parent)?;
+                let bytes = std::fs::read(out_dir.join(name))?;
+                let hash = blake3::hash(&bytes).to_hex().to_string();
+                if expected.and_then(|a| a["blake3"].as_str()) != Some(hash.as_str()) {
+                    return Err(ForgeError::InvalidInput(format!(
+                        "桌面构建产物 {name} 已变更，请重新构建"
+                    )));
                 }
-                std::fs::copy(&src, &dst)?;
-                let bytes = std::fs::read(&dst)?;
+                let dst = out_bundle_dir.join(name);
+                std::fs::create_dir_all(&out_bundle_dir)?;
+                std::fs::write(&dst, &bytes)?;
                 out_artifacts.push(json!({
                     "name": name,
                     "path": dst.to_string_lossy(),
-                    "blake3": blake3::hash(&bytes).to_hex().to_string(),
                     "bytes": bytes.len(),
+                    "blake3": hash,
                 }));
             }
             desktop_ui = json!({
@@ -727,13 +788,7 @@ impl LabService {
             "source_snapshot": candidate.manifest.get("materialized_snapshot").cloned().unwrap_or(Value::Null),
             "base_snapshot": candidate.base_snapshot_id,
             "slot_path": candidate.slot_path,
-            "binary": {
-                "rel": binary_rel,
-                "path": binary_abs.to_string_lossy(),
-                "exists": true,
-                "bytes": binary_meta.get("bytes"),
-                "blake3": binary_meta.get("blake3"),
-            },
+            "binary": binary,
             "pi_runtime_dist": {
                 "path": pi_runtime.to_string_lossy(),
                 "exists": pi_runtime.is_file(),
@@ -824,7 +879,7 @@ impl LabService {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| {
                 ForgeError::InvalidInput(
-                    "runtime bundle promotion requires --approved-by NAME".into(),
+                    "runtime bundle promotion requires an approver".into(),
                 )
             })?;
         let mut bundle = self.get_bundle(bundle_id)?;

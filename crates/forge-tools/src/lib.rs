@@ -743,7 +743,7 @@ impl ToolGateway {
         })
     }
 
-    /// Asks the user a structured question; without a gate (CLI/team workers)
+    /// Asks the user a structured question; without a gate it
     /// returns a fallback instruction so the model continues with stated assumptions.
     async fn ask_user(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
         let question = args

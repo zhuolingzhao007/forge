@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use forge_application::evolution::{
-    find_forge_repo_root, parse_code_patch, sandbox_code_build_spec, BinaryAgentReplaySubject,
-    BinaryContractSubject, CodePatchFile, CodePatchSpec,
+    find_forge_repo_root, parse_code_patch, sandbox_code_build_spec, DesktopAgentReplaySubject,
+    DesktopContractSubject, CodePatchFile, CodePatchSpec,
 };
+use forge_application::lab::desktop_test_path;
 use forge_application::{EvolutionService, Forge, LabService};
 use forge_domain::evolution::EvolutionProposal;
 use serde_json::{json, Value};
@@ -18,7 +19,7 @@ use crate::evolution_eval::{
     decision_label, resolve_independent_fixture, run_harness_pair, start_job,
 };
 
-fn code_build_lock() -> &'static tokio::sync::Mutex<()> {
+pub(crate) fn code_build_lock() -> &'static tokio::sync::Mutex<()> {
     static LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
 }
@@ -85,7 +86,7 @@ fn list_source_files(repo_root: &Path) -> Vec<String> {
         _ => Vec::new(),
     };
     if files.is_empty() {
-        for sub in ["crates", "apps/cli/src", "runtime/pi/src", "apps/desktop/ui/src"] {
+        for sub in ["crates", "runtime/pi/src", "apps/desktop/ui/src", "apps/desktop/ui/ext/ui-native/src"] {
             walk_source_files(&repo_root.join(sub), repo_root, &mut files, 0);
         }
     }
@@ -316,92 +317,36 @@ Hard rules:
     Ok(json!({ "jobId": job_id, "status": "running" }))
 }
 
-async fn ensure_baseline_binary(
-    forge: &Arc<Forge>,
-    repo_root: &Path,
+async fn baseline_test_host(
+    lab: &LabService,
+    candidate: &forge_domain::LabCandidate,
     log: &Arc<dyn Fn(&str) + Send + Sync>,
 ) -> Result<PathBuf, String> {
-    let store = forge_artifacts::ObjectStore::new(&forge.data_dir, forge.storage.clone());
-    let now = forge_domain::now_millis();
-    let proj_root_str = repo_root.to_string_lossy().into_owned();
-    let project = match forge.storage.find_project_by_root(&proj_root_str).map_err(|e| e.to_string())? {
-        Some(p) => p,
-        None => {
-            let p = forge_domain::Project {
-                id: forge_domain::ProjectId::new(),
-                name: repo_root
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("forge")
-                    .to_string(),
-                root: proj_root_str,
-                created_at: now,
-                updated_at: now,
-            };
-            forge.storage.upsert_project(&p).map_err(|e| e.to_string())?;
-            p
-        }
-    };
-    let snapshot = store
-        .capture_snapshot(&project.id, repo_root, &forge_artifacts::CaptureOptions::default())
-        .map_err(|e| format!("捕获基线快照失败: {e}"))?;
-    let cache_dir = forge
-        .data_dir
-        .join("evolution-baselines")
-        .join(snapshot.id.as_str());
-    let cached_bin = cache_dir.join("forge");
-    if cached_bin.is_file() {
-        let check = tokio::process::Command::new(&cached_bin)
-            .arg("--help")
-            .env("FORGE_NO_BUNDLE_REEXEC", "1")
-            .output()
-            .await;
-        if matches!(check, Ok(o) if o.status.success()) {
-            log(&format!("复用已缓存的基线 Forge 二进制（基线快照 {}）", &snapshot.id.as_str()[..12.min(snapshot.id.as_str().len())]));
-            return Ok(cached_bin);
+    // Both sides must come from the same snapshot, including during later replays.
+    let slot = lab.data_dir().join("evolution-code-build/baseline-slot");
+    for previous in lab.list_candidates(50).map_err(|e| e.to_string())? {
+        if previous.base_snapshot_id == candidate.base_snapshot_id && Path::new(&previous.slot_path) == slot {
+            if let Ok(path) = desktop_test_path(&previous) {
+                log("复用同一基线快照的桌面验证程序，文件校验通过");
+                return Ok(path);
+            }
         }
     }
-
-    log("首次需要编译基线 Forge 二进制（用于 baseline 对照，编译一次后永久缓存复用）…");
-    let baseline_slot = forge
-        .data_dir
-        .join("evolution-code-build")
-        .join("baseline-slot");
-    fs::create_dir_all(&baseline_slot).map_err(|e| e.to_string())?;
-    let lab = LabService::new(forge.storage.clone(), &forge.data_dir);
-    let cand = lab
-        .create_candidate(Some(project.id.as_str()), snapshot.id.as_str(), Some(&baseline_slot))
+    let baseline = lab
+        .create_candidate(candidate.project_id.as_deref(), &candidate.base_snapshot_id, Some(&slot))
         .map_err(|e| format!("创建基线候选失败: {e}"))?;
-    lab.materialize_candidate(cand.id.as_str())
+    lab.materialize_candidate(baseline.id.as_str())
         .map_err(|e| format!("物化基线工作区失败: {e}"))?;
-    log("在 macOS Seatbelt 沙箱内离线编译基线二进制（关闭网络，使用隔离 target）…");
+    log("在 Seatbelt 沙箱中离线编译基线桌面验证程序…");
     let built = lab
-        .build_candidate(cand.id.as_str(), sandbox_code_build_spec())
+        .build_candidate(baseline.id.as_str(), sandbox_code_build_spec())
         .await
         .map_err(|e| format!("基线沙箱构建异常: {e}"))?;
     if built.status != "built" {
-        let stderr = built.manifest["build"]["stderr_tail"]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
-        return Err(format!(
-            "基线 Forge 沙箱编译失败（无法建立对照基准，候选评测不会继续）：{}",
-            tail(&stderr, 1200)
-        ));
+        let stderr = built.manifest["build"]["stderr_tail"].as_str().unwrap_or_default();
+        return Err(format!("基线沙箱编译失败：{}", tail(stderr, 1200)));
     }
-    let slot_bin = PathBuf::from(&built.slot_path).join("target/debug/forge");
-    if !slot_bin.is_file() {
-        return Err(format!("基线构建成功但未找到二进制: {}", slot_bin.display()));
-    }
-    fs::create_dir_all(&cache_dir).map_err(|e| e.to_string())?;
-    fs::copy(&slot_bin, &cached_bin).map_err(|e| format!("缓存基线二进制失败: {e}"))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&cached_bin, fs::Permissions::from_mode(0o755));
-    }
-    log("基线 Forge 二进制编译并缓存完成。");
-    Ok(cached_bin)
+    desktop_test_path(&built).map_err(|e| e.to_string())
 }
 
 pub(crate) fn start_build_eval_job(
@@ -429,15 +374,6 @@ pub(crate) fn start_build_eval_job(
             &data_dir,
             repo_root_override.as_deref().or(spec.forge_repo.as_deref()),
         )?;
-        let pi_runtime_dir = {
-            let candidate = repo_root.join("runtime/pi");
-            if candidate.is_dir() {
-                candidate
-            } else {
-                crate::runtime_dir()
-            }
-        };
-
         log("步骤 1/5：在隔离 VirtualWorkspace 层应用源码补丁并物化到独立 slot（不触碰用户工作区）…");
         let (candidate, diffs, _root) = evo
             .prepare_code_candidate(&proposal_id, Some(&repo_root.to_string_lossy()), "candidate")
@@ -448,11 +384,9 @@ pub(crate) fn start_build_eval_job(
             diffs.len()
         ));
 
-        // Ensure baseline binary is ready first (cached by base snapshot id).
-        let baseline_bin = ensure_baseline_binary(&forge, &repo_root, &log).await?;
-
-        log("步骤 2/5：在 macOS Seatbelt 沙箱内离线编译候选 Forge 新二进制（网络关闭）…");
-        let lab = LabService::new(forge.storage.clone(), &forge.data_dir);
+        let lab = forge.lab();
+        let baseline_bin = baseline_test_host(&lab, &candidate, &log).await?;
+        log("步骤 2/5：在 Seatbelt 沙箱内离线编译候选桌面验证程序…");
         let build_fut = lab.build_candidate(candidate.id.as_str(), sandbox_code_build_spec());
         // Heartbeat while long cargo build runs so UI shows progress is alive.
         let started = std::time::Instant::now();
@@ -476,9 +410,9 @@ pub(crate) fn start_build_eval_job(
                 tail(&stderr, 1600)
             ));
         }
-        let candidate_bin = PathBuf::from(&built.slot_path).join("target/debug/forge");
+        let candidate_bin = desktop_test_path(&built).map_err(|e| e.to_string())?;
         log(&format!(
-            "候选二进制沙箱编译成功（耗时 {}ms，binary={}）",
+            "候选桌面验证程序编译成功（耗时 {}ms，binary={}）",
             build_manifest["duration_ms"],
             candidate_bin.display()
         ));
@@ -523,11 +457,11 @@ pub(crate) fn start_build_eval_job(
                 .unwrap_or(0)
         ));
 
-        log("步骤 3/5：用 LabHarness + 独立检查脚本跑基线 vs 候选二进制自举契约对照评测…");
+        log("步骤 3/5：用 LabHarness + 独立检查脚本跑基线与候选的桌面启动契约对照评测…");
         let fixture = evo
             .forge_selftest_fixture()
             .map_err(|e| format!("准备自举契约 fixture 失败: {e}"))?;
-        let prompt = "Run Forge binary self-checks";
+        let prompt = "Verify Forge desktop bootstrap and project state";
         let experiment = evo
             .create_experiment(
                 &proposal.id.as_str(),
@@ -539,7 +473,7 @@ pub(crate) fn start_build_eval_job(
                     "candidateBinary": candidate_bin.to_string_lossy(),
                     "sandboxedBuild": true,
                     "networkAllowedDuringBuild": false,
-                    "subjectKind": "BinaryContractSubject (help/doctor/snapshot) -> independent check.py",
+                    "subjectKind": "DesktopContractSubject (bootstrap/project state) -> independent check.py",
                 }),
             )
             .map_err(|e| format!("创建自举实验失败: {e}"))?;
@@ -549,17 +483,15 @@ pub(crate) fn start_build_eval_job(
             .join(&experiment_id);
         fs::create_dir_all(&runs_root).map_err(|e| e.to_string())?;
 
-        let baseline_subject = BinaryContractSubject {
+        let baseline_subject = DesktopContractSubject {
             binary_path: baseline_bin.clone(),
             subject_id: "baseline".into(),
             kind: forge_application::SubjectKind::Installed,
-            pi_runtime_dir: pi_runtime_dir.clone(),
         };
-        let candidate_subject = BinaryContractSubject {
+        let candidate_subject = DesktopContractSubject {
             binary_path: candidate_bin.clone(),
             subject_id: "candidate".into(),
             kind: forge_application::SubjectKind::Candidate,
-            pi_runtime_dir,
         };
         let n_reps = reps.unwrap_or(1).clamp(1, 3);
         let (rows, decision) = run_harness_pair(
@@ -612,7 +544,7 @@ pub(crate) fn start_build_eval_job(
             "proposalId": proposal.id.as_str(),
             "candidateId": built.id.as_str(),
             "binaryPath": candidate_bin.to_string_lossy(),
-            "binaryBlake3": build_manifest["artifacts"],
+            "binaryBlake3": build_manifest["desktop_test"]["blake3"],
             "build": build_manifest,
             "desktopUi": ui_build,
             "diffs": diffs,
@@ -629,7 +561,7 @@ pub(crate) fn start_build_eval_job(
     Ok(json!({ "jobId": job_id, "status": "running" }))
 }
 
-/// Optional real LLM programming-task replay using compiled Forge binaries (`forge run`).
+/// Replay the same programming task with each compiled desktop module's Pi session.
 pub(crate) fn start_code_agent_replay_job(
     data_dir: PathBuf,
     proposal_id: String,
@@ -642,40 +574,10 @@ pub(crate) fn start_code_agent_replay_job(
         let forge = Arc::new(Forge::open(&data_dir).map_err(|e| e.to_string())?);
         let evo = forge.evolution();
         let proposal = evo.get_proposal(&proposal_id).map_err(|e| e.to_string())?;
-        let candidate_bin = evo
-            .code_candidate_binary_path(&proposal_id)
-            .map_err(|e| e.to_string())?;
-        if !candidate_bin.is_file() {
-            return Err("尚未找到已编译的候选二进制，请先点击「隔离构建并评测」".into());
-        }
-        let spec = parse_code_patch(&proposal.proposed_change).map_err(|e| e.to_string())?;
-        let repo_root = find_forge_repo_root(&data_dir, spec.forge_repo.as_deref())?;
-        let pi_runtime_dir = {
-            let c = repo_root.join("runtime/pi");
-            if c.is_dir() { c } else { crate::runtime_dir() }
-        };
-        // Baseline binary: reuse cached baseline for same repo snapshot or active system `forge`.
-        let baseline_bin = {
-            let default_baseline = repo_root.join("target/debug/forge");
-            if default_baseline.is_file() {
-                default_baseline
-            } else {
-                // Build/cached baseline via the same cached path if available; else use current `forge` CLI on PATH.
-                let cached_root = data_dir.join("evolution-baselines");
-                let mut found: Option<PathBuf> = None;
-                if let Ok(entries) = fs::read_dir(&cached_root) {
-                    for e in entries.flatten() {
-                        let p = e.path().join("forge");
-                        if p.is_file() {
-                            found = Some(p);
-                            break;
-                        }
-                    }
-                }
-                found.ok_or_else(|| "未找到基线 Forge 二进制，请先运行一次「隔离构建并评测」以建立基线二进制缓存".to_string())?
-            }
-        };
-
+        let candidate = evo.code_candidate(&proposal_id).map_err(|e| e.to_string())?;
+        let candidate_bin = desktop_test_path(&candidate).map_err(|e| e.to_string())?;
+        let baseline_bin = baseline_test_host(&forge.lab(), &candidate, &log).await?;
+        let pi_runtime_dir = crate::runtime_dir();
         let fixture = resolve_independent_fixture(&data_dir, fixture_dir.as_deref())?;
         let prompt = fs::read_to_string(
             fixture.request_file.clone().unwrap_or_else(|| fixture.dir.join("request.md")),
@@ -690,7 +592,7 @@ pub(crate) fn start_code_agent_replay_job(
                     "evaluator_fingerprint": fixture.evaluator_fingerprint,
                     "baselineBinary": baseline_bin.to_string_lossy(),
                     "candidateBinary": candidate_bin.to_string_lossy(),
-                    "subjectKind": "BinaryAgentReplaySubject (`forge run` real LLM sessions) -> independent check.py",
+                    "subjectKind": "DesktopAgentReplaySubject (PiReplaySubject) -> independent check.py",
                 }),
             )
             .map_err(|e| e.to_string())?;
@@ -698,23 +600,21 @@ pub(crate) fn start_code_agent_replay_job(
         let runs_root = data_dir.join("evolution-runs").join(&experiment_id);
         fs::create_dir_all(&runs_root).map_err(|e| e.to_string())?;
 
-        let baseline_subject = BinaryAgentReplaySubject {
+        let baseline_subject = DesktopAgentReplaySubject {
             binary_path: baseline_bin,
             subject_id: "baseline".into(),
             kind: forge_application::SubjectKind::Installed,
             host_data_dir: data_dir.clone(),
             pi_runtime_dir: pi_runtime_dir.clone(),
             model_override: model_ref.clone(),
-            timeout_secs: 420,
         };
-        let candidate_subject = BinaryAgentReplaySubject {
+        let candidate_subject = DesktopAgentReplaySubject {
             binary_path: candidate_bin,
             subject_id: "candidate".into(),
             kind: forge_application::SubjectKind::Candidate,
             host_data_dir: data_dir.clone(),
             pi_runtime_dir,
             model_override: model_ref,
-            timeout_secs: 420,
         };
         let (rows, decision) = run_harness_pair(
             &evo,
@@ -891,7 +791,7 @@ pub(crate) fn dispatch_code_route(
                 "promotion": rec,
                 "pointer": pointer,
                 "activeBundle": active,
-                "activationNotice": "已切回上一个 Forge bundle 版本：新启动的 forge CLI 进程与新创建的 Pi 会话立即使用回滚后的版本；桌面 UI 主进程的 Rust 核心需重启 Forge 桌面端后回滚。",
+                "activationNotice": "已切回上一个 Forge 运行时包，桌面开发宿主将重新加载已还原的界面文件。",
             }))
         }
         "/evolution/code/active" => {
@@ -949,20 +849,65 @@ fn activation_notice(bundle: &forge_domain::RuntimeBundle) -> String {
         .and_then(|v| v.as_array())
         .map(|a| a.len())
         .unwrap_or(0);
-    let ui_note = if ui > 0 {
-        format!("④ 桌面 UI：bundle 携带的 {ui} 个桌面 UI 源文件已写入 apps/desktop/ui（旧文件已备份），nsh run 开发服务器会自动重建并热重载界面（TSX 原地热更新；ext/ui-native Rust 改动会自动重建宿主并重启应用）。")
-    } else {
-        "④ 桌面 UI：该 bundle 未改动桌面 UI 源文件，无需热更新。".to_string()
-    };
-    format!(
-        "已激活 Forge bundle rev {}（label={}）。生效时机：① 新启动的 `forge` CLI 子进程立即切换到该版本的 Rust 二进制（经 BLAKE3 校验后 exec）；② 新创建的 Pi agent 会话立即使用该 bundle 的 runtime/pi；③ 当前桌面 UI 主进程的 Rust 核心不会热替换，需重启 Forge 桌面端后才在 UI 主进程生效；{} 回滚同样切回上一版本。",
-        bundle.revision, bundle.label, ui_note
-    )
+    let mut notice = format!("已激活 Forge 运行时包 rev {}（{}）。", bundle.revision, bundle.label);
+    if ui > 0 {
+        notice.push_str(&format!("已备份并更新 {ui} 个桌面源文件，开发宿主将重新加载。"));
+    }
+    if forge_application::bundle_pi_runtime_dir(&bundle.manifest).is_some() {
+        notice.push_str("新的模型会话将使用包内 Pi 运行时。");
+    }
+    notice
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "executed by LabHarness in a disposable fixture workspace"]
+    async fn desktop_bootstrap_contract() {
+        let workspace = std::env::current_dir().unwrap();
+        let data_dir = forge_application::default_data_dir();
+        let hash = std::env::var("FORGE_SELFTEST_BLAKE3").unwrap();
+        assert_eq!(data_dir, workspace.join(".forge-selftest-data"));
+        let forge = crate::forge_for(&data_dir).unwrap();
+        forge.projects.open_project(&workspace).unwrap();
+        let response = crate::handle("/bootstrap", "{}").unwrap();
+        let bootstrap: Value = serde_json::from_str(&response).unwrap();
+        let report = json!({
+            "appVersion": bootstrap["appVersion"],
+            "projects": bootstrap["projects"],
+            "runs": bootstrap["runs"],
+            "sequence": forge.storage.latest_event_seq().unwrap(),
+            "binary_blake3": hash,
+        });
+        fs::write("selftest-result.json", report.to_string()).unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "executed by LabHarness for an explicit model replay"]
+    async fn desktop_agent_replay() {
+        use forge_application::{SubjectKind, SubjectRuntime};
+        let data_dir = PathBuf::from(std::env::var_os("FORGE_DATA_DIR").unwrap());
+        let prompt = std::env::var("FORGE_REPLAY_PROMPT").unwrap();
+        let model = std::env::var("FORGE_REPLAY_MODEL").unwrap();
+        let model = model.split_once("::").map(|(provider, id)| forge_protocol::runtime::ModelRef {
+            provider: provider.into(),
+            id: id.into(),
+        }).or_else(|| crate::evolution_eval::model_ref_for_replay(&data_dir));
+        let subject = crate::evolution_eval::PiReplaySubject {
+            data_dir,
+            subject_id: "desktop-replay".into(),
+            kind: SubjectKind::Replay,
+            system_extra: String::new(),
+            extra_skills: Vec::new(),
+            model,
+            timeout: std::time::Duration::from_secs(420),
+        };
+        let outcome = subject.run_in_workspace(&std::env::current_dir().unwrap(), &prompt).await.unwrap();
+        assert!(outcome.success, "{}: {}", subject.id(), outcome.stderr_tail);
+        println!("{}", outcome.stdout_tail);
+    }
 
     #[test]
     fn code_routes_validate_paths_create_proposal_and_block_generic_promote() {
@@ -987,9 +932,9 @@ mod tests {
             &forge,
             "/evolution/code/propose",
             &json!({
-                "summary": "改 doctor 输出",
+                "summary": "改进项目列表",
                 "hypothesis": "验证路由闭环",
-                "files": [{"path": "apps/cli/src/self_boot.rs", "content": "// test code patch body\n"}]
+                "files": [{"path": "apps/desktop/ui/ext/ui-native/src/history.rs", "content": "// test code patch body\n"}]
             }),
         )
         .unwrap();

@@ -1,13 +1,13 @@
 # Team mode clean-workspace benchmark
 
-Small real-model comparison of `forge team` vs a single `forge run` on clean temporary
+Historical comparison of team and single-agent execution on clean temporary
 repositories. Every scenario starts from a fresh `git init` + initial commit; no
 pre-existing uncommitted changes.
 
 ## Setup
 
 - Model: `magpie` / `workbuddy-ai/deepseek-v4.1-flash` (explicit `--provider/--model`).
-- Data dir: default `~/.forge` (reuses the configured Pi provider; CLI remembered
+- Data dir: default `~/.forge` (reuses the configured Pi provider; recorded
   settings at the time: `contextMode=true`, `thinkingLevel=xhigh`).
 - Each temp repo has `.agent/project.toml` declaring one verification command:
 
@@ -29,23 +29,16 @@ pre-existing uncommitted changes.
 |---|---|---|
 | team1 | `team1-parallel.json` | 2 independent tasks in parallel, final `--verify L2` |
 | team2 | `team2-contract-agent.json` | contract owner + consumer (implicit dependency), `agent: builtin:implementer`, `team_publish`/`team_inbox`, final `--verify L2` |
-| team3 | `team3-worktree.json` | 2 parallel tasks with legacy `isolation: worktree` (now routed through LayerFS), merge, final `--verify L2` |
-| single1 | `forge run` prompt | one agent asked to create both `src/a.txt` and `src/b.txt`, `--verify L2` |
+| team3 | `team3-worktree.json` | 2 parallel tasks with legacy `isolation: worktree`, merge, final `--verify L2` |
+| single1 | single-agent prompt | one agent asked to create both `src/a.txt` and `src/b.txt`, `--verify L2` |
 
-Example:
-
-```bash
-forge team --plan benchmarks/team/team1-parallel.json --workspace /tmp/eval/team1 \
-  --max-agents 2 --verify L2 --provider magpie --model workbuddy-ai/deepseek-v4.1-flash
-forge run --workspace /tmp/eval/single1 --verify L2 --provider magpie --model workbuddy-ai/deepseek-v4.1-flash \
-  "Create src/a.txt containing exactly the text alpha (one line), and src/b.txt containing exactly the text beta (one line). Do not modify other files."
-```
+The JSON plans describe the historical harness. To exercise the equivalent desktop scenario, open a clean fixture project and use 对话 or 团队 with the same model. The single-agent prompt was “Create src/a.txt containing exactly the text alpha (one line), and src/b.txt containing exactly the text beta (one line). Do not modify other files.” The current team runner defaults to slot isolation.
 
 ## Recorded results (2026-12-22, one sample per scenario)
 
 ### Unified LayerFS default (after replacing worktree)
 
-`forge team` with the default `layerfs` isolation on a clean 2-file repo (`src/a.txt=alpha`, `src/b.txt=beta`), `--max-agents 2 --verify L2 --verify-nodes L1`: **29.8s wall, both tasks succeeded, both shift-left L1 checks skipped (no L1 commands), L2 passed, published commit + copied 2 files back**. Earlier rows below were recorded before the LayerFS unification (shared/worktree paths) and remain as baseline comparisons.
+Team execution with the then-default `layerfs` isolation on a clean 2-file repo (`src/a.txt=alpha`, `src/b.txt=beta`), `--max-agents 2 --verify L2 --verify-nodes L1`: **29.8s wall, both tasks succeeded, both shift-left L1 checks skipped (no L1 commands), L2 passed, published commit + copied 2 files back**. Earlier rows below were recorded before the LayerFS unification (shared/worktree paths) and remain as baseline comparisons.
 
 | Run | Status | Wall (s) | Model requests | Input tokens | Output tokens | Cache read | Verification | Change set |
 |---|---|---|---|---|---|---|---|---|

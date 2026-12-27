@@ -1522,7 +1522,7 @@ fn send_to_lab_forks_workspace_snapshot_into_lab_candidate() {
     std::fs::create_dir_all(&workspace).unwrap();
     std::fs::write(
         workspace.join("Cargo.toml"),
-        "[package]\nname = \"forge-cli\"\n",
+        "[package]\nname = \"ui-native\"\n",
     )
     .unwrap();
     let proposal = service
@@ -1530,7 +1530,7 @@ fn send_to_lab_forks_workspace_snapshot_into_lab_candidate() {
             None,
             "runtime_component",
             "forge",
-            json!({"build": "cargo build -p forge-cli"}),
+            json!({"build": "nsh build apps/desktop/ui"}),
             "evaluate a self-built forge runtime bundle",
             None,
         )

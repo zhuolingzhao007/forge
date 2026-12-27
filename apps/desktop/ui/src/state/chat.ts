@@ -1,6 +1,6 @@
 import { api } from "../api";
 import { attachmentMetaOf, attachmentPayloadOf } from "../lib/attachments";
-import { emptyTurn, fallbackBlocks, turnFromDetail } from "../lib/turns";
+import { emptyTurn, liveBlocks, turnFromDetail } from "../lib/turns";
 import type { ChatAttachment, ChatTurn, LiveRun, Project, QueuedFollowUp, RunDetail, TaskRow } from "../types";
 import { approvalPolicyLabel } from "../ui/format";
 import type { StoreCore } from "./core";
@@ -22,6 +22,22 @@ type ThreadConfig = {
   thinkingLevel: string;
   agent: string;
 };
+
+function isTerminal(status: string) {
+  return status === "completed" || status === "failed" || status === "cancelled";
+}
+
+function unsavedTurn(turn: ChatTurn, run: LiveRun): ChatTurn {
+  return {
+    ...turn,
+    live: false,
+    running: false,
+    status: "保存失败（待恢复）",
+    error: run.error || "结果保存失败",
+    text: run.text || "",
+    blocks: liveBlocks(run),
+  };
+}
 
 /** Single-run chat lifecycle: sending, finishing, cancelling, loading history, parallel tasks. */
 export function createChat(core: StoreCore, deps: ChatDeps) {
@@ -135,9 +151,9 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     finishingRuns.add(rid);
     const view = viewSeq;
     try {
-      const detail = (await api("/events", { run_id: rid })) as RunDetail;
+      const detail = await api("/events", { run_id: rid });
       const status = detail.run?.status || "";
-      const terminal = status === "completed" || status === "failed" || status === "cancelled";
+      const terminal = isTerminal(status);
       const paused = status === "paused";
       if (!terminal && !paused) {
         syncFailures.delete(rid);
@@ -244,16 +260,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         const idx = list.map((t) => t.live).lastIndexOf(true);
         if (idx < 0) return list;
         const copy = list.slice();
-        const text = lv.text || "";
-        copy[idx] = {
-          ...copy[idx],
-          live: false,
-          running: false,
-          status: "保存失败（待恢复）",
-          error: lv.error || "结果保存失败",
-          text,
-          blocks: fallbackBlocks(text, []),
-        };
+        copy[idx] = unsavedTurn(copy[idx], lv);
         return copy;
       });
     }
@@ -324,13 +331,12 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         .filter((r) => (r.threadId || r.id) === taskId)
         .sort((a, b) => a.createdAt - b.createdAt);
       const runIds = group.length > 0 ? group.map((r) => r.id) : [taskId];
-      const [details, liveData] = await Promise.all([
-        Promise.all(runIds.map((id) => api("/events", { run_id: id }) as Promise<RunDetail>)),
-        api("/live") as Promise<{ runs?: Record<string, LiveRun> }>,
-      ]);
+      // A terminal frame is published after commit. Read history after that frame.
+      const liveData = await api("/live", { runIds });
+      if (view !== viewSeq) return;
+      const details = await Promise.all(runIds.map((id) => api("/events", { run_id: id })));
       if (view !== viewSeq) return;
       const liveMap = liveData.runs || {};
-      liveRuns.set(liveMap);
       const latest = details[details.length - 1];
       // Sidebar lists tasks from every project: opening one follows its project so
       // the composer model/project chips and follow-up workspace stay consistent.
@@ -341,8 +347,14 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       selectedRun.set(latestId);
       nav.set("chat");
 
-      const entries = details.map((detail, index) => ({ detail, id: runIds[index] }));
-      const runningEntry = entries.find((entry) => liveMap[entry.id]?.running === true);
+      const entries = details.map((detail, index) => {
+        const id = runIds[index];
+        const status = detail.run?.status || "";
+        // A recovered or completed run supersedes the old in-memory frame.
+        const snapshot = isTerminal(status) || status === "paused" ? undefined : liveMap[id];
+        return { detail, id, snapshot };
+      });
+      const runningEntry = entries.find((entry) => entry.snapshot?.running);
       const loadedTurns: ChatTurn[] = entries.map((entry) => {
         if (runningEntry && entry.id === runningEntry.id) {
           const liveTurn = emptyTurn(
@@ -354,7 +366,8 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
           liveTurn.status = liveMap[entry.id]?.status || "正在执行…";
           return liveTurn;
         }
-        return turnFromDetail(entry.detail, "");
+        const saved = turnFromDetail(entry.detail, "");
+        return entry.snapshot?.saveFailed ? unsavedTurn(saved, entry.snapshot) : saved;
       });
       approvalPolicy.set(latest.approvalPolicy || "allow");
       model.set(
@@ -402,6 +415,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       }
       if (runningEntry) {
         const lv = liveMap[runningEntry.id];
+        liveRuns.update((prev) => ({ ...prev, [runningEntry.id]: lv }));
         busy.set(true);
         live.set(lv || null);
         addActiveRun(runningEntry.id);
@@ -745,7 +759,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       if (view !== viewSeq) return;
       const latest = selectedRun();
       if (latest) {
-        const detail = (await api("/events", { run_id: latest })) as RunDetail;
+        const detail = await api("/events", { run_id: latest });
         if (view !== viewSeq || selectedRun() !== latest) return;
         const turn = turnFromDetail(detail, currentPrompt());
         turns.update((list) => {

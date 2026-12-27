@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use forge_domain::ForgeError;
 use forge_workspace::{SlotPool, WorkspaceSlot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,13 +75,21 @@ impl TaskWorkspace {
         matches!(self, Self::Slot(_))
     }
 
-    pub fn merge_back(&self, changed_files: &[String]) -> Result<(), String> {
-        match self {
-            Self::Direct(_) => Ok(()),
-            Self::Slot(slot) => slot
-                .merge_back(changed_files)
-                .map(|_| ())
-                .map_err(|e| format!("合并隔离槽位变更失败：{e}")),
-        }
+    pub async fn merge_back(
+        self,
+        changed_files: &[String],
+        check_owner: impl Fn() -> Result<(), String> + Send + 'static,
+    ) -> Result<(), String> {
+        let Self::Slot(slot) = self else {
+            return Ok(());
+        };
+        let files = changed_files.to_vec();
+        tokio::task::spawn_blocking(move || {
+            slot.merge_checked(&files, || check_owner().map_err(ForgeError::Other))
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|_| ())
+        .map_err(|e| format!("合并隔离槽位变更失败：{e}"))
     }
 }

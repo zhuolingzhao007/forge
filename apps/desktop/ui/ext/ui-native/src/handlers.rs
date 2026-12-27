@@ -126,41 +126,20 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
             }
         }
     }
-    let mut session_lease = if let Some(thread_id) = &requested_thread {
-        Some(crate::services::agent_session::acquire_session_lease(
-            data_dir,
-            &format!("session-{thread_id}"),
-        )?)
-    } else {
-        None
-    };
-    let mut run = forge
-        .runs
-        .create_run(&project.id, &prompt, ExecutionStrategy::Focused, RiskLevel::Low, None)
-        .map_err(|e| e.to_string())?;
-    forge.runs.transition(&mut run, RunStatus::Executing).map_err(|e| e.to_string())?;
-    let run_id = run.id.to_string();
-    let thread_id = requested_thread.unwrap_or_else(|| run_id.clone());
-    if let Err(err) = forge.storage.set_run_thread_id(&run_id, &thread_id) {
-        let _ = forge.runs.transition(&mut run, RunStatus::Failed);
-        return Err(err.to_string());
-    }
+    let turn = forge_application::PreparedTurn::new(&project, &prompt, requested_thread);
+    let run_id = turn.run_id().to_string();
+    let thread_id = turn.thread_id().to_string();
+    let session_id = turn.session_id().to_string();
+    let session_lease = crate::services::agent_session::acquire_session_lease(data_dir, &thread_id)?;
     let approval_policy = if let Some(policy) = requested_policy {
-        if let Err(err) = save_thread_policy(data_dir, &thread_id, &policy) {
-            let _ = forge.runs.transition(&mut run, RunStatus::Failed);
-            return Err(err);
-        }
+        save_thread_policy(data_dir, &thread_id, &policy)?;
         policy
     } else {
         default_or_thread_policy(data_dir, &thread_id)
     };
-    let staged = match attachments::stage_attachments(data_dir, &run_id, &incoming) {
-        Ok(staged) => staged,
-        Err(err) => {
-            let _ = forge.runs.transition(&mut run, RunStatus::Failed);
-            return Err(err);
-        }
-    };
+    let staged = attachments::stage_attachments(data_dir, &run_id, &incoming).inspect_err(|_| {
+        crate::tasks::remove_data_entry(&data_dir.join("attachments"), &run_id);
+    })?;
     let model_prompt = if context_prefix.is_empty() {
         format!("{prompt}{}", staged.suffix)
     } else {
@@ -169,22 +148,12 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
             staged.suffix
         )
     };
-    let session_id = format!("session-{thread_id}");
-    if session_lease.is_none() {
-        match crate::services::agent_session::acquire_session_lease(data_dir, &session_id) {
-            Ok(lease) => session_lease = Some(lease),
-            Err(err) => {
-                let _ = forge.runs.transition(&mut run, RunStatus::Failed);
-                return Err(err);
-            }
-        }
-    }
     let session_dir = data_dir.join("sessions").join(&session_id);
     let restore = has_session_files(&session_dir);
     let recovery_payload = json!({
-        "workspace": project.root.clone(),
-        "provider": model.as_ref().map(|(provider, _)| provider.clone()),
-        "model": model.as_ref().map(|(_, id)| id.clone()),
+        "workspace": project.root,
+        "provider": model.as_ref().map(|(provider, _)| provider),
+        "model": model.as_ref().map(|(_, id)| id),
         "system_prompt": "",
         "read_only": approval_policy == "readonly",
         "ask": approval_policy == "ask",
@@ -192,41 +161,19 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         "worktree": false,
         "verify": null,
         "mission": null,
-        "agent": agent_id_value.clone(),
+        "agent": agent_id_value,
         "conversation": null,
-        "prompt": prompt.clone(),
+        "prompt": prompt,
         "base_revision": null,
         "start_snapshot_id": null,
         "runtime_bundle_id": null,
     });
-    let recovery = forge.recovery();
-    if let Err(err) = recovery.start_run(
-        &run_id,
-        "run",
-        Some(&session_id),
-        &project.root,
-        None,
-        0,
-        &recovery_payload,
-    ) {
-        let _ = forge.runs.transition(&mut run, RunStatus::Failed);
-        return Err(err.to_string());
-    }
-    let owner = format!("pid:{}", std::process::id());
-    let lease_guard = match recovery.acquire_lease(
-        &run_id,
-        &owner,
-        Some(std::process::id() as i64),
-        30_000,
-    ) {
-        Ok(guard) => guard,
-        Err(err) => {
-            let _ = forge.runs.transition(&mut run, RunStatus::Failed);
-            return Err(err.to_string());
-        }
-    };
+    let execution = turn.start(&forge, &recovery_payload).map_err(|err| {
+        crate::tasks::remove_data_entry(&data_dir.join("attachments"), &run_id);
+        err.to_string()
+    })?;
     {
-        let mut map = live_map().lock().map_err(|e| e.to_string())?;
+        let mut map = live_map().lock().unwrap_or_else(|e| e.into_inner());
         if map.len() > 120 {
             let mut finished: Vec<(String, i64)> = map
                 .iter()
@@ -240,42 +187,26 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         }
         map.insert(run_id.clone(), LiveRun::new(session_id.clone(), thread_id.clone()));
     }
-    let data_dir_c = data_dir.to_path_buf();
-    let workspace_c = PathBuf::from(workspace);
-    let prompt_c = prompt;
-    let model_prompt_c = model_prompt;
-    let images_c = staged.images;
-    let attachment_meta_c = staged.meta;
-    let run_id_c = run_id.clone();
-    let project_id_c = project.id.to_string();
-    let thread_id_c = thread_id.clone();
-    let session_id_c = session_id.clone();
-    let session_lease = session_lease.expect("session lease acquired above");
-    tokio_rt().spawn(async move {
-        crate::chat_run::run_agent_background(
-            data_dir_c,
-            project_id_c,
-            run_id_c,
-            thread_id_c,
-            session_id_c,
-            workspace_c,
-            prompt_c,
-            model_prompt_c,
-            model,
-            restore,
-            images_c,
-            attachment_meta_c,
-            context_mode,
-            thinking_level,
-            approval_policy,
-            agent,
-            selected_skills,
-            lease_guard,
-            session_lease,
-        )
-        .await;
-    });
-    Ok(json!({"runId": run_id, "threadId": thread_id, "sessionId": session_id}).to_string())
+    let response = json!({"runId": run_id, "threadId": thread_id, "sessionId": session_id});
+    let input = crate::chat_run::ChatInput {
+        project_id: project.id.to_string(),
+        thread_id,
+        session_id,
+        workspace: PathBuf::from(workspace),
+        prompt,
+        model_prompt,
+        model,
+        restore,
+        images: staged.images,
+        attachment_meta: staged.meta,
+        context_mode,
+        thinking_level,
+        approval_policy,
+        agent,
+        selected_skills,
+    };
+    tokio_rt().spawn(crate::chat_run::run_agent_background(forge, execution, input, session_lease));
+    Ok(response.to_string())
 }
 
 /// Shared projection of a persisted tool call row for `/events` and `/tool/retry`.

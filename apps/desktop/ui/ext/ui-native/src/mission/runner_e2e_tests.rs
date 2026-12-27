@@ -131,6 +131,43 @@ fn write_scenario(path: &Path, rules: Value) {
     std::fs::write(path, serde_json::to_string_pretty(&json!({ "rules": rules })).unwrap()).unwrap();
 }
 
+#[test]
+fn fake_pi_chat_terminal_frame_has_a_durable_answer_and_checkpoint() {
+    let root = std::env::temp_dir().join(format!("forge-chat-fakepi-{}", crate::now_ms()));
+    let data = root.join("data");
+    let runtime = root.join("runtime");
+    let project = root.join("project");
+    std::fs::create_dir_all(runtime.join("dist")).unwrap();
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("ui-settings.json"), r#"{"autoEvolve":false}"#).unwrap();
+    std::fs::write(runtime.join("dist/main.js"), FAKE_PI_JS).unwrap();
+    write_scenario(&runtime.join("scenario.json"), json!([{"text": "answer"}]));
+    let _cleanup = crate::tokio_rt().block_on(crate::install_test_runtime(&data, &runtime)).unwrap();
+    let forge = crate::forge_for(&data).unwrap();
+    let params = json!({"workspace": project, "prompt": "hello", "approvalPolicy": "readonly"});
+    let response: Value = serde_json::from_str(&crate::start_run(&data, &params).unwrap()).unwrap();
+    let id = response["runId"].as_str().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let live = crate::live_snapshot(json!({"runIds": [id]})).unwrap();
+        if live["runs"][id]["running"] == false {
+            assert_eq!(live["runs"][id]["saveFailed"], false);
+            break;
+        }
+        assert!(Instant::now() < deadline, "chat did not finish: {live}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let detail: Value = serde_json::from_str(&crate::events_json(&forge, id).unwrap()).unwrap();
+    assert_eq!(detail["run"]["status"], "completed", "{detail}");
+    assert_eq!(detail["transcript"], "answer");
+    assert_eq!(detail["threadId"], response["threadId"]);
+    assert_eq!(forge.storage.latest_run_checkpoint(id).unwrap().unwrap().phase, "completed");
+    assert!(forge.storage.get_run_lease(id).unwrap().is_none());
+    crate::live_map().lock().unwrap().remove(id);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 fn add_single_task(forge: &Arc<Forge>, mid: &str, risk: &str, verify_level: u8) {
     let svc = MissionService::new(forge);
     let card = serde_json::from_value(json!({

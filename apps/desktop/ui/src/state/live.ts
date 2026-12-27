@@ -14,7 +14,7 @@ export function createLiveRuns(
   files: Pick<FilesState, "selectInspectorTab">,
 ) {
   const finish = (id: string, run?: LiveRun) => {
-    if (run && (run.status.includes("保存失败") || run.error?.includes("结果保存失败"))) {
+    if (run?.saveFailed) {
       return chat.finishSaveFailure(id, run);
     }
     return chat.finishRun(id);
@@ -24,39 +24,52 @@ export function createLiveRuns(
   async function pollLive() {
     if (core.activeRuns().length === 0 || polling) return;
     polling = true;
-    const requestedActive = new Set(core.activeRuns());
+    const runIds = core.activeRuns();
     try {
-      const data = await api("/live");
-      const runsMap = (data.runs || {}) as Record<string, LiveRun>;
+      const since: Record<string, number> = {};
+      const cached = core.liveRuns();
+      for (const id of runIds) {
+        const run = id === core.currentRun() ? core.live() : cached[id];
+        if (run?.running && run.revision !== undefined) since[id] = run.revision;
+      }
+      const { runs: runsMap = {}, unchanged = {} } = await api("/live", { runIds, since });
       const currentActive = new Set(core.activeRuns());
-      const targetIds = Array.from(requestedActive).filter((id) => currentActive.has(id));
-      core.liveRuns.update((prev) => {
-        const next = { ...prev };
-        for (const id of targetIds) {
-          if (runsMap[id]) next[id] = runsMap[id];
-          else delete next[id];
-        }
-        return next;
-      });
       const selected = core.busy() ? core.currentRun() : null;
-      if (selected !== null && targetIds.includes(selected)) {
+      if (selected && currentActive.has(selected) && unchanged[selected] !== undefined) {
+        core.live.update((run) => run && run.revision === since[selected]
+          ? { ...run, elapsedMs: unchanged[selected] }
+          : run);
+      }
+      // An absent ID with no unchanged marker still needs the durable /events check.
+      const targetIds = runIds.filter((id) => currentActive.has(id));
+      const changedIds = targetIds.filter((id) => unchanged[id] === undefined);
+      if (changedIds.length) {
+        core.liveRuns.update((prev) => {
+          const next = { ...prev };
+          for (const id of changedIds) {
+            if (runsMap[id]?.running) next[id] = runsMap[id];
+            else delete next[id];
+          }
+          return next;
+        });
+      }
+      if (selected !== null && changedIds.includes(selected)) {
         const run = runsMap[selected];
         if (run) {
           const newlyPending = hasPendingInput(run) && !hasPendingInput(core.live());
-          if (newlyPending) core.approvalSideDismissed.set(false);
           core.live.set(run);
-          syncChatApprovalSidePanel(run, newlyPending);
+          if (core.nav() === "chat") syncChatApprovalSidePanel(run, newlyPending);
         }
         if (!run?.running) await finish(selected, run);
       }
       for (const id of targetIds) {
         if (id === selected) continue;
-        const run = runsMap[id];
-        if (!run?.running) {
+        const run = unchanged[id] === undefined ? runsMap[id] : cached[id];
+        if (!run?.running && unchanged[id] === undefined) {
           await finish(id, run);
-        } else if (run.pendingApproval || run.pendingQuestion) {
+        } else if (hasPendingInput(run)) {
           const thread = core.runs().find((r) => r.id === id)?.threadId || id;
-          if (thread !== core.threadId()) {
+          if (thread !== core.threadId() && core.taskAlerts()[thread] !== "needs_input") {
             core.taskAlerts.update((map) => ({ ...map, [thread]: "needs_input" }));
           }
         }

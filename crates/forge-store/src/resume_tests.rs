@@ -170,6 +170,89 @@ fn deleting_runs_cleans_resume_state_checkpoints_and_leases() {
 }
 
 #[test]
+fn execution_start_and_finish_roll_back_if_the_resume_write_fails() {
+    let storage = Storage::open_in_memory().unwrap();
+    storage.upsert_project(&sample_project("p")).unwrap();
+    let run = sample_run("r", "p");
+    let start = || {
+        storage.start_run_execution(
+            &run,
+            "thread",
+            "session",
+            "/tmp/ws",
+            &serde_json::json!({}),
+            "owner",
+            60_000,
+        )
+    };
+    storage
+        .conn
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER reject_start BEFORE INSERT ON run_resume_state
+         BEGIN SELECT RAISE(ABORT, 'reject start'); END;",
+        )
+        .unwrap();
+    assert!(start().is_err());
+    assert!(storage.get_run("r").unwrap().is_none());
+    assert!(storage.get_run_lease("r").unwrap().is_none());
+    assert!(storage.list_events(Some("r"), 0, 10).unwrap().is_empty());
+    assert!(storage.list_run_checkpoints("r", 10).unwrap().is_empty());
+    storage
+        .conn
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "DROP TRIGGER reject_start;
+         CREATE TRIGGER reject_finish BEFORE UPDATE ON run_resume_state
+         WHEN NEW.status='completed' BEGIN SELECT RAISE(ABORT, 'reject finish'); END;",
+        )
+        .unwrap();
+    start().unwrap();
+    let cursor = storage.latest_event_seq().unwrap();
+    let finish = || {
+        storage.commit_run_completion_fenced(
+            "r",
+            "owner",
+            1,
+            "completed",
+            "completed",
+            "{}",
+            "run.completed",
+            "{}",
+            "{}",
+        )
+    };
+    assert!(finish().is_err());
+    assert_eq!(
+        storage.get_run("r").unwrap().unwrap().status,
+        RunStatus::Executing
+    );
+    assert_eq!(
+        storage.get_run_resume_state("r").unwrap().unwrap().status,
+        "active"
+    );
+    assert_eq!(storage.latest_event_seq().unwrap(), cursor);
+    assert_eq!(storage.list_run_checkpoints("r", 10).unwrap().len(), 1);
+    storage
+        .conn
+        .lock()
+        .unwrap()
+        .execute_batch("DROP TRIGGER reject_finish")
+        .unwrap();
+    finish().unwrap();
+    assert_eq!(
+        storage.get_run("r").unwrap().unwrap().status,
+        RunStatus::Completed
+    );
+    assert_eq!(
+        storage.get_run_resume_state("r").unwrap().unwrap().status,
+        "completed"
+    );
+}
+
+#[test]
 fn completion_and_pause_are_fenced_by_lease_owner() {
     let storage = Storage::open_in_memory().unwrap();
     let project = sample_project("p1");

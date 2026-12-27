@@ -29,7 +29,7 @@ mod scope;
 pub use auto::REPROPOSE_COOLDOWN_MS;
 pub use code_patch::{
     find_forge_repo_root, is_security_sensitive_path, parse_code_patch, sandbox_code_build_spec,
-    validate_code_patch_spec, validate_patch_path, BinaryAgentReplaySubject, BinaryContractSubject,
+    validate_code_patch_spec, validate_patch_path, DesktopAgentReplaySubject, DesktopContractSubject,
     CodePatchFile, CodePatchSpec, FileDiffSummary, CODE_PATCH_KIND, CODE_PATCH_TARGET_ID,
 };
 pub use desktop_ui::{

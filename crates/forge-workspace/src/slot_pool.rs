@@ -9,9 +9,9 @@
 //!   `.codegraph/`, `dist/`, `.forge/`) and symlinks `node_modules` when present.
 //! - Zero external daemon processes; failed attempts discard cleanly without dirtying `project_root`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
 
 use forge_domain::ForgeError;
 
@@ -29,9 +29,6 @@ const SKIP_DIRS: &[&str] = &[
     ".cache",
 ];
 
-static BUSY_SLOTS: LazyLock<Mutex<HashMap<PathBuf, HashSet<usize>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
 pub struct SlotPool {
     base_dir: PathBuf,
     max_slots: usize,
@@ -39,11 +36,11 @@ pub struct SlotPool {
 
 #[derive(Debug)]
 pub struct WorkspaceSlot {
-    pool_key: PathBuf,
+    _lock: File,
+    baseline: HashMap<PathBuf, blake3::Hash>,
     slot_index: usize,
     pub path: PathBuf,
     pub project_root: PathBuf,
-    released: bool,
 }
 
 impl WorkspaceSlot {
@@ -54,18 +51,57 @@ impl WorkspaceSlot {
     /// Copy verified changed files from this isolated slot back to `project_root`.
     /// Files deleted inside the slot are removed from `project_root`.
     pub fn merge_back(&self, changed_files: &[String]) -> Result<usize, ForgeError> {
-        let mut applied = 0usize;
+        self.merge_checked(changed_files, || Ok(()))
+    }
+
+    pub fn merge_checked(
+        &self,
+        changed_files: &[String],
+        check_owner: impl Fn() -> Result<(), ForgeError>,
+    ) -> Result<usize, ForgeError> {
+        // Serialize merges across hosts, including preflight of the entire change set.
+        let lock = open_lock(self.path.with_file_name("merge.lock"))?;
+        lock.lock()?;
+        let mut changes = Vec::new();
         for raw in changed_files {
             let rel = normalize_rel(raw)?;
             let src = self.path.join(&rel);
             let dst = self.project_root.join(&rel);
-            if src.is_file() {
+            reject_symlinks(&self.path, &rel)?;
+            reject_symlinks(&self.project_root, &rel)?;
+            if file_hash(&dst)? != self.baseline.get(&rel).copied() {
+                return Err(ForgeError::Other(format!(
+                    "workspace changed during task: {raw}"
+                )));
+            }
+            let source = match src.symlink_metadata() {
+                Ok(meta) if meta.is_file() => Some(src),
+                Ok(_) => return Err(ForgeError::InvalidInput(format!("not a file: {raw}"))),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                Err(err) => return Err(err.into()),
+            };
+            changes.push((source, dst));
+        }
+        let mut applied = 0;
+        for (src, dst) in changes {
+            check_owner()?;
+            if let Some(src) = src {
                 if let Some(parent) = dst.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
-                std::fs::copy(&src, &dst)?;
+                let staged = dst.with_file_name(format!(".forge-{}", uuid::Uuid::new_v4()));
+                let replace = || -> Result<(), ForgeError> {
+                    copy_file_cow(&src, &staged)?;
+                    check_owner()?;
+                    std::fs::rename(&staged, &dst)?;
+                    Ok(())
+                };
+                if let Err(err) = replace() {
+                    let _ = std::fs::remove_file(staged);
+                    return Err(err);
+                }
                 applied += 1;
-            } else if !src.exists() && dst.is_file() {
+            } else if dst.is_file() {
                 std::fs::remove_file(&dst)?;
                 applied += 1;
             }
@@ -73,26 +109,8 @@ impl WorkspaceSlot {
         Ok(applied)
     }
 
-    pub fn release(mut self) {
-        self.release_inner();
-    }
-
-    fn release_inner(&mut self) {
-        if self.released {
-            return;
-        }
-        if let Ok(mut map) = BUSY_SLOTS.lock() {
-            if let Some(set) = map.get_mut(&self.pool_key) {
-                set.remove(&self.slot_index);
-            }
-        }
-        self.released = true;
-    }
-}
-
-impl Drop for WorkspaceSlot {
-    fn drop(&mut self) {
-        self.release_inner();
+    pub fn release(self) {
+        drop(self);
     }
 }
 
@@ -107,73 +125,107 @@ impl SlotPool {
     /// Acquire an idle fixed-path slot for `project_root` asynchronously on Tokio's blocking pool
     /// so directory scanning and file cloning never stall async executor threads.
     pub async fn acquire_async(&self, project_root: PathBuf) -> Result<WorkspaceSlot, ForgeError> {
-        let base_dir = self.base_dir.clone();
-        let max_slots = self.max_slots;
-        tokio::task::spawn_blocking(move || {
-            let pool = SlotPool::new(base_dir, max_slots);
-            pool.acquire(&project_root)
-        })
-        .await
-        .map_err(|e| ForgeError::Other(format!("slot acquire task failed: {e}")))?
+        loop {
+            let pool = SlotPool::new(self.base_dir.clone(), self.max_slots);
+            let root = project_root.clone();
+            let slot = tokio::task::spawn_blocking(move || pool.try_acquire(&root))
+                .await
+                .map_err(|e| ForgeError::Other(format!("slot acquire task failed: {e}")))??;
+            if let Some(slot) = slot {
+                return Ok(slot);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
     }
 
-    /// Acquire an idle fixed-path slot for `project_root` and synchronize source files into it.
     pub fn acquire(&self, project_root: &Path) -> Result<WorkspaceSlot, ForgeError> {
+        self.try_acquire(project_root)?.ok_or_else(|| {
+            ForgeError::Other(format!(
+                "all {} workspace slots busy for {}",
+                self.max_slots,
+                project_root.display()
+            ))
+        })
+    }
+
+    fn try_acquire(&self, project_root: &Path) -> Result<Option<WorkspaceSlot>, ForgeError> {
         let root = project_root.canonicalize()?;
         let project_hash = blake3::hash(root.to_string_lossy().as_bytes())
             .to_hex()
             .to_string()[..12]
             .to_string();
         let pool_key = self.base_dir.join(&project_hash);
-        let slot_index = {
-            let mut map = BUSY_SLOTS.lock().unwrap_or_else(|e| e.into_inner());
-            let busy = map.entry(pool_key.clone()).or_default();
-            let free = (0..self.max_slots).find(|i| !busy.contains(i));
-            let Some(idx) = free else {
-                return Err(ForgeError::Other(format!(
-                    "all {} workspace slots busy for {}",
-                    self.max_slots,
-                    root.display()
-                )));
-            };
-            busy.insert(idx);
-            idx
-        };
-
-        let slot_path = pool_key.join(format!("slot-{slot_index}"));
-        let mut slot = WorkspaceSlot {
-            pool_key,
-            slot_index,
-            path: slot_path.clone(),
-            project_root: root.clone(),
-            released: false,
-        };
-        if let Err(err) = sync_source_tree(&root, &slot_path) {
-            slot.release_inner();
-            return Err(err);
+        std::fs::create_dir_all(&pool_key)?;
+        for slot_index in 0..self.max_slots {
+            let lock = open_lock(pool_key.join(format!("slot-{slot_index}.lock")))?;
+            match lock.try_lock() {
+                Ok(()) => {}
+                Err(TryLockError::WouldBlock) => continue,
+                Err(TryLockError::Error(err)) => return Err(err.into()),
+            }
+            let path = pool_key.join(format!("slot-{slot_index}"));
+            let merge_lock = open_lock(pool_key.join("merge.lock"))?;
+            merge_lock.lock_shared()?;
+            let baseline = sync_source_tree(&root, &path)?;
+            return Ok(Some(WorkspaceSlot {
+                _lock: lock,
+                baseline,
+                slot_index,
+                path,
+                project_root: root,
+            }));
         }
-        Ok(slot)
+        Ok(None)
     }
 }
 
-fn normalize_rel(raw: &str) -> Result<String, ForgeError> {
+fn open_lock(path: PathBuf) -> std::io::Result<File> {
+    File::options()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(path)
+}
+
+fn normalize_rel(raw: &str) -> Result<PathBuf, ForgeError> {
     let clean = raw.trim().replace('\\', "/");
-    let clean = clean.trim_start_matches("./").trim_start_matches('/');
-    if clean.is_empty() || clean.split('/').any(|seg| seg == "..") {
-        return Err(ForgeError::InvalidInput(format!("invalid relative path: {raw}")));
+    let rel = Path::new(&clean);
+    if rel.file_name().is_none()
+        || rel.components().any(|segment| {
+            !matches!(
+                segment,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        })
+    {
+        return Err(ForgeError::InvalidInput(format!(
+            "invalid relative path: {raw}"
+        )));
     }
-    Ok(clean.to_string())
+    Ok(rel
+        .components()
+        .filter(|c| !matches!(c, std::path::Component::CurDir))
+        .collect())
 }
 
-/// Materialize a standalone kept isolated workspace at `destination` using APFS CoW / fast copy
-/// (replaces external LayerFS worktree exports for `forge run --worktree`).
-pub fn create_isolated_workspace(
-    project_root: &Path,
-    destination: &Path,
-) -> Result<PathBuf, ForgeError> {
-    let root = project_root.canonicalize()?;
-    sync_source_tree(&root, destination)?;
-    Ok(destination.canonicalize().unwrap_or_else(|_| destination.to_path_buf()))
+fn reject_symlinks(root: &Path, rel: &Path) -> Result<(), ForgeError> {
+    let mut path = root.to_path_buf();
+    for part in rel.components() {
+        path.push(part);
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_symlink() => {
+                return Err(ForgeError::InvalidInput(format!(
+                    "symlink in workspace path: {}",
+                    path.display()
+                )));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(())
 }
 
 fn git_source_files(root: &Path) -> Option<Vec<PathBuf>> {
@@ -205,9 +257,12 @@ fn git_source_files(root: &Path) -> Option<Vec<PathBuf>> {
 
 /// Synchronize non-ignored source files from `src_root` into `dst_root`, removing stale files
 /// from prior slot usage while keeping build/vendor dirs excluded (and symlinking `node_modules`).
-fn sync_source_tree(src_root: &Path, dst_root: &Path) -> Result<(), ForgeError> {
+fn sync_source_tree(
+    src_root: &Path,
+    dst_root: &Path,
+) -> Result<HashMap<PathBuf, blake3::Hash>, ForgeError> {
     std::fs::create_dir_all(dst_root)?;
-    let mut expected_files: HashSet<PathBuf> = HashSet::new();
+    let mut baseline = HashMap::new();
     let source_files = git_source_files(src_root).unwrap_or_else(|| {
         let mut fallback = Vec::new();
         collect_source_files(src_root, src_root, &mut fallback);
@@ -215,10 +270,14 @@ fn sync_source_tree(src_root: &Path, dst_root: &Path) -> Result<(), ForgeError> 
     });
 
     for rel in &source_files {
-        expected_files.insert(rel.clone());
         let src = src_root.join(rel);
         let dst = dst_root.join(rel);
-        if needs_sync(&src, &dst) {
+        let Some(hash) = file_hash(&src)? else {
+            continue;
+        };
+        baseline.insert(rel.clone(), hash);
+        reject_symlinks(dst_root, rel)?;
+        if file_hash(&dst)? != Some(hash) {
             if let Some(parent) = dst.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -227,7 +286,7 @@ fn sync_source_tree(src_root: &Path, dst_root: &Path) -> Result<(), ForgeError> 
     }
 
     // Remove any leftover files in dst_root that no longer exist in src_root (e.g. from prior failed attempt).
-    prune_stale_files(dst_root, dst_root, &expected_files);
+    prune_stale_files(dst_root, dst_root, &baseline);
 
     // Symlink read-only `node_modules` at top level when present so Node/TS tools work with 0 copy cost.
     let src_nm = src_root.join("node_modules");
@@ -236,7 +295,7 @@ fn sync_source_tree(src_root: &Path, dst_root: &Path) -> Result<(), ForgeError> 
         #[cfg(unix)]
         let _ = std::os::unix::fs::symlink(&src_nm, &dst_nm);
     }
-    Ok(())
+    Ok(baseline)
 }
 
 fn collect_source_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
@@ -266,23 +325,13 @@ fn collect_source_files(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn needs_sync(src: &Path, dst: &Path) -> bool {
-    let (Ok(sm), Ok(dm)) = (std::fs::metadata(src), std::fs::metadata(dst)) else {
-        return true;
+fn file_hash(path: &Path) -> Result<Option<blake3::Hash>, ForgeError> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
     };
-    if sm.len() != dm.len() {
-        return true;
-    }
-    // Check byte equality if mtimes differ (or copy when mtimes differ).
-    let smt = sm.modified().ok();
-    let dmt = dm.modified().ok();
-    if smt != dmt {
-        if let (Ok(a), Ok(b)) = (std::fs::read(src), std::fs::read(dst)) {
-            return a != b;
-        }
-        return true;
-    }
-    false
+    Ok(Some(blake3::Hasher::new().update_reader(file)?.finalize()))
 }
 
 fn copy_file_cow(src: &Path, dst: &Path) -> Result<(), ForgeError> {
@@ -311,7 +360,7 @@ fn copy_file_cow(src: &Path, dst: &Path) -> Result<(), ForgeError> {
     Ok(())
 }
 
-fn prune_stale_files(root: &Path, dir: &Path, expected: &HashSet<PathBuf>) {
+fn prune_stale_files(root: &Path, dir: &Path, expected: &HashMap<PathBuf, blake3::Hash>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -333,7 +382,7 @@ fn prune_stale_files(root: &Path, dir: &Path, expected: &HashSet<PathBuf>) {
             let _ = std::fs::remove_dir(&path);
         } else if ft.is_file() {
             if let Ok(rel) = path.strip_prefix(root) {
-                if !expected.contains(rel) {
+                if !expected.contains_key(rel) {
                     let _ = std::fs::remove_file(&path);
                 }
             }
@@ -360,6 +409,7 @@ mod tests {
         let pool = SlotPool::new(&slots_dir, 2);
         let s0 = pool.acquire(&project).unwrap();
         let s1 = pool.acquire(&project).unwrap();
+        assert!(SlotPool::new(&slots_dir, 2).acquire(&project).is_err());
         assert_eq!(s0.index(), 0);
         assert_eq!(s1.index(), 1);
         assert!(!s0.path.join("target/big.bin").exists(), "target/ must be excluded");
@@ -378,6 +428,21 @@ mod tests {
             std::fs::read_to_string(project.join("src/b.rs")).unwrap(),
             "pub fn b() -> i32 { 42 }\n"
         );
+        assert_eq!(
+            std::fs::read_to_string(project.join("src/a.rs")).unwrap(),
+            "pub fn a() -> i32 { 1 }\n"
+        );
+
+        // A conflicting later file blocks the whole batch, including the first file.
+        assert!(s0
+            .merge_back(&["src/a.rs".into(), "src/b.rs".into()])
+            .is_err());
+        assert!(s0.merge_back(&["../repo/src/a.rs".into()]).is_err());
+        assert!(s0
+            .merge_checked(&["src/a.rs".into()], || Err(ForgeError::Other(
+                "expired".into()
+            )))
+            .is_err());
         assert_eq!(
             std::fs::read_to_string(project.join("src/a.rs")).unwrap(),
             "pub fn a() -> i32 { 1 }\n"

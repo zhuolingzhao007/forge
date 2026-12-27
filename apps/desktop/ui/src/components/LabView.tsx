@@ -29,20 +29,6 @@ const statusTone = (status: string) =>
         ? "warning"
         : "default";
 
-/** The steps the Lab cannot run itself: building is a sandboxed cargo build. */
-const nextStep = (candidate: { id: string; status: string }) => {
-  const id = candidate.id.slice(0, 8);
-  switch (candidate.status) {
-    case "created":
-    case "materialized":
-      return `下一步（终端）：forge lab candidate build ${id}`;
-    case "built":
-      return `下一步（终端）：forge lab bundle create ${id} --target forge --label … --version …`;
-    default:
-      return "";
-  }
-};
-
 export function LabView(props: { state: LabState & Pick<StoreCore, "notice"> }) {
   const s = props.state;
   const activeRevision = (targetId: string) =>
@@ -72,7 +58,7 @@ export function LabView(props: { state: LabState & Pick<StoreCore, "notice"> }) 
           <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>候选 (Candidates)</Text>
           <If when={s.labCandidates().length === 0}>
             <Text class="text-[12.5px] text-muted-foreground">
-              还没有候选。点「从最新快照建候选」从当前快照派生一个隔离层，再在终端构建它。
+              还没有候选。点「从最新快照建候选」从 Forge 的项目快照派生隔离层。
             </Text>
           </If>
           <Each of={s.labCandidates()} key={(c) => c.id}>
@@ -87,8 +73,19 @@ export function LabView(props: { state: LabState & Pick<StoreCore, "notice"> }) 
                   </Text>
                   <Text class="text-[11px] text-faint">{relativeTime(candidate().updated_at)}</Text>
                 </View>
-                <If when={nextStep(candidate()) !== ""}>
-                  <Text class="text-[11.5px] text-muted-foreground">{nextStep(candidate())}</Text>
+                <If when={
+                  ["created", "materialized", "failed", "built"].includes(candidate().status) &&
+                  !candidate().slot_path.includes("/evolution-code-build/") &&
+                  !s.labBundles().some((bundle) => bundle.candidate_id === candidate().id)
+                }>
+                  <Btn
+                    variant="pill"
+                    disabled={s.labBusy()}
+                    onPress={() => void s.buildLabCandidate(candidate().id)}
+                    testID={"lab-build-" + candidate().id}
+                  >
+                    <Text class="text-[12px]">构建并打包</Text>
+                  </Btn>
                 </If>
                 <If when={candidate().manifest?.build?.exit_code !== undefined}>
                   <Text class="text-[11px] text-faint">
@@ -105,7 +102,7 @@ export function LabView(props: { state: LabState & Pick<StoreCore, "notice"> }) 
           <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>运行时包 (Runtime Bundles)</Text>
           <If when={s.labBundles().length === 0}>
             <Text class="text-[12.5px] text-muted-foreground">
-              还没有运行时包。候选构建成功后，用 `forge lab bundle create` 打包，再回到这里发布。
+              还没有运行时包。选择桌面候选并点击「构建并打包」，完成后可在这里发布。
             </Text>
           </If>
           <Each of={s.labBundles()} key={(b) => b.id}>

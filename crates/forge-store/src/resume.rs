@@ -167,6 +167,90 @@ fn verify_run_fence_tx(
 }
 
 impl Storage {
+    /// Publish the turn, thread binding, recovery cursor and lease together.
+    pub fn start_run_execution(
+        &self,
+        run: &Run,
+        thread_id: &str,
+        session_id: &str,
+        workspace: &str,
+        payload: &serde_json::Value,
+        owner: &str,
+        ttl_ms: i64,
+    ) -> Result<(), StorageError> {
+        if run.status != RunStatus::Executing || thread_id.is_empty() || session_id.is_empty() {
+            return Err(StorageError::InvalidValue("invalid new execution".into()));
+        }
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let now = now_millis();
+        let occupied: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM run_leases l JOIN run_resume_state s ON s.run_id=l.run_id
+             WHERE l.expires_at>?1 AND s.session_id=?2 AND s.status IN ('active','resuming'))",
+            params![now, session_id],
+            |row| row.get(0),
+        )?;
+        if occupied {
+            return Err(StorageError::InvalidValue(
+                "会话正在执行中，请等待完成后再发送".into(),
+            ));
+        }
+        let id = run.id.as_str();
+        let strategy = serde_json::json!({"strategy": run.strategy.as_str()});
+        Self::insert_run_tx(&tx, run, Some(thread_id), &strategy.to_string())?;
+        insert_event_tx(
+            &tx,
+            Some(run.project_id.as_str()),
+            id,
+            "run.executing",
+            r#"{"status":"executing"}"#,
+        )?;
+        let checkpoint = insert_checkpoint_tx(
+            &tx,
+            id,
+            "run.created",
+            None,
+            Some(session_id),
+            None,
+            r#"{"kind":"run","generation":1}"#,
+        )?;
+        let created = serde_json::json!({
+            "kind": "run", "generation": 1, "snapshot_id": null, "checkpoint": checkpoint.sequence,
+        });
+        insert_event_tx(
+            &tx,
+            None,
+            id,
+            "run.resume_state_created",
+            &created.to_string(),
+        )?;
+        let expires_at = now.saturating_add(ttl_ms.max(1));
+        tx.execute(
+            "INSERT INTO run_leases(run_id, owner, pid, generation, heartbeat_at, expires_at, created_at)
+             VALUES (?1, ?2, ?3, 1, ?4, ?5, ?4)",
+            params![id, owner, std::process::id(), now, expires_at],
+        )?;
+        let acquired =
+            serde_json::json!({"owner": owner, "generation": 1, "expires_at": expires_at});
+        insert_event_tx(&tx, None, id, "run.lease_acquired", &acquired.to_string())?;
+        tx.execute(
+            "INSERT INTO run_resume_state(run_id, phase, session_id, workspace_root, plan_revision,
+             last_event_seq, resume_payload_json, created_at, updated_at)
+             VALUES (?1, 'created', ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+            params![
+                id,
+                session_id,
+                workspace,
+                run.plan_revision,
+                latest_event_seq_tx(&tx)?,
+                payload.to_string(),
+                now
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn upsert_run_resume_state(&self, state: &RunResumeState) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(

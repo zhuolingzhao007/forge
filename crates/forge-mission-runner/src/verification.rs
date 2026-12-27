@@ -32,7 +32,7 @@ pub fn clamp_level(level: u8) -> u8 {
 }
 
 /// Returns the deterministic verification level when a `kind == "verify"` task explicitly opts
-/// into engine-only verification (`est.deterministicVerify == true`, e.g. CLI `verify:L1..L5`).
+/// into engine-only verification (`est.deterministicVerify == true`, e.g. `verify:L1..L5`).
 pub fn deterministic_verify_level(card: &TaskCard) -> Option<u8> {
     if card.kind != "verify" {
         return None;

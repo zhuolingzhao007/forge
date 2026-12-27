@@ -1,7 +1,4 @@
-//! Unified Mission/Team DAG runner (`MissionRunner`).
-//!
-//! Drives planning, parallel worker execution, fixed-slot CoW isolation, warm session retry,
-//! pre-merge VerificationEngine checks, and review/redteam gates for BOTH Desktop and CLI.
+//! Mission DAG scheduling and execution. A database lease spans the complete worker tree.
 
 mod attempt;
 mod planner;
@@ -9,42 +6,53 @@ mod review_gate;
 mod warm;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
+use std::time::Duration;
 
 use forge_application::Forge;
 use forge_mission::decide::Command;
-use forge_mission::service::MissionService;
+use forge_mission::service::{MissionService, MISSION_LEASE_TTL_MS};
 use forge_mission::state::{MissionState, STATUS_RUNNING};
 
 use crate::RunnerHooks;
 
 pub use warm::evict_warm_sessions_for_mission;
 
-static RUNNING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 static MISSION_WORKERS: LazyLock<Mutex<HashMap<String, usize>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub(super) struct WorkerGuard(String);
+struct WorkerGuard {
+    execution: Arc<Execution>,
+    mission_id: String,
+    key: String,
+}
 
-impl WorkerGuard {
-    pub(super) fn enter(mission_id: &str) -> Self {
+impl Execution {
+    fn reserve(self: &Arc<Self>, mission_id: &str, key: String) -> Option<WorkerGuard> {
+        if !self.workers.lock().unwrap().insert(key.clone()) {
+            return None;
+        }
         *MISSION_WORKERS
             .lock()
             .unwrap()
             .entry(mission_id.to_string())
             .or_insert(0) += 1;
-        Self(mission_id.to_string())
+        Some(WorkerGuard {
+            execution: self.clone(),
+            mission_id: mission_id.to_string(),
+            key,
+        })
     }
 }
 
 impl Drop for WorkerGuard {
     fn drop(&mut self) {
+        self.execution.workers.lock().unwrap().remove(&self.key);
         if let Ok(mut map) = MISSION_WORKERS.lock() {
-            if let Some(count) = map.get_mut(&self.0) {
+            if let Some(count) = map.get_mut(&self.mission_id) {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
-                    map.remove(&self.0);
+                    map.remove(&self.mission_id);
                 }
             }
         }
@@ -60,22 +68,42 @@ pub fn active_worker_count(mission_id: &str) -> usize {
         .unwrap_or(0)
 }
 
-#[derive(Clone)]
 pub struct MissionRunner {
     hooks: Arc<dyn RunnerHooks>,
+    active: Mutex<HashMap<(usize, String), Weak<Execution>>>,
+}
+
+// Task IDs are local to one Mission. A takeover creates a new set even in the same process.
+struct Execution {
+    hooks: Arc<dyn RunnerHooks>,
+    svc: Arc<MissionService>,
+    workers: Mutex<HashSet<String>>,
 }
 
 impl MissionRunner {
     pub fn new(hooks: Arc<dyn RunnerHooks>) -> Self {
-        Self { hooks }
+        Self {
+            hooks,
+            active: Mutex::new(HashMap::new()),
+        }
     }
 
-    /// Spawn workers/planners/reviewers for every ready item on `state`. Idempotent per id.
-    /// Must be called inside a Tokio runtime context (or supply a `Handle` via `schedule_on`).
-    pub fn schedule(&self, forge: &Arc<Forge>, state: &MissionState) {
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            self.schedule_on(&handle, forge, state);
+    pub fn recover_on(
+        &self,
+        rt: &tokio::runtime::Handle,
+        forge: &Arc<Forge>,
+        startup: bool,
+    ) -> Result<(), String> {
+        let ids = forge
+            .storage
+            .mission_recovery_ids(startup)
+            .map_err(|e| e.to_string())?;
+        for id in ids {
+            if let Err(err) = self.dispatch(rt, forge, &id) {
+                eprintln!("mission {id} recovery failed: {err}");
+            }
         }
+        Ok(())
     }
 
     pub fn schedule_on(
@@ -85,13 +113,82 @@ impl MissionRunner {
         state: &MissionState,
     ) {
         if state.status != STATUS_RUNNING {
-            evict_warm_sessions_for_mission(
-                self.hooks.clone(),
-                forge.data_dir.clone(),
-                &state.id,
-            );
+            evict_warm_sessions_for_mission(self.hooks.clone(), forge.data_dir.clone(), &state.id);
             return;
         }
+        if let Err(err) = self.dispatch(rt, forge, &state.id) {
+            eprintln!("mission {} scheduling failed: {err}", state.id);
+        }
+    }
+
+    fn dispatch(
+        &self,
+        rt: &tokio::runtime::Handle,
+        forge: &Arc<Forge>,
+        id: &str,
+    ) -> Result<(), String> {
+        let key = (Arc::as_ptr(&forge.storage) as usize, id.to_string());
+        let current = self
+            .active
+            .lock()
+            .unwrap()
+            .get(&key)
+            .and_then(Weak::upgrade);
+        let execution = match current {
+            Some(active) if active.svc.check_execution(id).is_ok() => active,
+            _ => {
+                let Some(svc) = MissionService::claim(forge, id)? else {
+                    return Ok(());
+                };
+                let execution = Arc::new(Execution {
+                    hooks: self.hooks.clone(),
+                    svc: Arc::new(svc),
+                    workers: Mutex::new(HashSet::new()),
+                });
+                let mut active = self.active.lock().unwrap();
+                active.retain(|_, entry| entry.strong_count() > 0);
+                active.insert(key, Arc::downgrade(&execution));
+                execution.heartbeat(rt, forge, id.to_string());
+                execution
+            }
+        };
+        let state = execution.svc.state(id)?;
+        execution.schedule_on(rt, forge, &state);
+        Ok(())
+    }
+}
+
+impl Execution {
+    fn heartbeat(self: &Arc<Self>, rt: &tokio::runtime::Handle, forge: &Arc<Forge>, id: String) {
+        let weak = Arc::downgrade(self);
+        let forge = Arc::downgrade(forge);
+        let handle = rt.clone();
+        rt.spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(MISSION_LEASE_TTL_MS as u64 / 3)).await;
+                let (Some(active), Some(forge)) = (weak.upgrade(), forge.upgrade()) else {
+                    return;
+                };
+                match active.svc.renew() {
+                    Ok(false) => return,
+                    Err(err) => eprintln!("mission {id} heartbeat failed: {err}"),
+                    Ok(true) => {
+                        // A gate or a new task can be decided by another UI instance.
+                        if let Ok(state) = active.svc.state(&id) {
+                            active.schedule_on(&handle, &forge, &state);
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    fn schedule_on(
+        self: &Arc<Self>,
+        rt: &tokio::runtime::Handle,
+        forge: &Arc<Forge>,
+        state: &MissionState,
+    ) {
         self.maybe_plan(rt, forge, state);
         self.maybe_review(rt, forge, state);
 
@@ -105,18 +202,16 @@ impl MissionRunner {
             }) {
                 continue;
             }
-            let key = attempt.id.clone();
-            if !RUNNING.lock().unwrap().insert(key.clone()) {
+            let Some(guard) = self.reserve(&state.id, format!("attempt:{}", attempt.id)) else {
                 continue;
-            }
+            };
             let runner = self.clone();
             let forge_c = forge.clone();
             let mission_id = state.id.clone();
             let attempt_id = attempt.id.clone();
             let rt_clone = rt.clone();
             rt.spawn(async move {
-                let _worker_guard = WorkerGuard::enter(&mission_id);
-                let svc = MissionService::new(&forge_c);
+                let svc = &runner.svc;
                 if let Err(err) = runner
                     .run_attempt(forge_c.clone(), mission_id.clone(), attempt_id.clone())
                     .await
@@ -147,7 +242,7 @@ impl MissionRunner {
                     }
                 }
                 runner.hooks.on_release_attempt(&mission_id, &attempt_id);
-                RUNNING.lock().unwrap().remove(&attempt_id);
+                drop(guard);
                 if let Ok(st) = svc.state(&mission_id) {
                     runner.schedule_on(&rt_clone, &forge_c, &st);
                 }
@@ -159,53 +254,86 @@ impl MissionRunner {
         }
     }
 
-    /// Drives a started mission to terminal state (`completed` / `failed` / `paused` / `cancelled`)
-    /// or returns an error on timeout. Used by CLI `forge team` and headless automation.
-    pub async fn run_to_completion(
-        &self,
-        forge: &Arc<Forge>,
-        mission_id: &str,
-        timeout: Duration,
-    ) -> Result<MissionState, String> {
-        let svc = MissionService::new(forge);
-        let handle = tokio::runtime::Handle::current();
-        let started = Instant::now();
-        loop {
-            let st = svc.state(mission_id)?;
-            if matches!(
-                st.status.as_str(),
-                "completed" | "failed" | "paused" | "cancelled"
-            ) {
-                evict_warm_sessions_for_mission(
-                    self.hooks.clone(),
-                    forge.data_dir.clone(),
-                    mission_id,
-                );
-                return Ok(st);
-            }
-            self.schedule_on(&handle, forge, &st);
-            if started.elapsed() > timeout {
-                return Err(format!(
-                    "mission {mission_id} timed out after {}s (status={})",
-                    timeout.as_secs(),
-                    st.status
-                ));
-            }
-            // Wait if all workers are idle and mission has no queued/running work left (e.g. failed task waiting triage).
-            let has_open_work = st.attempts.iter().any(|a| matches!(a.status.as_str(), "queued" | "running"))
-                || st.gates.iter().any(|g| g.status == "waiting_review")
-                || st.active_stage().map(|s| s.kind == "plan").unwrap_or(false)
-                || active_worker_count(mission_id) > 0;
-            if !has_open_work {
-                // Give a brief grace tick for state transitions to settle before declaring stall.
-                tokio::time::sleep(Duration::from_millis(120)).await;
-                let st2 = svc.state(mission_id)?;
-                if st2.last_seq == st.last_seq && active_worker_count(mission_id) == 0 {
-                    return Ok(st2);
-                }
-            } else {
-                tokio::time::sleep(Duration::from_millis(80)).await;
-            }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ExecutionProfile;
+    use forge_mission::state::TaskState;
+    use forge_runtime::PiRuntime;
+    use forge_tools::SessionToolRouter;
+    use serde_json::json;
+
+    struct TestHooks;
+
+    #[async_trait::async_trait]
+    impl RunnerHooks for TestHooks {
+        async fn runtime(&self, _: &std::path::Path) -> Result<Arc<PiRuntime>, String> {
+            unreachable!()
+        }
+
+        fn tool_router(&self) -> Arc<SessionToolRouter> {
+            unreachable!()
+        }
+
+        fn resolve_execution(
+            &self,
+            _: &Arc<Forge>,
+            _: &MissionState,
+            _: Option<&TaskState>,
+        ) -> ExecutionProfile {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn queued_attempts_deduplicate_per_mission_before_workers_start() {
+        let forge = Arc::new(Forge::with_storage(Arc::new(
+            forge_store::Storage::open_in_memory().unwrap(),
+        )));
+        let svc = MissionService::new(&forge);
+        let runner = MissionRunner::new(Arc::new(TestHooks));
+        let peer = MissionRunner::new(Arc::new(TestHooks));
+        let rt = tokio::runtime::Handle::current();
+        // No await here: both Missions must reserve their workers before either can finish.
+        for _ in 0..2 {
+            let mission = svc
+                .create(
+                    "p".into(),
+                    String::new(),
+                    "test".into(),
+                    Some("quick".into()),
+                    Some(2),
+                    json!({"confirmMode": "auto"}),
+                    json!({}),
+                    "user",
+                    None,
+                )
+                .unwrap();
+            let task = serde_json::from_value(json!({
+                "id": "T1", "objective": "add", "writeScope": ["src/lib.rs"], "risk": "low"
+            }))
+            .unwrap();
+            svc.execute(
+                &mission.id,
+                Command::AddTasks {
+                    plan_version: 1,
+                    tasks: vec![task],
+                },
+                "user",
+                None,
+            )
+            .unwrap();
+            let state = svc
+                .execute(&mission.id, Command::Start, "user", None)
+                .unwrap();
+            assert_eq!(state.attempts[0].id, "T1-a1");
+            runner.schedule_on(&rt, &forge, &state);
+            runner.schedule_on(&rt, &forge, &state);
+            peer.recover_on(&rt, &forge, true).unwrap();
+            assert_eq!(active_worker_count(&mission.id), 1);
+            assert_eq!(svc.state(&mission.id).unwrap(), state);
         }
     }
 }

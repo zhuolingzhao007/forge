@@ -31,10 +31,22 @@ impl Storage {
     ) -> Result<(), StorageError> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
-        tx.execute(
-            "UPDATE runs SET status=?2, updated_at=?3 WHERE id=?1",
-            params![run.id.as_str(), run.status.as_str(), run.updated_at],
+        let changed = tx.execute(
+            "UPDATE runs SET status=?2, updated_at=?3 WHERE id=?1
+             AND NOT EXISTS (SELECT 1 FROM run_leases WHERE run_id=?1 AND expires_at>?4)",
+            params![
+                run.id.as_str(),
+                run.status.as_str(),
+                run.updated_at,
+                now_millis()
+            ],
         )?;
+        if changed != 1 {
+            return Err(StorageError::InvalidValue(format!(
+                "run {} is missing or controlled by a live execution",
+                run.id
+            )));
+        }
         tx.execute(
             "INSERT INTO events(event_id, project_id, run_id, event_type, payload_json, created_at) VALUES (?1,?2,?3,?4,?5,?6)",
             params![
@@ -53,12 +65,23 @@ impl Storage {
     pub fn insert_run_with_event(&self, run: &Run, payload_json: &str) -> Result<(), StorageError> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
+        Self::insert_run_tx(&tx, run, None, payload_json)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(super) fn insert_run_tx(
+        tx: &rusqlite::Transaction<'_>,
+        run: &Run,
+        thread_id: Option<&str>,
+        payload_json: &str,
+    ) -> Result<(), StorageError> {
         tx.execute(
-            "INSERT INTO runs(id, project_id, request, strategy, status, risk, base_revision, plan_revision, created_at, updated_at)\n             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO runs(id, project_id, request, strategy, status, risk, base_revision, plan_revision, created_at, updated_at, thread_id)\n             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 run.id.as_str(), run.project_id.as_str(), run.request, run.strategy.as_str(),
                 run.status.as_str(), run.risk.as_str(), run.base_revision,
-                run.plan_revision as i64, run.created_at, run.updated_at
+                run.plan_revision as i64, run.created_at, run.updated_at, thread_id
             ],
         )?;
         tx.execute(
@@ -68,7 +91,6 @@ impl Storage {
                 "run.created", payload_json, now_millis()
             ],
         )?;
-        tx.commit()?;
         Ok(())
     }
 

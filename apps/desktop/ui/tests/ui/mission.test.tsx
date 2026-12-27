@@ -1,4 +1,6 @@
 import { describe, expect, test } from "nsh/test";
+import { createCore } from "../../src/state/core";
+import { createMission } from "../../src/state/mission";
 import { createForgeMock, openForge, textIncludes, waitText } from "../support/forgeMock";
 
 const PROJECT = {
@@ -158,6 +160,72 @@ function detail(status = "draft", overrides: Record<string, unknown> = {}) {
 }
 
 describe("Mission Control", () => {
+  test("a completed task drains trace pages and retries missing events independently", async () => {
+    const core = createCore();
+    let eventReads = 0;
+    const request = async (route: string, body?: any): Promise<any> => {
+      if (route === "/mission/detail") return { mission: detail("completed", { lastSeq: 42 }) };
+      if (route === "/mission/events") {
+        if (++eventReads === 1) throw new Error("busy");
+        return { events: [{ seq: 42 }] };
+      }
+      if (route === "/mission/trace") {
+        const count = Math.min(body.limit, 1001 - body.since);
+        return { trace: Array.from({ length: count }, (_, i) => ({ id: body.since + i + 1 })) };
+      }
+      return {};
+    };
+    const state = createMission(core, request);
+    await state.openMission("m1");
+    await state.refreshActiveMission();
+    await state.refreshActiveMission();
+    expect(core.missionTrace().at(-1)?.id).toBe(1001);
+    expect(core.missionEvents().map((event) => event.seq)).toEqual([42]);
+    expect(eventReads).toBe(2);
+  });
+
+  test("late detail and pause results cannot select a different mission", async () => {
+    let finishDetail!: () => void;
+    let finishPause!: () => void;
+    const delayedDetail = new Promise<void>((resolve) => { finishDetail = resolve; });
+    const delayedPause = new Promise<void>((resolve) => { finishPause = resolve; });
+    // NSH waits for native mocks to settle after a press. Drive the same store directly to overlap requests.
+    const core = createCore();
+    let pausedId: string | undefined;
+    const request = async (route: string, body?: any): Promise<any> => {
+      if (route === "/mission/detail") {
+        if (body.id === "m1") await delayedDetail;
+        return { mission: detail(body.id === "m1" ? "draft" : "running", { id: body.id }) };
+      }
+      if (route === "/mission/pause") {
+        pausedId = body.id;
+        await delayedPause;
+        return { mission: detail("paused", { id: body.id, lastSeq: 2 }) };
+      }
+      return {};
+    };
+    const state = createMission(core, request);
+    const first = state.openMission("m1");
+    await state.openMission("m2");
+    finishDetail();
+    await first;
+    expect(core.missionDetail()?.id).toBe("m2");
+    const pause = state.pauseMission();
+    expect(pausedId).toBe("m2");
+    const reopen = state.openMission("m1");
+    expect(core.missionDetail()).toBeNull();
+    await reopen;
+    finishPause();
+    await pause;
+    expect(core.selectedMissionId()).toBe("m1");
+    expect(core.missionDetail()?.status).toBe("draft");
+    const opening = state.openMission("m2");
+    state.resetMission();
+    await opening;
+    expect(core.selectedMissionId()).toBeNull();
+    expect(core.missionDetail()).toBeNull();
+  });
+
   test("lists team tasks, opens detail and starts a draft mission", async () => {
     const mock = createForgeMock({
       bootstrap: { projects: [PROJECT], missions: [summary()], settings: { projectId: "proj-1" } },

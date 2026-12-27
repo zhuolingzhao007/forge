@@ -1,7 +1,5 @@
-use std::collections::HashMap;
+use std::fs::{File, TryLockError};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use forge_protocol::runtime::PromptImage;
@@ -11,50 +9,25 @@ use serde_json::Value;
 
 use crate::shared_runtime;
 
-static SESSION_LEASES: LazyLock<Mutex<HashMap<String, u64>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-static NEXT_SESSION_LEASE: AtomicU64 = AtomicU64::new(1);
-
-/// Exclusive occupancy of one Pi session. Released only after the runtime
-/// session is closed and persistence is finished (or on guard drop).
-pub(crate) struct SessionLease {
-    key: String,
-    token: u64,
-    released: bool,
-}
-
-impl SessionLease {
-    pub(crate) fn release(&mut self) {
-        if self.released {
-            return;
-        }
-        if let Ok(mut leases) = SESSION_LEASES.lock() {
-            if leases.get(&self.key).copied() == Some(self.token) {
-                leases.remove(&self.key);
-            }
-        }
-        self.released = true;
+/// Prompts and manual compaction share Pi's persisted session across desktop instances.
+/// Keep the lock outside the session directory so it cannot look like saved history.
+pub(crate) fn acquire_session_lease(data_dir: &Path, thread_id: &str) -> Result<File, String> {
+    if !crate::tasks::is_safe_id(thread_id) {
+        return Err("invalid threadId".into());
     }
-}
-
-impl Drop for SessionLease {
-    fn drop(&mut self) {
-        self.release();
+    let dir = data_dir.join("session-locks");
+    std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(format!("{thread_id}.lock")))
+        .map_err(|err| err.to_string())?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(TryLockError::WouldBlock) => Err("会话正在执行中，请等待完成后再操作".into()),
+        Err(TryLockError::Error(err)) => Err(err.to_string()),
     }
-}
-
-pub(crate) fn acquire_session_lease(data_dir: &Path, session_id: &str) -> Result<SessionLease, String> {
-    let root = data_dir.canonicalize().unwrap_or_else(|_| data_dir.to_path_buf());
-    let key = format!("{}::{}", root.display(), session_id);
-    let mut leases = SESSION_LEASES
-        .lock()
-        .map_err(|_| "session lease registry poisoned".to_string())?;
-    if leases.contains_key(&key) {
-        return Err("会话正在执行中，请等待完成后再发送".into());
-    }
-    let token = NEXT_SESSION_LEASE.fetch_add(1, Ordering::SeqCst);
-    leases.insert(key.clone(), token);
-    Ok(SessionLease { key, token, released: false })
 }
 
 /// Desktop prompts use the shared Pi process and wait up to the full turn timeout.
@@ -89,4 +62,16 @@ where
         |_| Vec::new(),
     )
     .await
+}
+
+#[cfg(test)]
+#[test]
+fn prompt_and_compaction_exclude_each_other_until_session_closes() {
+    let dir = std::env::temp_dir().join(format!("forge-session-lock-{}", crate::now_ms()));
+    let first = acquire_session_lease(&dir, "thread").unwrap();
+    assert!(acquire_session_lease(&dir, "thread").is_err());
+    assert!(acquire_session_lease(&dir, "other").is_ok());
+    drop(first);
+    assert!(acquire_session_lease(&dir, "thread").is_ok());
+    std::fs::remove_dir_all(dir).unwrap();
 }

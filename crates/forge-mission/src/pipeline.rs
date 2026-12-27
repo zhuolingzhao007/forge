@@ -75,7 +75,7 @@ pub fn confirm_mode(state: &super::state::MissionState) -> &'static str {
         "auto" => "auto",
         "strict" => "strict",
         "key" => "key",
-        // Legacy callers without an explicit confirmMode (kernel tests, CLI, triggers)
+        // Legacy callers without an explicit confirmMode (kernel tests, triggers)
         // keep strict gate semantics; the desktop UI writes confirmMode explicitly.
         _ => "legacy",
     }

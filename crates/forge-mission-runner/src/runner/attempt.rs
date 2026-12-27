@@ -1,16 +1,16 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use forge_application::Forge;
-use forge_mission::decide::Command;
+use forge_mission::decide::{decide, Command};
 use forge_mission::service::MissionService;
 use forge_mission::state::{MissionState, STATUS_RUNNING};
-use forge_tools::ToolGateway;
+use forge_tools::{ToolGateway, WriteGuard};
 
 use super::warm::{park_warm_session, pop_warm_session};
-use super::MissionRunner;
+use super::Execution;
 use crate::context::{build_task_context_packet, build_worker_system_prompt};
 use crate::isolation::TaskWorkspace;
 use crate::runtime::{
@@ -19,14 +19,29 @@ use crate::runtime::{
 use crate::verification;
 use crate::{event_field, summarize_tool_detail};
 
-impl MissionRunner {
+struct MissionWriteGuard {
+    service: Weak<MissionService>,
+    mission_id: String,
+    attempt_id: String,
+}
+
+impl WriteGuard for MissionWriteGuard {
+    fn check_write(&self, _tool: &str, _path: &str) -> Result<(), String> {
+        self.service
+            .upgrade()
+            .ok_or("mission execution ended")?
+            .check_attempt(&self.mission_id, &self.attempt_id)
+    }
+}
+
+impl Execution {
     pub(crate) async fn run_attempt(
         &self,
         forge: Arc<Forge>,
         mission_id: String,
         attempt_id: String,
     ) -> Result<(), String> {
-        let svc = MissionService::new(&forge);
+        let svc = &self.svc;
         let state = svc.state(&mission_id)?;
         let attempt = state
             .attempts
@@ -76,6 +91,7 @@ impl MissionRunner {
                 None,
                 &format!("执行确定性 L{det_level} 验证任务（无需模型）：{}", task.card.objective),
             );
+            svc.check_attempt(&mission_id, &attempt_id)?;
             let vout = verification::verify_changes(
                 &forge,
                 &project_root,
@@ -137,27 +153,22 @@ impl MissionRunner {
             .filter(|a| matches!(a.status.as_str(), "queued" | "running"))
             .count();
         let needs_isolation = !verification_only && parallel_attempts > 1;
-        let task_ws = match TaskWorkspace::acquire_async(
+        let acquire = TaskWorkspace::acquire_async(
             profile.isolation,
             &forge.data_dir,
             &project_root,
             needs_isolation,
-        )
-        .await
-        {
-            Ok(ws) => ws,
-            Err(err) => {
-                self.hooks.on_trace(
-                    &forge,
-                    &mission_id,
-                    &attempt_id,
-                    "status",
-                    None,
-                    &format!("工作区槽位不可用，回退共享目录：{err}"),
-                );
-                TaskWorkspace::Direct(project_root.clone())
+        );
+        tokio::pin!(acquire);
+        let task_ws = loop {
+            tokio::select! {
+                result = &mut acquire => break result?,
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                    svc.check_attempt(&mission_id, &attempt_id)?;
+                }
             }
         };
+        svc.check_attempt(&mission_id, &attempt_id)?;
         let workspace = task_ws.path().to_path_buf();
 
         self.hooks.on_trace(
@@ -185,17 +196,19 @@ impl MissionRunner {
 
         let write_policy = self
             .hooks
-            .write_policy(&forge, &mission_id, &attempt_id, &profile);
-        let write_guard = self.hooks.write_guard(&forge, &mission_id, &attempt_id);
-        let mut gateway_builder = ToolGateway::new(&workspace, write_policy)
+            .write_policy(svc, &mission_id, &attempt_id, &profile);
+        let write_guard = MissionWriteGuard {
+            service: Arc::downgrade(svc),
+            mission_id: mission_id.clone(),
+            attempt_id: attempt_id.clone(),
+        };
+        let gateway_builder = ToolGateway::new(&workspace, write_policy)
             .map_err(|e| e.to_string())?
             .with_sandbox_tier(profile.sandbox_tier)
             .with_mcp_dir(forge.data_dir.clone())
             .with_write_scope(task.card.write_scope.clone())
-            .with_storage(forge.storage.clone(), None);
-        if let Some(guard) = write_guard {
-            gateway_builder = gateway_builder.with_write_guard(guard);
-        }
+            .with_storage(forge.storage.clone(), None)
+            .with_write_guard(Arc::new(write_guard));
         let evo = forge_application::EvolutionService::new(forge.storage.clone(), &forge.data_dir);
         let (max_chars, timeout_secs) = evo.tool_runtime_limits();
         let gateway = Arc::new(gateway_builder.with_runtime_tool_limits(max_chars, timeout_secs));
@@ -309,6 +322,7 @@ impl MissionRunner {
             let mut last_text_flush = Instant::now();
             let mut sent_steer_count = 0usize;
 
+            svc.check_attempt(&mission_id, &attempt_id)?;
             let run = run_prompt_turn_with_failover(
                 runtime,
                 &session_id,
@@ -414,8 +428,8 @@ impl MissionRunner {
                 },
                 |_| {
                     let Ok(st) = svc.state(&mission_id) else {
-                        self.hooks.on_release_mission(&mission_id);
-                        return Some(LoopControl::Fail("mission deleted".into()));
+                        self.hooks.on_release_attempt(&mission_id, &attempt_id);
+                        return Some(LoopControl::Fail("mission execution ended".into()));
                     };
                     if st.status != STATUS_RUNNING {
                         self.hooks.on_release_mission(&mission_id);
@@ -512,6 +526,7 @@ impl MissionRunner {
                     None,
                     &format!("Agent 已完成，正在运行 L{lvl} 合并前自动验证…"),
                 );
+                svc.check_attempt(&mission_id, &attempt_id)?;
                 match verification::verify_changes(
                     &forge,
                     &workspace,
@@ -650,7 +665,6 @@ impl MissionRunner {
                 }
             }
 
-            task_ws.merge_back(&changed)?;
             self.hooks.on_trace(
                 &forge,
                 &mission_id,
@@ -665,11 +679,12 @@ impl MissionRunner {
                 final_turn_text.trim()
             };
             let summary: String = summary_src.chars().take(400).collect();
+            // Persist the validated change list before touching the project root.
             svc.execute(
                 &mission_id,
                 Command::SubmitAttempt {
                     attempt_id: attempt_id.clone(),
-                    changed_files: changed,
+                    changed_files: changed.clone(),
                     summary,
                     tokens: run.usage.total as i64,
                     cost_usd: run.usage.cost_usd,
@@ -677,14 +692,31 @@ impl MissionRunner {
                 "runner",
                 None,
             )?;
-            let accepted_state = svc.execute(
-                &mission_id,
-                Command::AcceptAttempt {
-                    attempt_id: attempt_id.clone(),
-                },
-                "runner",
-                None,
-            )?;
+            let accept = Command::AcceptAttempt {
+                attempt_id: attempt_id.clone(),
+            };
+            if task_ws.is_isolated() {
+                if !svc.renew()? {
+                    return Err("mission execution lease lost before merge".into());
+                }
+                let owner = svc.clone();
+                let mid = mission_id.clone();
+                let preflight = accept.clone();
+                let result = task_ws.merge_back(&changed, move || {
+                    let current = owner.state(&mid)?;
+                    decide(Some(&current), &preflight).map(|_| ())
+                }).await;
+                if let Err(reason) = result {
+                    svc.execute(
+                        &mission_id,
+                        Command::RejectAttempt { attempt_id: attempt_id.clone(), reason },
+                        "runner",
+                        None,
+                    )?;
+                    return Ok(());
+                }
+            }
+            let accepted_state = svc.execute(&mission_id, accept, "runner", None)?;
             let merged = accepted_state
                 .tasks
                 .iter()

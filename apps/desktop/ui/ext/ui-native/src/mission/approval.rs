@@ -4,14 +4,13 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use forge_application::Forge;
 use forge_mission::decide::Command;
 use forge_mission::service::MissionService;
-use forge_tools::{ApprovalGate, ApprovalRequest, WriteGuard};
+use forge_tools::{ApprovalGate, ApprovalRequest};
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
@@ -27,36 +26,22 @@ static PENDING: LazyLock<Mutex<HashMap<String, PendingApproval>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub(crate) struct MissionApprovalGate {
-    forge: Arc<Forge>,
+    service: Weak<MissionService>,
     mission_id: String,
     attempt_id: String,
-}
-
-pub(crate) struct MissionWriteGuard {
-    forge: Arc<Forge>,
-    mission_id: String,
-    attempt_id: String,
-}
-
-impl MissionWriteGuard {
-    pub(crate) fn new(forge: Arc<Forge>, mission_id: String, attempt_id: String) -> Self {
-        Self { forge, mission_id, attempt_id }
-    }
-}
-
-impl WriteGuard for MissionWriteGuard {
-    fn check_write(&self, _tool: &str, _path: &str) -> Result<(), String> {
-        if attempt_active(&self.forge, &self.mission_id, &self.attempt_id) {
-            Ok(())
-        } else {
-            Err("mission is paused/cancelled or this attempt is no longer active".into())
-        }
-    }
 }
 
 impl MissionApprovalGate {
-    pub(crate) fn new(forge: Arc<Forge>, mission_id: String, attempt_id: String) -> Self {
-        Self { forge, mission_id, attempt_id }
+    pub(crate) fn new(
+        service: Weak<MissionService>,
+        mission_id: String,
+        attempt_id: String,
+    ) -> Self {
+        Self {
+            service,
+            mission_id,
+            attempt_id,
+        }
     }
 }
 
@@ -67,23 +52,16 @@ fn allow_from_answer(answer: Option<&Value>) -> bool {
         .unwrap_or(false)
 }
 
-fn attempt_active(forge: &Arc<Forge>, mission_id: &str, attempt_id: &str) -> bool {
-    let svc = MissionService::new(forge);
-    let Ok(state) = svc.state(mission_id) else {
-        return false;
-    };
-    if state.status != "running" {
-        return false;
-    }
-    state.attempts.iter().any(|a| {
-        a.id == attempt_id && matches!(a.status.as_str(), "running" | "takeover")
-    })
-}
-
 #[async_trait]
 impl ApprovalGate for MissionApprovalGate {
     async fn approve(&self, request: &ApprovalRequest) -> bool {
-        if !attempt_active(&self.forge, &self.mission_id, &self.attempt_id) {
+        let Some(svc) = self.service.upgrade() else {
+            return false;
+        };
+        if svc
+            .check_attempt(&self.mission_id, &self.attempt_id)
+            .is_err()
+        {
             return false;
         }
         let operation_id = format!(
@@ -101,7 +79,6 @@ impl ApprovalGate for MissionApprovalGate {
             "summary": request.summary,
             "detail": request.detail.clone().unwrap_or_default(),
         });
-        let svc = MissionService::new(&self.forge);
         let state = match svc.execute(
             &self.mission_id,
             Command::OpenInbox {
@@ -127,10 +104,7 @@ impl ApprovalGate for MissionApprovalGate {
         else {
             return false;
         };
-        if item.status != "open" {
-            return allow_from_answer(item.answer.as_ref());
-        }
-        let (tx, rx) = oneshot::channel();
+        let (tx, mut rx) = oneshot::channel();
         if let Ok(mut map) = PENDING.lock() {
             map.insert(
                 item.id.clone(),
@@ -141,21 +115,26 @@ impl ApprovalGate for MissionApprovalGate {
                 },
             );
         }
-        // If the answer landed between OpenInbox and registration, consume it now.
-        if let Ok(latest) = svc.state(&self.mission_id) {
-            if let Some(current) = latest.inbox.iter().find(|i| i.id == item.id) {
+        // Local answers wake the waiter immediately. Another instance can answer in SQLite.
+        let wait = async {
+            loop {
+                let Ok(latest) = svc.state(&self.mission_id) else {
+                    return false;
+                };
+                let Some(current) = latest.inbox.iter().find(|i| i.id == item.id) else {
+                    return false;
+                };
                 if current.status != "open" {
-                    if let Ok(mut map) = PENDING.lock() {
-                        map.remove(&item.id);
-                    }
                     return allow_from_answer(current.answer.as_ref());
                 }
+                if let Ok(result) = tokio::time::timeout(Duration::from_secs(1), &mut rx).await {
+                    return result.unwrap_or(false);
+                }
             }
-        }
-        let allow = match tokio::time::timeout(Duration::from_secs(600), rx).await {
-            Ok(Ok(value)) => value,
-            _ => false,
         };
+        let allow = tokio::time::timeout(Duration::from_secs(600), wait)
+            .await
+            .unwrap_or(false);
         if let Ok(mut map) = PENDING.lock() {
             map.remove(&item.id);
         }

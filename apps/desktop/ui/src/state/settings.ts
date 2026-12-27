@@ -132,7 +132,7 @@ function normalizeContextStats(raw: unknown): ContextIndexStats | null {
 export function createSettings(core: StoreCore, deps: { resetProjectState: () => void }) {
   const {
     projects, runs, models, providers, settings, project, model, thinkingLevel, dataDir, appVersion, piDir, legacyPiDir,
-    modelConfigError, backendOk, live, activeRuns, liveRuns, currentRun, turns, threadId, busy,
+    modelConfigError, backendOk, activeRuns, liveRuns, turns, threadId, busy,
     onboardingOpen, setNotice, missionConfirmMode, approvalPolicy,
   } = core;
   const mcpServers = signal<McpServerInfo[]>([]);
@@ -178,6 +178,8 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
   };
 
   let bootstrapped = false;
+  let bootstrapSeq = 0;
+  let listSeq = 0;
   let settingsQueue: Promise<unknown> = Promise.resolve();
   const writeSettings = (payload: Record<string, unknown>) => {
     const next = settingsQueue.then(
@@ -189,19 +191,27 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
   };
 
   const refreshBootstrap = async () => {
+    const request = ++bootstrapSeq;
+    const lists = ++listSeq;
+    const savedAt = saveSeq;
     try {
       const data = await api("/bootstrap");
-      const nextProjects: Project[] = data.projects || [];
-      projects.set(nextProjects);
-      runs.set(data.runs || []);
+      if (request !== bootstrapSeq) return;
+      if (lists === listSeq) {
+        projects.set(data.projects || []);
+        runs.set(data.runs || []);
+      }
+      const nextProjects = projects();
       applyCatalogData(data);
       dataDir.set(data.dataDir || "");
       appVersion.set(data.appVersion || "");
       backendOk.set(true);
-      const nextSettings: UiSettings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
-      settings.set(nextSettings);
+      if (savedAt === saveSeq && !inFlightCount) {
+        settings.set({ ...DEFAULT_SETTINGS, ...(data.settings || {}) });
+      }
       if (!bootstrapped) {
         bootstrapped = true;
+        const nextSettings = settings();
         model.set(nextSettings.model || "auto");
         thinkingLevel.set(nextSettings.thinkingLevel || "medium");
         approvalPolicy.set(nextSettings.defaultApprovalPolicy || "allow");
@@ -209,28 +219,20 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
         applyThemeScheme(nextSettings.theme);
         applyCodeTheme(nextSettings.codeTheme);
         const saved = nextProjects.find((p) => p.id === nextSettings.projectId);
-        if (saved) {
-          project.set(saved);
-        } else if (nextProjects.length > 0) {
-          project.set(nextProjects[0]);
+        if (!project() && nextProjects.length) project.set(saved || nextProjects[0]);
+        const initial = (data.live || {}) as Record<string, LiveRun>;
+        const runningIds = Object.keys(initial).filter((id) => initial[id]?.running);
+        if (runningIds.length) {
+          liveRuns.update((current) => ({ ...initial, ...current }));
+          activeRuns.update((ids) => Array.from(new Set([...ids, ...runningIds])));
         }
       } else {
         const cur = project();
         const fresh = cur ? nextProjects.find((p) => p.id === cur.id) : undefined;
         if (fresh) project.set(fresh);
       }
-      const liveMap = (data.live || {}) as Record<string, LiveRun>;
-      liveRuns.set(liveMap);
-      const runningIds = Object.keys(liveMap).filter((id) => liveMap[id] && liveMap[id].running);
-      if (runningIds.length > 0) {
-        activeRuns.update((list) => Array.from(new Set([...list, ...runningIds])));
-      }
-      const rid = currentRun();
-      if (rid && liveMap[rid]) {
-        live.set(liveMap[rid]);
-        if (liveMap[rid].running) busy.set(true);
-      }
     } catch (err) {
+      if (request !== bootstrapSeq) return;
       backendOk.set(false);
       setNotice("连接后端失败: " + String(err));
     }
@@ -600,8 +602,10 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
 
   /** Lightweight refresh of run/project lists after a run finishes. */
   const refreshRunLists = async () => {
+    const request = ++listSeq;
     try {
-      const data = await api("/bootstrap");
+      const data = await api("/bootstrap", { listsOnly: true });
+      if (request !== listSeq) return;
       if (data.runs) runs.set(data.runs);
       if (data.projects) projects.set(data.projects);
     } catch {

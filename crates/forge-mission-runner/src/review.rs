@@ -232,6 +232,7 @@ pub fn review_pause_reason(gate_name: &str, err: &str) -> String {
 #[allow(clippy::too_many_arguments)]
 async fn run_readonly_session_text(
     forge: &Arc<Forge>,
+    svc: &MissionService,
     hooks: &Arc<dyn RunnerHooks>,
     mission_id: &str,
     session_id: &str,
@@ -260,7 +261,7 @@ async fn run_readonly_session_text(
     };
 
     let runtime = hooks.runtime(&forge.data_dir).await?;
-    let svc = MissionService::new(forge);
+    svc.check_execution(mission_id)?;
     let mut buf = String::new();
     let mut last_flush = Instant::now();
     let run = run_prompt_turn(
@@ -319,14 +320,14 @@ async fn run_readonly_session_text(
     Ok(run.text)
 }
 
-pub async fn run_review_gate(
+pub(crate) async fn run_review_gate(
     forge: &Arc<Forge>,
+    svc: &MissionService,
     hooks: &Arc<dyn RunnerHooks>,
     mission_id: &str,
     gate_id: &str,
     gate_name: &str,
 ) -> Result<(), String> {
-    let svc = MissionService::new(forge);
     let state = svc.state(mission_id)?;
     if state.status != STATUS_RUNNING
         || !state
@@ -419,6 +420,7 @@ Rules:\n\
             };
             match run_readonly_session_text(
                 forge,
+                svc,
                 hooks,
                 mission_id,
                 &session_id,
@@ -575,6 +577,7 @@ Reply ONLY with compact JSON (no markdown): either {\"ok\":true} or {\"ok\":fals
         };
         match run_readonly_session_text(
             forge,
+            svc,
             hooks,
             mission_id,
             &session_id,

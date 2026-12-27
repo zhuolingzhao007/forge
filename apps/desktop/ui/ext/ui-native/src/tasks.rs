@@ -53,7 +53,7 @@ pub(crate) fn list_runs_json(forge: &Forge) -> Result<Vec<Value>, String> {
         .collect())
 }
 
-fn remove_data_entry(dir: &Path, name: &str) {
+pub(crate) fn remove_data_entry(dir: &Path, name: &str) {
     if !is_safe_id(name) {
         return;
     }
@@ -133,15 +133,14 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
         }
     }
 
-    let still_running: std::collections::HashSet<String> = live_map()
-        .lock()
-        .map(|map| {
-            ids.iter()
-                .filter(|id| map.get(id.as_str()).map(|l| l.running).unwrap_or(false))
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
+    // A different desktop may still be prompting or compacting this thread.
+    let _leases = thread_ids.iter()
+        .map(|id| crate::services::agent_session::acquire_session_lease(data_dir, id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let current = forge.storage.list_runs_for_task(task_id, 100_000).map_err(|e| e.to_string())?;
+    if !current.iter().map(|(run, _)| run.id.as_str()).eq(ids.iter().map(String::as_str)) {
+        return Err("任务已更新，请刷新后重新删除".into());
+    }
     let deleted = forge.storage.delete_runs(&ids).map_err(|e| e.to_string())?;
     if let Ok(mut map) = live_map().lock() {
         for id in &ids {
@@ -150,11 +149,7 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
     }
     if let Ok(mut set) = cancel_set().lock() {
         for id in &ids {
-            // Runs that outlived the grace window keep their cancel flag until their
-            // background loop observes it and cleans it up on exit.
-            if !still_running.contains(id) {
-                set.remove(id);
-            }
+            set.remove(id);
         }
     }
     for id in &ids {

@@ -4,6 +4,7 @@ pub mod attachments;
 pub mod collaboration;
 pub mod conversations;
 pub mod evolution;
+mod execution;
 pub mod execution_manifest;
 pub mod lab;
 pub mod lab_harness;
@@ -23,6 +24,7 @@ pub use evolution::{
     workflow_policy_from_config, EvolutionService, ExperimentVariantSpec, KnowledgeScopeOverride,
     WorkflowPolicy, REPROPOSE_COOLDOWN_MS,
 };
+pub use execution::{PreparedTurn, RunExecution};
 pub use execution_manifest::{policy_fingerprint, ExecutionManifestService};
 pub use lab::{bundle_pi_runtime_dir, BuildSpec, LabService};
 pub use lab_harness::{
