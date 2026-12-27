@@ -1,9 +1,9 @@
 import { colorScheme, setColorScheme, setTheme, signal } from "nsh";
 import { api } from "../api";
+import type { ApprovalMutation, Catalog, McpDraft, McpLocation, McpSaveRequest, SettingsRequest } from "../api/settings";
 import type {
   ApprovalOverview,
   ContextIndexStats,
-  LiveRun,
   McpServerInfo,
   Project,
   ProviderActionResult,
@@ -12,7 +12,7 @@ import type {
   UiSettings,
 } from "../types";
 import { buildThemedAppTheme, codeThemeById, DEFAULT_CODE_THEME_ID } from "../lib/codeThemes";
-import type { McpScope, SettingsSectionId } from "../lib/settings";
+import type { McpImportConfig, McpScope, SettingsSectionId } from "../lib/settings";
 import { DEFAULT_SETTINGS, type StoreCore } from "./core";
 import themeJson from "../../theme.json";
 
@@ -32,15 +32,7 @@ export type SettingsPatch = {
   autoEvolve?: boolean;
 };
 
-export type McpSaveInput = {
-  name: string;
-  scope: McpScope;
-  command: string;
-  args: string[];
-  env?: Record<string, string>;
-  preserveEnv?: boolean;
-  enabled: boolean;
-};
+export type McpSaveInput = Omit<McpSaveRequest, "workspace">;
 
 export type SettingsActionResult = { ok: boolean; error?: string };
 
@@ -169,7 +161,7 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
     }
   };
 
-  const applyCatalogData = (data: { models?: unknown; providers?: unknown; modelConfigError?: unknown; piDir?: unknown; legacyPiDir?: unknown }) => {
+  const applyCatalogData = (data: Catalog & { legacyPiDir?: string }) => {
     if (Array.isArray(data.models)) models.set(data.models);
     if (Array.isArray(data.providers)) providers.set(data.providers);
     if (data.modelConfigError !== undefined) modelConfigError.set(typeof data.modelConfigError === "string" ? data.modelConfigError : null);
@@ -180,13 +172,13 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
   let bootstrapped = false;
   let bootstrapSeq = 0;
   let listSeq = 0;
-  let settingsQueue: Promise<unknown> = Promise.resolve();
-  const writeSettings = (payload: Record<string, unknown>) => {
+  let settingsQueue: Promise<void> = Promise.resolve();
+  const writeSettings = (payload: SettingsRequest) => {
     const next = settingsQueue.then(
       () => api("/settings", payload),
       () => api("/settings", payload),
     );
-    settingsQueue = next.catch(() => undefined);
+    settingsQueue = next.then(() => undefined, () => undefined);
     return next;
   };
 
@@ -220,7 +212,7 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
         applyCodeTheme(nextSettings.codeTheme);
         const saved = nextProjects.find((p) => p.id === nextSettings.projectId);
         if (!project() && nextProjects.length) project.set(saved || nextProjects[0]);
-        const initial = (data.live || {}) as Record<string, LiveRun>;
+        const initial = data.live || {};
         const runningIds = Object.keys(initial).filter((id) => initial[id]?.running);
         if (runningIds.length) {
           liveRuns.update((current) => ({ ...initial, ...current }));
@@ -271,7 +263,7 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
     settingsSaving.set(true);
     settingsSaveError.set("");
     try {
-      const data: { settings?: Partial<UiSettings>; models?: unknown; providers?: unknown; modelConfigError?: unknown; piDir?: unknown; legacyPiDir?: unknown } = await writeSettings(patch);
+      const data = await writeSettings(patch);
       applyCatalogData(data);
       if (seq === saveSeq && data.settings && typeof data.settings === "object") {
         const next: UiSettings = { ...DEFAULT_SETTINGS, ...data.settings };
@@ -312,20 +304,21 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
     settingsSaveError.set("");
   };
 
-  const mcpScopeWorkspace = (scope: McpScope): { workspace?: string } => {
-    const p = project();
-    return scope === "project" && p ? { workspace: p.root } : {};
+  const mcpLocation = (scope: McpScope): McpLocation => {
+    if (scope === "global") return { scope };
+    const workspace = project()?.root;
+    if (!workspace) throw new Error("请先打开项目，再操作项目 MCP 配置");
+    return { scope, workspace };
   };
 
   const saveMcpServer = async (input: McpSaveInput): Promise<SettingsActionResult> => {
     try {
-      const body: Record<string, unknown> = {
+      const body: McpSaveRequest = {
         name: input.name.trim(),
-        scope: input.scope,
         command: input.command.trim(),
         args: input.args,
         enabled: input.enabled,
-        ...mcpScopeWorkspace(input.scope),
+        ...mcpLocation(input.scope),
       };
       if (input.preserveEnv) {
         body.preserveEnv = true;
@@ -342,7 +335,7 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
 
   const deleteMcpServer = async (input: { name: string; scope: McpScope }): Promise<SettingsActionResult> => {
     try {
-      await api("/mcp/delete", { name: input.name, scope: input.scope, ...mcpScopeWorkspace(input.scope) });
+      await api("/mcp/delete", { name: input.name, ...mcpLocation(input.scope) });
       await loadMcpServers();
       return { ok: true };
     } catch (err) {
@@ -356,7 +349,7 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
     const scope: McpScope = server.source === "project" ? "project" : "global";
     mcpServers.update((list) => list.map((m) => (m.name === server.name ? { ...m, enabled } : m)));
     try {
-      await api("/mcp/toggle", { name: server.name, scope, enabled, ...mcpScopeWorkspace(scope) });
+      await api("/mcp/toggle", { name: server.name, enabled, ...mcpLocation(scope) });
       await loadMcpServers();
       return true;
     } catch (err) {
@@ -369,7 +362,7 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
   const testMcpServer = async (server: McpServerInfo): Promise<{ ok: boolean; tools: string[]; error?: string }> => {
     const scope: McpScope = server.source === "project" ? "project" : "global";
     try {
-      const res = await api("/mcp/test", { name: server.name, scope, ...mcpScopeWorkspace(scope) });
+      const res = await api("/mcp/test", { name: server.name, ...mcpLocation(scope) });
       const tools = Array.isArray(res.tools) ? res.tools.filter((t: unknown): t is string => typeof t === "string") : [];
       return { ok: true, tools };
     } catch (err) {
@@ -385,11 +378,10 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
     scope: McpScope;
   }): Promise<{ ok: boolean; tools: string[]; error?: string }> => {
     try {
-      const body: Record<string, unknown> = {
+      const body: McpDraft = {
         command: input.command.trim(),
         args: input.args,
-        scope: input.scope,
-        ...mcpScopeWorkspace(input.scope),
+        ...mcpLocation(input.scope),
       };
       if (input.env !== undefined) body.env = input.env;
       if (input.useSavedEnvFor) body.useSavedEnvFor = input.useSavedEnvFor;
@@ -406,15 +398,14 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
 
   const importMcpServers = async (input: {
     scope: McpScope;
-    config: Record<string, unknown>;
+    config: McpImportConfig;
     overwrite: boolean;
   }): Promise<{ ok: boolean; imported?: string[]; skipped?: string[]; error?: string }> => {
     try {
       const res = await api("/mcp/import", {
-        scope: input.scope,
         config: input.config,
         overwrite: input.overwrite,
-        ...mcpScopeWorkspace(input.scope),
+        ...mcpLocation(input.scope),
       });
       await loadMcpServers();
       const listOfStrings = (v: unknown) =>
@@ -427,7 +418,7 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
 
   const loadApprovalOverview = async (): Promise<void> => {
     try {
-      const res = await api("/approvals/overview", {});
+      const res = await api("/approvals/overview");
       approvalOverview.set(normalizeApprovalOverview(res));
       approvalOverviewError.set("");
     } catch (err) {
@@ -435,7 +426,7 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
     }
   };
 
-  const mutateApprovalOverview = async (body: Record<string, unknown>): Promise<boolean> => {
+  const mutateApprovalOverview = async (body: ApprovalMutation): Promise<boolean> => {
     if (approvalOverviewBusy()) return false;
     approvalOverviewBusy.set(true);
     try {
@@ -481,8 +472,8 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
   const loadSystemInfo = async (): Promise<void> => {
     systemInfoBusy.set(true);
     try {
-      const res = await api("/settings/system-info", {});
-      systemInfo.set(res && typeof res === "object" ? (res as SystemInfo) : null);
+      const res = await api("/settings/system-info");
+      systemInfo.set(res && typeof res === "object" ? res : null);
       systemInfoError.set("");
     } catch (err) {
       systemInfoError.set(String(err));
@@ -591,7 +582,7 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
     try {
       const picked = await api("/pick_project");
       if (!picked.path) return;
-      const p = (await api("/open_project", { path: picked.path })) as Project;
+      const p = await api("/open_project", { path: picked.path });
       activateProject(p);
       await refreshBootstrap();
       setNotice(`已打开项目 ${p.name}`);

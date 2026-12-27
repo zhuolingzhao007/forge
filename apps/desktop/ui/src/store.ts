@@ -1,3 +1,5 @@
+import { computed, effect } from "nsh";
+import { api } from "./api";
 import { createAgents } from "./state/agents";
 import { createApprovals } from "./state/approvals";
 import { createAttachments } from "./state/attachments";
@@ -15,7 +17,7 @@ import { createLiveRuns } from "./state/live";
 import { createMentions } from "./state/mentions";
 import { createMission } from "./state/mission";
 import { createObservability } from "./state/observability";
-import { startTaskPolling } from "./state/polling";
+import { startTaskSync } from "./state/polling";
 import { createReview } from "./state/review";
 import { createSettings } from "./state/settings";
 import { createSkills } from "./state/skills";
@@ -39,15 +41,14 @@ export function createAppState() {
   const git = createGit(core);
   const skills = createSkills(core);
   const observability = createObservability(core);
-  const { resetMission, ...mission } = createMission(core);
+  const { resetMission, syncMissionId, ...mission } = createMission(core);
   const { refreshRunLists, ...settings } = createSettings(core, { resetProjectState });
   const { resetChat, newTask, finishRun, finishSaveFailure, viewVersion, ...chat } = createChat(core, {
     clearAttachments,
-    requestPoll: () => void pollLive(),
     refreshRunLists,
     selectProject: settings.selectProject,
   });
-  const { pollLive, ...liveActions } = createLiveRuns(core, { finishRun, finishSaveFailure }, files);
+  const { pollLive, ...liveActions } = createLiveRuns(core, { finishRun, finishSaveFailure, viewVersion }, files);
 
   function resetProjectState() {
     resetChat();
@@ -88,13 +89,31 @@ export function createAppState() {
   void mission.refreshMissions();
   void agents.loadAgents();
   void skills.loadSkills();
-  startTaskPolling({
-    tickMs: 260,
-    pollRuns: pollLive,
-    missionEveryTicks: 8,
-    pollMission: () => {
-      if (core.selectedMissionId()) return mission.refreshActiveMission();
-    },
+  // Only the visible running conversation needs clock ticks while the bridge waits.
+  effect(() => {
+    const id = core.currentRun();
+    if (!id || !core.busy() || core.nav() !== "chat") return;
+    const timer = setInterval(() => {
+      if (id !== core.currentRun()) return;
+      core.live.update((run) => run?.running && run.startedAt
+        ? { ...run, elapsedMs: Math.max(run.elapsedMs, Date.now() - run.startedAt) }
+        : run);
+    }, 250);
+    return () => clearInterval(timer);
+  });
+
+  const watchedMission = computed(syncMissionId);
+  effect(() => {
+    // A different active set starts a fresh baseline, even if its size didn't change.
+    const runs = core.activeRuns();
+    const missionId = watchedMission();
+    return startTaskSync({
+      runs: runs.length > 0,
+      mission: !!missionId,
+      wait: (request) => api("/sync/wait", request),
+      pollRuns: pollLive,
+      pollMission: mission.refreshActiveMission,
+    });
   });
 
   const newTaskOrMission = () => {

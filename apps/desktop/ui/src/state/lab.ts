@@ -1,7 +1,6 @@
 import { signal } from "nsh";
 import { api } from "../api";
 import type { ProjectContext } from "./core";
-import type { EvolutionJobState } from "./evolution";
 import { listSnapshots } from "./fabric";
 import { LOCAL_APPROVER } from "../lib/evolutionPlan";
 import type { ActiveRevision, LabCandidate, RuntimeBundle } from "../types";
@@ -53,7 +52,7 @@ export function createLab(core: ProjectContext) {
     try {
       const { jobId } = await api("/lab/candidate/build", { candidate_id: candidateId });
       for (;;) {
-        const job: EvolutionJobState = await api("/evolution/job/status", { jobId });
+        const job = await api("/evolution/job/status", { jobId });
         if (job.status === "completed") {
           core.setNotice("桌面运行时包已生成，可审阅后发布");
           break;

@@ -110,22 +110,22 @@ async function openGit() {
     bootstrap: { projects: [PROJECT], settings: { projectId: "proj-git" } },
     routes: {
       "/git/status": STATUS,
-      "/git/diff": (body: any) => ({
+      "/git/diff": (body) => ({
         path: body ? body.path : "",
         staged: DIFF,
         unstaged: "",
         untracked: false,
         truncated: false,
       }),
-      "/git/stage": { ok: true },
+      "/git/stage": (body) => ({ ok: true, stage: body.stage, count: "paths" in body ? body.paths.length : 1 }),
       "/git/commit": { ok: true, output: "abc1234 feat: update\nsecond line" },
       "/git/branches": BRANCHES,
-      "/git/branch/create": (body: any) => ({ ok: true, branch: body.name }),
-      "/git/branch/switch": (body: any) => ({ ok: true, branch: body.name }),
+      "/git/branch/create": (body) => ({ ok: true, branch: body.name }),
+      "/git/branch/switch": (body) => ({ ok: true, branch: body.name }),
       "/git/log": LOG,
       "/git/show": SHOW,
-      "/git/discard": (body: any) => ({ ok: true, path: body.path, untracked: true }),
-      "/git/sync": (body: any) => ({ ok: true, op: body.op, output: "Already up to date." }),
+      "/git/discard": (body) => ({ ok: true, path: body.path, untracked: true }),
+      "/git/sync": (body) => ({ ok: true, op: body.op, output: "Already up to date." }),
       "/git/ai/commit-message": { message: "feat: add git panel" },
       "/git/ai/review": {
         summary: "整体改动合理，但有一处边界问题。",
@@ -134,8 +134,8 @@ async function openGit() {
         ],
         truncated: false,
       },
-      "/git/ai/explain": (body: any) => ({
-        explanation: body && body.sha ? "提交解释内容" : "文件解释内容",
+      "/git/ai/explain": (body) => ({
+        explanation: "sha" in body ? "提交解释内容" : "文件解释内容",
         truncated: false,
       }),
     },

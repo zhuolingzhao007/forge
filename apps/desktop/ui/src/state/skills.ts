@@ -17,7 +17,7 @@ export function createSkills(core: StoreCore) {
     skillsBusy.set(true);
     try {
       const res = await api("/skills");
-      const list = (res.skills || []) as SkillInfo[];
+      const list = res.skills || [];
       skills.set(list);
       const current = skillsSelectedId();
       if (!current || !list.some((skill) => skill.id === current)) {

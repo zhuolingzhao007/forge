@@ -199,8 +199,11 @@ export function validateMcpServerInput(input: {
   return null;
 }
 
+type McpImportedServer = { command: string; args?: string[] | null; env?: Record<string, string> | null; enabled?: boolean };
+export type McpImportConfig = Record<string, McpImportedServer> | { mcpServers: Record<string, McpImportedServer> };
+
 export type McpImportValidation =
-  | { ok: true; config: Record<string, unknown>; names: string[] }
+  | { ok: true; config: McpImportConfig; names: string[] }
   | { ok: false; error: string };
 
 /** Validates pasted MCP JSON (`{"mcpServers": {...}}` or bare `{name: spec}` map) for stdio servers. */
@@ -233,6 +236,7 @@ export function validateMcpImportJson(text: string): McpImportValidation {
   }
   const names = Object.keys(map);
   if (names.length === 0) return { ok: false, error: "JSON 中没有可导入的 MCP 服务器" };
+  const entries: [string, McpImportedServer][] = [];
   for (const name of names) {
     if (!name || name.length > 64 || /[\s/\\]/.test(name)) {
       return { ok: false, error: `服务器名称「${name}」无效（1–64 个字符，不能包含空白或路径分隔符）` };
@@ -241,7 +245,7 @@ export function validateMcpImportJson(text: string): McpImportValidation {
     if (typeof spec !== "object" || spec === null || Array.isArray(spec)) {
       return { ok: false, error: `服务器 ${name} 的配置必须是对象` };
     }
-    const cmd = (spec as Record<string, unknown>).command;
+    const cmd = "command" in spec ? spec.command : undefined;
     if (typeof cmd !== "string" || !cmd.trim()) {
       return {
         ok: false,
@@ -250,8 +254,11 @@ export function validateMcpImportJson(text: string): McpImportValidation {
           : `MCP 服务器 ${name} 缺少 command（当前仅支持 stdio）`,
       };
     }
+    entries.push([name, { ...spec, command: cmd }]);
   }
-  return { ok: true, config: root, names };
+  const servers = Object.fromEntries(entries);
+  const config = "mcpServers" in root ? { ...root, mcpServers: servers } : servers;
+  return { ok: true, config, names };
 }
 
 export const THEME_OPTIONS = [

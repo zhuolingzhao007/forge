@@ -75,7 +75,7 @@ describe("Cost & observability settings section", () => {
   test("shows aggregate metrics and switches to per-run request details", async () => {
     const mock = createForgeMock({
       routes: {
-        "/observability": (body: any) => {
+        "/observability": (body) => {
           const selected = body && body.run_id === "run-1";
           return {
             summary: SUMMARY,

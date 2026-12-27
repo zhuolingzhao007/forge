@@ -1,83 +1,58 @@
 use super::*;
+use forge_protocol::desktop::{RunRequest, RunResponse};
 
 pub(crate) use crate::instructions::{
     extract_relevant_paths, nested_instruction_index, project_instruction_items_for,
     workspace_instruction_files, workspace_instruction_files_for,
 };
 
-pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, String> {
-    let workspace = params.get("workspace").and_then(|v| v.as_str()).ok_or("missing workspace")?.to_string();
-    let raw_prompt = params.get("prompt").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
-    let incoming = attachments::parse_attachments(params.get("attachments"))?;
+pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, String> {
+    let workspace = request.workspace;
+    let raw_prompt = request.prompt.trim();
+    let incoming = attachments::parse_attachments(request.attachments.unwrap_or_default())?;
     if raw_prompt.is_empty() && incoming.is_empty() {
         return Err("prompt is empty".into());
     }
-    let prompt = if raw_prompt.is_empty() { "请查看并处理我上传的附件。".to_string() } else { raw_prompt };
-    let selected_skills: Vec<String> = params
-        .get("skills")
-        .and_then(|v| v.as_array())
-        .map(|list| {
-            let mut out: Vec<String> = Vec::new();
-            for item in list {
-                if let Some(id) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                    if !out.iter().any(|x| x == id) {
-                        out.push(id.to_string());
-                    }
-                }
+    let prompt = if raw_prompt.is_empty() { "请查看并处理我上传的附件。" } else { raw_prompt }.to_string();
+    let mut selected_skills = Vec::new();
+    for skill in request.skills.unwrap_or_default() {
+        let id = skill.trim();
+        if !id.is_empty() && !selected_skills.iter().any(|existing| existing == id) {
+            selected_skills.push(id.to_string());
+            if selected_skills.len() > 8 {
+                return Err("一次最多选择 8 个技能".into());
             }
-            out
-        })
-        .unwrap_or_default();
-    if selected_skills.len() > 8 {
-        return Err("一次最多选择 8 个技能".into());
+        }
     }
-    let context_prefix = params
-        .get("contextPrefix")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .unwrap_or("")
-        .to_string();
+    let context_prefix = request.context_prefix.as_deref().unwrap_or_default().trim();
     if context_prefix.chars().count() > 8000 {
         return Err("contextPrefix 不能超过 8000 个字符".into());
     }
-    let requested_thread = params
-        .get("threadId")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
+    let requested_thread = request.thread_id.filter(|s| !s.is_empty());
     if let Some(thread_id) = &requested_thread {
         if !crate::tasks::is_safe_id(thread_id) {
             return Err("invalid threadId".into());
         }
     }
-    let mut model = params.get("model").and_then(|m| {
-        let provider = m.get("provider")?.as_str()?.to_string();
-        let id = m.get("id")?.as_str()?.to_string();
-        Some((provider, id))
-    });
-    let requested_agent = params
-        .get("agent")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !matches!(*s, "auto" | "default"))
-        .map(str::to_string);
+    let mut model = request.model.map(|m| (m.provider, m.id));
+    let requested_agent = request.agent.as_deref().map(str::trim)
+        .filter(|s| !s.is_empty() && !matches!(*s, "auto" | "default"));
     let settings = load_ui_settings(data_dir);
     let context_mode = settings.context_mode.unwrap_or(false);
-    if let Some(raw) = params.get("thinkingLevel").and_then(|v| v.as_str()) {
+    if let Some(raw) = request.thinking_level.as_deref() {
         if !valid_thinking_level(raw) {
             return Err(format!("无效的思考程度: {raw}"));
         }
     }
     let thinking_level = crate::services::profile::resolve_thinking_with(
-        &settings,
-        None,
-        params.get("thinkingLevel").and_then(|v| v.as_str()),
+        &settings, None, request.thinking_level.as_deref(),
     );
-    let requested_policy = params
-        .get("approvalPolicy")
-        .and_then(|v| v.as_str())
-        .map(|p| if valid_approval_policy(p) { Ok(p.to_string()) } else { Err(format!("无效的审批策略: {p}")) })
-        .transpose()?;
+    let requested_policy = request.approval_policy;
+    if let Some(policy) = &requested_policy {
+        if !valid_approval_policy(policy) {
+            return Err(format!("无效的审批策略: {policy}"));
+        }
+    }
     let forge = forge_for(data_dir)?;
     let project = forge.projects.open_project(&workspace).map_err(|e| e.to_string())?;
     if !selected_skills.is_empty() {
@@ -89,7 +64,7 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
             }
         }
     }
-    let agent = match &requested_agent {
+    let agent = match requested_agent {
         Some(id) => {
             let registry = forge.agents();
             let def = registry.get(id).map_err(|e| e.to_string())?;
@@ -187,7 +162,12 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         }
         map.insert(run_id.clone(), LiveRun::new(session_id.clone(), thread_id.clone()));
     }
-    let response = json!({"runId": run_id, "threadId": thread_id, "sessionId": session_id});
+    crate::ui_sync::runs_changed();
+    let response = serde_json::to_string(&RunResponse {
+        run_id,
+        thread_id: thread_id.clone(),
+        session_id: session_id.clone(),
+    }).map_err(|e| e.to_string())?;
     let input = crate::chat_run::ChatInput {
         project_id: project.id.to_string(),
         thread_id,
@@ -206,7 +186,7 @@ pub(crate) fn start_run(data_dir: &Path, params: &Value) -> Result<String, Strin
         selected_skills,
     };
     tokio_rt().spawn(crate::chat_run::run_agent_background(forge, execution, input, session_lease));
-    Ok(response.to_string())
+    Ok(response)
 }
 
 /// Shared projection of a persisted tool call row for `/events` and `/tool/retry`.

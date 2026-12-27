@@ -146,7 +146,8 @@ fn fake_pi_chat_terminal_frame_has_a_durable_answer_and_checkpoint() {
     let _cleanup = crate::tokio_rt().block_on(crate::install_test_runtime(&data, &runtime)).unwrap();
     let forge = crate::forge_for(&data).unwrap();
     let params = json!({"workspace": project, "prompt": "hello", "approvalPolicy": "readonly"});
-    let response: Value = serde_json::from_str(&crate::start_run(&data, &params).unwrap()).unwrap();
+    let response = crate::start_run(&data, serde_json::from_value(params).unwrap()).unwrap();
+    let response: Value = serde_json::from_str(&response).unwrap();
     let id = response["runId"].as_str().unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {

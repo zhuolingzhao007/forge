@@ -1,17 +1,18 @@
+import type { UiSettings } from "../../src/types";
 import { describe, expect, test } from "nsh/test";
-import { DEFAULT_UI_SETTINGS, createForgeMock, openForge, textIncludes, waitText } from "../support/forgeMock";
+import { DEFAULT_UI_SETTINGS, EMPTY_CATALOG, createForgeMock, openForge, textIncludes, waitText } from "../support/forgeMock";
 
 const PROJECT = { id: "proj-1", name: "demo", root: "/tmp/demo-project", updatedAt: 1 };
 
 describe("Code theme settings", () => {
   test("lists presets with live preview, moves the selection and saves codeTheme immediately", async () => {
-    let current: Record<string, unknown> = { ...DEFAULT_UI_SETTINGS, projectId: "proj-1" };
+    let current: UiSettings = { ...DEFAULT_UI_SETTINGS, projectId: "proj-1" };
     const mock = createForgeMock({
       bootstrap: { projects: [PROJECT], settings: current },
       routes: {
-        "/settings": (body: Record<string, unknown>) => {
+        "/settings": (body) => {
           current = { ...current, ...body };
-          return { settings: current, models: [], providers: [] };
+          return { ...EMPTY_CATALOG, settings: current };
         },
       },
     });

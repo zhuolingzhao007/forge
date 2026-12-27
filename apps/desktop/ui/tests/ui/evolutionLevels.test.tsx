@@ -1,5 +1,10 @@
 import { describe, expect, test } from "nsh/test";
-import { createForgeMock, openForge, textIncludes, waitText } from "../support/forgeMock";
+import { createForgeMock, type MockRoutes, openForge, textIncludes, waitText } from "../support/forgeMock";
+
+const bundle = {
+  id: "b1", candidate_id: "c1", target_id: "forge", revision: 1, status: "candidate",
+  manifest_hash: "123456", label: "自举", version: "1", created_at: 1, updated_at: 1,
+};
 
 function proposal(id: string, kind: string, extra: Record<string, unknown> = {}) {
   return {
@@ -19,9 +24,9 @@ function proposal(id: string, kind: string, extra: Record<string, unknown> = {})
   };
 }
 
-async function openEvolutionWith(routes: Record<string, any>) {
+async function openEvolutionWith(routes: MockRoutes) {
   const mock = createForgeMock({
-    bootstrap: { settings: { onboardingDone: true, projects: [], projectId: null } },
+    bootstrap: { settings: { onboardingDone: true, projectId: null } },
     routes: {
       "/evolution/opportunities": { opportunities: [] },
       "/evolution/scan": { opportunities: [] },
@@ -30,7 +35,7 @@ async function openEvolutionWith(routes: Record<string, any>) {
       "/evolution/active": { active: [] },
       "/evolution/promotions": { promotions: [] },
       "/evolution/effectiveness": { rows: [] },
-      "/evolution/code/active": { activeBundle: null, bundles: [], defaultRepo: "/tmp/forge-repo", defaultFixtureDir: "/tmp/fixture" },
+      "/evolution/code/active": { activeBundle: null, bundles: [], desktopUiActive: null, defaultRepo: "/tmp/forge-repo", defaultFixtureDir: "/tmp/fixture" },
       ...routes,
     },
   });
@@ -45,20 +50,49 @@ async function openEvolutionWith(routes: Record<string, any>) {
 }
 
 describe("Evolution L1-L5 closed loop UI", () => {
+  test("manual code patches reject missing files and send validated replacements", async () => {
+    const { mock, app } = await openEvolutionWith({
+      "/evolution/proposals": { proposals: [] },
+      "/evolution/code/propose": { proposal: proposal("manual", "runtime_component"), proposalId: "manual" },
+    });
+    await app.press("id:code-manual-toggle");
+    const input = "id:code-manual-json-input";
+    await app.waitFor(input);
+    await app.type(input, "{}");
+    await app.press("id:code-manual-submit-btn");
+    await waitText(app, "补丁需要至少一个文件");
+    expect(app.value(input)).toBe("{}");
+    await app.clear(input);
+    await app.type(input, '{"files":[{"path":"src/a.ts","content":1}]}');
+    await app.press("id:code-manual-submit-btn");
+    await waitText(app, "需要非空的 path 和 content");
+    expect(mock.count("/evolution/code/propose")).toBe(0);
+
+    const files = [{ path: "apps/desktop/ui/src/a.ts", content: "export const n = 1" }];
+    await app.clear(input);
+    await app.type(input, JSON.stringify({ summary: "manual", code_patch: { files } }));
+    await app.press("id:code-manual-submit-btn");
+    await waitText(app, "已创建代码补丁提案");
+    expect(mock.last("/evolution/code/propose")?.body).toMatchObject({ summary: "manual", files });
+  });
+
   test("Lab builds and packages a desktop candidate without publishing it", async () => {
     let built = false;
     const mock = createForgeMock({
       bootstrap: { settings: { onboardingDone: true } },
       routes: {
-        "/lab/candidates": { candidates: [{ id: "c1", status: "created", base_snapshot_id: "base", slot_path: "/lab/slots/c1", updated_at: 1 }] },
+        "/lab/candidates": { candidates: [{ id: "c1", status: "created", base_snapshot_id: "base", slot_path: "/lab/slots/c1", created_at: 1, updated_at: 1 }] },
         "/lab/releases": () => ({
-          bundles: built ? [{ id: "b1", candidate_id: "c1", target_id: "forge", revision: 1, status: "candidate", manifest_hash: "123456" }] : [],
+          bundles: built ? [bundle] : [],
           active: [],
         }),
         "/lab/candidate/build": { jobId: "lab-job" },
         "/evolution/job/status": () => {
           built = true;
-          return { status: "completed", result: { bundleId: "b1" } };
+          return {
+            id: "lab-job", kind: "build", proposalId: "c1", status: "completed", stage: "完成",
+            result: { bundleId: "b1" }, progressLog: [], startedAt: 1, finishedAt: 2,
+          };
         },
       },
     });
@@ -88,7 +122,7 @@ describe("Evolution L1-L5 closed loop UI", () => {
     ];
     const { mock, app } = await openEvolutionWith({
       "/evolution/proposals": () => ({ proposals }),
-      "/evolution/propose_config": (body: any) => {
+      "/evolution/propose_config": (body) => {
         const p = proposal("p-new-wf", body.target_kind, { config: body.config });
         proposals = [...proposals, p];
         return { proposal: p, proposalId: p.id };
@@ -146,6 +180,8 @@ describe("Evolution L1-L5 closed loop UI", () => {
       active_bundle_revision: undefined as number | undefined,
     };
     const baseProposal = proposal("p-code", "runtime_component", { code_patch: codePatchPayload });
+    const target = { target_id: "forge", target_kind: "runtime_bundle" };
+    const pointer = { ...target, scope_kind: "global", scope_id: "*", active_revision: 1, generation: 1, updated_at: 1 };
     let promoted = false;
     const { mock, app } = await openEvolutionWith({
       "/evolution/proposals": () => ({
@@ -174,14 +210,20 @@ describe("Evolution L1-L5 closed loop UI", () => {
       "/evolution/code/promote": () => {
         promoted = true;
         return {
-          promotion: { id: "promo-1" },
-          bundle: { id: "b-1", revision: 1, label: "自举" },
+          promotion: { ...target, id: "promo-1", decision: "promoted", created_at: 1 },
+          pointer,
+          bundle: { ...bundle, id: "b-1" },
           activationNotice: "已激活 Forge bundle rev 1。桌面开发宿主将重新加载。",
         };
       },
       "/evolution/code/rollback": () => {
         promoted = false;
-        return { activationNotice: "已回滚到上一个 Forge bundle 版本" };
+        return {
+          promotion: { ...target, id: "rb-1", decision: "rolled_back", created_at: 2 },
+          pointer: { ...pointer, active_revision: 0, generation: 2 },
+          activeBundle: null,
+          activationNotice: "已回滚到上一个 Forge bundle 版本",
+        };
       },
       "/evolution/job/status": () => ({
         id: "job-b1",

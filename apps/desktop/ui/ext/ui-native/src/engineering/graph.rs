@@ -1,6 +1,8 @@
-use super::{limit_param, resolve_workspace, str_param};
+use super::{resolve_workspace, str_param, workspace_for};
 use crate::forge_for;
 use forge_codegraph::{EngineeringGraphService, EngineeringQuery, EngineeringQueryResult};
+use forge_protocol::desktop::decode;
+use forge_protocol::graph::{GraphSearchRequest, GraphSearchResponse};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -47,9 +49,19 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             Ok(json!({"context": context}).to_string())
         }
         "/graph/search" => {
-            let root = resolve_workspace(&forge, params)?;
-            let query = str_param(params, "query").unwrap_or_default().to_string();
-            let limit = limit_param(params, 80, 100);
+            let request: GraphSearchRequest = decode(params)?;
+            let workspace = request.workspace.trim();
+            let root = workspace_for(
+                &forge,
+                (!workspace.is_empty()).then_some(workspace),
+                request
+                    .project_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
+            )?;
+            let query = request.query.trim().to_string();
+            let limit = request.limit.unwrap_or(80).clamp(1, 100);
             match EngineeringGraphService::local()
                 .query(
                     &root,
@@ -64,10 +76,12 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                     metadata,
                     symbols,
                     truncated,
-                } => Ok(
-                    json!({"metadata": metadata, "symbols": symbols, "truncated": truncated})
-                        .to_string(),
-                ),
+                } => serde_json::to_string(&GraphSearchResponse {
+                    metadata,
+                    symbols,
+                    truncated,
+                })
+                .map_err(|e| e.to_string()),
                 _ => Err("unexpected graph search result".into()),
             }
         }

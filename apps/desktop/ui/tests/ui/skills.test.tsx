@@ -1,7 +1,8 @@
+import type { SkillInfo } from "../../src/types";
 import { describe, expect, test } from "nsh/test";
 import { createForgeMock, openForge, textIncludes, waitText } from "../support/forgeMock";
 
-const SKILLS = [
+const SKILLS: SkillInfo[] = [
   {
     id: "review-changes",
     version: "1.2.0",
@@ -33,14 +34,16 @@ async function openSkills() {
   const mock = createForgeMock({
     routes: {
       "/skills": () => ({ skills: skillsState }),
-      "/skills/save": (body: any) => {
+      "/skills/save": (body) => {
         skillsState = skillsState.map((s) => (s.id === body.id ? { ...s, ...body } : s));
-        return { ok: true };
+        const skill = skillsState.find((s) => s.id === body.id);
+        if (!skill) throw new Error("Missing test skill " + body.id);
+        return { ok: true, skill };
       },
-      "/skills/delete": (body: any) => {
+      "/skills/delete": (body) => {
         skillsState = skillsState.filter((s) => s.id !== body.id || s.builtin);
         for (const s of skillsState) if (s.id === body.id && s.builtin) s.source = "builtin";
-        return { restoredBuiltin: true, id: body ? body.id : "" };
+        return { ok: true, restoredBuiltin: skillsState.some((s) => s.id === body.id && s.builtin), id: body.id };
       },
     },
   });

@@ -1,3 +1,8 @@
+export type { GraphSearchResponse, RunRequest } from "./api/generated";
+
+/** Open JSON fields persisted by tools and mission commands. */
+export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+
 export type Project = { id: string; name: string; root: string; updatedAt?: number };
 
 export type RunRow = {
@@ -199,19 +204,6 @@ export type LiveSnapshot = {
   unchanged?: Record<string, number>;
 };
 
-export type RunRequest = {
-  workspace: string;
-  prompt: string;
-  model?: Pick<ModelInfo, "provider" | "id"> | null;
-  threadId?: string;
-  approvalPolicy?: string;
-  thinkingLevel?: string;
-  agent?: string;
-  skills?: string[];
-  contextPrefix?: string;
-  attachments?: (AttachmentMeta & { dataBase64: string })[];
-};
-
 export type EventItem = { seq: number; type: string; createdAt: number };
 
 export type ToolCallItem = {
@@ -219,7 +211,7 @@ export type ToolCallItem = {
   toolCallId?: string | null;
   name: string;
   argSummary: string;
-  args: any;
+  args: JsonValue;
   success: boolean;
   durationMs: number;
   createdAt: number;
@@ -256,7 +248,7 @@ export type VerificationResultPayload = {
 export type VerificationItem = {
   outcome: string;
   level: string;
-  result: VerificationResultPayload;
+  result: VerificationResultPayload | null;
 };
 
 export type Report = {
@@ -367,11 +359,11 @@ export type MissionTaskCard = {
   dependsOn: string[];
   readScope: string[];
   writeScope: string[];
-  contracts: Record<string, unknown>;
+  contracts: Record<string, unknown> | null;
   risk: string;
   verifyLevel: number;
   profile: string;
-  est: Record<string, unknown>;
+  est: Record<string, unknown> | null;
 };
 
 export type MissionTask = {
@@ -383,7 +375,7 @@ export type MissionTask = {
   verifyLevel: number;
   attempts: number;
   branch: string | null;
-  est: Record<string, unknown>;
+  est: Record<string, unknown> | null;
 };
 
 export type MissionAttemptVerificationCheck = {
@@ -406,6 +398,7 @@ export type MissionAttemptVerification = {
 };
 
 export type MissionAttempt = {
+  mergeId?: string | null;
   steered?: string[];
   takeoverSummary?: string | null;
   verification?: MissionAttemptVerification | null;
@@ -745,7 +738,11 @@ export type WorkspaceLayer = {
   project_id: string;
   base_snapshot: string;
   root_tree?: string | null;
-  overlay: Record<string, any>;
+  overlay: Record<string,
+    | { kind: "file"; content: string; size: number; mode: number }
+    | { kind: "deleted" }
+    | { kind: "symlink"; target: string }
+  >;
   owner?: string | null;
   status: string;
   revision: number;
@@ -806,12 +803,6 @@ export type GraphContextResponse = {
   };
 };
 
-export type GraphSearchResponse = {
-  metadata?: { providers?: string[]; freshness?: string };
-  symbols: CodeSymbol[];
-  truncated: boolean;
-};
-
 export type GraphImpactedFile = { path: string; distance: number; reason: string };
 
 export type GraphImpactReport = {
@@ -833,10 +824,23 @@ export type EvolutionOpportunity = {
   occurrence_count: number;
   distinct_runs: number;
   confidence: number;
-  estimated_benefit?: any;
+  estimated_benefit?: { avoided_ms?: number; [key: string]: unknown };
   status: string;
   updated_at: number;
 };
+
+export interface EvolutionJobState {
+  id: string;
+  kind: string;
+  proposalId: string;
+  status: "running" | "completed" | "failed";
+  stage: string;
+  progressLog: string[];
+  result?: Record<string, unknown> | null;
+  error?: string | null;
+  startedAt: number;
+  finishedAt?: number | null;
+}
 
 export type EvolutionProposal = {
   id: string;
@@ -846,7 +850,17 @@ export type EvolutionProposal = {
   baseline_revision?: number | null;
   candidate_revision?: number | null;
   hypothesis: string;
-  proposed_change?: any;
+  proposed_change?: {
+    title?: string;
+    rule?: string;
+    content?: string;
+    auto_key?: string;
+    scope?: { projectId?: string; scope?: string; [key: string]: unknown };
+    project_scope_id?: string;
+    config?: Record<string, unknown>;
+    code_patch?: Record<string, unknown>;
+    [key: string]: unknown;
+  };
   risk: string;
   status: string;
   created_at: number;
@@ -886,7 +900,7 @@ export type PromotionRecord = {
   created_at: number;
   rolled_back_at?: number | null;
   override_reason?: string | null;
-  evidence_json?: any;
+  evidence_json?: { samples?: number; observation_kind?: string; [key: string]: unknown };
 };
 
 export type EvolutionSampleRecord = {
@@ -899,7 +913,7 @@ export type EvolutionSampleRecord = {
   checks_passed: boolean;
   task_success: boolean;
   duration_ms: number;
-  metrics?: any;
+  metrics?: JsonValue;
   created_at: number;
 };
 
@@ -966,7 +980,7 @@ export type LabCandidate = {
   layer_id?: string | null;
   slot_path: string;
   status: string;
-  manifest?: any;
+  manifest?: { build?: { exit_code?: number; sandboxed?: boolean }; [key: string]: unknown };
   created_at: number;
   updated_at: number;
 };
@@ -978,7 +992,11 @@ export type RuntimeBundle = {
   revision: number;
   label: string;
   version: string;
-  manifest?: any;
+  manifest?: {
+    slot_path?: string;
+    desktop_ui?: { bundle_dir?: string; built?: boolean; files?: unknown[] };
+    [key: string]: unknown;
+  };
   manifest_hash: string;
   status: string;
   created_at: number;

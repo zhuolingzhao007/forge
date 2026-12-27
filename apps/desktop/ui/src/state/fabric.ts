@@ -53,7 +53,7 @@ export function createFabric(core: ProjectContext) {
     if (!projectId || fabricBusy()) return;
     fabricBusy.set(true);
     try {
-      const { snapshot }: { snapshot: FabricSnapshot } = await api("/fabric/capture", { project_id: projectId });
+      const { snapshot } = await api("/fabric/capture", { project_id: projectId });
       if (core.project()?.id !== projectId) return;
       const skipped = (snapshot.metadata?.skipped_large?.length || 0)
         + (snapshot.metadata?.skipped_unreadable?.length || 0) + (snapshot.metadata?.skipped_non_utf8 || 0);
@@ -73,7 +73,7 @@ export function createFabric(core: ProjectContext) {
     try {
       const res = await api("/fabric/layer/diff", { layer_id: layerId });
       if (seq !== diffSeq) return;
-      layerDiff.set(res as LayerDiffResponse);
+      layerDiff.set(res);
     } catch (err) {
       if (seq === diffSeq) core.setNotice("读取层差异失败: " + String(err));
     }

@@ -30,7 +30,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
   const advancedOpenId = signal<string | null>(null);
   const scopeModes = signal<Record<string, "project" | "global">>({});
 
-  const scopeModeOf = (p: { id: string; target_kind: string; proposed_change?: any }): "project" | "global" =>
+  const scopeModeOf = (p: EvolutionProposal): "project" | "global" =>
     scopeModes()[p.id] || defaultScopeModeOf(p);
   const setScopeMode = (id: string, mode: "project" | "global") => {
     scopeModes.update((m) => ({ ...m, [id]: mode }));

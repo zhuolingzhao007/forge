@@ -15,7 +15,7 @@ export function createObservability(core: StoreCore) {
     requestedRunId = runId;
     observabilityBusy.set(true);
     try {
-      const res = (await api("/observability", runId ? { run_id: runId } : {})) as ObservabilityResponse;
+      const res = await api("/observability", runId ? { run_id: runId } : {});
       if (my !== seq) return;
       observability.set(res);
     } catch (err) {

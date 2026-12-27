@@ -1,3 +1,4 @@
+import type { LiveRun, PendingQuestion } from "../../src/types";
 import { describe, expect, test } from "nsh/test";
 import { createForgeMock, openForge, textIncludes, waitText } from "../support/forgeMock";
 
@@ -50,8 +51,28 @@ const RUN_DETAIL = {
   skills: [],
 };
 
-async function openPendingQuestion(question: Record<string, unknown>) {
-  let pendingQuestion: Record<string, unknown> | null = question;
+const LIVE_RUN: LiveRun = {
+  revision: 7,
+  running: true,
+  status: "正在调用模型",
+  text: "",
+  segments: [],
+  tools: [],
+  error: null,
+  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, costUsd: 0 },
+  model: "magpie / flash",
+  sessionId: "session-1",
+  threadId: "thread-1",
+  startedAt: 1,
+  finishedAt: null,
+  elapsedMs: 1,
+  pendingApproval: null,
+  pendingQuestion: null,
+  pendingPlan: null,
+};
+
+async function openPendingQuestion(question: PendingQuestion) {
+  let pendingQuestion: PendingQuestion | null = question;
   const mock = createForgeMock({
     bootstrap: { projects: [PROJECT], runs: [RUN_ROW], settings: { projectId: "proj-1" } },
     routes: {
@@ -60,23 +81,8 @@ async function openPendingQuestion(question: Record<string, unknown>) {
       "/live": () => ({
         runs: {
           "run-1": {
-            revision: 7,
-            running: true,
-            status: "正在调用模型",
-            text: "",
-            segments: [],
-            tools: [],
-            error: null,
-            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, costUsd: 0 },
-            model: "magpie / flash",
-            sessionId: "session-1",
-            threadId: "thread-1",
-            startedAt: 1,
-            finishedAt: null,
-            elapsedMs: 1,
-            pendingApproval: null,
+            ...LIVE_RUN,
             pendingQuestion,
-            pendingPlan: null,
           },
         },
       }),
@@ -101,7 +107,7 @@ describe("Chat composer interaction dock", () => {
       routes: {
         "/live": () => {
           committed = true;
-          return { runs: { "run-1": { running: false } } };
+          return { runs: { "run-1": { ...LIVE_RUN, running: false, status: "completed" } } };
         },
         "/events": () => committed
           ? { ...RUN_DETAIL, run: { ...RUN_DETAIL.run, status: "completed" }, transcript: "刚保存的回答" }
@@ -115,7 +121,7 @@ describe("Chat composer interaction dock", () => {
   });
 
   test("polls only active runs, keeps unchanged snapshots and checks missing runs against history", async () => {
-    const { app, mock } = await openPendingQuestion({ id: "uq-1", question: "你喜欢哪种方案？", options: ["A", "B"] });
+    const { app, mock } = await openPendingQuestion({ id: "uq-1", question: "你喜欢哪种方案？", options: ["A", "B"], allowFreeText: true });
     mock.set("/live", { runs: {}, unchanged: { "run-1": 600 } });
     await app.waitUntil(() => mock.last("/live")?.body.since?.["run-1"] === 7);
     expect(mock.last("/live")!.body.runIds).toEqual(["run-1"]);
@@ -128,9 +134,9 @@ describe("Chat composer interaction dock", () => {
   });
 
   test("handles a failed save independently of the status text", async () => {
-    const { app, mock } = await openPendingQuestion({ id: "uq-1", question: "你喜欢哪种方案？", options: ["A", "B"] });
+    const { app, mock } = await openPendingQuestion({ id: "uq-1", question: "你喜欢哪种方案？", options: ["A", "B"], allowFreeText: true });
     mock.set("/live", {
-      runs: { "run-1": { running: false, saveFailed: true, status: "failed", error: "disk busy", text: "待保存内容", tools: [] } },
+      runs: { "run-1": { ...LIVE_RUN, running: false, saveFailed: true, status: "failed", error: "disk busy", text: "待保存内容", tools: [] } },
     });
     await app.waitUntil(() => mock.count("/bootstrap") === 2);
     expect(mock.last("/bootstrap")!.body).toEqual({ listsOnly: true });

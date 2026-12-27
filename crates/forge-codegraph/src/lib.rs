@@ -8,6 +8,7 @@
 //! scope for this local provider.
 
 use forge_domain::ForgeError;
+pub use forge_protocol::graph::{GraphFreshness, QueryMetadata, SymbolInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -53,43 +54,6 @@ pub struct GraphCapabilities {
     pub tests: bool,
     pub impact: bool,
     pub incremental: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct SymbolInfo {
-    pub name: String,
-    pub kind: String,
-    pub path: String,
-    pub line: u32,
-    pub end_line: u32,
-    pub signature: String,
-    /// Line-independent identity (`path::kind::name`); survives insertions at the
-    /// top of a file. File renames still change it (rename mapping deferred).
-    #[serde(default)]
-    pub stable_key: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GraphFreshness {
-    Current,
-    Updating,
-    PartiallyStale,
-    Stale,
-    Unknown,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct QueryMetadata {
-    #[serde(default)]
-    pub source_snapshot: Option<String>,
-    #[serde(default)]
-    pub graph_revision: u64,
-    #[serde(default)]
-    pub providers: Vec<String>,
-    pub freshness: GraphFreshness,
-    #[serde(default)]
-    pub incomplete_reasons: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

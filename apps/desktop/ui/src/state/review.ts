@@ -1,12 +1,6 @@
 import { signal } from "nsh";
 import { api } from "../api";
-import type {
-  RollbackStepResponse,
-  RunHunksResponse,
-  RunHunkState,
-  RunStep,
-  RunStepsResponse,
-} from "../types";
+import type { RunHunkState, RunStep } from "../types";
 import type { StoreCore } from "./core";
 
 /** Per-file hunk review state for finished chat runs (keyed by run id + path). */
@@ -42,7 +36,7 @@ export function createReview(core: StoreCore) {
       error: "",
     });
     try {
-      const res = (await api("/run/hunks", { runId, path })) as RunHunksResponse;
+      const res = await api("/run/hunks", { runId, path });
       if (seqByKey.get(key) !== seq) return;
       setReview(key, { loading: false, available: true, hunks: res.hunks || [], error: "" });
     } catch (err) {
@@ -100,7 +94,7 @@ export function createReview(core: StoreCore) {
   const loadRunSteps = async (runId: string): Promise<void> => {
     setStepsBusy(runId, true);
     try {
-      const res = (await api("/run/steps", { runId })) as RunStepsResponse;
+      const res = await api("/run/steps", { runId });
       runSteps.update((map) => ({ ...map, [runId]: res.steps || [] }));
     } catch {
       runSteps.update((map) => ({ ...map, [runId]: map[runId] || [] }));
@@ -112,7 +106,7 @@ export function createReview(core: StoreCore) {
   const rollbackRunStep = async (runId: string, step: number): Promise<boolean> => {
     setStepsBusy(runId, true);
     try {
-      const res = (await api("/run/rollback-step", { runId, step })) as RollbackStepResponse;
+      const res = await api("/run/rollback-step", { runId, step });
       const cleared = res.clearedPaths || [];
       if (cleared.length > 0) {
         turns.update((list) =>

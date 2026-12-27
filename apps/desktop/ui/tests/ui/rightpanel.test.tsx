@@ -1,3 +1,4 @@
+import type { RunDetail, SkillInfo } from "../../src/types";
 import { describe, expect, test } from "nsh/test";
 import {
   createForgeMock,
@@ -15,7 +16,7 @@ const PROJECT = {
   updatedAt: 1_700_000_000_000,
 };
 
-const SKILLS = [
+const SKILLS: SkillInfo[] = [
   {
     id: "review-changes",
     version: "1.2.0",
@@ -86,7 +87,7 @@ const RUN_ROW = {
 
 const DIFF_TEXT = ["--- /dev/null", "+++ b/src/login.tsx", "@@ -0,0 +1,2 @@", "+line one", "+line two"].join("\n");
 
-function runDetail(overrides: Record<string, any> = {}) {
+function runDetail(overrides: Partial<RunDetail> = {}): RunDetail {
   return {
     run: {
       id: "run-1",
@@ -128,11 +129,11 @@ function runDetail(overrides: Record<string, any> = {}) {
         acceptanceCriteria: [{ id: "a1", description: "登录页样式修复" }],
       },
     },
-      attachments: [],
+    attachments: [],
     transcript: "done",
     segments: [{ type: "text", text: "done" }],
     threadId: "thread-1",
-    usage: { total: 1500, costUsd: 0.012, inputTokens: 1000, outputTokens: 500, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    usage: { total: 1500, costUsd: 0.012, input: 1000, output: 500, cacheRead: 0, cacheWrite: 0 },
     contextUsage: null,
     model: "magpie / flash",
     skills: [],
@@ -168,7 +169,7 @@ describe("page-scoped right panels", () => {
     const mock = createForgeMock({
       routes: {
         "/observability": OBSERVABILITY_EMPTY,
-        "/knowledge": { items: [], experiences: [] },
+        "/knowledge": { items: [], experiences: [], instructions: [], playbook: null, lastManifest: null },
         "/lab/candidates": { candidates: [] },
         "/lab/releases": { bundles: [], active: [] },
       },
@@ -285,8 +286,8 @@ describe("page-scoped right panels", () => {
         settings: { projectId: "proj-1" },
       },
       routes: {
-        "/events": (body: any) => (body && body.run_id === "run-1" ? runDetail() : { run: null, events: [], toolCalls: [], files: [], verification: [], plan: null, attachments: [], transcript: "" }),
-        "/observability": (body: any) => ({
+        "/events": () => runDetail(),
+        "/observability": (body) => ({
           ...OBSERVABILITY_EMPTY,
           runs: [COST_RUN],
           selectedRunId: body && body.run_id ? body.run_id : null,
@@ -347,13 +348,10 @@ describe("page-scoped right panels", () => {
     const mock = createForgeMock({
       bootstrap: { projects: [PROJECT], runs: [RUN_ROW], settings: { projectId: "proj-1" } },
       routes: {
-        "/events": (body: any) =>
-          body && body.run_id === "run-1"
-            ? runDetail({
-                toolCalls: [runDetail().toolCalls[0], failedCall],
-                verification: [{ outcome: "failed", level: "L2", result: {} }],
-              })
-            : {},
+        "/events": () => runDetail({
+          toolCalls: [runDetail().toolCalls[0], failedCall],
+          verification: [{ outcome: "failed", level: "L2", result: null }],
+        }),
       },
     });
     const app = await openForge(mock);
@@ -364,6 +362,10 @@ describe("page-scoped right panels", () => {
     expect(textIncludes(app, "1 个工具调用失败")).toBe(true);
     expect(textIncludes(app, "edit_file")).toBe(true);
     expect(textIncludes(app, "验证 失败")).toBe(true);
+    await waitText(app, "验证详情不可用");
+    await app.press("id:nav-verify");
+    await app.waitFor("id:verify-level-guide-list");
+    await waitText(app, "验证详情不可用");
   });
 
   test("evolution settings section expands one proposal detail inline at a time", async () => {
@@ -422,7 +424,7 @@ describe("page-scoped right panels", () => {
       bootstrap: { projects: [PROJECT], settings: { projectId: "proj-1" } },
       routes: {
         "/git/status": GIT_STATUS,
-        "/git/stage": { ok: true },
+        "/git/stage": (body) => ({ ok: true, stage: body.stage, count: "paths" in body ? body.paths.length : 1 }),
         "/git/commit": { ok: true, output: "abc1234 feat\n" },
       },
     });
@@ -447,7 +449,7 @@ describe("page-scoped right panels", () => {
   test("cost settings section fills inline run detail when a run is clicked", async () => {
     const mock = createForgeMock({
       routes: {
-        "/observability": (body: any) => ({
+        "/observability": (body) => ({
           ...OBSERVABILITY_EMPTY,
           runs: [
             {

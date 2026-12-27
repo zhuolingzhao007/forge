@@ -8,3 +8,7 @@ license.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+# Serde accepts legacy missionId inputs. The client always emits id.
+ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }

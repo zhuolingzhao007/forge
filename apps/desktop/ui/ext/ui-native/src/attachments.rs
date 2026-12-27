@@ -1,6 +1,7 @@
 //! Chat attachments: validate base64 payloads from the UI, persist them under
 //! the data directory, and build the augmented prompt plus image inputs.
 
+use forge_protocol::desktop::RunAttachment;
 use forge_protocol::runtime::PromptImage;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -93,28 +94,24 @@ pub(crate) fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-pub(crate) fn parse_attachments(value: Option<&Value>) -> Result<Vec<IncomingAttachment>, String> {
-    let Some(arr) = value.and_then(|v| v.as_array()) else {
-        return Ok(Vec::new());
-    };
-    if arr.len() > MAX_ATTACHMENTS {
+pub(crate) fn parse_attachments(items: Vec<RunAttachment>) -> Result<Vec<IncomingAttachment>, String> {
+    if items.len() > MAX_ATTACHMENTS {
         return Err(format!("最多支持 {MAX_ATTACHMENTS} 个附件"));
     }
     let mut total = 0usize;
     let mut out = Vec::new();
-    for item in arr {
-        let raw_name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+    for item in items {
+        let raw_name = item.name.trim();
         if raw_name.is_empty() {
             return Err("附件缺少文件名".into());
         }
         let name = sanitize_name(raw_name);
-        let mime = item
-            .get("mimeType")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("application/octet-stream")
-            .to_string();
-        let kind = if item.get("kind").and_then(|v| v.as_str()) == Some("image")
+        let mime = if item.mime_type.is_empty() {
+            "application/octet-stream".to_string()
+        } else {
+            item.mime_type
+        };
+        let kind = if item.kind == "image"
             && mime.starts_with("image/")
             && !mime.contains("svg")
         {
@@ -123,12 +120,11 @@ pub(crate) fn parse_attachments(value: Option<&Value>) -> Result<Vec<IncomingAtt
             "file"
         }
         .to_string();
-        let data = item
-            .get("dataBase64")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| format!("附件 {name} 内容为空"))?;
-        let bytes = decode_base64(data).map_err(|e| format!("附件 {name} 数据无效: {e}"))?;
+        let data = item.data_base64;
+        if data.is_empty() {
+            return Err(format!("附件 {name} 内容为空"));
+        }
+        let bytes = decode_base64(&data).map_err(|e| format!("附件 {name} 数据无效: {e}"))?;
         if bytes.len() > MAX_ATTACHMENT_BYTES {
             return Err(format!("附件 {name} 超过 4 MB 限制"));
         }
@@ -141,7 +137,7 @@ pub(crate) fn parse_attachments(value: Option<&Value>) -> Result<Vec<IncomingAtt
             kind,
             mime_type: mime,
             size: bytes.len(),
-            base64: data.to_string(),
+            base64: data,
             bytes,
         });
     }
@@ -250,7 +246,7 @@ mod tests {
                 "dataBase64": "AQID"
             }
         ]);
-        let items = parse_attachments(Some(&params)).unwrap();
+        let items = parse_attachments(serde_json::from_value(params).unwrap()).unwrap();
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].name, "设计 notes.md");
         assert_eq!(items[1].kind, "image");
@@ -272,9 +268,9 @@ mod tests {
         let many: Vec<Value> = (0..6)
             .map(|i| json!({"name": format!("f{i}.txt"), "dataBase64": "YQ=="}))
             .collect();
-        assert!(parse_attachments(Some(&json!(many))).is_err());
+        assert!(parse_attachments(serde_json::from_value(json!(many)).unwrap()).is_err());
         let big = json!([{"name": "big.txt", "mimeType": "text/plain", "dataBase64": "AAAA"}]);
-        let parsed = parse_attachments(Some(&big)).unwrap();
+        let parsed = parse_attachments(serde_json::from_value(big).unwrap()).unwrap();
         assert_eq!(parsed[0].size, 3);
         let mut items = parsed;
         items[0].bytes = vec![b'a'; MAX_INLINE_TEXT + 1];

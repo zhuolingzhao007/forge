@@ -11,7 +11,7 @@ export function createAgents(core: StoreCore) {
   const loadAgents = async (): Promise<void> => {
     try {
       const res = await api("/agents");
-      agents.set((res.agents || []) as AgentInfo[]);
+      agents.set(res.agents || []);
       agentsLoaded.set(true);
     } catch (err) {
       core.setNotice("读取 Agent 预设失败: " + String(err));

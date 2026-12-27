@@ -1,4 +1,5 @@
 use super::*;
+use forge_protocol::desktop::LiveQuery;
 pub(crate) use forge_runtime::session::TokenUsage;
 
 // ---------------------------------------------------------------------------
@@ -305,6 +306,8 @@ pub(crate) fn update_live(run_id: &str, f: impl FnOnce(&mut LiveRun)) {
         if let Some(live) = map.get_mut(run_id) {
             f(live);
             live.revision += 1;
+            drop(map);
+            crate::ui_sync::runs_changed();
         }
     }
 }
@@ -324,19 +327,12 @@ pub(crate) fn live_json() -> Value {
     Value::Object(obj)
 }
 
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LiveQuery {
-    run_ids: Option<HashSet<String>>,
-    #[serde(default)]
-    since: HashMap<String, u64>,
-}
-
 pub(crate) fn live_snapshot(params: Value) -> Result<Value, String> {
     let query: LiveQuery = serde_json::from_value(params).map_err(|e| format!("invalid /live query: {e}"))?;
     let Some(ids) = query.run_ids else {
         return Ok(json!({"runs": live_json()}));
     };
+    let since = query.since.unwrap_or_default();
     let mut result = json!({"runs": {}, "unchanged": {}});
     let mut changed = Vec::new();
     {
@@ -344,7 +340,7 @@ pub(crate) fn live_snapshot(params: Value) -> Result<Value, String> {
         for id in ids {
             let Some(run) = map.get(&id) else { continue };
             // Terminal frames must be retried until the UI confirms durable state via /events.
-            if run.running && query.since.get(&id) == Some(&run.revision) {
+            if run.running && since.get(&id) == Some(&run.revision) {
                 result["unchanged"][id] = json!((now_ms() - run.started_at).max(0));
             } else {
                 changed.push((id, run.clone()));

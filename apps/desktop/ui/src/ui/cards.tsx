@@ -303,6 +303,8 @@ export function DiffCard(props: {
 }
 
 export function VerificationCard(props: { item: () => VerificationItem }) {
+  const checks = () => props.item().result?.checks ?? [];
+  const missing = () => props.item().result?.missing_checks ?? [];
   const tone = () => {
     if (props.item().outcome === "passed") return "success";
     if (props.item().outcome === "failed") return "danger";
@@ -329,11 +331,11 @@ export function VerificationCard(props: { item: () => VerificationItem }) {
         </Text>
         <View class="flex-1" />
         <Text class="text-[11px] text-muted-foreground">
-          {formatDuration(props.item().result.duration_ms || 0)}
+          {props.item().result ? formatDuration(props.item().result?.duration_ms || 0) : ""}
         </Text>
       </View>
       <View class="flex-col gap-[2px] px-3 py-2.5">
-        <Each of={props.item().result.checks || []} key={(c) => c.check_id}>
+        <Each of={checks()} key={(c) => c.check_id}>
           {(check) => (
             <View class="flex-row items-center justify-between py-[3px] gap-2">
               <Text class="text-[12px] text-muted-foreground flex-1 truncate">
@@ -348,14 +350,14 @@ export function VerificationCard(props: { item: () => VerificationItem }) {
             </View>
           )}
         </Each>
-        <If when={(props.item().result.checks || []).length === 0}>
-          <Text class="text-[12px] text-muted-foreground">没有可执行的验证命令</Text>
+        <If when={checks().length === 0}>
+          <Text class="text-[12px] text-muted-foreground">{props.item().result ? "没有可执行的验证命令" : "验证详情不可用"}</Text>
         </If>
-        <If when={(props.item().result.missing_checks || []).length > 0}>
+        <If when={missing().length > 0}>
           <View class="flex-row justify-between py-[3px] gap-2">
             <Text class="text-[12px] text-muted-foreground">未执行</Text>
             <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>
-              {(props.item().result.missing_checks || []).join(", ")}
+              {missing().join(", ")}
             </Text>
           </View>
         </If>

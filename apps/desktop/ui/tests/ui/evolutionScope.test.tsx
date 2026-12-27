@@ -1,5 +1,7 @@
+import type { RequestBody } from "../../src/api";
+import type { EvolutionProposal } from "../../src/types";
 import { describe, expect, test } from "nsh/test";
-import { createForgeMock, openForge, textIncludes, waitText } from "../support/forgeMock";
+import { createForgeMock, type MockRoutes, openForge, textIncludes, waitText } from "../support/forgeMock";
 
 const P1 = { id: "p1", name: "Alpha", root: "/tmp/alpha" };
 const P2 = { id: "p2", name: "Beta", root: "/tmp/beta" };
@@ -26,30 +28,33 @@ const DATASET = [
   proposal("pr-tool", "tool", { config: { max_read_chars: 8000 } }, "工具输出上限"),
 ];
 
-function scopeFilter(items: any[], body: any) {
+function scopeFilter(items: EvolutionProposal[], body: RequestBody<"/evolution/proposals">) {
   if (body?.view_scope !== "project") return items;
   const pid = body.project_id;
   return items.filter((p) => {
-    const spid = p.proposed_change.project_scope_id;
+    const spid = p.proposed_change?.project_scope_id;
     if (typeof spid === "string" && spid !== "global") return spid === pid;
     return true; // global / unassigned items stay visible in project view
   });
 }
 
-function evolutionRoutes(overrides: Record<string, any> = {}) {
-  const routes: Record<string, any> = {
+function evolutionRoutes(): MockRoutes {
+  return {
     "/evolution/opportunities": { opportunities: [] },
-    "/evolution/proposals": (body: any) => ({ proposals: scopeFilter(DATASET, body) }),
+    "/evolution/proposals": (body) => ({ proposals: scopeFilter(DATASET, body) }),
     "/evolution/experiments": { experiments: [] },
     "/evolution/active": { active: [] },
     "/evolution/promotions": { promotions: [] },
     "/evolution/effectiveness": { rows: [] },
     "/evolution/scan": { opportunities: [] },
-    "/evolution/promote": (body: any) => ({
-      promotion: { target_kind: "skill", decision: "promoted" },
-      active: { scope_kind: body.scope_mode === "project" ? "project" : "global" },
+    "/evolution/promote": (body) => ({
+      promotion: { id: "promo", target_kind: "skill", target_id: "alpha-skill", decision: "promoted", created_at: 1 },
+      active: {
+        target_kind: "skill", target_id: "alpha-skill", active_revision: 1, generation: 1, updated_at: 1,
+        scope_kind: body.scope_mode, scope_id: body.scope_mode === "project" ? "p1" : "*",
+      },
     }),
-    "/evolution/insights/analyze": (body: any) => ({
+    "/evolution/insights/analyze": (body) => ({
       summary: "分析总结",
       findings: [
         {
@@ -75,9 +80,7 @@ function evolutionRoutes(overrides: Record<string, any> = {}) {
       created: [{ index: 0, id: "created-prop-1", targetKind: "skill", title: "增量构建" }],
       skipped: [],
     }),
-    ...overrides,
   };
-  return routes;
 }
 
 async function openScopeEvolution() {

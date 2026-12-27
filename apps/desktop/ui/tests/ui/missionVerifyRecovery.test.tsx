@@ -1,3 +1,4 @@
+import type { MissionDetail, MissionSummary } from "../../src/types";
 import { describe, expect, test } from "nsh/test";
 import { createForgeMock, openForge, textIncludes, waitText, type ForgeMock } from "../support/forgeMock";
 
@@ -9,7 +10,7 @@ const PROJECT = {
   updatedAt: 1_700_000_000_000,
 };
 
-function summary(overrides: Record<string, unknown> = {}) {
+function summary(overrides: Partial<MissionSummary> = {}): MissionSummary {
   return {
     id: "m1",
     projectId: "proj-1",
@@ -27,7 +28,7 @@ function summary(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function detail(overrides: Record<string, unknown> = {}) {
+function detail(overrides: Partial<MissionDetail> = {}): MissionDetail {
   return {
     id: "m1",
     projectId: "proj-1",
@@ -143,7 +144,7 @@ describe("Mission verification badge and human review recovery UI", () => {
         { id: "cargo-test", command: "cargo test", kind: "test", outcome: "passed", exitCode: 0, durationMs: 1000 },
       ],
     };
-    const detailObj = detail({ attempts: [{ ...(detail().attempts[0] as Record<string, unknown>), verification: v }] });
+    const detailObj = detail({ attempts: [{ ...detail().attempts[0], verification: v }] });
     const mock = createForgeMock({
       bootstrap: { projects: [PROJECT], missions: [summary()] },
       routes: {
@@ -248,7 +249,7 @@ describe("Mission verification badge and human review recovery UI", () => {
     const paused = detail({
       status: "paused",
       pauseReason: "任务 T1 自动验证多次未通过（最后失败：L1 合并前自动验证未通过），已暂停",
-      tasks: [{ ...(detail().tasks[0] as Record<string, unknown>), status: "failed" }],
+      tasks: [{ ...detail().tasks[0], status: "failed" }],
     });
     const resumed = detail({ status: "running" });
     let resumedCalled = false;
@@ -259,7 +260,7 @@ describe("Mission verification badge and human review recovery UI", () => {
         "/mission/detail": () => ({ mission: resumedCalled ? resumed : paused }),
         "/mission/trace": { trace: [] },
         "/mission/events": { events: [] },
-        "/mission/message": (body: Record<string, unknown>) => {
+        "/mission/message": (body) => {
           if (body.text) resumedCalled = true;
           return { mission: resumed };
         },

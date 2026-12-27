@@ -1,7 +1,7 @@
 import { signal } from "nsh";
 import { api } from "../api";
 import type { ProjectContext } from "./core";
-import type { CodeSymbol, GraphContextResponse, GraphImpactResponse, GraphSearchResponse } from "../types";
+import type { CodeSymbol, GraphContextResponse, GraphImpactResponse } from "../types";
 
 export function createGraph(core: ProjectContext) {
   const graphQuery = signal("");
@@ -34,11 +34,11 @@ export function createGraph(core: ProjectContext) {
     const seq = ++graphSearchSeq;
     graphListBusy.set(true);
     try {
-      const res = (await api("/graph/search", {
+      const res = await api("/graph/search", {
         workspace: root,
         query: graphQuery().trim(),
         limit: 80,
-      })) as GraphSearchResponse;
+      });
       if (seq !== graphSearchSeq || graphWorkspace() !== root) return;
       graphResults.set(res.symbols || []);
       graphResultsTruncated.set(!!res.truncated);
@@ -66,11 +66,11 @@ export function createGraph(core: ProjectContext) {
     const seq = ++graphImpactSeq;
     graphBusy.set(true);
     try {
-      const res = (await api("/graph/impact", {
+      const res = await api("/graph/impact", {
         workspace: root,
         symbol: symbol.name,
         depth: Number(graphDepth()) || 2,
-      })) as GraphImpactResponse;
+      });
       if (contextSeq !== graphContextSeq || seq !== graphImpactSeq || graphWorkspace() !== root) return;
       graphImpact.set(res);
     } catch (err) {
@@ -88,12 +88,12 @@ export function createGraph(core: ProjectContext) {
     graphBusy.set(true);
     graphImpact.set(null);
     try {
-      const res = (await api("/graph/context", {
+      const res = await api("/graph/context", {
         workspace: root,
         symbols: [symbol],
         depth: 1,
         max_tokens: 6000,
-      })) as GraphContextResponse;
+      });
       if (seq !== graphContextSeq || graphWorkspace() !== root) return;
       graphContext.set(res);
     } catch (err) {

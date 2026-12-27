@@ -1,5 +1,6 @@
+import type { ResponseBody } from "../../src/api";
 import { describe, expect, test } from "nsh/test";
-import { createForgeMock, openForge, textIncludes, waitText } from "../support/forgeMock";
+import { createForgeMock, proposal, type BootstrapOverrides, type MockRoutes, openForge, textIncludes, waitText } from "../support/forgeMock";
 
 const PROJECT = {
   id: "proj-1",
@@ -9,7 +10,7 @@ const PROJECT = {
   updatedAt: 1_700_000_000_000,
 };
 
-function memoryResponse() {
+function memoryResponse(): ResponseBody<"/knowledge"> {
   return {
     items: [
       {
@@ -114,22 +115,26 @@ function memoryResponse() {
   };
 }
 
-function memoryRoutes(overrides: Record<string, any> = {}) {
+function memoryRoutes(overrides: MockRoutes = {}): MockRoutes {
   return {
     "/knowledge": memoryResponse(),
-    "/knowledge_add": (body: any) => ({ item: { id: "k-new", ...body, enabled: true, appliedCount: 0 } }),
-    "/knowledge_update": (body: any) => ({ item: { id: body.id, ...body, enabled: true, appliedCount: 3 } }),
+    "/knowledge_add": ({ project_id, ...fields }) => ({
+      item: { ...memoryResponse().items[0], ...fields, projectId: project_id, id: "k-new", appliedCount: 0 },
+    }),
+    "/knowledge_update": ({ project_id, ...fields }) => ({
+      item: { ...memoryResponse().items[0], ...fields, projectId: project_id },
+    }),
     "/knowledge_delete": { ok: true },
-    "/knowledge_toggle": (body: any) => ({ ok: true, enabled: body.enabled }),
-    "/experience_status": (body: any) => ({ ok: true, status: body.status }),
+    "/knowledge_toggle": (body) => ({ ok: true, enabled: body.enabled }),
+    "/experience_status": (body) => ({ ok: true, status: body.status, policy: body.status === "active" ? "pinned" : "muted" }),
     "/knowledge/from_experience": {
-      proposal: { id: "prop-xyz12345", status: "candidate", target_kind: "knowledge" },
+      proposal: { ...proposal.knowledgePromoted, id: "prop-xyz12345", status: "candidate", target_kind: "knowledge" },
     },
     ...overrides,
   };
 }
 
-async function openMemory(bootstrap: Record<string, any> = { projects: [PROJECT], settings: { projectId: "proj-1" } }, routes: Record<string, any> = {}) {
+async function openMemory(bootstrap: BootstrapOverrides = { projects: [PROJECT], settings: { projectId: "proj-1" } }, routes: MockRoutes = {}) {
   const mock = createForgeMock({ bootstrap, routes: memoryRoutes(routes) });
   const app = await openForge(mock);
   await waitText(app, "今天想让 Forge 做什么？");
@@ -323,7 +328,7 @@ describe("Memory Center", () => {
     const { mock, app } = await openMemory(undefined, {
       "/knowledge": playbookResponse,
       "/memory/curate": {
-        proposal: { id: "prop-pb-12345678", status: "candidate", target_kind: "playbook" },
+        proposal: { ...proposal.knowledgePromoted, id: "prop-pb-12345678", status: "candidate", target_kind: "playbook" },
         used_model: true,
         model_error: null,
       },
@@ -343,7 +348,7 @@ describe("Memory Center", () => {
 
     // Model failure falls back to the deterministic compiler.
     mock.set("/memory/curate", {
-      proposal: { id: "prop-pb-22345678", status: "candidate", target_kind: "playbook" },
+      proposal: { ...proposal.knowledgePromoted, id: "prop-pb-22345678", status: "candidate", target_kind: "playbook" },
       used_model: false,
       model_error: "timeout",
     });

@@ -1,6 +1,7 @@
 import { signal } from "nsh";
 import { api } from "../api";
-import { DEFAULT_OVERRIDE_REASON, LOCAL_APPROVER, summarizeSkipReasons } from "../lib/evolutionPlan";
+import type { CodePatchFile } from "../api/evolution";
+import { DEFAULT_OVERRIDE_REASON, LOCAL_APPROVER, parseCodePatch, summarizeSkipReasons } from "../lib/evolutionPlan";
 import {
   defaultScopeModeOf,
   findingScopeMode,
@@ -13,7 +14,7 @@ import type {
   ActiveRevision,
   EvolutionEffectivenessRow,
   EvolutionExperiment,
-  EvolutionInsightApplyResult,
+  EvolutionJobState,
   EvolutionInsightsResult,
   EvolutionOpportunity,
   EvolutionProposal,
@@ -21,19 +22,6 @@ import type {
   PromotionRecord,
   RuntimeBundle,
 } from "../types";
-
-export interface EvolutionJobState {
-  id: string;
-  kind: string;
-  proposalId: string;
-  status: "running" | "completed" | "failed" | string;
-  stage: string;
-  progressLog: string[];
-  result?: Record<string, unknown> | null;
-  error?: string | null;
-  startedAt: number;
-  finishedAt?: number | null;
-}
 
 export function createEvolution(core: ProjectContext) {
   const opportunities = signal<EvolutionOpportunity[]>([]);
@@ -222,10 +210,10 @@ export function createEvolution(core: ProjectContext) {
     if (!finding || evolutionInsightsBusy()) return;
     evolutionInsightsBusy.set(true);
     try {
-      const res = (await api("/evolution/insights/apply", {
+      const res = await api("/evolution/insights/apply", {
         findings: [{ ...finding, scope: insightScopeModeOf(index) }],
         projectId: projectId(),
-      })) as EvolutionInsightApplyResult;
+      });
       const created = res.created || [];
       const skipped = res.skipped || [];
       if (created.length > 0) {
@@ -254,10 +242,10 @@ export function createEvolution(core: ProjectContext) {
     if (pending.length === 0) return;
     evolutionInsightsBusy.set(true);
     try {
-      const res = (await api("/evolution/insights/apply", {
+      const res = await api("/evolution/insights/apply", {
         findings: pending.map((row) => ({ ...row.finding, scope: insightScopeModeOf(row.index) })),
         projectId: projectId(),
-      })) as EvolutionInsightApplyResult;
+      });
       const created = res.created || [];
       const skipped = res.skipped || [];
       evolutionInsightsApplied.update((m) => {
@@ -293,24 +281,20 @@ export function createEvolution(core: ProjectContext) {
     if (evolutionBusy()) return;
     evolutionBusy.set(true);
     try {
-      const payload: Record<string, unknown> = {
-        proposal_id: proposalId,
-        approved_by: LOCAL_APPROVER,
-        project_id: projectId(),
-      };
-      if (force) {
-        payload.force = true;
-        payload.override_reason = reason || evolutionOverrideReason();
-      }
       const targetProposal = proposals().find((p) => p.id === proposalId);
       const resolvedMode =
         scopeMode ||
         (targetProposal && isProjectBindableKind(targetProposal.target_kind)
           ? defaultScopeModeOf(targetProposal)
           : "global");
-      payload.scope_mode = resolvedMode;
-      const res = await api("/evolution/promote", payload);
-      const record = res.promotion || {};
+      const res = await api("/evolution/promote", {
+        proposal_id: proposalId,
+        approved_by: LOCAL_APPROVER,
+        project_id: projectId(),
+        scope_mode: resolvedMode,
+        ...(force ? { force: true, override_reason: reason || evolutionOverrideReason() } : {}),
+      });
+      const record = res.promotion;
       const scopeText = res.active?.scope_kind === "project" ? " · 作用域：本项目" : " · 作用域：全局";
       core.setNotice(
         "已采纳生效（" + String(record.target_kind || "proposal") + " " + proposalId.slice(0, 8) + "）" +
@@ -504,8 +488,8 @@ export function createEvolution(core: ProjectContext) {
   const loadCodeBootstrap = async () => {
     try {
       const [activeRes, fixRes] = await Promise.all([
-        api("/evolution/code/active", {}),
-        api("/evolution/fixtures/default", {}).catch(() => ({ defaultFixtureDir: "" })),
+        api("/evolution/code/active"),
+        api("/evolution/fixtures/default").catch(() => ({ defaultFixtureDir: "" })),
       ]);
       codeActiveBundle.set(activeRes.activeBundle || null);
       codeBundles.set(activeRes.bundles || []);
@@ -585,23 +569,18 @@ export function createEvolution(core: ProjectContext) {
   };
 
   const proposeCodePatch = async (input: {
-    summary: string;
+    summary?: string;
     hypothesis?: string;
     forgeRepo?: string;
     codePatchText?: string;
-    files?: Array<{ path: string; content: string }>;
+    files?: CodePatchFile[];
   }) => {
     try {
-      let files = input.files;
-      if (!files && input.codePatchText && input.codePatchText.trim()) {
-        const parsed = JSON.parse(input.codePatchText);
-        files = parsed.files || parsed.code_patch?.files || (Array.isArray(parsed) ? parsed : undefined);
-      }
+      const patch = parseCodePatch(input);
       const res = await api("/evolution/code/propose", {
-        summary: input.summary,
-        hypothesis: input.hypothesis || input.summary,
+        ...patch,
+        hypothesis: input.hypothesis || patch.summary,
         forgeRepo: input.forgeRepo || undefined,
-        files,
       });
       const pid = String(res.proposalId || "");
       if (pid) evolutionSelectedId.set(pid);
@@ -656,10 +635,9 @@ export function createEvolution(core: ProjectContext) {
 
   const rollbackCodeBundle = async (proposalId?: string) => {
     try {
-      const res = await api(
-        proposalId ? "/evolution/code/rollback" : "/evolution/code/bundle/rollback",
-        proposalId ? { proposalId, approvedBy: LOCAL_APPROVER } : { approvedBy: LOCAL_APPROVER },
-      );
+      const res = proposalId
+        ? await api("/evolution/code/rollback", { proposalId, approvedBy: LOCAL_APPROVER })
+        : await api("/evolution/code/bundle/rollback", { approvedBy: LOCAL_APPROVER });
       codeNotice.set(String(res.activationNotice || "已回滚到上一个 Forge bundle"));
       core.setNotice("已回滚 Forge bundle 指针");
       await loadEvolution();

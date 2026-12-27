@@ -311,7 +311,7 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
                   {pointerTitle(promo().target_kind, promo().target_id)} ·{" "}
                   {promo().old_revision ?? "-"} → {promo().new_revision ?? "-"} ·{" "}
                   {promo().approved_by || "-"}
-                  {promo().evidence_json?.samples ? ` · 实验样本 ${promo().evidence_json.samples}` : ""}
+                  {promo().evidence_json?.samples ? ` · 实验样本 ${promo().evidence_json?.samples}` : ""}
                   {promo().rolled_back_at ? " · 已回滚" : ""}
                 </Text>
                 <If when={!!promo().override_reason}>

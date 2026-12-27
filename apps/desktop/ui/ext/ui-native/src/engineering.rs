@@ -27,7 +27,11 @@ fn limit_param(params: &Value, default: usize, max: usize) -> usize {
 }
 
 fn resolve_workspace(forge: &Forge, params: &Value) -> Result<PathBuf, String> {
-    if let Some(workspace) = str_param(params, "workspace") {
+    workspace_for(forge, str_param(params, "workspace"), str_param(params, "project_id"))
+}
+
+fn workspace_for(forge: &Forge, workspace: Option<&str>, wanted: Option<&str>) -> Result<PathBuf, String> {
+    if let Some(workspace) = workspace {
         let path = std::fs::canonicalize(workspace).map_err(|e| format!("workspace: {e}"))?;
         if !path.is_dir() {
             return Err("workspace is not a directory".into());
@@ -35,7 +39,6 @@ fn resolve_workspace(forge: &Forge, params: &Value) -> Result<PathBuf, String> {
         return Ok(path);
     }
     let projects = forge.projects.list().map_err(|e| e.to_string())?;
-    let wanted = str_param(params, "project_id");
     let project = match wanted {
         Some(id) => projects.iter().find(|p| p.id.as_str() == id),
         None => projects.first(),

@@ -1,6 +1,10 @@
+import type { UiSettings } from "../../src/types";
 import { describe, expect, test } from "nsh/test";
 import {
   DEFAULT_UI_SETTINGS,
+  EMPTY_CATALOG,
+  type BootstrapOverrides,
+  type MockRoutes,
   createForgeMock,
   openForge,
   textIncludes,
@@ -33,10 +37,10 @@ const EMPTY_OBSERVABILITY = {
   requests: [],
 };
 
-function emptyPageRoutes(): Record<string, any> {
+function emptyPageRoutes(): MockRoutes {
   return {
     "/observability": EMPTY_OBSERVABILITY,
-    "/knowledge": { items: [], experiences: [] },
+    "/knowledge": { items: [], experiences: [], instructions: [], lastManifest: null, playbook: null },
     "/mcp/servers": { servers: [] },
     "/lab/candidates": { candidates: [] },
     "/lab/releases": { bundles: [], active: [] },
@@ -52,7 +56,7 @@ function emptyPageRoutes(): Record<string, any> {
   };
 }
 
-async function openShell(routes: Record<string, any> = {}, bootstrap: Record<string, any> = {}) {
+async function openShell(routes: MockRoutes = {}, bootstrap: BootstrapOverrides = {}) {
   const mock = createForgeMock({ bootstrap, routes: { ...emptyPageRoutes(), ...routes } });
   const app = await openForge(mock);
   await waitText(app, "今天想让 Forge 做什么？");
@@ -63,9 +67,11 @@ describe("App shell and navigation", () => {
   test("cancel preserves graph state and switching projects resets the query and reloads symbols", async () => {
     const first = { id: "a", name: "Alpha", root: "/tmp/alpha" };
     const second = { id: "b", name: "Beta", root: "/tmp/beta" };
-    const symbol = { kind: "class", path: "app.ts", line: 7 };
+    const symbol = { kind: "class", path: "app.ts", line: 7, end_line: 9, signature: "class", stable_key: "app.ts::class" };
     const { app, mock } = await openShell({
-      "/graph/search": ({ workspace }: { workspace: string }) => ({
+      "/graph/search": ({ workspace }) => ({
+        metadata: { source_snapshot: null, graph_revision: 1, providers: [], freshness: "current", incomplete_reasons: [] },
+        truncated: false,
         symbols: [{ ...symbol, name: workspace === first.root ? first.name : second.name }],
       }),
       "/pick_project": { path: null },
@@ -163,7 +169,10 @@ describe("Settings dialog", () => {
   test("Fabric captures the selected project and forks the new snapshot", async () => {
     const project = { id: "selected", name: "Demo", root: "/tmp/demo" };
     const snapshot = { id: "snap-1", project_id: project.id, root_tree: "tree-1", source: "full", created_at: 1 };
-    const layer = { id: "layer-1", base_snapshot: snapshot.id, status: "active", revision: 1 };
+    const layer = {
+      id: "layer-1", project_id: project.id, base_snapshot: snapshot.id, status: "active", revision: 1,
+      overlay: {}, created_at: 1, updated_at: 1,
+    };
     let captured = false;
     const { app, mock } = await openShell({
       "/fabric/capture": () => {
@@ -172,7 +181,7 @@ describe("Settings dialog", () => {
       },
       "/fabric/snapshots": () => ({ snapshots: captured ? [snapshot] : [] }),
       "/fabric/layer/fork": { layer },
-      "/fabric/layer/diff": { layer, diff: { fingerprint: "forked", changes: [] } },
+      "/fabric/layer/diff": { layer, diff: { from: snapshot.id, to: layer.id, fingerprint: "forked", changes: [] } },
     }, { projects: [{ id: "other", name: "Other", root: "/tmp/other" }, project], settings: { projectId: project.id } });
     await app.press("id:settings-open");
     await app.press("id:settings-tab-fabric");
@@ -186,11 +195,17 @@ describe("Settings dialog", () => {
   });
 
   test("Fabric uses the selected layer for both the displayed diff and the write", async () => {
-    const layers = ["a", "b"].map((id) => ({ id, base_snapshot: "base", status: "active", revision: 1 }));
-    const diff = (index: number) => ({ layer: layers[index], diff: { fingerprint: layers[index].id, changes: [] } });
+    const layers = ["a", "b"].map((id) => ({
+      id, project_id: "selected", base_snapshot: "base", status: "active", revision: 1,
+      overlay: {}, created_at: 1, updated_at: 1,
+    }));
+    const diff = (index: number) => ({ layer: layers[index], diff: { from: "base", to: layers[index].id, fingerprint: layers[index].id, changes: [] } });
     const { app, mock } = await openShell({
       "/fabric/layers": { layers },
-      "/fabric/layer/diff": ({ layer_id }: { layer_id: string }) => diff(layer_id === "a" ? 0 : 1),
+      "/fabric/layer/diff": ({ layer_id }) => diff(layer_id === "a" ? 0 : 1),
+      "/fabric/layer/write": ({ path, content }) => ({
+        layer: layers[1], write: { path, content: "blob-id", size: content.length, revision: 2 },
+      }),
     });
     await app.press("id:settings-open");
     await app.press("id:settings-tab-fabric");
@@ -251,11 +266,11 @@ describe("Settings dialog", () => {
   });
 
   test("persists toggles immediately without a dialog save button and rolls back on failure", async () => {
-    let current: Record<string, unknown> = { ...DEFAULT_UI_SETTINGS };
+    let current: UiSettings = { ...DEFAULT_UI_SETTINGS };
     const { mock, app } = await openShell({
-      "/settings": (body: Record<string, unknown>) => {
+      "/settings": (body) => {
         current = { ...current, ...body };
-        return { settings: current, models: [], providers: [] };
+        return { ...EMPTY_CATALOG, settings: current };
       },
     });
     await app.press("id:settings-open");
@@ -286,7 +301,7 @@ describe("Settings dialog", () => {
 describe("Onboarding dialog", () => {
   test("auto-opens on first run, walks all steps and saves onboardingDone", async () => {
     const { mock, app } = await openShell(
-      { "/settings": (body: any) => ({ settings: { ...DEFAULT_UI_SETTINGS, ...body } }) },
+      { "/settings": (body) => ({ ...EMPTY_CATALOG, settings: { ...DEFAULT_UI_SETTINGS, ...body } }) },
       { settings: { onboardingDone: false } },
     );
     await waitText(app, "欢迎使用 Forge");
@@ -306,7 +321,7 @@ describe("Onboarding dialog", () => {
 
   test("skip closes the dialog and records onboardingDone", async () => {
     const { mock, app } = await openShell(
-      { "/settings": (body: any) => ({ settings: { ...DEFAULT_UI_SETTINGS, ...body } }) },
+      { "/settings": (body) => ({ ...EMPTY_CATALOG, settings: { ...DEFAULT_UI_SETTINGS, ...body } }) },
       { settings: { onboardingDone: false } },
     );
     await waitText(app, "欢迎使用 Forge");

@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 forge-domain = { path = "../forge-domain" }
+forge-protocol = { path = "../forge-protocol" }
 blake3.workspace = true
 uuid.workspace = true
 serde.workspace = true

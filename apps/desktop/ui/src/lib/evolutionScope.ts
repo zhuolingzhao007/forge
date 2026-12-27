@@ -1,3 +1,6 @@
+import type { EvolutionProposal } from "../types";
+
+type ScopedProposal = Pick<EvolutionProposal, "target_kind" | "proposed_change">;
 export type ScopeMode = "project" | "global";
 export type EvolutionViewScope = "project" | "all";
 
@@ -13,7 +16,7 @@ export function isProjectBindableKind(targetKind: string): boolean {
   return BINDABLE_KINDS[targetKind] === true;
 }
 
-export function defaultScopeModeOf(proposal: { target_kind: string; proposed_change?: any }): ScopeMode {
+export function defaultScopeModeOf(proposal: ScopedProposal): ScopeMode {
   if (!isProjectBindableKind(proposal.target_kind)) return "global";
   const change = proposal.proposed_change || {};
   if (change.scope_preference === "global") return "global";
@@ -22,7 +25,7 @@ export function defaultScopeModeOf(proposal: { target_kind: string; proposed_cha
 }
 
 /** Explicit project id bound to a proposal, or null for global/unassigned. */
-export function proposalScopeProjectId(proposal: { target_kind: string; proposed_change?: any }): string | null {
+export function proposalScopeProjectId(proposal: ScopedProposal): string | null {
   const change = proposal.proposed_change || {};
   const normalize = (v: unknown): string | null =>
     typeof v === "string" && v.trim() !== "" && v.trim() !== "global" ? v.trim() : null;
@@ -38,7 +41,7 @@ export function proposalScopeProjectId(proposal: { target_kind: string; proposed
 }
 
 export function proposalScopeBadge(
-  proposal: { target_kind: string; proposed_change?: any },
+  proposal: ScopedProposal,
   projects: { id: string; name: string }[],
   currentProjectId?: string,
 ): string {

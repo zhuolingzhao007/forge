@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
 use forge_application::Forge;
+use forge_protocol::desktop::{
+    decode, MissionDetailRequest, MissionEventsRequest, MissionListRequest, MissionTraceRequest,
+};
 use serde_json::{json, Value};
 
 use super::decide::Command;
@@ -17,12 +20,19 @@ fn str_field(p: &Value, key: &str) -> Result<String, String> {
 }
 
 fn id_field(p: &Value) -> Result<String, String> {
-    p.get("id")
+    let id = p
+        .get("id")
         .or_else(|| p.get("missionId"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "id is required".to_string())
+        .and_then(Value::as_str);
+    required_id(id.unwrap_or_default()).map(str::to_owned)
+}
+
+fn required_id(id: &str) -> Result<&str, String> {
+    let id = id.trim();
+    if id.is_empty() {
+        return Err("id is required".to_string());
+    }
+    Ok(id)
 }
 
 fn validate_approval_policy(value: &Value) -> Result<(), String> {
@@ -66,16 +76,11 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
     let svc = MissionService::new(forge);
     match route {
         "/mission/trace" => {
-            let id = str_field(p, "id")?;
-            let since = p.get("since").and_then(|v| v.as_i64()).unwrap_or(0);
-            let limit = p
-                .get("limit")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(300)
-                .min(1000) as usize;
+            let MissionTraceRequest { id, since, limit } = decode(p)?;
+            let limit = limit.unwrap_or(300).min(1000);
             let trace = forge
                 .storage
-                .mission_trace_list(&id, since, limit)
+                .mission_trace_list(required_id(&id)?, since, limit)
                 .map_err(|e| e.to_string())?;
             Ok(json!({ "trace": trace }))
         }
@@ -84,9 +89,9 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             Ok(json!({ "advice": pipeline::advise(objective) }))
         }
         "/mission/list" => {
-            let project_id = p.get("projectId").and_then(|v| v.as_str());
-            let limit = p.get("limit").and_then(|v| v.as_u64()).unwrap_or(100) as usize;
-            Ok(json!({ "missions": list_json(forge, project_id, limit)? }))
+            let MissionListRequest { project_id, limit } = decode(p)?;
+            let missions = list_json(forge, project_id.as_deref(), limit.unwrap_or(100))?;
+            Ok(json!({ "missions": missions }))
         }
         "/mission/create" => {
             let project_id = str_field(p, "projectId")?;
@@ -115,20 +120,24 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             Ok(json!({ "mission": state }))
         }
         "/mission/detail" => {
-            let id = id_field(p)?;
-            if let Some(since_seq) = p.get("sinceSeq").and_then(|v| v.as_i64()) {
-                let res = svc.detail_if_changed(&id, Some(since_seq))?;
+            let MissionDetailRequest { id, since_seq } = decode(p)?;
+            let id = required_id(&id)?;
+            if let Some(since_seq) = since_seq {
+                let res = svc.detail_if_changed(id, Some(since_seq))?;
                 if res.get("changed").and_then(|v| v.as_bool()) == Some(false) {
                     return Ok(res);
                 }
                 return Ok(json!({ "changed": true, "mission": res }));
             }
-            Ok(json!({ "mission": svc.detail(&id)? }))
+            Ok(json!({ "mission": svc.detail(id)? }))
         }
         "/mission/events" => {
-            let id = id_field(p)?;
-            let since = p.get("since").and_then(|v| v.as_i64()).unwrap_or(0);
-            let events: Vec<Value> = svc.events(&id, since)?.iter().map(event_json).collect();
+            let MissionEventsRequest { id, since } = decode(p)?;
+            let events: Vec<Value> = svc
+                .events(required_id(&id)?, since)?
+                .iter()
+                .map(event_json)
+                .collect();
             Ok(json!({ "events": events }))
         }
         "/mission/start" => run_command(&svc, p, Command::Start),

@@ -1,13 +1,15 @@
 import { describe, expect, test } from "nsh/test";
 import {
   createForgeMock,
+  type MockRoutes,
+  proposal,
   evolutionRoutes,
   openForge,
   textIncludes,
   waitText,
 } from "../support/forgeMock";
 
-const EMPTY_EVOLUTION = {
+const EMPTY_EVOLUTION: MockRoutes = {
   "/evolution/opportunities": { opportunities: [] },
   "/evolution/proposals": { proposals: [] },
   "/evolution/experiments": { experiments: [] },
@@ -17,7 +19,7 @@ const EMPTY_EVOLUTION = {
   "/evolution/scan": { opportunities: [] },
 };
 
-async function openEvolution(routes: Record<string, any>) {
+async function openEvolution(routes: MockRoutes) {
   const mock = createForgeMock({ routes });
   const app = await openForge(mock);
   await waitText(app, "今天想让 Forge 做什么？");
@@ -155,7 +157,8 @@ describe("Evolution Center", () => {
 
     // Model drafted proposals.
     mock.set("/evolution/auto_evolve", {
-      report: { scanned_opportunities: 2, open_opportunities: 2, created_proposals: [{ id: "p-new" }], skipped_kinds: [] },
+      report: { scanned_opportunities: 2, open_opportunities: 2, created_proposals: [{ ...proposal.skillUnvalidated, id: "p-new" }], skipped_kinds: [], skip_reasons: [] },
+      drafts: 1,
       drafted_by: "llm",
       model_error: null,
     });
@@ -171,6 +174,7 @@ describe("Evolution Center", () => {
         skipped_kinds: ["k"],
         skip_reasons: [{ kind: "k", reason: "cooldown", detail: "cooling" }],
       },
+      drafts: 0,
       drafted_by: "rule",
       model_error: null,
     });
@@ -180,7 +184,8 @@ describe("Evolution Center", () => {
 
     // Model failure falls back to deterministic rules and reports it.
     mock.set("/evolution/auto_evolve", {
-      report: { scanned_opportunities: 2, open_opportunities: 2, created_proposals: [], skipped_kinds: [] },
+      report: { scanned_opportunities: 2, open_opportunities: 2, created_proposals: [], skipped_kinds: [], skip_reasons: [] },
+      drafts: 0,
       drafted_by: "rule",
       model_error: "planner timed out",
     });
@@ -329,9 +334,14 @@ describe("Evolution Center", () => {
             },
           ],
         },
+        "/lab/candidates": { candidates: [] },
+        "/lab/releases": { bundles: [], active: [] },
         "/lab/rollback": () => ({
-          promotion: { id: "promo-rb-2", decision: "rolled_back" },
-          active: { target_kind: "runtime_bundle", target_id: "forge", active_revision: 0 },
+          promotion: { id: "promo-rb-2", target_kind: "runtime_bundle", target_id: "forge", decision: "rolled_back", created_at: 2 },
+          active: {
+            target_kind: "runtime_bundle", target_id: "forge", active_revision: 0,
+            scope_kind: "global", scope_id: "*", generation: 2, updated_at: 2,
+          },
         }),
       }),
     );
@@ -355,7 +365,12 @@ describe("Evolution Center", () => {
       bootstrap: { projects: [project], settings: { projectId: "proj-1" } },
       routes: {
         ...evolutionRoutes(),
-        "/evolution/send_to_lab": { candidate: { id: "labcand-12345678", status: "created" } },
+        "/evolution/send_to_lab": {
+          candidate: {
+            id: "labcand-12345678", status: "created", base_snapshot_id: "base",
+            slot_path: "/tmp/lab/slot", created_at: 1, updated_at: 1,
+          },
+        },
       },
     });
     const app = await openForge(mock);

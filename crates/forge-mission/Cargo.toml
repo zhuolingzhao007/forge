@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 forge-application = { path = "../forge-application" }
 forge-domain = { path = "../forge-domain" }
+forge-protocol = { path = "../forge-protocol" }
 forge-store = { path = "../forge-store" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

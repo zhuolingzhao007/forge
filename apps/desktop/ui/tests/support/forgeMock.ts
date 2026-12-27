@@ -1,25 +1,28 @@
 import { open, type App, type OpenOptions } from "nsh/test";
 
-/** A route handler receives the parsed JSON request body. */
-export type MockHandler = (body: any) => unknown | Promise<unknown>;
-export type MockRoute = unknown | MockHandler;
+import { createApi, type Bootstrap, type Path, type RequestBody, type ResponseBody } from "../../src/api";
+import type { Catalog } from "../../src/api/settings";
+import type { UiSettings } from "../../src/types";
 
-export type ForgeMockCall = { route: string; body: any };
+export type MockHandler<P extends Path> = (body: RequestBody<P>) => ResponseBody<P> | Promise<ResponseBody<P>>;
+export type MockRoute<P extends Path> = ResponseBody<P> | MockHandler<P>;
+export type MockRoutes = { [P in Path]?: MockRoute<P> };
+type CallsByPath = { [P in Path]: { route: P; body: RequestBody<P> } };
+export type ForgeMockCall<P extends Path = Path> = CallsByPath[P];
 
 export type ForgeMock = {
-  routes: Record<string, MockRoute>;
+  api: ReturnType<typeof createApi>;
+  routes: MockRoutes;
   calls: ForgeMockCall[];
   modules: NonNullable<OpenOptions["modules"]>;
-  set(route: string, value: MockRoute): void;
-  count(route: string): number;
-  last(route: string): ForgeMockCall | undefined;
+  set<P extends Path>(route: P, value: MockRoute<P>): void;
+  count(route: Path): number;
+  last<P extends Path>(route: P): ForgeMockCall<P> | undefined;
 };
 
-export type ForgeMockOptions = {
-  /** Shallow overrides merged into the /bootstrap response; `settings` merges deeply. */
-  bootstrap?: Record<string, any>;
-  routes?: Record<string, MockRoute>;
-};
+export type BootstrapOverrides = Partial<Omit<Bootstrap, "settings">> & { settings?: Partial<UiSettings> };
+export type ForgeMockOptions = { bootstrap?: BootstrapOverrides; routes?: MockRoutes };
+export const EMPTY_CATALOG: Catalog = { models: [], providers: [], piDir: "", modelConfigError: null };
 
 export const DEFAULT_UI_SETTINGS = {
   model: "auto",
@@ -36,77 +39,59 @@ export const DEFAULT_UI_SETTINGS = {
   onboardingDone: true,
 };
 
-/**
- * An isolated Forge backend for headless UI tests: replaces `ui-native`'s
- * `ForgeApi.request` so no Rust backend, database or real `~/.forge` data is
- * touched. Unknown routes answer `{}` (never throw) and every request is
- * recorded in `calls`.
- */
+/** Replaces the JSON bridge. Unconfigured routes fail like unrecognized native requests. */
 export function createForgeMock(options: ForgeMockOptions = {}): ForgeMock {
-  const baseBootstrap: Record<string, any> = {
+  const bootstrap: Bootstrap = {
+    ...EMPTY_CATALOG,
     projects: [],
     runs: [],
     missions: [],
-    models: [],
-    providers: [],
-    settings: { ...DEFAULT_UI_SETTINGS },
     dataDir: "/tmp/forge-ui-test",
     appVersion: "test",
-    piDir: "",
     legacyPiDir: "",
     live: {},
+    ...options.bootstrap,
+    settings: { ...DEFAULT_UI_SETTINGS, ...options.bootstrap?.settings },
   };
-  const bootstrap: Record<string, any> = {
-    ...baseBootstrap,
-    ...(options.bootstrap || {}),
-    settings: {
-      ...DEFAULT_UI_SETTINGS,
-      ...(options.bootstrap && options.bootstrap.settings ? options.bootstrap.settings : {}),
-    },
-  };
-  const routes: Record<string, MockRoute> = {
-    "/bootstrap": (body: { listsOnly?: boolean }) => body.listsOnly
+  const routes: MockRoutes = {
+    "/bootstrap": (body) => body.listsOnly
       ? { projects: bootstrap.projects, runs: bootstrap.runs }
       : bootstrap,
     "/agents": { agents: [] },
     "/skills": { skills: [] },
     "/live": { runs: {} },
+    "/sync/wait": { version: { epoch: "mock", runs: 0, mission: 0, trace: 0 }, timedOut: true },
     "/mission/list": { missions: [] },
-    ...(options.routes || {}),
+    "/mission/events": { events: [] },
+    "/mission/trace": { trace: [] },
+    "/settings": (body) => ({ ...EMPTY_CATALOG, settings: { ...bootstrap.settings, ...body } }),
+    "/thread/approvals": { commandPrefixes: [], actions: [] },
+    "/project/tree": { files: [], truncated: false },
+    ...options.routes,
   };
   const calls: ForgeMockCall[] = [];
-  const request = (route: string, rawBody: string): Promise<string> => {
-    let body: any = {};
-    try {
-      body = rawBody ? JSON.parse(rawBody) : {};
-    } catch {
-      body = rawBody;
-    }
-    calls.push({ route, body });
-    const entry = routes[route];
-    const run = async () => {
-      const value = typeof entry === "function" ? await entry(body) : entry;
-      return JSON.stringify(value === undefined ? {} : value);
-    };
-    return run();
+  const request = async <P extends Path>(route: P, rawBody: string): Promise<string> => {
+    const body: RequestBody<P> = JSON.parse(rawBody || "{}");
+    // JSON carries the request for this route. TS cannot correlate two generic fields in a union.
+    calls.push({ route, body } as ForgeMockCall<P>);
+    const entry: MockRoute<P> | undefined = routes[route];
+    if (entry === undefined) throw new Error("Unconfigured Forge route: " + route);
+    const value = typeof entry === "function" ? await entry(body) : entry;
+    return JSON.stringify(value);
   };
   return {
+    api: createApi(request),
     routes,
     calls,
-    modules: {
-      "ui-native": {
-        "ForgeApi.request": request,
-      },
+    modules: { "ui-native": { "ForgeApi.request": request } },
+    set<P extends Path>(route: P, value: MockRoute<P>) {
+      Object.assign(routes, { [route]: value });
     },
-    set(route: string, value: MockRoute) {
-      routes[route] = value;
-    },
-    count(route: string) {
+    count(route) {
       return calls.filter((c) => c.route === route).length;
     },
-    last(route: string) {
-      const matches = calls.filter((c) => c.route === route);
-      return matches.length ? matches[matches.length - 1] : undefined;
+    last<P extends Path>(route: P) {
+      return calls.findLast((call): call is ForgeMockCall<P> => call.route === route);
     },
   };
 }
@@ -342,8 +327,8 @@ export const effectivenessRow = {
 };
 
 /** Routes for the Evolution Center with representative opportunities, proposals, experiments and effectiveness. */
-export function evolutionRoutes(overrides: Record<string, MockRoute> = {}): Record<string, MockRoute> {
-  const routes: Record<string, MockRoute> = {
+export function evolutionRoutes(overrides: MockRoutes = {}): MockRoutes {
+  const routes: MockRoutes = {
     "/evolution/opportunities": {
       opportunities: [opportunity.repeatedCommand, opportunity.repeatedRead],
     },
@@ -356,9 +341,9 @@ export function evolutionRoutes(overrides: Record<string, MockRoute> = {}): Reco
       ],
     },
     "/evolution/experiments": { experiments: [experiment.evaluated] },
-    "/evolution/experiment/samples": (body: any) => ({
+    "/evolution/experiment/samples": (body) => ({
       samples:
-        body && body.experiment_id === experiment.evaluated.id
+        body.experiment_id === experiment.evaluated.id
           ? [sample.baselinePass, sample.candidatePass]
           : [],
     }),
@@ -435,14 +420,16 @@ export function evolutionRoutes(overrides: Record<string, MockRoute> = {}): Reco
         open_opportunities: 2,
         created_proposals: [],
         skipped_kinds: [],
+        skip_reasons: [],
       },
+      drafts: 0,
       drafted_by: "rule",
       model_error: null,
     },
-    "/evolution/experiment/create": (body: any) => ({
+    "/evolution/experiment/create": (body) => ({
       experiment: {
         id: "exp-new-1",
-        proposal_id: body ? body.proposal_id : "",
+        proposal_id: body.proposal_id,
         specification: {},
         baseline_fingerprint: "",
         evaluator_fingerprint: "",
@@ -451,31 +438,24 @@ export function evolutionRoutes(overrides: Record<string, MockRoute> = {}): Reco
         updated_at: 1_700_000_000_000,
       },
     }),
-    "/evolution/experiment/sample": (body: any) => ({
+    "/evolution/experiment/sample": (body) => ({
       sample: {
         id: "sample-new-1",
-        experiment_id: body ? body.experiment_id : "",
-        fixture_id: body ? body.fixture_id : "f1",
-        variant_id: body ? body.variant_id : "baseline",
-        repetition: body ? body.repetition || 0 : 0,
-        execution_success: true,
-        checks_passed: !!(body && body.checks_passed),
-        task_success: !!(body && body.task_success),
-        duration_ms: body ? Number(body.duration_ms) || 0 : 0,
+        ...body,
         created_at: 1_700_000_000_000,
       },
     }),
     "/evolution/experiment/compare": {
       comparison: { decision: "Promote", baseline_variant: "baseline", candidate_variant: "candidate" },
     },
-    "/evolution/promote": (body: any) => ({
+    "/evolution/promote": (body) => ({
       promotion: {
         id: "promo-new-1",
         target_kind: "context_policy",
         target_id: "global",
         decision: "promoted",
-        approved_by: body ? body.approved_by : null,
-        override_reason: body && body.force ? body.override_reason : null,
+        approved_by: body.approved_by,
+        override_reason: body.force ? body.override_reason : null,
         created_at: 1_700_000_000_000,
       },
       active: {
@@ -489,7 +469,7 @@ export function evolutionRoutes(overrides: Record<string, MockRoute> = {}): Reco
         updated_at: 1_700_000_000_000,
       },
     }),
-    "/evolution/reject": { proposal: { id: "prop-skill-1", status: "rejected" } },
+    "/evolution/reject": { proposal: { ...proposal.skillUnvalidated, status: "rejected" } },
     "/evolution/rollback": {
       promotion: {
         id: "promo-rb-1",

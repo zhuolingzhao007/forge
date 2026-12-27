@@ -20,6 +20,7 @@ pub struct InitializeResult {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ModelRef {
     pub provider: String,
     pub id: String,

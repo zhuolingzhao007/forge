@@ -162,7 +162,7 @@ export function ProposalDetailContent(props: { state: EvolutionState; onClose?: 
                 />
                 <Text class="text-[11.5px] text-muted-foreground flex-1 truncate">
                   {promo().approved_by || "-"}
-                  {promo().evidence_json?.samples ? ` · 实验样本 ${promo().evidence_json.samples}` : ""}
+                  {promo().evidence_json?.samples ? ` · 实验样本 ${promo().evidence_json?.samples}` : ""}
                   {promo().rolled_back_at ? " · 已回滚" : ""}
                 </Text>
                 <If when={!!promo().override_reason}>
@@ -181,7 +181,7 @@ export function ProposalDetailContent(props: { state: EvolutionState; onClose?: 
               <Text class="font-mono text-[11px] text-faint">target {selected()!.target_id}</Text>
             </If>
             <If when={!!selected()!.proposed_change?.auto_key}>
-              <Text class="font-mono text-[11px] text-faint">observes {selected()!.proposed_change.auto_key}</Text>
+              <Text class="font-mono text-[11px] text-faint">observes {selected()!.proposed_change?.auto_key}</Text>
             </If>
             <If when={selected()!.baseline_revision !== null && selected()!.baseline_revision !== undefined}>
               <Text class="font-mono text-[11px] text-faint">

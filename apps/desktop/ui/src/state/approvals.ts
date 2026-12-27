@@ -18,8 +18,8 @@ export function createApprovals(core: StoreCore) {
       const res = await api("/thread/approvals", { threadId: tid });
       if (core.threadId() !== tid) return;
       approvalRules.set({
-        commandPrefixes: (res.commandPrefixes || []) as string[],
-        actions: (res.actions || []) as string[],
+        commandPrefixes: res.commandPrefixes || [],
+        actions: res.actions || [],
       });
     } catch {
       if (core.threadId() === tid) approvalRules.set({ commandPrefixes: [], actions: [] });

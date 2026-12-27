@@ -8,6 +8,7 @@ use forge_context::{assemble_context, ContextItem};
 use forge_domain::{ExecutionStrategy, RiskLevel};
 use forge_domain::{RunStatus, VerificationLevel};
 use forge_observability::build_run_report;
+use forge_protocol::desktop::{decode, AnswerRequest, ApproveRequest, PlanDecisionRequest, RunIdRequest};
 use forge_protocol::runtime::{PromptImage, SessionPersistence};
 use forge_runtime::{PiRuntime, RuntimeOptions};
 use forge_store::NewEvent;
@@ -208,6 +209,7 @@ pub(crate) fn forge_for(data_dir: &Path) -> Result<Arc<Forge>, String> {
         }
     }
     let forge = Arc::new(Forge::open(data_dir).map_err(|e| e.to_string())?);
+    forge.storage.set_mission_notifier(ui_sync::mission_changed);
     *guard = Some((data_dir.to_path_buf(), forge.clone()));
     Ok(forge)
 }
@@ -228,6 +230,7 @@ mod chat_run;
 mod instructions;
 mod ui_live;
 mod ui_settings;
+mod ui_sync;
 
 pub(crate) use compact::*;
 pub(crate) use handlers::*;
@@ -550,6 +553,9 @@ pub struct ForgeApi;
 impl ForgeApi {
     /// Dispatch a Forge route (`/bootstrap`, `/run`, `/events`, `/verify`, ...).
     pub async fn request(route: String, body: String) -> Result<String, String> {
+        if route == "/sync/wait" {
+            return ui_sync::wait_for_changes(&body).await;
+        }
         if route == "/pick_project" {
             let dialog = nsh_core::file_dialog::OpenDialog::folders();
             let answer = nsh_core::element::pick_paths(dialog).await.map_err(|e| e.to_string())?;
@@ -745,7 +751,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             let forge = forge_for(&data_dir)?;
             approvals::overview_route(&data_dir, &forge, &params)
         }
-        "/run" => start_run(&data_dir, &params),
+        "/run" => start_run(&data_dir, serde_json::from_value(params).map_err(|e| e.to_string())?),
         "/tool/retry" => {
             let data_dir = data_dir.clone();
             let (tx, rx) = std::sync::mpsc::channel();
@@ -786,44 +792,38 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
         }
         "/live" => Ok(live_snapshot(params)?.to_string()),
         "/cancel" => {
-            let run_id = params.get("run_id").and_then(|v| v.as_str()).ok_or("missing run_id")?;
-            cancel_set().lock().map_err(|e| e.to_string())?.insert(run_id.to_string());
-            release_approvals_for_run(run_id);
-            release_questions_for_run(run_id);
-            release_plans_for_run(run_id);
+            let RunIdRequest { run_id } = decode(&params)?;
+            cancel_set().lock().map_err(|e| e.to_string())?.insert(run_id.clone());
+            release_approvals_for_run(&run_id);
+            release_questions_for_run(&run_id);
+            release_plans_for_run(&run_id);
             Ok(json!({"ok": true}).to_string())
         }
         "/plan/decide" => {
-            let id = params.get("id").and_then(|v| v.as_str()).ok_or("missing id")?;
-            let approved = params.get("approved").and_then(|v| v.as_bool()).unwrap_or(false);
-            let feedback = params
-                .get("feedback")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .unwrap_or("");
-            let ok = decide_pending_plan(id, approved, truncate_chars(feedback, 2000));
+            let PlanDecisionRequest { id, approved, feedback } = decode(&params)?;
+            let feedback = feedback.as_deref().unwrap_or_default().trim();
+            let ok = decide_pending_plan(&id, approved, truncate_chars(feedback, 2000));
             Ok(json!({"ok": ok, "approved": approved}).to_string())
         }
         "/answer" => {
-            let id = params.get("id").and_then(|v| v.as_str()).ok_or("missing id")?;
-            let answer = params.get("answer").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+            let AnswerRequest { id, answer } = decode(&params)?;
+            let answer = answer.trim();
             if answer.is_empty() {
                 return Err("answer is empty".into());
             }
-            let ok = answer_pending_question(id, truncate_chars(answer, 4000));
+            let ok = answer_pending_question(&id, truncate_chars(answer, 4000));
             Ok(json!({"ok": ok}).to_string())
         }
         "/approve" => {
-            let id = params.get("id").and_then(|v| v.as_str()).ok_or("missing id")?;
-            let allow = params.get("allow").and_then(|v| v.as_bool()).unwrap_or(false);
-            let remember = params.get("remember").and_then(|v| v.as_bool()).unwrap_or(false);
-            let ok = decide_pending_approval(id, allow, remember);
+            let ApproveRequest { id, allow, remember } = decode(&params)?;
+            let remember = remember.unwrap_or(false);
+            let ok = decide_pending_approval(&id, allow, remember);
             Ok(json!({"ok": ok, "allow": allow, "remember": remember}).to_string())
         }
         "/events" => {
-            let run_id = params.get("run_id").and_then(|v| v.as_str()).ok_or("missing run_id")?;
+            let RunIdRequest { run_id } = decode(&params)?;
             let forge = forge_for(&data_dir)?;
-            events_json(&forge, run_id)
+            events_json(&forge, &run_id)
         }
         "/verify" => verify(&data_dir, &params),
         "/knowledge" => memory::knowledge_list(&data_dir, &params),

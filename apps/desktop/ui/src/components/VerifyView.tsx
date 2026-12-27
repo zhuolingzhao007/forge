@@ -10,6 +10,8 @@ import { Btn, Chip } from "../ui/primitives";
 import { TeamConceptsPopover } from "./mission/TeamConceptsPopover";
 
 function ResultCard(props: { item: () => VerificationItem }) {
+  const checks = () => props.item().result?.checks ?? [];
+  const missing = () => props.item().result?.missing_checks ?? [];
   const cls = () => {
     if (props.item().outcome === "passed") return "text-success";
     if (props.item().outcome === "failed") return "text-danger";
@@ -30,15 +32,15 @@ function ResultCard(props: { item: () => VerificationItem }) {
           {props.item().level} 验证{outcomeLabel(props.item().outcome)}
         </Text>
         <View class="flex-1" />
-        <If when={props.item().result.cached === true}>
+        <If when={props.item().result?.cached === true}>
           <Chip label="缓存命中" />
         </If>
         <Text class="text-[11.5px] text-muted-foreground">
-          {formatDuration(props.item().result.duration_ms || 0)}
+          {props.item().result ? formatDuration(props.item().result?.duration_ms || 0) : ""}
         </Text>
       </View>
       <View class="flex-col gap-1 px-3.5 py-2.5">
-        <Each of={props.item().result.checks || []} key={(c) => c.check_id}>
+        <Each of={checks()} key={(c) => c.check_id}>
           {(check) => (
             <View class="flex-col gap-1 py-1">
               <View class="flex-row items-center justify-between gap-2">
@@ -62,14 +64,14 @@ function ResultCard(props: { item: () => VerificationItem }) {
             </View>
           )}
         </Each>
-        <If when={(props.item().result.checks || []).length === 0}>
-          <Text class="text-[12px] text-muted-foreground">没有发现可执行的验证命令</Text>
+        <If when={checks().length === 0}>
+          <Text class="text-[12px] text-muted-foreground">{props.item().result ? "没有发现可执行的验证命令" : "验证详情不可用"}</Text>
         </If>
-        <If when={(props.item().result.missing_checks || []).length > 0}>
+        <If when={missing().length > 0}>
           <View class="flex-row items-center justify-between gap-2 pt-1">
             <Text class="text-[12px] text-muted-foreground">未执行</Text>
             <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>
-              {(props.item().result.missing_checks || []).join(", ")}
+              {missing().join(", ")}
             </Text>
           </View>
         </If>

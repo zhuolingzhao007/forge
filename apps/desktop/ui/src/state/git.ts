@@ -97,7 +97,7 @@ export function createGit(core: StoreCore) {
     try {
       const res = await api("/git/diff", { workspace: p.root, path });
       if (seq !== diffSeq || gitSelectedPath() !== path) return;
-      gitDiff.set(res as GitDiff);
+      gitDiff.set(res);
     } catch (err) {
       if (seq !== diffSeq) return;
       gitDiff.set(null);
@@ -117,9 +117,8 @@ export function createGit(core: StoreCore) {
     }
     gitBranchesBusy.set(true);
     try {
-      const res = await api("/git/branches", { workspace: p.root });
+      const data = await api("/git/branches", { workspace: p.root });
       if (seq !== branchesSeq || core.project()?.id !== p.id) return;
-      const data = res as GitBranches;
       const list = data.branches || [];
       gitBranches.set({ current: data.current || "", branches: list });
       const selected = gitSelectedBranch();
@@ -147,7 +146,7 @@ export function createGit(core: StoreCore) {
     try {
       const res = await api("/git/log", { workspace: p.root, limit: 40 });
       if (seq !== logSeq || core.project()?.id !== p.id) return;
-      gitLog.set(res as GitLog);
+      gitLog.set(res);
     } catch (err) {
       if (seq !== logSeq) return;
       gitLog.set(null);
@@ -179,9 +178,8 @@ export function createGit(core: StoreCore) {
     gitBusy.set(true);
     gitError.set("");
     try {
-      const res = await api("/git/status", { workspace: p.root });
+      const status = await api("/git/status", { workspace: p.root });
       if (seq !== statusSeq || core.project()?.id !== p.id) return;
-      const status = res as GitStatus;
       gitStatus.set(status);
       const selected = gitSelectedPath();
       if (selected) {
@@ -290,7 +288,7 @@ export function createGit(core: StoreCore) {
     try {
       const res = await api("/git/show", { workspace: p.root, sha });
       if (seq !== detailSeq || gitSelectedCommit() !== sha) return;
-      gitCommitDetail.set(res as GitCommitDetail);
+      gitCommitDetail.set(res);
     } catch (err) {
       if (seq !== detailSeq) return;
       gitCommitDetail.set(null);
@@ -355,7 +353,7 @@ export function createGit(core: StoreCore) {
     if (!p || gitDiscardBusy()) return;
     gitDiscardBusy.set(true);
     try {
-      const res = (await api("/git/discard", { workspace: p.root, path })) as { untracked?: boolean };
+      const res = await api("/git/discard", { workspace: p.root, path });
       core.setNotice(res && res.untracked ? "已删除未跟踪文件 " + path : "已还原 " + path);
       gitDiscardConfirm.set(null);
       if (gitSelectedPath() === path) {
@@ -375,7 +373,7 @@ export function createGit(core: StoreCore) {
     if (!p || gitSyncBusy() !== "") return;
     gitSyncBusy.set(op);
     try {
-      const res = (await api("/git/sync", { workspace: p.root, op })) as { output?: string };
+      const res = await api("/git/sync", { workspace: p.root, op });
       const first = String((res && res.output) || "")
         .split("\n")
         .map((line) => line.trim())
@@ -394,9 +392,7 @@ export function createGit(core: StoreCore) {
     if (!p || gitAiBusy() !== "") return;
     gitAiBusy.set("message");
     try {
-      const res = (await api("/git/ai/commit-message", { workspace: p.root })) as {
-        message?: string;
-      };
+      const res = await api("/git/ai/commit-message", { workspace: p.root });
       const message = String((res && res.message) || "").trim();
       if (!message) {
         core.setNotice("生成提交信息失败: 模型没有返回内容");
@@ -416,10 +412,10 @@ export function createGit(core: StoreCore) {
     if (!p || gitAiBusy() !== "") return;
     gitAiBusy.set("review");
     try {
-      const res = (await api("/git/ai/review", {
+      const res = await api("/git/ai/review", {
         workspace: p.root,
         scope: gitAiReviewScope(),
-      })) as GitAiReview;
+      });
       gitAiReview.set({
         summary: String((res && res.summary) || ""),
         issues: (res && res.issues) || [],
@@ -449,9 +445,7 @@ export function createGit(core: StoreCore) {
     gitAiExplainKind.set("file");
     gitAiExplanation.set(null);
     try {
-      const res = (await api("/git/ai/explain", { workspace: p.root, path })) as {
-        explanation?: string;
-      };
+      const res = await api("/git/ai/explain", { workspace: p.root, path });
       const explanation = String((res && res.explanation) || "").trim();
       if (!explanation) {
         gitAiExplainKind.set("");
@@ -474,9 +468,7 @@ export function createGit(core: StoreCore) {
     gitAiExplainKind.set("commit");
     gitAiExplanation.set(null);
     try {
-      const res = (await api("/git/ai/explain", { workspace: p.root, sha })) as {
-        explanation?: string;
-      };
+      const res = await api("/git/ai/explain", { workspace: p.root, sha });
       const explanation = String((res && res.explanation) || "").trim();
       if (!explanation) {
         gitAiExplainKind.set("");

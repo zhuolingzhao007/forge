@@ -15,6 +15,7 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
   const repoInput = signal("");
   const pathsInput = signal("");
   const manualJson = signal("");
+  const manualSubmitting = signal(false);
   const advancedOpen = signal(false);
   const manualOpen = signal(false);
 
@@ -44,23 +45,16 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
     });
   };
 
-  const submitManual = () => {
-    if (!manualJson().trim()) return;
-    let summary = "手动提交的 Forge 源码补丁";
+  const submitManual = async () => {
+    const text = manualJson();
+    if (!text.trim() || manualSubmitting()) return;
+    manualSubmitting.set(true);
     try {
-      const parsed = JSON.parse(manualJson());
-      if (parsed && typeof parsed.summary === "string" && parsed.summary.trim()) {
-        summary = parsed.summary.trim();
-      }
-    } catch {
-      // proposeCodePatch surfaces JSON parse errors via codeNotice
+      const id = await s.proposeCodePatch({ forgeRepo: effectiveRepo() || undefined, codePatchText: text });
+      if (id && manualJson() === text) manualJson.set("");
+    } finally {
+      manualSubmitting.set(false);
     }
-    void s.proposeCodePatch({
-      summary,
-      forgeRepo: effectiveRepo() || undefined,
-      codePatchText: manualJson(),
-    });
-    manualJson.set("");
   };
 
   return (
@@ -104,7 +98,7 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
           <If when={s.codeActiveBundle()!.manifest?.desktop_ui?.built === true}>
             <Text class="text-[10.5px] text-faint">
               桌面 UI：bundle.nshc 已打包 · 热更新文件{" "}
-              {String((s.codeActiveBundle()!.manifest?.desktop_ui?.files as unknown[] | undefined)?.length || 0)} 个
+              {String(s.codeActiveBundle()!.manifest?.desktop_ui?.files?.length || 0)} 个
             </Text>
           </If>
           <If when={s.codeDesktopUiActive() !== null}>
@@ -189,7 +183,7 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
               onChange={(e) => manualJson.set(e.value)}
             />
             <View class="flex-row justify-end">
-              <Btn variant="pill" onPress={submitManual} testID="code-manual-submit-btn">
+              <Btn variant="pill" disabled={manualSubmitting()} onPress={submitManual} testID="code-manual-submit-btn">
                 <Text class="text-[11.5px]">校验路径并创建补丁提案</Text>
               </Btn>
             </View>

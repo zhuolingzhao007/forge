@@ -1,3 +1,4 @@
+import type { MissionSummary } from "../../src/types";
 import { describe, expect, test } from "nsh/test";
 import { createForgeMock, openForge, textIncludes, waitText } from "../support/forgeMock";
 
@@ -9,7 +10,7 @@ const PROJECT = {
   updatedAt: 1_700_000_000_000,
 };
 
-function missionSummary(overrides: Record<string, unknown> = {}) {
+function missionSummary(overrides: Partial<MissionSummary> = {}): MissionSummary {
   return {
     id: "m-auto",
     projectId: "proj-1",

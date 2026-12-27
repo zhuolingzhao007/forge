@@ -8,7 +8,6 @@ import { verifyRun } from "./verification";
 
 type ChatDeps = {
   clearAttachments: () => void;
-  requestPoll: () => void;
   refreshRunLists: () => Promise<void>;
   selectProject: (p: Project) => void;
 };
@@ -152,6 +151,9 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     const view = viewSeq;
     try {
       const detail = await api("/events", { run_id: rid });
+      // If the same run reopened while history was loading, its new view
+      // still needs a terminal read before we can drop the active ID.
+      if (view !== viewSeq && currentRun() === rid && busy()) return;
       const status = detail.run?.status || "";
       const terminal = isTerminal(status);
       const paused = status === "paused";
@@ -301,7 +303,6 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         },
         ...list,
       ]);
-      deps.requestPoll();
     } catch (err) {
       setNotice("后台追问发送失败: " + String(err));
       const rest = followUpQueues.get(thread) || [];
@@ -494,17 +495,13 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         },
         ...list,
       ]);
-      if (view !== viewSeq) {
-        deps.requestPoll();
-        return true;
-      }
+      if (view !== viewSeq) return true;
       currentRun.set(res.runId);
       selectedRun.set(res.runId);
       threadId.set(runThread);
       clearTaskAlert(runThread);
       bindQueueThread(runThread);
       turns.update((list) => list.map((t) => (t.id === turnId ? { ...t, runId: res.runId } : t)));
-      deps.requestPoll();
       return true;
     } catch (err) {
       if (view !== viewSeq) {

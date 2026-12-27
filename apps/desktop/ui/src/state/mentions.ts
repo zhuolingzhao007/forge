@@ -21,8 +21,8 @@ export function createMentions() {
         if (my !== seq) return;
         mentionResults.set({
           query,
-          files: (res.files || []) as MentionResults["files"],
-          symbols: (res.symbols || []) as MentionResults["symbols"],
+          files: res.files || [],
+          symbols: res.symbols || [],
         });
       } catch {
         if (my === seq) mentionResults.set({ query, files: [], symbols: [] });

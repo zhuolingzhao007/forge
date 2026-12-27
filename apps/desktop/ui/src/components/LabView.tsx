@@ -89,8 +89,8 @@ export function LabView(props: { state: LabState & Pick<StoreCore, "notice"> }) 
                 </If>
                 <If when={candidate().manifest?.build?.exit_code !== undefined}>
                   <Text class="text-[11px] text-faint">
-                    构建 exit {String(candidate().manifest.build.exit_code)}
-                    {candidate().manifest.build.sandboxed ? " · 沙箱内" : " · 无沙箱"}
+                    构建 exit {String(candidate().manifest?.build?.exit_code)}
+                    {candidate().manifest?.build?.sandboxed ? " · 沙箱内" : " · 无沙箱"}
                   </Text>
                 </If>
               </View>

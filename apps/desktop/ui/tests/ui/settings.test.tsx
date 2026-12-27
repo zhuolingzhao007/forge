@@ -1,6 +1,8 @@
+import type { RequestBody } from "../../src/api";
+import type { McpServerInfo, UiSettings } from "../../src/types";
 import { describe, expect, test } from "nsh/test";
 import {
-  DEFAULT_UI_SETTINGS,
+  DEFAULT_UI_SETTINGS, EMPTY_CATALOG,
   createForgeMock,
   openForge,
   textIncludes,
@@ -9,7 +11,7 @@ import {
 
 const PROJECT = { id: "proj-1", name: "demo", root: "/tmp/demo-project", updatedAt: 1 };
 
-function baseSettings(overrides: Record<string, unknown> = {}) {
+function baseSettings(overrides: Partial<UiSettings> = {}): UiSettings {
   return { ...DEFAULT_UI_SETTINGS, ...overrides };
 }
 
@@ -38,7 +40,7 @@ describe("Settings navigation and keyboard", () => {
       bootstrap: { projects: [PROJECT], settings: baseSettings() },
       routes: {
         "/context/index-stats": {
-          hasProject: true, projectName: "demo", root: "/tmp/demo-project",
+          ok: true, hasProject: true, projectName: "demo", root: "/tmp/demo-project",
           sourceCount: 2, chunkCount: 5, indexedBytes: 1000, returnedBytes: 200,
         },
       },
@@ -79,24 +81,24 @@ describe("Settings permissions and safety", () => {
       ],
       totalRules: 3,
     };
-    let settingsPatch: Record<string, unknown> = {};
+    let settingsPatch: RequestBody<"/settings"> = {};
     const mock = createForgeMock({
       bootstrap: { projects: [PROJECT], settings: baseSettings() },
       routes: {
-        "/settings": (body: Record<string, unknown>) => {
+        "/settings": (body) => {
           settingsPatch = body;
-          return { settings: baseSettings(settingsPatch), models: [], providers: [] };
+          return { ...EMPTY_CATALOG, settings: baseSettings(settingsPatch) };
         },
-        "/approvals/overview": (body: Record<string, unknown>) => {
+        "/approvals/overview": (body) => {
           const t = state.threads[0];
-          if (body.clearAll) {
+          if ("clearAll" in body && body.clearAll) {
             state.threads = [];
-          } else if (t && body.threadId === "t-1") {
-            if (body.clearThread) {
+          } else if (t && "threadId" in body && body.threadId === "t-1") {
+            if ("clearThread" in body && body.clearThread) {
               state.threads = [];
             } else {
-              if (typeof body.removeCommand === "string") t.commandPrefixes = t.commandPrefixes.filter((x) => x !== body.removeCommand);
-              if (typeof body.removeAction === "string") t.actions = t.actions.filter((x) => x !== body.removeAction);
+              if ("removeCommand" in body) t.commandPrefixes = t.commandPrefixes.filter((x) => x !== body.removeCommand);
+              if ("removeAction" in body) t.actions = t.actions.filter((x) => x !== body.removeAction);
               t.count = t.commandPrefixes.length + t.actions.length;
               if (t.count === 0) state.threads = [];
             }
@@ -128,7 +130,7 @@ describe("Settings permissions and safety", () => {
 
 describe("Settings MCP and context sections", () => {
   test("toggles, tests and adds MCP servers without exposing env secret values", async () => {
-    const servers: Record<string, unknown>[] = [
+    const servers: McpServerInfo[] = [
       { name: "fs", command: "npx", args: ["-y", "server-fs"], envKeys: ["API_KEY"], enabled: true, source: "global", file: "/tmp/mcp.json" },
       { name: "proj-mcp", command: "uvx", args: ["srv"], envKeys: [], enabled: false, source: "project", file: "/tmp/demo-project/.mcp.json" },
     ];
@@ -136,14 +138,14 @@ describe("Settings MCP and context sections", () => {
       bootstrap: { projects: [PROJECT], settings: baseSettings() },
       routes: {
         "/mcp/servers": { servers },
-        "/mcp/toggle": (body: Record<string, unknown>) => {
+        "/mcp/toggle": (body) => {
           for (const s of servers) if (s.name === body.name) s.enabled = body.enabled;
           return { ok: true };
         },
         "/mcp/test": { ok: true, toolCount: 1, tools: ["echo"] },
-        "/mcp/save": (body: Record<string, unknown>) => {
-          servers.push({ ...body, envKeys: body.env ? Object.keys(body.env as Record<string, string>) : [], source: body.scope, enabled: body.enabled });
-          return { ok: true };
+        "/mcp/save": (body) => {
+          servers.push({ ...body, envKeys: body.env ? Object.keys(body.env) : [], source: body.scope, enabled: body.enabled });
+          return { ok: true, file: "/tmp/mcp.json" };
         },
       },
     });
@@ -167,6 +169,10 @@ describe("Settings MCP and context sections", () => {
     expect(mock.last("/mcp/test")!.body).toEqual({ name: "fs", scope: "global" });
     expect(textIncludes(app, "echo")).toBe(true);
 
+    await app.press("id:mcp-test-proj-mcp");
+    await app.waitFor("id:mcp-test-result-proj-mcp");
+    expect(mock.last("/mcp/test")!.body).toEqual({ name: "proj-mcp", scope: "project", workspace: PROJECT.root });
+
     await app.press("id:mcp-add");
     await app.waitUntil(() => app.shows("id:mcp-form-save"));
     await app.press("id:mcp-form-save");
@@ -184,22 +190,35 @@ describe("Settings MCP and context sections", () => {
     await app.waitUntil(() => textIncludes(app, "browser") && app.shows("id:mcp-add"));
   });
 
+  test("a stale project MCP entry is never tested without its workspace", async () => {
+    const mock = createForgeMock({ routes: {
+      "/mcp/servers": { servers: [{ name: "stale", source: "project", command: "uvx", args: [] }] },
+    } });
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:sidebar-mcp");
+    await app.waitFor("id:mcp-test-stale");
+    await app.press("id:mcp-test-stale");
+    await waitText(app, "请先打开项目");
+    expect(mock.count("/mcp/test")).toBe(0);
+  });
+
   test("imports MCP JSON and tests an unsaved draft before saving", async () => {
-    const servers: Record<string, unknown>[] = [];
-    const importedBodies: Record<string, unknown>[] = [];
+    const servers: McpServerInfo[] = [];
+    const importedBodies: RequestBody<"/mcp/import">[] = [];
     const mock = createForgeMock({
       bootstrap: { projects: [PROJECT], settings: baseSettings() },
       routes: {
         "/mcp/servers": () => ({ servers }),
-        "/mcp/test": (body: Record<string, unknown>) => {
-          if (body.command) return { ok: true, toolCount: 2, tools: ["search", "read_page"] };
+        "/mcp/test": (body) => {
+          if ("command" in body && body.command) return { ok: true, toolCount: 2, tools: ["search", "read_page"] };
           return { ok: true, toolCount: 1, tools: ["echo"] };
         },
-        "/mcp/save": (body: Record<string, unknown>) => {
+        "/mcp/save": (body) => {
           servers.push({ ...body, envKeys: [], source: body.scope });
-          return { ok: true };
+          return { ok: true, file: "/tmp/mcp.json" };
         },
-        "/mcp/import": (body: Record<string, unknown>) => {
+        "/mcp/import": (body) => {
           importedBodies.push(body);
           servers.push({ name: "srv-a", command: "uvx", args: ["srv-a"], envKeys: [], enabled: true, source: "global", file: "/tmp/mcp.json" });
           return { ok: true, imported: ["srv-a"], skipped: ["fs"] };
@@ -255,10 +274,10 @@ describe("Settings MCP and context sections", () => {
     const mock = createForgeMock({
       bootstrap: { projects: [PROJECT], settings: baseSettings({ contextMode: false }) },
       routes: {
-        "/context/index-stats": (body: Record<string, unknown>) => {
+        "/context/index-stats": (body) => {
           if (body.purge) purged = true;
           return {
-            hasProject: true, projectName: "demo", root: "/tmp/demo-project",
+            ok: true, hasProject: true, projectName: "demo", root: "/tmp/demo-project",
             sourceCount: purged ? 0 : 24, chunkCount: purged ? 0 : 312,
             indexedBytes: purged ? 0 : 1_800_000, returnedBytes: purged ? 0 : 280_000,
           };
@@ -280,13 +299,13 @@ describe("Settings MCP and context sections", () => {
 
 describe("Settings team defaults", () => {
   test("persists mission confirm mode and maxAgents immediately", async () => {
-    const patches: Record<string, unknown>[] = [];
+    const patches: RequestBody<"/settings">[] = [];
     const mock = createForgeMock({
       bootstrap: { projects: [PROJECT], settings: baseSettings() },
       routes: {
-        "/settings": (body: Record<string, unknown>) => {
+        "/settings": (body) => {
           patches.push(body);
-          return { settings: baseSettings(body), models: [], providers: [] };
+          return { ...EMPTY_CATALOG, settings: baseSettings(body) };
         },
       },
     });
@@ -322,11 +341,11 @@ describe("Settings model search and filtering", () => {
     const mock = createForgeMock({
       bootstrap: { projects: [PROJECT], settings: baseSettings({ model: initialModel }), models: MODELS, providers: PROVIDERS },
       routes: {
-        "/settings": (body: Record<string, unknown>) => {
+        "/settings": (body) => {
           if (state.failSaves) throw new Error("disk full");
           const next = { ...baseSettings(state.model ? { model: state.model } : {}), ...body };
           state.model = String(next.model);
-          return { settings: baseSettings({ model: state.model }), models: MODELS, providers: PROVIDERS };
+          return { ...EMPTY_CATALOG, settings: baseSettings({ model: state.model }), models: MODELS, providers: PROVIDERS };
         },
       },
     });

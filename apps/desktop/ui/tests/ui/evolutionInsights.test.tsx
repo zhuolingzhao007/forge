@@ -1,5 +1,5 @@
 import { describe, expect, test } from "nsh/test";
-import { createForgeMock, evolutionRoutes, openForge, textIncludes, waitText } from "../support/forgeMock";
+import { createForgeMock, type MockRoutes, evolutionRoutes, openForge, textIncludes, waitText } from "../support/forgeMock";
 
 const INSIGHTS_RESULT = {
   summary: "历史任务中重复读取偏高，上下文预算可以收紧。",
@@ -27,7 +27,7 @@ const INSIGHTS_RESULT = {
   generatedAt: 1_700_000_000_000,
 };
 
-async function openEvolution(routes: Record<string, any>) {
+async function openEvolution(routes: MockRoutes) {
   const mock = createForgeMock({ routes });
   const app = await openForge(mock);
   await waitText(app, "今天想让 Forge 做什么？");

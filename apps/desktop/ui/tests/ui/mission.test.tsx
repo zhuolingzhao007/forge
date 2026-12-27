@@ -1,3 +1,4 @@
+import type { MissionDetail, MissionSummary } from "../../src/types";
 import { describe, expect, test } from "nsh/test";
 import { createCore } from "../../src/state/core";
 import { createMission } from "../../src/state/mission";
@@ -11,7 +12,7 @@ const PROJECT = {
   updatedAt: 1_700_000_000_000,
 };
 
-function summary(overrides: Record<string, unknown> = {}) {
+function summary(overrides: Partial<MissionSummary> = {}): MissionSummary {
   return {
     id: "m1",
     projectId: "proj-1",
@@ -29,7 +30,7 @@ function summary(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function detail(status = "draft", overrides: Record<string, unknown> = {}) {
+function detail(status = "draft", overrides: Partial<MissionDetail> = {}): MissionDetail {
   return {
     id: "m1",
     projectId: "proj-1",
@@ -163,19 +164,20 @@ describe("Mission Control", () => {
   test("a completed task drains trace pages and retries missing events independently", async () => {
     const core = createCore();
     let eventReads = 0;
-    const request = async (route: string, body?: any): Promise<any> => {
-      if (route === "/mission/detail") return { mission: detail("completed", { lastSeq: 42 }) };
-      if (route === "/mission/events") {
+    const mock = createForgeMock({ routes: {
+      "/mission/detail": { mission: detail("completed", { lastSeq: 42 }) },
+      "/mission/events": () => {
         if (++eventReads === 1) throw new Error("busy");
-        return { events: [{ seq: 42 }] };
-      }
-      if (route === "/mission/trace") {
-        const count = Math.min(body.limit, 1001 - body.since);
-        return { trace: Array.from({ length: count }, (_, i) => ({ id: body.since + i + 1 })) };
-      }
-      return {};
-    };
-    const state = createMission(core, request);
+        return { events: [{ seq: 42, ts: 42, actor: "system", type: "completed", payload: {} }] };
+      },
+      "/mission/trace": ({ since, limit = 100 }) => {
+        const count = Math.min(limit, 1001 - since);
+        return { trace: Array.from({ length: count }, (_, i) => ({
+          id: since + i + 1, attemptId: "T1-a1", ts: i, kind: "text", text: "step",
+        })) };
+      },
+    } });
+    const state = createMission(core, mock.api);
     await state.openMission("m1");
     await state.refreshActiveMission();
     await state.refreshActiveMission();
@@ -192,19 +194,18 @@ describe("Mission Control", () => {
     // NSH waits for native mocks to settle after a press. Drive the same store directly to overlap requests.
     const core = createCore();
     let pausedId: string | undefined;
-    const request = async (route: string, body?: any): Promise<any> => {
-      if (route === "/mission/detail") {
-        if (body.id === "m1") await delayedDetail;
-        return { mission: detail(body.id === "m1" ? "draft" : "running", { id: body.id }) };
-      }
-      if (route === "/mission/pause") {
-        pausedId = body.id;
+    const mock = createForgeMock({ routes: {
+      "/mission/detail": async ({ id }) => {
+        if (id === "m1") await delayedDetail;
+        return { mission: detail(id === "m1" ? "draft" : "running", { id }) };
+      },
+      "/mission/pause": async ({ id }) => {
+        pausedId = id;
         await delayedPause;
-        return { mission: detail("paused", { id: body.id, lastSeq: 2 }) };
-      }
-      return {};
-    };
-    const state = createMission(core, request);
+        return { mission: detail("paused", { id, lastSeq: 2 }) };
+      },
+    } });
+    const state = createMission(core, mock.api);
     const first = state.openMission("m1");
     await state.openMission("m2");
     finishDetail();
@@ -575,8 +576,8 @@ describe("Approval detail review UX", () => {
     const makeDetail = () => detail(currentStatus, {
       tasks: [
         {
-          id: "T1", planVersion: 1, status: "ready", risk: "low", verifyLevel: 2, attempts: 0, branch: null, est: {},
-          card: { id: "T1", objective: detailText, kind: "feature", acIds: [], dependsOn: [], readScope: [], writeScope: ["src/a.ts"], contracts: {}, risk: "low", verifyLevel: 2, profile: "worker", est: {} },
+          id: "T1", planVersion: 1, status: "ready", risk: "low", verifyLevel: 2, attempts: 0, branch: null, est: null,
+          card: { id: "T1", objective: detailText, kind: "feature", acIds: [], dependsOn: [], readScope: [], writeScope: ["src/a.ts"], contracts: null, risk: "low", verifyLevel: 2, profile: "worker", est: null },
         },
         {
           id: "T2", planVersion: 1, status: "blocked", risk: "medium", verifyLevel: 3, attempts: 0, branch: null, est: {},
@@ -613,6 +614,7 @@ describe("Approval detail review UX", () => {
     // Right panel contains full untruncated first task detail
     await waitText(app, detailText);
     expect(textIncludes(app, "src/a.ts")).toBe(true);
+    expect(textIncludes(app, "接口与契约约定")).toBe(false);
     expect(textIncludes(app, "验证要求 L2")).toBe(true);
     expect(app.shows("id:approval-verify-level-note")).toBe(true);
 

@@ -1,9 +1,42 @@
+import type { CodePatch, CodePatchFile } from "../api/evolution";
+import type { EvolutionProposal, JsonValue } from "../types";
+
 /** Pure presentation/decision helpers for the Evolution Center closed loop. */
 
 /** Local-first app: the person at the machine is the approver of every promotion. */
 export const LOCAL_APPROVER = "本地用户";
 
 export const DEFAULT_OVERRIDE_REASON = "人工审阅提案内容后采纳（未做对照实验）";
+
+function patchFile(value: JsonValue): CodePatchFile {
+  if (!value || typeof value !== "object" || Array.isArray(value)
+    || typeof value.path !== "string" || !value.path.trim()
+    || typeof value.content !== "string" || !value.content.trim()) {
+    throw new Error("补丁中的每个文件都需要非空的 path 和 content");
+  }
+  const hash = value.expected_blake3 ?? value.expectedBlake3;
+  if (hash != null && typeof hash !== "string") throw new Error("expected_blake3 必须是字符串");
+  return { path: value.path, content: value.content, expected_blake3: hash ?? undefined };
+}
+
+/** Normalize pasted JSON to the bridge's flat files form before sending it. */
+export function parseCodePatch(input: { summary?: string; codePatchText?: string; files?: CodePatchFile[] }): CodePatch {
+  let summary = input.summary?.trim();
+  let files: JsonValue | undefined = input.files;
+  if (!files && input.codePatchText) {
+    const parsed: JsonValue = JSON.parse(input.codePatchText);
+    if (Array.isArray(parsed)) {
+      files = parsed;
+    } else if (parsed && typeof parsed === "object") {
+      if (typeof parsed.summary === "string") summary ||= parsed.summary.trim();
+      const patch = parsed.code_patch ?? parsed.codePatch;
+      files = parsed.files ?? (patch && typeof patch === "object" && !Array.isArray(patch) ? patch.files : undefined);
+    }
+  }
+  if (!Array.isArray(files) || !files.length) throw new Error("补丁需要至少一个文件，请检查 files 数组");
+  const [first, ...rest] = files.map(patchFile);
+  return { summary: summary || "手动提交的 Forge 源码补丁", files: [first, ...rest] };
+}
 
 export type ProposalActionMode = "direct" | "review" | "none";
 
@@ -32,7 +65,7 @@ export type PromotionImpact = {
 
 /** Describes the REAL runtime consumer and scope of adopting a proposal. */
 export function promotionImpact(
-  proposal: { target_kind: string; target_id?: string | null; proposed_change?: any },
+  proposal: Pick<EvolutionProposal, "target_kind" | "target_id" | "proposed_change">,
   currentProjectName?: string | null,
 ): PromotionImpact {
   if (proposal.proposed_change?.code_patch) {
@@ -134,8 +167,8 @@ export function promotionImpact(
   }
 }
 
-export function summarizeSkipReasons(report: any): string {
-  const reasons: any[] = Array.isArray(report?.skip_reasons) ? report.skip_reasons : [];
+export function summarizeSkipReasons(report: { skip_reasons?: { kind: string; reason: string }[] }): string {
+  const reasons = report.skip_reasons ?? [];
   if (reasons.length === 0) return "";
   const counts: Record<string, number> = {};
   for (const r of reasons) {

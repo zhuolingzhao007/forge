@@ -128,12 +128,12 @@
         std::fs::create_dir_all(&root).unwrap();
         let err = start_run(
             &data_dir,
-            &json!({"workspace": root.to_string_lossy(), "prompt": "hi", "threadId": "../escape"}),
+            decode(&json!({"workspace": root.to_string_lossy(), "prompt": "hi", "threadId": "../escape"})).unwrap(),
         );
         assert!(err.is_err());
         let err = start_run(
             &data_dir,
-            &json!({"workspace": root.to_string_lossy(), "prompt": "hi", "thinkingLevel": "max"}),
+            decode(&json!({"workspace": root.to_string_lossy(), "prompt": "hi", "thinkingLevel": "max"})).unwrap(),
         );
         assert!(err.is_err());
         let _ = std::fs::remove_dir_all(&base);

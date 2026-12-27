@@ -15,7 +15,7 @@ export function createExport(core: StoreCore) {
     const my = ++seq;
     exportBusy.set(true);
     try {
-      const res = (await api("/task/export", { taskId: id, format, save })) as ExportResult;
+      const res = await api("/task/export", { taskId: id, format, save });
       if (my !== seq) return;
       exportData.set(res);
       if (save && res.path) core.setNotice(`已导出到 ${res.path}`);
