@@ -7,6 +7,8 @@ export function createFiles(core: StoreCore) {
     project, inspectorTab, inspectorTabChosen, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
     reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, setNotice,
   } = core;
+  let treeRequest = 0;
+  let fileRequest = 0;
 
   /** Loads the workspace file list for the project tree tab (lazy, on first switch). */
   const loadProjectTree = async (force = false): Promise<void> => {
@@ -14,22 +16,25 @@ export function createFiles(core: StoreCore) {
     if (!p) return;
     if (projectTreeBusy()) return;
     if (!force && projectTree() !== null) return;
+    const request = ++treeRequest;
     projectTreeBusy.set(true);
     projectTreeError.set("");
     try {
-      const res = await api("/project/tree", { workspace: p.root });
-      if (project()?.id !== p.id) return; // project changed while loading
+      const res = await api("/project/tree", { projectId: p.id, workspace: p.root });
+      if (request !== treeRequest) return;
       projectTree.set(res.files || []);
       projectTreeTruncated.set(!!res.truncated);
     } catch (err) {
-      projectTreeError.set("读取项目目录失败: " + String(err));
+      if (request === treeRequest) projectTreeError.set("读取项目目录失败: " + String(err));
     } finally {
-      projectTreeBusy.set(false);
+      if (request === treeRequest) projectTreeBusy.set(false);
     }
   };
 
   /** Resets the cached tree when the project changes. */
   const resetProjectTree = () => {
+    treeRequest += 1;
+    projectTreeBusy.set(false);
     projectTree.set(null);
     projectTreeTruncated.set(false);
     projectTreeError.set("");
@@ -49,6 +54,7 @@ export function createFiles(core: StoreCore) {
   const openFileReview = async (relPath: string): Promise<void> => {
     const p = project();
     if (!p || !relPath) return;
+    const request = ++fileRequest;
     reviewPath.set(relPath);
     reviewContent.set(null);
     reviewBinary.set(false);
@@ -56,20 +62,21 @@ export function createFiles(core: StoreCore) {
     reviewError.set("");
     reviewLoading.set(true);
     try {
-      const res = await api("/file/content", { workspace: p.root, path: relPath });
-      if (reviewPath() !== relPath) return; // another file was opened meanwhile
+      const res = await api("/file/content", { projectId: p.id, workspace: p.root, path: relPath });
+      if (request !== fileRequest) return;
       reviewBinary.set(!!res.binary);
       reviewTruncated.set(!!res.truncated);
       reviewContent.set(typeof res.content === "string" ? res.content : "");
     } catch (err) {
-      if (reviewPath() !== relPath) return;
+      if (request !== fileRequest) return;
       reviewError.set("读取文件失败: " + String(err));
     } finally {
-      if (reviewPath() === relPath) reviewLoading.set(false);
+      if (request === fileRequest) reviewLoading.set(false);
     }
   };
 
   const closeFileReview = () => {
+    fileRequest += 1;
     reviewPath.set(null);
     reviewContent.set(null);
     reviewError.set("");

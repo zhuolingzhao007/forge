@@ -18,6 +18,7 @@ import { createMentions } from "./state/mentions";
 import { createMission } from "./state/mission";
 import { createObservability } from "./state/observability";
 import { startTaskSync } from "./state/polling";
+import { createProjectSetup } from "./state/project";
 import { createReview } from "./state/review";
 import { createSettings } from "./state/settings";
 import { createSkills } from "./state/skills";
@@ -41,18 +42,24 @@ export function createAppState() {
   const git = createGit(core);
   const skills = createSkills(core);
   const observability = createObservability(core);
-  const { resetMission, syncMissionId, ...mission } = createMission(core);
-  const { refreshRunLists, ...settings } = createSettings(core, { resetProjectState });
+  const { resetKnowledge, ...knowledge } = createKnowledge(core);
+  const { refreshRunLists, ...settings } = createSettings(core, {
+    resetProjectState,
+    activateProjectOverview: (project, reopen) => void activateProjectOverview(project, reopen),
+  });
+  const projectSelection = { selectProject: settings.selectProject, refreshRunLists };
+  const { resetMission, syncMissionId, ...mission } = createMission(core, projectSelection);
+  const { activateProjectOverview, syncProject, watchProject, ...projectSetup } = createProjectSetup(core, projectSelection);
   const { resetChat, newTask, finishRun, finishSaveFailure, viewVersion, ...chat } = createChat(core, {
     clearAttachments,
-    refreshRunLists,
-    selectProject: settings.selectProject,
+    ...projectSelection,
   });
   const { pollLive, ...liveActions } = createLiveRuns(core, { finishRun, finishSaveFailure, viewVersion }, files);
 
   function resetProjectState() {
     resetChat();
     resetMission();
+    resetKnowledge();
     resetFabric();
     resetProjectTree();
     files.closeFileReview();
@@ -103,13 +110,16 @@ export function createAppState() {
   });
 
   const watchedMission = computed(syncMissionId);
+  const watchedProject = computed(watchProject);
   effect(() => {
     // A different active set starts a fresh baseline, even if its size didn't change.
     const runs = core.activeRuns();
     const missionId = watchedMission();
+    const workspace = watchedProject();
     return startTaskSync({
       runs: runs.length > 0,
       mission: !!missionId,
+      pollProject: workspace ? syncProject : undefined,
       wait: (request) => api("/sync/wait", request),
       pollRuns: pollLive,
       pollMission: mission.refreshActiveMission,
@@ -136,13 +146,14 @@ export function createAppState() {
     ...skills,
     ...observability,
     ...settings,
+    ...projectSetup,
     ...liveActions,
     ...mission,
     ...createApprovals(core),
     ...createEvolution(core),
     ...createExport(core),
     ...fabric,
-    ...createKnowledge(core),
+    ...knowledge,
     ...createLab(core),
     ...createMentions(),
     ...createVerification(core, viewVersion),

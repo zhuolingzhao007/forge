@@ -1,3 +1,4 @@
+use forge_codegraph::{CodeGraphProvider, LocalCodeGraphProvider};
 use forge_domain::ForgeError;
 use forge_domain::{now_millis, VerificationLevel};
 use forge_store::{Storage, VerificationResultRecord};
@@ -24,6 +25,10 @@ pub struct VerificationCheck {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerificationPlan {
     pub id: String,
+    #[serde(default)]
+    pub workspace_root: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_generation: Option<u64>,
     pub revision: String,
     pub level: VerificationLevel,
     pub checks: Vec<VerificationCheck>,
@@ -94,6 +99,40 @@ struct ProjectConfig {
     commands: Vec<CommandConfig>,
     #[serde(default)]
     verification: VerificationRules,
+    #[serde(default)]
+    test_targets: Vec<TestTarget>,
+}
+
+fn parse_project_config(text: &str) -> Result<ProjectConfig, ForgeError> {
+    toml::from_str(text).map_err(|e| ForgeError::InvalidInput(format!(".agent/project.toml: {e}")))
+}
+
+pub fn validate_project_config(text: &str) -> Result<(), ForgeError> {
+    parse_project_config(text).map(|_| ())
+}
+
+fn load_project_config(root: &Path) -> Result<ProjectConfig, ForgeError> {
+    let path = root.join(".agent/project.toml");
+    if !path.try_exists()? {
+        return Ok(ProjectConfig::default());
+    }
+    if !path.canonicalize()?.starts_with(root.canonicalize()?) {
+        return Err(ForgeError::InvalidInput(
+            "project config outside workspace".into(),
+        ));
+    }
+    parse_project_config(&std::fs::read_to_string(path)?)
+}
+
+fn check_directory(root: &Path, cwd: &str) -> Result<PathBuf, ForgeError> {
+    let rel = forge_environment::config::safe_relative(cwd).map_err(ForgeError::InvalidInput)?;
+    let dir = root.join(rel).canonicalize()?;
+    if !dir.starts_with(root) || !dir.is_dir() {
+        return Err(ForgeError::InvalidInput(format!(
+            "invalid verification directory: {cwd}"
+        )));
+    }
+    Ok(dir)
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -133,6 +172,7 @@ fn default_timeout() -> u64 {
 #[derive(Clone)]
 pub struct VerificationEngine {
     storage: Option<Arc<Storage>>,
+    codegraph: Option<Arc<dyn CodeGraphProvider>>,
     cache_enabled: bool,
     inflight: Arc<tokio::sync::Mutex<HashMap<String, watch::Receiver<Option<VerificationResult>>>>>,
     data_dir: Option<std::path::PathBuf>,
@@ -142,6 +182,7 @@ impl VerificationEngine {
     pub fn new(storage: Option<Arc<Storage>>) -> Self {
         Self {
             storage,
+            codegraph: None,
             cache_enabled: true,
             inflight: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             data_dir: None,
@@ -150,6 +191,11 @@ impl VerificationEngine {
 
     pub fn with_cache(mut self, enabled: bool) -> Self {
         self.cache_enabled = enabled;
+        self
+    }
+
+    pub fn with_codegraph(mut self, graph: Arc<dyn CodeGraphProvider>) -> Self {
+        self.codegraph = Some(graph);
         self
     }
 
@@ -166,37 +212,67 @@ impl VerificationEngine {
         level: VerificationLevel,
         changed: &[String],
     ) -> Result<VerificationPlan, ForgeError> {
+        self.plan_with_impact(project_root, level, changed, false)
+            .map(|(plan, _)| plan)
+    }
+
+    fn workspace_identity(&self, root: &Path) -> String {
+        let revision = self
+            .codegraph
+            .as_ref()
+            .map(|g| g.metadata().graph_revision)
+            .unwrap_or_default();
+        format!("{}:{revision}", root.display())
+    }
+
+    fn workspace_generation(&self, root: &Path) -> Result<Option<u64>, ForgeError> {
+        match &self.codegraph {
+            Some(provider) => provider.workspace_generation(root),
+            None => Ok(None),
+        }
+    }
+
+    fn plan_with_impact(
+        &self,
+        project_root: &Path,
+        level: VerificationLevel,
+        changed: &[String],
+        include_l1_targets: bool,
+    ) -> Result<(VerificationPlan, TestImpactPlan), ForgeError> {
         let root = project_root.canonicalize()?;
-        let config_path = root.join(".agent/project.toml");
-        let parsed = if config_path.exists() {
-            let text = std::fs::read_to_string(&config_path)?;
-            Some(toml::from_str::<ProjectConfig>(&text)
-                .map_err(|e| ForgeError::InvalidInput(format!(".agent/project.toml: {e}")))?)
-        } else {
-            None
-        };
+        let workspace_generation = self.workspace_generation(&root)?;
+        let config = load_project_config(&root)?;
+        for path in changed {
+            forge_environment::config::safe_relative(path).map_err(ForgeError::InvalidInput)?;
+        }
         let mut effective_level = level;
         let mut rule_reasons = Vec::new();
-        if let Some(config) = &parsed {
-            for rule in &config.verification.rules {
-                let lvl = match rule.minimum_level {
-                    1 => VerificationLevel::L1,
-                    2 => VerificationLevel::L2,
-                    3 => VerificationLevel::L3,
-                    4 => VerificationLevel::L4,
-                    _ => VerificationLevel::L5,
-                };
-                if changed.iter().any(|path| rule.paths.iter().any(|p| forge_domain::paths::path_matches(p, path))) {
-                    if lvl as u8 > effective_level as u8 {
-                        effective_level = lvl;
-                    }
-                    rule_reasons.push(format!("rule '{}' matches changed paths -> min {}", rule.name, lvl.as_str()));
+        for rule in &config.verification.rules {
+            let lvl = match rule.minimum_level {
+                1 => VerificationLevel::L1,
+                2 => VerificationLevel::L2,
+                3 => VerificationLevel::L3,
+                4 => VerificationLevel::L4,
+                _ => VerificationLevel::L5,
+            };
+            if changed.iter().any(|path| {
+                rule.paths
+                    .iter()
+                    .any(|p| forge_domain::paths::path_matches(p, path))
+            }) {
+                if lvl as u8 > effective_level as u8 {
+                    effective_level = lvl;
                 }
+                rule_reasons.push(format!(
+                    "rule '{}' matches changed paths -> min {}",
+                    rule.name,
+                    lvl.as_str()
+                ));
             }
         }
         let level = effective_level;
         let env_config = forge_environment::load_config(&root).map_err(ForgeError::InvalidInput)?;
-        let configured = parsed.map(|c| c.commands).unwrap_or_default();
+        let configured = config.commands;
 
         let mut checks = Vec::new();
         let mut rationale = Vec::new();
@@ -298,6 +374,38 @@ impl VerificationEngine {
             deduplicate_subsumed_cargo_checks(&mut checks);
         }
 
+        let local = LocalCodeGraphProvider::new();
+        let graph = self.codegraph.as_deref().unwrap_or(&local);
+        let targets = if level != VerificationLevel::L1 || include_l1_targets {
+            config.test_targets.as_slice()
+        } else {
+            &[]
+        };
+        let impact = action_graph::test_impact(&root, changed, targets, graph);
+        for selected in &impact.selected {
+            let target = &selected.target;
+            if checks
+                .iter()
+                .any(|c| c.program == target.program && c.args == target.args && c.cwd == target.cwd)
+            {
+                continue;
+            }
+            forge_environment::validate_command(&env_config, &target.program, &target.args).map_err(
+                |reason| ForgeError::InvalidInput(format!("test target '{}': {reason}", target.id)),
+            )?;
+            rationale.push(format!("{}: {}", target.id, selected.reason));
+            checks.push(VerificationCheck {
+                id: format!("test-target:{}", target.id),
+                kind: "test".into(),
+                program: target.program.clone(),
+                args: target.args.clone(),
+                cwd: target.cwd.clone(),
+                timeout_seconds: target.timeout_seconds,
+            });
+        }
+        for check in &checks {
+            check_directory(&root, &check.cwd)?;
+        }
         if !changed.is_empty() {
             rationale.push(format!("changed paths considered: {}", changed.join(", ")));
         }
@@ -307,14 +415,19 @@ impl VerificationEngine {
 
         let checks_json = serde_json::to_string(&checks).unwrap_or_default();
         let revision = blake3::hash(checks_json.as_bytes()).to_hex().to_string()[..12].to_string();
-        Ok(VerificationPlan {
-            id: uuid::Uuid::new_v4().to_string(),
-            revision,
-            level,
-            checks,
-            rationale,
-            confidence: 0.8,
-        })
+        Ok((
+            VerificationPlan {
+                id: uuid::Uuid::new_v4().to_string(),
+                workspace_root: root,
+                workspace_generation,
+                revision,
+                level,
+                checks,
+                rationale,
+                confidence: 0.8,
+            },
+            impact,
+        ))
     }
 
     pub async fn execute(
@@ -325,13 +438,24 @@ impl VerificationEngine {
         run_id: Option<&str>,
     ) -> Result<VerificationResult, ForgeError> {
         let root = project_root.canonicalize()?;
+        if (!plan.workspace_root.as_os_str().is_empty() && plan.workspace_root != root)
+            || self.workspace_generation(&root)? != plan.workspace_generation
+        {
+            return Err(ForgeError::InvalidInput(
+                "verification plan belongs to another workspace".into(),
+            ));
+        }
+        for check in &plan.checks {
+            check_directory(&root, &check.cwd)?;
+        }
         // Compute workspace state hash ONCE off the async executor thread and reuse it for
         // both the plan fingerprint and every per-check cache key.
         let state_fp = if self.cache_enabled {
             let root_for_hash = root.clone();
-            tokio::task::spawn_blocking(move || workspace_state_hash(&root_for_hash))
+            let hash = tokio::task::spawn_blocking(move || workspace_state_hash(&root_for_hash))
                 .await
-                .unwrap_or_else(|_| workspace_state_hash(&root))
+                .unwrap_or_else(|_| workspace_state_hash(&root));
+            format!("{}:{}:{hash}", project_id.unwrap_or_default(), self.workspace_identity(&root))
         } else {
             String::new()
         };
@@ -465,8 +589,8 @@ impl VerificationEngine {
 
 /// Ties cache reuse to the verification plan and the actual workspace state:
 /// git revision/diff plus untracked file contents, or a deterministic tree hash
-/// outside git. Untracked contents matter because agents create files before the
-/// integrator commits them.
+/// outside git or before the first commit. Untracked contents matter because
+/// agents create files before the integrator commits them.
 fn project_fingerprint_with_state(state_fp: &str, plan: &VerificationPlan) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(plan.revision.as_bytes());
@@ -484,23 +608,17 @@ fn check_cache_key(check: &VerificationCheck, state_fp: &str) -> String {
 
 fn workspace_state_hash(root: &Path) -> String {
     let mut hasher = blake3::Hasher::new();
-    let in_git = git_output(root, &["rev-parse", "--is-inside-work-tree"])
-        .map(|out| String::from_utf8_lossy(&out).trim() == "true")
-        .unwrap_or(false);
-    if in_git {
+    // Without HEAD, repeated edits to a staged file have identical porcelain status.
+    let head = git_output(root, &["rev-parse", "--is-inside-work-tree"])
+        .filter(|out| String::from_utf8_lossy(out).trim() == "true")
+        .and_then(|_| git_output(root, &["rev-parse", "--verify", "HEAD"]));
+    if let Some(head) = head {
         hasher.update(b"git\0");
-        match git_output(root, &["rev-parse", "HEAD"]) {
-            Some(head) => {
-                hasher.update(b"head\0");
-                hasher.update(&head);
-                if let Some(diff) = git_output(root, &["diff", "HEAD"]) {
-                    hasher.update(b"diff\0");
-                    hasher.update(&diff);
-                }
-            }
-            None => {
-                hasher.update(b"unborn\0");
-            }
+        hasher.update(b"head\0");
+        hasher.update(&head);
+        if let Some(diff) = git_output(root, &["diff", "HEAD"]) {
+            hasher.update(b"diff\0");
+            hasher.update(&diff);
         }
         if let Some(status) = git_output(root, &["status", "--porcelain"]) {
             hasher.update(b"status\0");
@@ -517,7 +635,9 @@ fn workspace_state_hash(root: &Path) -> String {
                 hasher.update(b"untracked\0");
                 hasher.update(&file);
                 let path = root.join(String::from_utf8_lossy(&file).as_ref());
-                if let Ok(bytes) = std::fs::read(&path) {
+                if path.is_symlink() {
+                    if let Ok(link) = path.read_link() { hasher.update(link.as_os_str().as_encoded_bytes()); }
+                } else if let Ok(bytes) = std::fs::read(&path) {
                     hasher.update(&bytes);
                 }
             }
@@ -649,7 +769,10 @@ fn hash_workspace_tree(hasher: &mut blake3::Hasher, root: &Path, dir: &Path) {
     paths.sort();
     for path in paths {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if path.is_dir() {
+        if path.is_symlink() {
+            hasher.update(path.as_os_str().as_encoded_bytes());
+            if let Ok(link) = path.read_link() { hasher.update(link.as_os_str().as_encoded_bytes()); }
+        } else if path.is_dir() {
             if matches!(
                 name,
                 ".git" | "node_modules" | "target" | "dist" | ".forge" | ".nsh" | ".codegraph" | ".build" | "DerivedData" | ".venv" | ".cache"

@@ -1,12 +1,11 @@
 //! Desktop adapter over the unified `forge-mission-runner` engine.
 //!
 //! Supplies desktop-specific hooks (`shared_runtime`, `ui-settings`, `MissionApprovalGate`,
-//! cached workspace context, and detached observation/evolution triggers)
+//! workspace rules, and detached observation/evolution triggers)
 //! while delegating all planning, scheduling, isolation, verification, and review execution to
 //! `forge_mission_runner::MissionRunner`.
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::Duration;
 
@@ -23,17 +22,6 @@ use super::approval::{self, MissionApprovalGate};
 use crate::services::context::rendered_workspace_context;
 use crate::services::profile::resolve_execution;
 use crate::{shared_runtime, tokio_rt, tool_router};
-
-#[derive(Hash, PartialEq, Eq)]
-struct ContextCacheKey {
-    root: PathBuf,
-    mission_id: String,
-    plan_version: i64,
-    message_count: usize,
-}
-
-static WORKSPACE_CONTEXT_CACHE: LazyLock<Mutex<HashMap<ContextCacheKey, Arc<String>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 struct DesktopRunnerHooks;
 
@@ -73,16 +61,9 @@ impl RunnerHooks for DesktopRunnerHooks {
             .map(str::trim)
             .filter(|s| !s.is_empty() && *s != "auto")
             .is_some();
-        let workspace = PathBuf::from(
-            forge
-                .storage
-                .list_projects()
-                .ok()
-                .and_then(|list| list.into_iter().find(|p| p.id.as_str() == state.project_id))
-                .map(|p| p.root)
-                .unwrap_or_default(),
-        );
-        let env_config = forge_environment::load_config(&workspace).unwrap_or_default();
+        let env_config = forge.projects.project_for_workspace(&state.project_id).ok()
+            .and_then(|p| forge_environment::load_config(Path::new(&p.root)).ok())
+            .unwrap_or_default();
         let has_tiered_models = !env_config.models.is_empty();
         let mut chosen_model = profile.model;
         if !explicit_policy_model && has_tiered_models {
@@ -134,7 +115,7 @@ impl RunnerHooks for DesktopRunnerHooks {
     }
 
     fn workspace_context(&self, workspace: &Path, state: &MissionState) -> String {
-        cached_workspace_context(workspace, state).to_string()
+        mission_workspace_context(workspace, state)
     }
 
     fn write_policy(
@@ -211,21 +192,8 @@ pub fn schedule(forge: &Arc<Forge>, state: &MissionState) {
     DESKTOP_RUNNER.schedule_on(tokio_rt().handle(), forge, state);
 }
 
-fn cached_workspace_context(workspace: &Path, state: &MissionState) -> Arc<String> {
-    let canonical = workspace
-        .canonicalize()
-        .unwrap_or_else(|_| workspace.to_path_buf());
-    let key = ContextCacheKey {
-        root: canonical.clone(),
-        mission_id: state.id.clone(),
-        plan_version: state.plan_version,
-        message_count: state.messages.len(),
-    };
-    if let Ok(map) = WORKSPACE_CONTEXT_CACHE.lock() {
-        if let Some(hit) = map.get(&key) {
-            return hit.clone();
-        }
-    }
+fn mission_workspace_context(workspace: &Path, state: &MissionState) -> String {
+    // A pooled slot may contain different instructions on the next lease.
     let mut relevant: Vec<String> = Vec::new();
     for t in state
         .tasks
@@ -246,20 +214,13 @@ fn cached_workspace_context(workspace: &Path, state: &MissionState) -> Arc<Strin
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    let rendered = Arc::new(rendered_workspace_context(
-        &canonical,
+    rendered_workspace_context(
+        workspace,
         &prompt_text,
         &relevant,
         &attachments,
         8000,
-    ));
-    if let Ok(mut map) = WORKSPACE_CONTEXT_CACHE.lock() {
-        if map.len() >= 32 {
-            map.clear();
-        }
-        map.insert(key, rendered.clone());
-    }
-    rendered
+    )
 }
 
 /// Collect deterministic observations for a finished attempt (idempotent per attempt id)

@@ -11,6 +11,215 @@ fn sample_project() -> Project {
 }
 
 #[test]
+fn concurrent_first_open_rebind_and_replacement_keep_history_separate() {
+    let base = std::env::temp_dir().join(format!("forge-register-{}", uuid::Uuid::new_v4()));
+    let root = base.join("workspace");
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let db = base.join("forge.db");
+    let barrier = std::sync::Barrier::new(4);
+    let open = || {
+        let mut candidate = sample_project();
+        candidate.root = root.to_str().unwrap().to_owned();
+        barrier.wait();
+        Storage::open(&db)
+            .unwrap()
+            .register_project(&candidate, None)
+            .unwrap()
+    };
+    let opened = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..4).map(|_| scope.spawn(open)).collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect::<Vec<_>>()
+    });
+    let store = Storage::open(&db).unwrap();
+    let projects = store.list_projects().unwrap();
+    assert_eq!(projects.len(), 1);
+    assert!(opened.iter().all(|p| p.id == projects[0].id));
+    let id = projects[0].id.as_str();
+    store
+        .insert_context_source(&projects[0].root, "old", "file", 4, 0, &[(1, "demo".into())])
+        .unwrap();
+    let search = |store: &Storage, root: &str| {
+        store.search_context_chunks(root, &["demo".into()], None, None, 1).unwrap()
+    };
+    let moved = root.with_file_name("renamed");
+    std::fs::rename(&root, &moved).unwrap();
+    assert!(store.project_for_workspace(id).is_err());
+    std::fs::create_dir(&root).unwrap();
+    let mut replacement = sample_project();
+    replacement.root = root.to_str().unwrap().into();
+    assert!(matches!(
+        store.register_project(&replacement, None),
+        Err(StorageError::ProjectReplaced)
+    ));
+    assert!(store.rebind_project(id, &replacement.root).is_err());
+    let new = store.register_project(&replacement, Some(id)).unwrap();
+    assert_ne!(new.id.as_str(), id);
+    assert_eq!(store.context_stats(&new.root).unwrap().source_count, 0);
+    assert!(search(&store, &new.root).is_empty());
+    drop(store);
+    let store = Storage::open(&db).unwrap();
+    assert!(store.project_for_workspace(id).is_err());
+    let detached = store
+        .list_projects()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id.as_str() == id)
+        .unwrap();
+    assert_eq!(detached.root, format!("forge:detached:{id}"));
+    assert!(store.find_project_by_root(&detached.root).unwrap().is_none());
+    let old = store.rebind_project(id, moved.to_str().unwrap()).unwrap();
+    assert_eq!(old.id.as_str(), id);
+    assert_eq!(store.context_stats(&old.root).unwrap().source_count, 1);
+    assert_eq!(search(&store, &old.root).len(), 1);
+    assert_eq!(store.project_for_workspace(id).unwrap().root, old.root);
+    assert_eq!(store.find_project_by_root(&new.root).unwrap().unwrap().id, new.id);
+    drop(store);
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn legacy_projects_get_stamped_and_detect_replaced_git_metadata() {
+    let root = std::env::temp_dir().join(format!("forge-legacy-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let mut project = sample_project();
+    project.root = root.to_str().unwrap().to_owned();
+    let id = project.id.as_str();
+    let store = Storage::open_in_memory().unwrap();
+    store.upsert_project(&project).unwrap();
+    assert_eq!(store.project_for_workspace(id).unwrap().root, project.root);
+    std::fs::create_dir(root.join(".git")).unwrap();
+    assert_eq!(store.register_project(&project, None).unwrap().id, project.id);
+    std::fs::rename(root.join(".git"), root.join("old_git")).unwrap();
+    std::fs::create_dir(root.join(".git")).unwrap();
+    assert!(matches!(
+        store.project_for_workspace(id),
+        Err(StorageError::ProjectReplaced)
+    ));
+    assert!(matches!(
+        store.find_project_by_root(&project.root),
+        Err(StorageError::ProjectReplaced)
+    ));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn migration_recovery_rejects_a_different_default_even_when_it_only_adds_a_space() {
+    let store = Storage::open_in_memory().unwrap();
+    store
+        .conn
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "DELETE FROM schema_migrations WHERE version='0033_opportunity_project_scope';
+         DROP INDEX idx_improvement_opportunities_project;
+         ALTER TABLE improvement_opportunities DROP COLUMN project_id;
+         ALTER TABLE improvement_opportunities ADD COLUMN project_id TEXT NOT NULL DEFAULT ' ';",
+        )
+        .unwrap();
+    assert!(
+        matches!(store.migrate(), Err(StorageError::InvalidValue(e)) if e.contains("improvement_opportunities.project_id"))
+    );
+}
+
+#[test]
+fn recover_interrupted_migrations_only_when_schema_matches() {
+    let base = std::env::temp_dir().join(format!("forge-migrate-{}", uuid::Uuid::new_v4()));
+    let db = base.join("forge.db");
+    let storage = Storage::open(&db).unwrap();
+    storage.conn.lock().unwrap().execute_batch(
+        "DELETE FROM schema_migrations WHERE version BETWEEN '0021' AND '0034' OR version='0036_project_workspaces';
+         DROP INDEX idx_improvement_opportunities_project;
+         CREATE INDEX idx_improvement_opportunities_project ON improvement_opportunities(status);",
+    ).unwrap();
+    drop(storage);
+    assert!(
+        matches!(Storage::open(&db), Err(StorageError::InvalidValue(e)) if e.contains("idx_improvement_opportunities_project"))
+    );
+    let conn = Connection::open(&db).unwrap();
+    let migrated: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version BETWEEN '0021' AND '0034')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!migrated);
+    conn.execute_batch("DROP INDEX idx_improvement_opportunities_project;")
+        .unwrap();
+    drop(conn);
+    for _ in 0..2 {
+        let store = Storage::open(&db).unwrap();
+        assert_eq!(store.applied_migrations().unwrap().len(), MIGRATIONS.len());
+        let conn = store.conn.lock().unwrap();
+        let integrity: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(integrity, "ok");
+        assert!(conn
+            .query_row("PRAGMA foreign_key_check", [], |_| Ok(()))
+            .optional()
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            conn.query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0))
+                .unwrap(),
+            "wal"
+        );
+    }
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn failed_symbol_replacement_rolls_back_entire_snapshot_and_can_be_retried() {
+    let base = std::env::temp_dir().join(format!("forge-publish-{}", uuid::Uuid::new_v4()));
+    let db = base.join("forge.db");
+    let storage = Storage::open(&db).unwrap();
+    let update = |name: &str, generation| IndexUpdate {
+        project_id: "p".into(),
+        root: "/tmp/p".into(),
+        base_generation: generation,
+        components: vec![],
+        removed: vec![],
+        fingerprint: name.into(),
+        changed: vec![(
+            IndexedFileRecord {
+                project_id: "p".into(),
+                relative_path: "a.rs".into(),
+                content_hash: name.into(),
+                size_bytes: 10,
+                language: Some("rust".into()),
+                component_id: None,
+                indexed_at: now_millis(),
+            },
+            vec![SymbolRecord {
+                project_id: "p".into(),
+                path: "a.rs".into(),
+                line: 1,
+                name: name.into(),
+                kind: "fn".into(),
+                container: None,
+            }],
+        )],
+    };
+    storage.publish_index(&update("old", 0)).unwrap();
+    storage.conn.lock().unwrap().execute_batch(
+        "CREATE TEMP TRIGGER stop_insert BEFORE INSERT ON project_symbols BEGIN SELECT RAISE(ABORT, 'stop'); END;",
+    ).unwrap();
+    assert!(storage.publish_index(&update("new", 1)).is_err());
+    drop(storage);
+    let storage = Storage::open(&db).unwrap();
+    assert_eq!(storage.index_generation("p").unwrap(), 1);
+    assert_eq!(storage.list_indexed_files("p").unwrap()[0].content_hash, "old");
+    assert_eq!(storage.search_symbols("p", "old", 10).unwrap().len(), 1);
+    storage.publish_index(&update("new", 1)).unwrap();
+    assert!(storage.publish_index(&update("late", 1)).is_err());
+    assert!(storage.search_symbols("p", "old", 10).unwrap().is_empty());
+    assert_eq!(storage.search_symbols("p", "new", 10).unwrap().len(), 1);
+    drop(storage);
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
 fn migrations_apply_once_and_roundtrip_run_and_events() {
     let storage = Storage::open_in_memory().unwrap();
     assert_eq!(

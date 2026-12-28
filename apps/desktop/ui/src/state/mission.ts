@@ -1,8 +1,9 @@
 import { api as forgeApi } from "../api";
-import { signal } from "nsh";
+import { batch, signal } from "nsh";
 import type { MissionDetail, MissionSummary, UiTool } from "../types";
 import { autonomyForMode, type ConfirmMode } from "../lib/timeline";
 import type { StoreCore } from "./core";
+import type { ProjectSelection } from "./settings";
 import { missionApprovalItems } from "../lib/approvalReview";
 
 function terminal(m: MissionDetail) {
@@ -27,7 +28,7 @@ function summaryOf(m: MissionDetail): MissionSummary {
   };
 }
 
-export function createMission(core: StoreCore, api = forgeApi) {
+export function createMission(core: StoreCore, deps: ProjectSelection, api = forgeApi) {
   const {
     missions,
     missionDetail,
@@ -253,7 +254,22 @@ export function createMission(core: StoreCore, api = forgeApi) {
       const res = await api("/mission/detail", { id });
       if (request !== selectedAt) return;
       if (res.changed === false || res.mission?.id !== id) throw new Error("任务详情与选择不一致");
-      if (applyDetail(res.mission, request)) await loadFeeds(res.mission);
+      const mission = res.mission;
+      const findProject = () => core.projects().find((p) => p.id === mission.projectId);
+      if (!findProject()) await deps.refreshRunLists();
+      if (request !== selectedAt) return;
+      const owner = findProject();
+      if (!owner) throw new Error("找不到团队任务所属项目，请刷新项目列表");
+      if (nav() !== "team") {
+        selectMission(null);
+        return;
+      }
+      // A project switch clears the old Mission and its cursors. Restore only the validated selection.
+      batch(() => {
+        deps.selectProject(owner);
+        if (selectedMissionId() !== id) selectMission(id);
+      });
+      if (applyDetail(mission, selectedAt)) await loadFeeds(mission);
     } catch (err) {
       if (request !== selectedAt) return;
       selectMission(null);

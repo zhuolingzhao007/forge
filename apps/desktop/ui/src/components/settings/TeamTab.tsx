@@ -61,7 +61,7 @@ export function TeamTab(props: { s: AppState }) {
         >
           <Btn
             variant="pill"
-            disabled={!s.project()}
+            disabled={!s.project() || s.projectOverview()?.phase === "unavailable"}
             onPress={() => void s.openPath(s.project()!.root)}
             testID="team-open-project"
           >

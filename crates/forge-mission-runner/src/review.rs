@@ -237,15 +237,29 @@ async fn run_readonly_session_text(
     mission_id: &str,
     session_id: &str,
     workspace: &Path,
-    spec: SessionSpec,
+    mut spec: SessionSpec,
     user_prompt: &str,
     timeout: Duration,
     trace_label: &str,
     sandbox_tier: SandboxTier,
 ) -> Result<String, String> {
+    let state = svc.state(mission_id)?;
+    let project = forge.projects.project_for_workspace(&state.project_id).map_err(|e| e.to_string())?;
+    if workspace != Path::new(&project.root) {
+        return Err("review workspace changed".into());
+    }
+    let graph = forge.workspace_graph(&project).map_err(|e| e.to_string())?;
+    let changed: Vec<_> = state.attempts.iter().filter(|a| a.status == "accepted")
+        .flat_map(|a| a.changed_files.iter().cloned()).collect();
+    let mut files = crate::context::task_context_items(workspace, &changed, &[], graph.as_ref());
+    files.extend(crate::context::review_impacts(workspace, &changed, graph.as_ref()));
+    let context = crate::context::mission_context(forge, &state.project_id, session_id, &state.objective,
+        hooks.workspace_context(workspace, &state), files, workspace, graph.as_ref());
+    spec.system_prompt.push_str(&context);
     let gateway = Arc::new(
         ToolGateway::new(workspace, WritePolicy::Deny)
             .map_err(|e| e.to_string())?
+            .with_codegraph(graph)
             .with_sandbox_tier(sandbox_tier)
             .with_mcp_dir(forge.data_dir.clone())
             .with_storage(forge.storage.clone(), None),
@@ -337,15 +351,8 @@ pub(crate) async fn run_review_gate(
     {
         return Ok(());
     }
-    let projects = forge.storage.list_projects().map_err(|e| e.to_string())?;
-    let project = projects
-        .into_iter()
-        .find(|p| p.id.as_str() == state.project_id)
-        .ok_or_else(|| format!("project not found: {}", state.project_id))?;
+    let project = forge.projects.project_for_workspace(&state.project_id).map_err(|e| e.to_string())?;
     let workspace = PathBuf::from(&project.root);
-    if !workspace.is_dir() {
-        return Err(format!("workspace not found: {}", workspace.display()));
-    }
     let profile = hooks.resolve_execution(forge, &state, None);
 
     if gate_name == "redteam" {
@@ -409,7 +416,7 @@ Rules:\n\
             );
             let spec = SessionSpec {
                 session_id: session_id.clone(),
-                workspace_id: "workspace-local".into(),
+                workspace_id: state.project_id.clone(),
                 cwd: workspace.to_string_lossy().into_owned(),
                 system_prompt: system_prompt.clone(),
                 model: profile.model.clone(),
@@ -566,7 +573,7 @@ Reply ONLY with compact JSON (no markdown): either {\"ok\":true} or {\"ok\":fals
         );
         let spec = SessionSpec {
             session_id: session_id.clone(),
-            workspace_id: "workspace-local".into(),
+            workspace_id: state.project_id.clone(),
             cwd: workspace.to_string_lossy().into_owned(),
             system_prompt: system_prompt.clone(),
             model: profile.model.clone(),

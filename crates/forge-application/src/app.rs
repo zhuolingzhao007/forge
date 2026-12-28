@@ -121,6 +121,7 @@ impl Forge {
 pub struct Forge {
     pub storage: Arc<Storage>,
     pub projects: Arc<ProjectService>,
+    pub workspaces: crate::workspaces::WorkspaceRegistry,
     pub runs: Arc<RunService>,
     pub verification: Arc<VerificationEngine>,
     pub data_dir: PathBuf,
@@ -135,9 +136,8 @@ impl Forge {
         let cutoff = forge_domain::now_millis().saturating_sub(24 * 60 * 60 * 1000);
         let _ = storage.purge_expired_context_sources(cutoff);
         Ok(Self {
-            projects: Arc::new(ProjectService {
-                storage: storage.clone(),
-            }),
+            workspaces: Default::default(),
+            projects: Arc::new(ProjectService::new(storage.clone())),
             runs: Arc::new(RunService {
                 storage: storage.clone(),
             }),
@@ -156,9 +156,8 @@ impl Forge {
             .map(PathBuf::from)
             .unwrap_or_else(default_data_dir);
         Self {
-            projects: Arc::new(ProjectService {
-                storage: storage.clone(),
-            }),
+            workspaces: Default::default(),
+            projects: Arc::new(ProjectService::new(storage.clone())),
             runs: Arc::new(RunService {
                 storage: storage.clone(),
             }),
@@ -174,12 +173,37 @@ pub struct ProjectService {
 }
 
 impl ProjectService {
+    pub(crate) fn new(storage: Arc<Storage>) -> Self {
+        Self { storage }
+    }
+
     pub fn open_project(&self, root: impl AsRef<Path>) -> Result<Project, ForgeError> {
-        let root = root.as_ref().canonicalize().map_err(|e| {
-            ForgeError::InvalidInput(format!(
-                "cannot open project {}: {e}",
-                root.as_ref().display()
-            ))
+        let project = Self::candidate(root.as_ref())?;
+        Ok(self.storage.register_project(&project, None)?)
+    }
+
+    pub fn project_for_workspace(&self, id: &str) -> Result<Project, ForgeError> {
+        Ok(self.storage.project_for_workspace(id)?)
+    }
+
+    pub fn rebind_project(&self, id: &str, root: impl AsRef<Path>) -> Result<Project, ForgeError> {
+        let root = Self::canonical_root(root.as_ref())?;
+        Ok(self.storage.rebind_project(id, &root)?)
+    }
+
+    /// Explicit confirmation that the directory now belongs to another project.
+    pub fn open_replacement_project(
+        &self,
+        id: &str,
+        root: impl AsRef<Path>,
+    ) -> Result<Project, ForgeError> {
+        let project = Self::candidate(root.as_ref())?;
+        Ok(self.storage.register_project(&project, Some(id))?)
+    }
+
+    fn canonical_root(root: &Path) -> Result<String, ForgeError> {
+        let root = root.canonicalize().map_err(|e| {
+            ForgeError::InvalidInput(format!("cannot open project {}: {e}", root.display()))
         })?;
         if !root.is_dir() {
             return Err(ForgeError::InvalidInput(format!(
@@ -187,24 +211,25 @@ impl ProjectService {
                 root.display()
             )));
         }
-        let root_str = root.to_string_lossy().into_owned();
-        if let Some(existing) = self.storage.find_project_by_root(&root_str)? {
-            return Ok(existing);
-        }
-        let name = root
+        root.into_os_string().into_string().map_err(|_| {
+            ForgeError::InvalidInput("project path is not valid UTF-8".into())
+        })
+    }
+
+    fn candidate(root: &Path) -> Result<Project, ForgeError> {
+        let root = Self::canonical_root(root)?;
+        let name = Path::new(&root)
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "project".into());
         let now = now_millis();
-        let project = Project {
+        Ok(Project {
             id: ProjectId::new(),
             name,
-            root: root_str,
+            root,
             created_at: now,
             updated_at: now,
-        };
-        self.storage.upsert_project(&project)?;
-        Ok(project)
+        })
     }
 
     pub fn list(&self) -> Result<Vec<Project>, ForgeError> {

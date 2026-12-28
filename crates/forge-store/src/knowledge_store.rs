@@ -43,6 +43,42 @@ impl Storage {
         Ok(())
     }
 
+    pub fn save_knowledge_by_title(
+        &self,
+        project_id: Option<&str>,
+        kind: &str,
+        title: &str,
+        content: &str,
+        source: Option<&str>,
+    ) -> Result<KnowledgeItem, StorageError> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            &format!(
+                "INSERT INTO knowledge_items({KNOWLEDGE_COLUMNS})
+                 VALUES (
+                    COALESCE((SELECT id FROM knowledge_items WHERE project_id IS ?2 AND title=?4
+                              ORDER BY updated_at DESC, id LIMIT 1), ?1),
+                    ?2,?3,?4,?5,?6,?7,?7,1,0,NULL
+                 )
+                 ON CONFLICT(id) DO UPDATE SET kind=excluded.kind, content=excluded.content,
+                    source=COALESCE(excluded.source, knowledge_items.source),
+                    enabled=1, updated_at=excluded.updated_at
+                 RETURNING {KNOWLEDGE_COLUMNS}"
+            ),
+            params![
+                uuid::Uuid::new_v4().to_string(),
+                project_id,
+                kind,
+                title,
+                content,
+                source,
+                now_millis()
+            ],
+            map_knowledge,
+        )
+        .map_err(Into::into)
+    }
+
     pub fn get_knowledge(&self, id: &str) -> Result<Option<KnowledgeItem>, StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(

@@ -51,14 +51,14 @@ export function ContextTab(props: { s: AppState }) {
       </GroupSection>
 
       <GroupSection
-        title="当前项目索引"
+        title="当前项目的 Context Mode 索引"
         icon="database"
         action={
           <If when={!!s.contextIndexStats()?.projectName}>
             <Chip label={s.contextIndexStats()!.projectName!} />
           </If>
         }
-        footnote="索引是可重建的检索缓存，后续产生的大输出会自动重新入库；清理不影响对话记录、记忆或项目文件。"
+        footnote="此处统计工具输出和文件文本分块。代码图的覆盖范围与重建入口在项目选择器的「项目初始化」中。"
       >
         <View class="flex-row border-b border-border">
           <Each of={statCells()} key={(c) => c.label}>
@@ -86,12 +86,12 @@ export function ContextTab(props: { s: AppState }) {
                 onPress={() => confirmPurge.set(true)}
                 testID="context-purge-index"
               >
-                <Text class="text-[12px] text-danger">{s.contextIndexBusy() ? "清理中…" : "清空当前项目索引"}</Text>
+                <Text class="text-[12px] text-danger">{s.contextIndexBusy() ? "清理中…" : "清空 Context Mode 索引"}</Text>
               </Btn>
             }
           >
             <InlineConfirm
-              prompt="确认清空当前项目索引？"
+              prompt="确认清空此项目的 Context Mode 索引？"
               confirmLabel="确认清空"
               busy={s.contextIndexBusy()}
               onCancel={() => confirmPurge.set(false)}

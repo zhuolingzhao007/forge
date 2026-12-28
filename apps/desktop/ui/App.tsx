@@ -1,4 +1,4 @@
-import { mount, View } from "nsh";
+import { computed, mount, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { createAppState, type NavPage } from "./src/store";
 import { PageOutlet, type Page } from "./src/ui/PageOutlet";
@@ -14,18 +14,29 @@ import { VerifyView } from "./src/components/VerifyView";
 import { GitView } from "./src/components/GitView";
 import { ExportDialog } from "./src/components/ExportDialog";
 import { OnboardingDialog } from "./src/components/OnboardingDialog";
+import { ProjectDialog } from "./src/components/project/ProjectDialog";
 import { GraphView } from "./src/components/GraphView";
 import { RightPanelHost } from "./src/components/rightpanel/RightPanelHost";
 
 function App() {
   const state = createAppState();
+  const graphPublication = computed(() => {
+    const project = state.project();
+    const overview = state.projectOverview();
+    if (!project || overview?.phase === "unavailable") return null;
+    return JSON.stringify([project.id, project.root, overview?.activeProvider ?? "builtin", overview?.revision ?? 0]);
+  });
   const pages: Record<NavPage, Page> = {
     chat: { render: () => <ChatPanel state={state} /> },
     runs: { render: () => <RunsView state={state} /> },
     team: { render: () => <MissionView state={state} /> },
     verify: { render: () => <VerifyView state={state} /> },
     git: { render: () => <GitView state={state} />, load: state.loadGitStatus, reloadOn: state.project },
-    graph: { render: () => <GraphView state={state} />, load: state.loadGraphSymbols, reloadOn: state.project },
+    graph: {
+      render: () => <GraphView state={state} />,
+      load: () => state.loadGraphSymbols(graphPublication()),
+      reloadOn: graphPublication,
+    },
   };
   return (
     <View class="flex-1 flex-col bg-background text-foreground" style={{ height: "100%", minHeight: 0 }}>
@@ -40,6 +51,9 @@ function App() {
       <FileReview s={state} />
       <ExportDialog state={state} />
       <OnboardingDialog state={state} />
+      <If when={state.projectPanel() !== null}>
+        <ProjectDialog state={state} />
+      </If>
     </View>
   );
 }

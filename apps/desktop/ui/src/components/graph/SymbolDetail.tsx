@@ -3,15 +3,12 @@ import { Icon } from "ui-native";
 import type { FilesState } from "../../state/files";
 import type { GraphState } from "../../state/graph";
 import type { GraphContextItem } from "../../types";
+import { graphFreshnessLabel } from "../../ui/format";
 import { Btn, Chip } from "../../ui/primitives";
 import { ContextPanel } from "./ContextPanel";
 import { ImpactPanel } from "./ImpactPanel";
 
 export type GraphPanelState = GraphState & Pick<FilesState, "openFileReview">;
-
-function freshnessLabel(freshness: string): string {
-  return freshness === "current" ? "实时扫描" : freshness || "未知";
-}
 
 function EmptyGuide() {
   return (
@@ -29,7 +26,7 @@ function EmptyGuide() {
         4. 切到「影响范围」查看修改该符号会波及哪些文件（按依赖距离）和测试。
       </Text>
       <Text class="text-[11.5px] text-faint" style={{ lineHeight: 18 }}>
-        本地代码图按语法扫描当前项目源码；文件修改后重新搜索即可刷新。
+        文件修改后可重新搜索，查看最新发布的代码图版本。
       </Text>
     </View>
   );
@@ -53,7 +50,7 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
               {item()!.symbol.name}
             </Text>
             <Chip
-              label={freshnessLabel(item()!.freshness)}
+              label={graphFreshnessLabel(item()!.freshness)}
               tone={item()!.freshness === "current" ? "success" : "warning"}
             />
             <Btn variant="pill" onPress={() => void s.openFileReview(item()!.symbol.path)} testID="graph-open-file">
@@ -102,7 +99,7 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
 
         <View class="rounded-[10px] border border-border bg-surface-2 px-3 py-2.5">
           <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 17 }}>
-            本地代码图通过语法扫描实时计算符号、引用、测试与依赖，用于快速判断改动影响面，不做编译器级语义解析。
+            内置代码图按标识符推断引用。遇到同名定义时，请按文件路径和行号核对调用关系。
           </Text>
         </View>
       </If>

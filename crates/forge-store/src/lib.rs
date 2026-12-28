@@ -14,15 +14,18 @@ mod evolution;
 mod execution_store;
 mod fabric;
 mod index_store;
+pub use index_store::IndexUpdate;
 mod knowledge_store;
 mod lab;
 mod layers;
+mod migrations;
 mod mission_changes;
 pub use mission_changes::MissionChange;
 mod mission_learning_store;
 mod mission_merge;
 pub use mission_merge::{MergeFile, MergeVersion, MissionMerge, WorkspaceMerge};
 mod mission_store;
+mod projects;
 pub use mission_learning_store::{CalibrationRow, PlaybookRecord, TriggerRecord};
 mod resume;
 pub use resume::{RunPauseOutcome, RunPauseResult};
@@ -38,6 +41,8 @@ pub enum StorageError {
     Io(#[from] std::io::Error),
     #[error("invalid stored value: {0}")]
     InvalidValue(String),
+    #[error("invalid stored value: 项目目录已被替换，请重新定位原项目或将此目录作为新项目打开")]
+    ProjectReplaced,
     #[error("mission {0} changed while applying command")]
     MissionConflict(String),
 }
@@ -175,6 +180,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0035_mission_merges",
         include_str!("../../../migrations/0035_mission_merges.sql"),
+    ),
+    (
+        "0036_project_workspaces",
+        include_str!("../../../migrations/0036_project_workspaces.sql"),
     ),
 ];
 
@@ -373,13 +382,7 @@ impl Storage {
     }
 
     fn init(conn: Connection, path: Option<PathBuf>) -> Result<Self, StorageError> {
-        conn.pragma_update(None, "foreign_keys", "ON")?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        if path.is_some() {
-            let _ = conn.pragma_update(None, "journal_mode", "WAL");
-            // WAL + NORMAL keeps commits durable across app crashes while avoiding an fsync per write.
-            let _ = conn.pragma_update(None, "synchronous", "NORMAL");
-        }
+        migrations::configure(&conn, path.is_some())?;
         let storage = Self {
             conn: Mutex::new(conn),
             path,
@@ -394,12 +397,15 @@ impl Storage {
     }
 
     fn migrate(&self) -> Result<(), StorageError> {
-        let conn = self.conn.lock().unwrap();
-        conn.execute_batch(
+        let mut conn = self.conn.lock().unwrap();
+        // Acquire the writer lock before checking the registry. Another process
+        // may be opening and upgrading the same database concurrently.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS schema_migrations (\n                version TEXT PRIMARY KEY,\n                applied_at INTEGER NOT NULL\n            );",
         )?;
         for (version, sql) in MIGRATIONS {
-            let exists: Option<String> = conn
+            let exists: Option<String> = tx
                 .query_row(
                     "SELECT version FROM schema_migrations WHERE version = ?1",
                     params![version],
@@ -409,12 +415,13 @@ impl Storage {
             if exists.is_some() {
                 continue;
             }
-            conn.execute_batch(sql)?;
-            conn.execute(
+            migrations::apply(&tx, version, sql)?;
+            tx.execute(
                 "INSERT INTO schema_migrations(version, applied_at) VALUES (?1, ?2)",
                 params![version, now_millis()],
             )?;
         }
+        tx.commit()?;
         Ok(())
     }
 
@@ -432,17 +439,6 @@ impl Storage {
             params![project.id.as_str(), project.name, project.root, project.created_at, project.updated_at],
         )?;
         Ok(())
-    }
-
-    pub fn find_project_by_root(&self, root: &str) -> Result<Option<Project>, StorageError> {
-        let conn = self.conn.lock().unwrap();
-        conn.query_row(
-            "SELECT id, name, root, created_at, updated_at FROM projects WHERE root = ?1",
-            params![root],
-            map_project,
-        )
-        .optional()
-        .map_err(Into::into)
     }
 
     pub fn list_projects(&self) -> Result<Vec<Project>, StorageError> {

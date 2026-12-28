@@ -2,7 +2,7 @@
 //! environment and arguments, test-impact mapping, and evidence invalidation.
 
 use crate::{VerificationCheck, VerificationEngine};
-use forge_codegraph::{CodeGraphProvider, GraphContextRequest, LocalCodeGraphProvider};
+use forge_codegraph::{CodeGraphProvider, LocalCodeGraphProvider};
 use forge_domain::paths::path_matches;
 use forge_domain::{now_millis, ForgeError, VerificationLevel};
 use forge_environment::{ProcessSpec, ProcessSupervisor};
@@ -93,22 +93,6 @@ fn default_timeout() -> u64 {
     300
 }
 
-#[derive(Debug, Deserialize, Default)]
-struct ActionConfig {
-    #[serde(default)]
-    test_targets: Vec<TestTarget>,
-}
-
-fn load_action_config(root: &Path) -> Result<ActionConfig, ForgeError> {
-    let path = root.join(".agent/project.toml");
-    if !path.exists() {
-        return Ok(ActionConfig::default());
-    }
-    let text = std::fs::read_to_string(&path)?;
-    toml::from_str::<ActionConfig>(&text)
-        .map_err(|e| ForgeError::InvalidInput(format!(".agent/project.toml: {e}")))
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SelectedTest {
     pub target: TestTarget,
@@ -162,34 +146,24 @@ fn naming_candidates(path: &str) -> Vec<String> {
     out
 }
 
-fn graph_test_paths(root: &Path, changed: &[String]) -> BTreeSet<String> {
-    let provider = LocalCodeGraphProvider::new();
-    let mut tests = BTreeSet::new();
-    for file in changed {
-        let file = normalize_rel(file);
-        let Ok(symbols) = provider.symbols_in_file(root, &file) else { continue };
-        // shortcut: up to 64 symbols per changed file, each doing one context scan; add a
-        // persistent graph cache/index when changed files routinely have more symbols.
-        for symbol in symbols.into_iter().take(64) {
-            let request = GraphContextRequest {
-                symbol: symbol.name.clone(),
-                include: Vec::new(),
-                depth: 1,
-                max_tokens: None,
-            };
-            let Ok(ctx) = provider.context(root, &request) else { continue };
-            for test in ctx.tests {
-                tests.insert(normalize_rel(&test.path));
-            }
-            for consumer in ctx.consumers {
-                let p = normalize_rel(&consumer.path);
-                if p.contains(".test.") || p.contains("_test.") || p.ends_with("Tests.swift") || p.starts_with("tests/") {
-                    tests.insert(p);
-                }
-            }
-        }
+fn graph_test_paths(root: &Path, file: &str, provider: &dyn CodeGraphProvider) -> Option<BTreeSet<String>> {
+    let symbols = provider.symbols_in_file(root, file).ok()?;
+    // A partial traversal cannot safely exclude test targets.
+    if symbols.is_empty() || symbols.len() > 64 || symbols.iter().any(|symbol| symbol.path != file) {
+        return None;
     }
-    tests
+    let reports = provider.impacts_at(root, &symbols, 1).ok()?;
+    if reports.len() != symbols.len() {
+        return None;
+    }
+    let mut tests = BTreeSet::new();
+    for (symbol, report) in symbols.into_iter().zip(reports) {
+        if report.truncated || report.symbol != symbol || !report.freshness.eq_ignore_ascii_case("current") {
+            return None;
+        }
+        tests.extend(report.tests.into_iter().map(|p| normalize_rel(&p)));
+    }
+    Some(tests)
 }
 
 /// Map changed paths to declared test targets using the priority order:
@@ -197,15 +171,32 @@ fn graph_test_paths(root: &Path, changed: &[String]) -> BTreeSet<String> {
 /// -> naming conventions. If nothing matches, expand to all targets instead of
 /// silently skipping tests.
 pub fn plan_test_impact(root: &Path, changed_paths: &[String]) -> Result<TestImpactPlan, ForgeError> {
-    let config = load_action_config(root)?;
+    let config = crate::load_project_config(root)?;
+    Ok(test_impact(root, changed_paths, &config.test_targets, &LocalCodeGraphProvider::new()))
+}
+
+pub(super) fn test_impact(
+    root: &Path,
+    changed_paths: &[String],
+    targets: &[TestTarget],
+    graph: &dyn CodeGraphProvider,
+) -> TestImpactPlan {
     let changed: Vec<String> = changed_paths
         .iter()
         .map(|p| normalize_rel(p))
         .filter(|p| !p.is_empty())
         .collect();
-    let graph_tests = graph_test_paths(root, &changed);
+    let mut covered = BTreeSet::new();
+    let mut graph_tests = BTreeMap::new();
+    if targets.iter().any(|target| !target.test_paths.is_empty()) {
+        for file in &changed {
+            if let Some(tests) = graph_test_paths(root, file, graph) {
+                graph_tests.insert(file, tests);
+            }
+        }
+    }
     let mut selected = Vec::new();
-    for target in &config.test_targets {
+    for target in targets {
         let mut sources: Vec<(TestImpactSource, Vec<String>, String)> = Vec::new();
         // 1. explicit project mapping (glob paths or declared test file changed itself)
         let mut explicit = Vec::new();
@@ -217,6 +208,7 @@ pub fn plan_test_impact(root: &Path, changed_paths: &[String]) -> Result<TestImp
             }
         }
         if !explicit.is_empty() {
+            covered.extend(explicit.iter().cloned());
             sources.push((
                 TestImpactSource::ExplicitProjectMapping,
                 explicit.clone(),
@@ -234,6 +226,7 @@ pub fn plan_test_impact(root: &Path, changed_paths: &[String]) -> Result<TestImp
                 .cloned()
                 .collect();
             if !matched.is_empty() {
+                covered.extend(matched.iter().cloned());
                 sources.push((
                     TestImpactSource::CompilerBuild,
                     matched.clone(),
@@ -243,7 +236,15 @@ pub fn plan_test_impact(root: &Path, changed_paths: &[String]) -> Result<TestImp
         }
         // 3. codegraph references/imports -> test paths
         let declared_tests: BTreeSet<String> = target.test_paths.iter().map(|p| normalize_rel(p)).collect();
-        let cg_hits: Vec<String> = graph_tests.intersection(&declared_tests).cloned().collect();
+        let mut cg_hits = Vec::new();
+        for (file, tests) in &graph_tests {
+            if !tests.is_disjoint(&declared_tests) {
+                covered.insert((*file).clone());
+                cg_hits.extend(tests.intersection(&declared_tests).cloned());
+            }
+        }
+        cg_hits.sort();
+        cg_hits.dedup();
         if !cg_hits.is_empty() {
             sources.push((
                 TestImpactSource::CodeGraph,
@@ -255,7 +256,8 @@ pub fn plan_test_impact(root: &Path, changed_paths: &[String]) -> Result<TestImp
         let mut naming_hits = Vec::new();
         for path in &changed {
             for candidate in naming_candidates(path) {
-                if declared_tests.contains(&candidate) || target.test_paths.iter().any(|tp| normalize_rel(tp) == candidate) {
+                if declared_tests.contains(&candidate) {
+                    if graph_tests.contains_key(path) { covered.insert(path.clone()); }
                     naming_hits.push(path.clone());
                 }
             }
@@ -275,12 +277,10 @@ pub fn plan_test_impact(root: &Path, changed_paths: &[String]) -> Result<TestImp
     }
     let mut expand_all = false;
     let mut unknown_reason = None;
-    if selected.is_empty() && !changed.is_empty() && !config.test_targets.is_empty() {
+    if !targets.is_empty() && changed.iter().any(|path| !covered.contains(path)) {
         expand_all = true;
-        unknown_reason = Some("no explicit/compiler/codegraph/naming mapping matched changed paths; running all declared test targets".into());
-        selected = config
-            .test_targets
-            .iter()
+        unknown_reason = Some("one or more changed paths have incomplete test mapping; running all declared test targets".into());
+        selected = targets.iter()
             .map(|target| SelectedTest {
                 target: target.clone(),
                 source: TestImpactSource::ExpandAll,
@@ -288,16 +288,16 @@ pub fn plan_test_impact(root: &Path, changed_paths: &[String]) -> Result<TestImp
                 reason: "unknown mapping expands verification to all declared targets".into(),
             })
             .collect();
-    } else if config.test_targets.is_empty() && !changed.is_empty() {
+    } else if targets.is_empty() && !changed.is_empty() {
         unknown_reason = Some("no [[test_targets]] declared in .agent/project.toml; fall back to verification plan".into());
     }
-    Ok(TestImpactPlan {
+    TestImpactPlan {
         changed_paths: changed,
         selected,
         expand_all,
         unknown_reason,
-        all_targets_count: config.test_targets.len(),
-    })
+        all_targets_count: targets.len(),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -312,6 +312,8 @@ pub struct ActionNode {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ActionGraphPlan {
     pub id: String,
+    #[serde(default)]
+    pub workspace_root: PathBuf,
     pub snapshot: Option<String>,
     pub level: VerificationLevel,
     pub environment_fingerprint: String,
@@ -380,30 +382,12 @@ pub fn plan_action_graph(
     snapshot: Option<&str>,
 ) -> Result<ActionGraphPlan, ForgeError> {
     let root = root.canonicalize()?;
-    let verification = engine.plan(&root, level, changed)?;
-    let test_impact = plan_test_impact(&root, changed)?;
-    let mut checks: Vec<VerificationCheck> = verification.checks;
-    let existing: BTreeSet<(String, String)> = checks
-        .iter()
-        .map(|c| (c.program.clone(), c.args.join(" ")))
-        .collect();
-    for selected in &test_impact.selected {
-        let target = &selected.target;
-        if existing.contains(&(target.program.clone(), target.args.join(" "))) {
-            continue;
-        }
-        checks.push(VerificationCheck {
-            id: format!("test-target:{}", target.id),
-            kind: "test".into(),
-            program: target.program.clone(),
-            args: target.args.clone(),
-            cwd: target.cwd.clone(),
-            timeout_seconds: target.timeout_seconds,
-        });
-    }
-    let env_items: Vec<(String, String)> = snapshot
+    let (verification, test_impact) = engine.plan_with_impact(&root, level, changed, true)?;
+    let checks = verification.checks;
+    let mut env_items: Vec<(String, String)> = snapshot
         .map(|s| vec![("FORGE_SNAPSHOT_ID".to_string(), s.to_string())])
         .unwrap_or_default();
+    env_items.push(("FORGE_WORKSPACE_ID".into(), engine.workspace_identity(&root)));
     let env_hash_items: Vec<(String, String)> = {
         let mut items = env_items.clone();
         items.sort();
@@ -430,10 +414,7 @@ pub fn plan_action_graph(
     let check_ids: Vec<String> = typed.iter().filter(|(k, _)| *k == EngineeringActionKind::Check).map(|(_, c)| c.id.clone()).collect();
     let mut nodes = Vec::new();
     for (kind, check) in typed {
-        let cwd = {
-            let candidate = root.join(&check.cwd);
-            if candidate.is_dir() { candidate } else { root.clone() }
-        };
+        let cwd = crate::check_directory(&root, &check.cwd)?;
         let fingerprint = build_fingerprint(&root, &check.program, &check.args, &cwd, &extra_env);
         let depends_on = match kind {
             EngineeringActionKind::Generate => Vec::new(),
@@ -464,8 +445,9 @@ pub fn plan_action_graph(
         .to_string();
     Ok(ActionGraphPlan {
         id: format!("ag-{id_hash}"),
+        workspace_root: root,
         snapshot: snapshot.map(|s| s.to_string()),
-        level,
+        level: verification.level,
         environment_fingerprint,
         nodes,
         test_impact,
@@ -526,6 +508,9 @@ pub async fn execute_action_graph(
     data_dir: Option<PathBuf>,
 ) -> Result<ActionGraphRun, ForgeError> {
     let root = root.canonicalize()?;
+    if !plan.workspace_root.as_os_str().is_empty() && plan.workspace_root != root {
+        return Err(ForgeError::InvalidInput("action plan belongs to another workspace".into()));
+    }
     let started_at = now_millis();
     let supervisor = ProcessSupervisor::new(data_dir);
     let mut results: Vec<ActionOutcome> = Vec::new();
@@ -563,10 +548,7 @@ pub async fn execute_action_graph(
                 }
             }
         }
-        let cwd = {
-            let candidate = root.join(&node.check.cwd);
-            if candidate.is_dir() { candidate } else { root.clone() }
-        };
+        let cwd = crate::check_directory(&root, &node.check.cwd)?;
         let spec = ProcessSpec::new(
             node.check.program.clone(),
             node.check.args.clone(),

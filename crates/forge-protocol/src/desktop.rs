@@ -26,6 +26,7 @@ pub struct RunAttachment {
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
 pub struct RunRequest {
+    pub project_id: Option<String>,
     pub workspace: String,
     #[serde(default)]
     pub prompt: String,
@@ -131,6 +132,9 @@ pub struct SyncVersion {
     pub runs: u64,
     pub mission: u64,
     pub trace: u64,
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional))]
+    pub project: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +144,7 @@ pub struct SyncWaitRequest {
     pub since: Option<SyncVersion>,
     pub runs: bool,
     pub mission: bool,
+    pub project: Option<bool>,
     pub wait_ms: u64,
 }
 
@@ -157,6 +162,7 @@ mod tests {
     use crate::graph::{
         GraphFreshness, GraphSearchRequest, GraphSearchResponse, QueryMetadata, SymbolInfo,
     };
+    use crate::project::*;
     use std::path::Path;
     use ts_rs::{Config, TS};
 
@@ -213,6 +219,22 @@ mod tests {
             SymbolInfo::decl(&config),
             GraphSearchRequest::decl(&config),
             GraphSearchResponse::decl(&config),
+            ProjectProvider::decl(&config),
+            ProjectPhase::decl(&config),
+            ProjectAction::decl(&config),
+            ProjectPrepareRequest::decl(&config),
+            ProjectStatusRequest::decl(&config),
+            ProjectRebindRequest::decl(&config),
+            ProjectModule::decl(&config),
+            ProjectRule::decl(&config),
+            ProjectCommand::decl(&config),
+            ProjectOverview::decl(&config),
+            ProjectAnalyzeRequest::decl(&config),
+            ProjectAnalysis::decl(&config),
+            ProjectRuleTarget::decl(&config),
+            ProjectRuleRequest::decl(&config),
+            ProjectRuleApplyRequest::decl(&config),
+            ProjectRulePreview::decl(&config),
         ];
         let mut source = String::from("// Generated from forge-protocol. Regenerate with FORGE_UPDATE_BINDINGS=1 cargo test -p forge-protocol desktop_bindings\n");
         for declaration in declarations {

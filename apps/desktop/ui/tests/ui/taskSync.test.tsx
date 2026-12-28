@@ -214,7 +214,8 @@ describe("Incremental task sync", () => {
         ? [{ id: 1, attemptId: "a1", ts: 1, kind: "status", text: "merged" }]
         : [] }),
     } });
-    const state = createMission(core, mock.api);
+    core.projects.set([{ id: "p", name: "P", root: "/tmp/p" }]);
+    const state = createMission(core, { selectProject: core.project.set, refreshRunLists: async () => {} }, mock.api);
     await state.openMission("m1");
     await state.refreshActiveMission(true, false);
     expect(core.missionDetail()?.status).toBe("completed");
@@ -243,7 +244,8 @@ describe("Incremental task sync", () => {
         return { trace: [{ id: reads.length, attemptId: "a1", ts: 1, kind: "text", text: "step" }] };
       },
     } });
-    const state = createMission(core, mock.api);
+    core.projects.set([{ id: "p", name: "P", root: "/tmp/p" }]);
+    const state = createMission(core, { selectProject: core.project.set, refreshRunLists: async () => {} }, mock.api);
     await state.openMission("m1");
     await state.refreshActiveMission(false, true);
     expect(details).toBe(1);

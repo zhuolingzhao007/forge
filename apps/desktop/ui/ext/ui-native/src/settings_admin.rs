@@ -14,10 +14,6 @@ fn non_empty_str<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-fn canonical_or_self(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
 /// Resolves the config file for `scope`, refusing project `.mcp.json` writes to
 /// paths that are not opened project roots.
 fn mcp_target_file(data_dir: &Path, params: &Value) -> Result<PathBuf, String> {
@@ -40,24 +36,36 @@ fn mcp_target_file(data_dir: &Path, params: &Value) -> Result<PathBuf, String> {
     }
 }
 
-fn default_project_root(data_dir: &Path, forge: &Forge) -> Option<PathBuf> {
-    let projects = forge.projects.list().ok()?;
-    if let Some(pid) = load_ui_settings(data_dir).project_id {
-        if let Some(p) = projects.iter().find(|p| p.id.to_string() == pid) {
-            return Some(PathBuf::from(&p.root));
+fn selected_project(
+    data_dir: &Path,
+    forge: &Forge,
+    requested: Option<&str>,
+) -> Result<Option<forge_domain::Project>, String> {
+    let id = requested.map(str::to_owned).or_else(|| load_ui_settings(data_dir).project_id);
+    let id = match id {
+        Some(id) => id,
+        None => {
+            let Some(first) = forge.projects.list().map_err(|e| e.to_string())?.into_iter().next() else {
+                return Ok(None);
+            };
+            first.id.to_string()
         }
+    };
+    project::resolve(forge, Some(&id), None).map(Some)
+}
+
+fn mcp_root(data_dir: &Path, params: &Value) -> Result<PathBuf, String> {
+    let forge = forge_for(data_dir)?;
+    if let Some(ws) = non_empty_str(params, "workspace") {
+        return files::project_root(&forge, ws);
     }
-    projects.first().map(|p| PathBuf::from(&p.root))
+    Ok(selected_project(data_dir, &forge, None)?
+        .map(|p| PathBuf::from(p.root))
+        .unwrap_or_else(|| data_dir.to_owned()))
 }
 
 pub(crate) fn mcp_servers_route(data_dir: &Path, params: &Value) -> Result<String, String> {
-    let forge = forge_for(data_dir)?;
-    let root = match non_empty_str(params, "workspace") {
-        Some(ws) => canonical_or_self(Path::new(ws)),
-        None => default_project_root(data_dir, &forge)
-            .map(|p| canonical_or_self(&p))
-            .unwrap_or_else(|| data_dir.to_path_buf()),
-    };
+    let root = mcp_root(data_dir, params)?;
     let servers = forge_tools::list_servers_with_meta(&root, Some(data_dir))?;
     Ok(json!({"servers": servers}).to_string())
 }
@@ -153,7 +161,7 @@ fn find_saved_server(
     data_dir: &Path,
     params: &Value,
     name: &str,
-) -> Result<(Value, Option<PathBuf>), String> {
+) -> Result<Value, String> {
     if params
         .get("scope")
         .and_then(|v| v.as_str())
@@ -164,49 +172,28 @@ fn find_saved_server(
         let file = mcp_target_file(data_dir, params)?;
         let spec = read_saved_server(&file, name)
             .ok_or_else(|| format!("MCP server {name} 不存在于 {}", file.display()))?;
-        let parent = file.parent().map(Path::to_path_buf);
-        return Ok((spec, parent));
+        return Ok(spec);
     }
-    if let Some(ws) = non_empty_str(params, "workspace") {
-        let project_file = PathBuf::from(ws).join(".mcp.json");
+    if non_empty_str(params, "workspace").is_some() {
+        let project_file = mcp_root(data_dir, params)?.join(".mcp.json");
         if let Some(spec) = read_saved_server(&project_file, name) {
-            let parent = project_file.parent().map(Path::to_path_buf);
-            return Ok((spec, parent));
+            return Ok(spec);
         }
     }
     let global_file = data_dir.join("mcp.json");
     if let Some(spec) = read_saved_server(&global_file, name) {
-        return Ok((spec, None));
+        return Ok(spec);
     }
     Err(format!("未找到 MCP server {name} 的配置"))
-}
-
-fn probe_working_dir(data_dir: &Path, params: &Value, saved_parent: Option<PathBuf>) -> PathBuf {
-    if let Some(ws) = non_empty_str(params, "workspace") {
-        return canonical_or_self(Path::new(ws));
-    }
-    let scope_project = params.get("scope").and_then(|v| v.as_str()) == Some("project");
-    if scope_project {
-        if let Some(parent) = saved_parent {
-            return canonical_or_self(&parent);
-        }
-    }
-    if let Ok(forge) = forge_for(data_dir) {
-        if let Some(root) = default_project_root(data_dir, &forge) {
-            return canonical_or_self(&root);
-        }
-    }
-    data_dir.to_path_buf()
 }
 
 pub(crate) fn mcp_test_route(data_dir: &Path, params: &Value) -> Result<String, String> {
     let has_command = non_empty_str(params, "command").is_some();
     let saved_name = non_empty_str(params, "name");
-    let (command, args, env, saved_parent) = if !has_command {
+    let (command, args, env) = if !has_command {
         let name = saved_name.ok_or("缺少 MCP server name 或 command")?;
-        let (spec, parent) = find_saved_server(data_dir, params, name)?;
-        let (command, args, env) = spec_parts(&spec)?;
-        (command, args, env, parent)
+        let spec = find_saved_server(data_dir, params, name)?;
+        spec_parts(&spec)?
     } else {
         let command = non_empty_str(params, "command").unwrap_or("").to_string();
         let args: Vec<String> = params
@@ -228,33 +215,22 @@ pub(crate) fn mcp_test_route(data_dir: &Path, params: &Value) -> Result<String, 
         } else if let Some(env_name) = non_empty_str(params, "useSavedEnvFor")
             .or_else(|| non_empty_str(params, "preserveEnvFromName"))
         {
-            if let Ok((spec, _)) = find_saved_server(data_dir, params, env_name) {
+            if let Ok(spec) = find_saved_server(data_dir, params, env_name) {
                 if let Ok((_, _, saved_env)) = spec_parts(&spec) {
                     env = saved_env;
                 }
             }
         }
-        (command, args, env, None)
+        (command, args, env)
     };
-    let root = probe_working_dir(data_dir, params, saved_parent);
+    let root = mcp_root(data_dir, params)?;
     let result = forge_tools::probe_mcp_server(&command, &args, &env, &root)?;
     Ok(result.to_string())
 }
 
 pub(crate) fn context_index_stats_route(data_dir: &Path, params: &Value) -> Result<String, String> {
     let forge = forge_for(data_dir)?;
-    let projects = forge.projects.list().map_err(|e| e.to_string())?;
-    let selected = params
-        .get("projectId")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .and_then(|pid| projects.iter().find(|p| p.id.to_string() == pid))
-        .or_else(|| {
-            let pid = load_ui_settings(data_dir).project_id?;
-            projects.iter().find(move |p| p.id.to_string() == pid)
-        })
-        .or_else(|| projects.first());
+    let selected = selected_project(data_dir, &forge, non_empty_str(params, "projectId"))?;
     let Some(project) = selected else {
         return Ok(json!({
             "ok": true,
@@ -269,9 +245,7 @@ pub(crate) fn context_index_stats_route(data_dir: &Path, params: &Value) -> Resu
         })
         .to_string());
     };
-    let canonical_root =
-        fs::canonicalize(&project.root).unwrap_or_else(|_| PathBuf::from(&project.root));
-    let scope = canonical_root.to_string_lossy().into_owned();
+    let scope = &project.root;
     let mut purged_sources = 0usize;
     if params
         .get("purge")
@@ -280,13 +254,13 @@ pub(crate) fn context_index_stats_route(data_dir: &Path, params: &Value) -> Resu
     {
         let (s, _c) = forge
             .storage
-            .purge_context_sources(&scope, None, true)
+            .purge_context_sources(scope, None, true)
             .map_err(|e| e.to_string())?;
         purged_sources = s;
     }
     let stats = forge
         .storage
-        .context_stats(&scope)
+        .context_stats(scope)
         .map_err(|e| e.to_string())?;
     Ok(json!({
         "ok": true,

@@ -3,6 +3,7 @@ import { Icon } from "ui-native";
 import { CODE_PREVIEW_MARKDOWN, CODE_THEME_ROWS, codeThemeById, paletteSwatches, type CodeTheme } from "../../lib/codeThemes";
 import { THEME_OPTIONS } from "../../lib/settings";
 import type { AppState } from "../../store";
+import { projectPathLabel } from "../../ui/format";
 import { MarkdownText } from "../../ui/markdown";
 import { Btn, SegmentedChoice, Switch } from "../../ui/primitives";
 import { GroupSection, SettingRow, SettingsPage } from "./parts";
@@ -122,11 +123,11 @@ export function GeneralTab(props: { s: AppState }) {
       <GroupSection title="工作区" icon="folder-open">
         <SettingRow
           label="当前项目"
-          description={s.project() ? s.project()!.root : "尚未打开项目"}
+          description={s.project() ? projectPathLabel(s.project()!.root) : "尚未打开项目"}
         >
           <Btn
             variant="pill"
-            disabled={!s.project()}
+            disabled={!s.project() || s.projectOverview()?.phase === "unavailable"}
             onPress={() => void s.openPath(s.project()!.root)}
             testID="settings-general-open-project"
           >

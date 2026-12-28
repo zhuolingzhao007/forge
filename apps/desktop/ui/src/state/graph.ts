@@ -1,11 +1,13 @@
 import { signal } from "nsh";
-import { api } from "../api";
+import { api as desktopApi } from "../api";
+import type { QueryMetadata } from "../api/generated";
 import type { ProjectContext } from "./core";
 import type { CodeSymbol, GraphContextResponse, GraphImpactResponse } from "../types";
 
-export function createGraph(core: ProjectContext) {
+export function createGraph(core: ProjectContext, api = desktopApi) {
   const graphQuery = signal("");
   const graphResults = signal<CodeSymbol[]>([]);
+  const graphMetadata = signal<QueryMetadata | null>(null);
   const graphResultsTruncated = signal(false);
   const graphListBusy = signal(false);
   const graphContext = signal<GraphContextResponse | null>(null);
@@ -17,6 +19,7 @@ export function createGraph(core: ProjectContext) {
   let graphSearchSeq = 0;
   let graphContextSeq = 0;
   let graphImpactSeq = 0;
+  let loadedPublication: string | null = null;
 
   const graphWorkspace = () => core.project()?.root;
 
@@ -25,9 +28,10 @@ export function createGraph(core: ProjectContext) {
       clearTimeout(graphSearchTimer);
       graphSearchTimer = undefined;
     }
-    const root = graphWorkspace();
-    if (!root) {
+    const project = core.project();
+    if (!project) {
       graphResults.set([]);
+      graphMetadata.set(null);
       graphResultsTruncated.set(false);
       return;
     }
@@ -35,13 +39,16 @@ export function createGraph(core: ProjectContext) {
     graphListBusy.set(true);
     try {
       const res = await api("/graph/search", {
-        workspace: root,
+        workspace: project.root,
+        project_id: project.id,
         query: graphQuery().trim(),
         limit: 80,
       });
-      if (seq !== graphSearchSeq || graphWorkspace() !== root) return;
+      if (seq !== graphSearchSeq || graphWorkspace() !== project.root) return;
       graphResults.set(res.symbols || []);
+      graphMetadata.set(res.metadata);
       graphResultsTruncated.set(!!res.truncated);
+      return res;
     } catch (err) {
       if (seq === graphSearchSeq) core.setNotice("搜索符号失败: " + String(err));
     } finally {
@@ -51,6 +58,7 @@ export function createGraph(core: ProjectContext) {
 
   const setGraphQuery = (value: string) => {
     graphQuery.set(value);
+    graphSearchSeq += 1;
     if (graphSearchTimer !== undefined) clearTimeout(graphSearchTimer);
     graphSearchTimer = setTimeout(() => {
       graphSearchTimer = undefined;
@@ -60,15 +68,19 @@ export function createGraph(core: ProjectContext) {
 
   const runGraphImpact = async () => {
     const root = graphWorkspace();
-    const symbol = (graphContext()?.context.results || [])[0]?.symbol;
-    if (!root || !symbol) return;
+    const context = graphContext()?.context;
+    const symbol = context?.results[0]?.symbol;
+    if (!root || !context || !symbol) return;
     const contextSeq = graphContextSeq;
     const seq = ++graphImpactSeq;
     graphBusy.set(true);
     try {
       const res = await api("/graph/impact", {
         workspace: root,
+        project_id: core.project()?.id,
         symbol: symbol.name,
+        selection: symbol,
+        revision: context.metadata.graph_revision,
         depth: Number(graphDepth()) || 2,
       });
       if (contextSeq !== graphContextSeq || seq !== graphImpactSeq || graphWorkspace() !== root) return;
@@ -80,22 +92,26 @@ export function createGraph(core: ProjectContext) {
     }
   };
 
-  const selectGraphSymbol = async (name: string) => {
+  const selectGraphSymbol = async (symbol: CodeSymbol) => {
     const root = graphWorkspace();
-    const symbol = name.trim();
-    if (!root || !symbol) return;
+    if (!root) return;
     const seq = ++graphContextSeq;
     graphBusy.set(true);
+    graphContext.set(null);
     graphImpact.set(null);
     try {
       const res = await api("/graph/context", {
         workspace: root,
-        symbols: [symbol],
+        project_id: core.project()?.id,
+        symbols: [symbol.name],
+        selection: symbol,
+        revision: graphMetadata()?.graph_revision,
         depth: 1,
         max_tokens: 6000,
       });
       if (seq !== graphContextSeq || graphWorkspace() !== root) return;
       graphContext.set(res);
+      if (!res.context.results.length) core.setNotice("符号已变化，请重新搜索并选择定义");
     } catch (err) {
       if (seq === graphContextSeq) core.setNotice("查询代码图失败: " + String(err));
     } finally {
@@ -104,6 +120,20 @@ export function createGraph(core: ProjectContext) {
     if (seq === graphContextSeq && graphTab() === "impact" && graphContext()?.context.results?.[0]) {
       void runGraphImpact();
     }
+  };
+
+  // Related symbols carry names only. Resolve against the originating file
+  // before asking for a definition so overloaded methods stay distinguishable.
+  const selectRelatedSymbol = async (name: string) => {
+    const current = graphContext()?.context.results[0]?.symbol;
+    if (!current) return;
+    const seq = graphContextSeq;
+    graphQuery.set(name);
+    const result = await searchGraphSymbols();
+    if (!result || seq !== graphContextSeq) return;
+    const matches = result.symbols.filter((symbol) => symbol.name === name && symbol.path === current.path);
+    if (matches.length === 1 && !result.truncated) await selectGraphSymbol(matches[0]);
+    else core.setNotice("请按路径和行号选择定义");
   };
 
   const setGraphTab = (tab: "context" | "impact") => {
@@ -116,7 +146,7 @@ export function createGraph(core: ProjectContext) {
     if (graphTab() === "impact" && graphContext()?.context.results?.[0]) void runGraphImpact();
   };
 
-  const resetGraph = () => {
+  const clearGraphResults = () => {
     if (graphSearchTimer !== undefined) {
       clearTimeout(graphSearchTimer);
       graphSearchTimer = undefined;
@@ -124,8 +154,8 @@ export function createGraph(core: ProjectContext) {
     graphSearchSeq += 1;
     graphContextSeq += 1;
     graphImpactSeq += 1;
-    graphQuery.set("");
     graphResults.set([]);
+    graphMetadata.set(null);
     graphResultsTruncated.set(false);
     graphContext.set(null);
     graphImpact.set(null);
@@ -134,9 +164,24 @@ export function createGraph(core: ProjectContext) {
     graphListBusy.set(false);
   };
 
+  const resetGraph = () => {
+    loadedPublication = null;
+    graphQuery.set("");
+    clearGraphResults();
+  };
+
+  const loadGraphSymbols = async (publication: string | null) => {
+    if (loadedPublication !== publication) {
+      loadedPublication = publication;
+      clearGraphResults();
+    }
+    if (publication !== null) await searchGraphSymbols();
+  };
+
   return {
     graphQuery, graphResults, graphResultsTruncated, graphListBusy, graphContext, graphImpact, graphTab, graphDepth, graphBusy,
-    loadGraphSymbols: searchGraphSymbols, searchGraphSymbols, setGraphQuery, selectGraphSymbol, runGraphImpact,
+    graphMetadata, loadGraphSymbols, searchGraphSymbols, setGraphQuery, selectGraphSymbol,
+    selectRelatedSymbol, runGraphImpact,
     setGraphTab, setGraphDepth, resetGraph,
   };
 }

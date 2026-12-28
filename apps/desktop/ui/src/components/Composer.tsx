@@ -4,6 +4,7 @@ import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import { MAX_ATTACHMENT_BYTES } from "../state/attachments";
+import { fileMention, symbolMention } from "../state/mentions";
 import type { ChatAttachment } from "../types";
 import { PendingAttachmentTile } from "../ui/attachments";
 import { Btn, Chip, IconBtn } from "../ui/primitives";
@@ -140,16 +141,15 @@ export function Composer(props: {
 
   effect(() => {
     const ref = mentionRef();
-    const key = ref && s.project() !== null && !props.locked() ? ref.query : null;
+    const project = s.project();
+    const key = ref && project && !props.locked() ? JSON.stringify([project.id, project.root, ref.query]) : null;
     if (key === lastMentionKey) return;
-    lastMentionKey = key;
-    if (key !== null) {
-      const p = s.project();
-      if (p) s.searchMentions(p.root, key);
+    const timer = setTimeout(() => {
+      lastMentionKey = key;
+      if (key && project && ref) s.searchMentions(project, ref.query);
       else s.clearMentions();
-    } else {
-      s.clearMentions();
-    }
+    }, 0);
+    return () => clearTimeout(timer);
   });
 
   const slashRef = (): { start: number; end: number; query: string } | null => {
@@ -332,7 +332,7 @@ export function Composer(props: {
             <Scroll class="flex-col" style={{ maxHeight: 170 }}>
               <Each of={mentionResults().files.slice(0, 6)} key={(f) => "file:" + f.path}>
                 {(file) => (
-                  <Btn variant="item" onPress={() => insertMention(file().path)} testID={"mention-file-" + file().path}>
+                  <Btn variant="item" onPress={() => insertMention(fileMention(file().path))} testID={"mention-file-" + file().path}>
                     <Icon name="file" size={12} />
                     <Text class="font-mono text-[11.5px] text-foreground flex-1 truncate">{file().path}</Text>
                     <Text class="text-[10px] text-faint">文件</Text>
@@ -344,7 +344,7 @@ export function Composer(props: {
                 key={(sym) => "sym:" + sym.path + ":" + sym.line + ":" + sym.name}
               >
                 {(sym) => (
-                  <Btn variant="item" onPress={() => insertMention(sym().name)} testID={"mention-symbol-" + sym().name}>
+                  <Btn variant="item" onPress={() => insertMention(symbolMention(sym()))} testID={"mention-symbol-" + symbolMention(sym())}>
                     <Icon name="search" size={12} />
                     <Text class="font-mono text-[11.5px] text-foreground flex-1 truncate">{sym().name}</Text>
                     <Text class="font-mono text-[10px] text-faint truncate">

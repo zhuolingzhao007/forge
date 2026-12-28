@@ -1,5 +1,5 @@
 use forge_domain::now_millis;
-use forge_store::{ComponentRecord, IndexedFileRecord, Storage, SymbolRecord};
+use forge_store::{ComponentRecord, IndexUpdate, IndexedFileRecord, Storage, SymbolRecord};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -35,24 +35,24 @@ fn language_for(path: &Path) -> Option<&'static str> {
     })
 }
 
-fn walk(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    let mut paths = std::fs::read_dir(dir)?
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<std::io::Result<Vec<_>>>()?;
     paths.sort();
     for path in paths {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if path.is_dir() {
+        let meta = path.symlink_metadata()?;
+        if meta.is_dir() {
             if SKIP_DIRS.contains(&name) {
                 continue;
             }
-            walk(root, &path, out);
-        } else if let Ok(meta) = path.metadata() {
-            if meta.len() <= MAX_FILE_BYTES {
-                out.push(path);
-            }
+            walk(&path, out)?;
+        } else if meta.is_file() && meta.len() <= MAX_FILE_BYTES {
+            out.push(path);
         }
     }
-    let _ = root;
+    Ok(())
 }
 
 /// Extract cheap syntax-level symbols; replaceable later by tree-sitter/LSP providers.
@@ -120,38 +120,96 @@ pub fn extract_symbols(project_id: &str, rel: &str, lang: Option<&str>, text: &s
     out
 }
 
+pub fn discover_components(root: &Path) -> Vec<ComponentRecord> {
+    let Ok(root) = root.canonicalize() else {
+        return Vec::new();
+    };
+    let mut components = parse_cargo_components(&root);
+    components.extend(parse_npm_components(&root));
+    let mut seen = HashSet::new();
+    components.retain(|c| seen.insert((c.root.clone(), c.manifest.clone())));
+    components
+}
+
+fn manifest_text(path: &Path) -> Option<String> {
+    let metadata = path.symlink_metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
 fn parse_cargo_components(root: &Path) -> Vec<ComponentRecord> {
     let mut components = Vec::new();
     let mut members: Vec<String> = Vec::new();
-    if let Ok(text) = std::fs::read_to_string(root.join("Cargo.toml")) {
+    let mut excluded = HashSet::new();
+    if let Some(text) = manifest_text(&root.join("Cargo.toml")) {
         if let Ok(value) = toml::from_str::<toml::Value>(&text) {
-            if let Some(pkg) = value.get("package").and_then(|p| p.get("name")).and_then(|n| n.as_str()) {
+            if let Some(pkg) = value
+                .get("package")
+                .and_then(|p| p.get("name"))
+                .and_then(|n| n.as_str())
+            {
                 components.push(ComponentRecord {
-                    project_id: String::new(), id: pkg.to_string(), name: pkg.to_string(), root: ".".into(),
-                    language: Some("rust".into()), manifest: Some("Cargo.toml".into()),
+                    project_id: String::new(),
+                    id: pkg.to_string(),
+                    name: pkg.to_string(),
+                    root: ".".into(),
+                    language: Some("rust".into()),
+                    manifest: Some("Cargo.toml".into()),
                 });
             }
-            if let Some(ws) = value.get("workspace").and_then(|w| w.get("members")).and_then(|m| m.as_array()) {
+            if let Some(ws) = value
+                .get("workspace")
+                .and_then(|w| w.get("members"))
+                .and_then(|m| m.as_array())
+            {
                 for m in ws {
                     if let Some(s) = m.as_str() {
                         members.push(s.to_string());
                     }
                 }
             }
+            if let Some(exclude) = value
+                .get("workspace")
+                .and_then(|w| w.get("exclude"))
+                .and_then(|v| v.as_array())
+            {
+                for pattern in exclude.iter().filter_map(|v| v.as_str()) {
+                    excluded.extend(expand_member(root, pattern));
+                }
+            }
         }
     }
     for member in members {
         for dir in expand_member(root, &member) {
-            let manifest = dir.join("Cargo.toml");
-            let name = std::fs::read_to_string(&manifest)
+            if excluded.contains(&dir) {
+                continue;
+            }
+            let Some(text) = manifest_text(&dir.join("Cargo.toml")) else {
+                continue;
+            };
+            let name = toml::from_str::<toml::Value>(&text)
                 .ok()
-                .and_then(|t| toml::from_str::<toml::Value>(&t).ok())
-                .and_then(|v| v.get("package").and_then(|p| p.get("name")).and_then(|n| n.as_str()).map(|s| s.to_string()))
+                .and_then(|v| {
+                    v.get("package")
+                        .and_then(|p| p.get("name"))
+                        .and_then(|n| n.as_str())
+                        .map(|s| s.to_string())
+                })
                 .unwrap_or_else(|| dir.file_name().unwrap_or_default().to_string_lossy().into_owned());
-            let rel = dir.strip_prefix(root).unwrap_or(&dir).to_string_lossy().replace('\\', "/");
+            let rel = dir
+                .strip_prefix(root)
+                .unwrap_or(&dir)
+                .to_string_lossy()
+                .replace('\\', "/");
             components.push(ComponentRecord {
-                project_id: String::new(), id: name.clone(), name, root: if rel.is_empty() { ".".into() } else { rel },
-                language: Some("rust".into()), manifest: Some("Cargo.toml".into()),
+                project_id: String::new(),
+                id: name.clone(),
+                name,
+                root: if rel.is_empty() { ".".into() } else { rel },
+                language: Some("rust".into()),
+                manifest: Some("Cargo.toml".into()),
             });
         }
     }
@@ -159,19 +217,32 @@ fn parse_cargo_components(root: &Path) -> Vec<ComponentRecord> {
 }
 
 fn expand_member(root: &Path, member: &str) -> Vec<PathBuf> {
-    if !member.contains('*') {
-        let p = root.join(member);
-        return if p.is_dir() { vec![p] } else { Vec::new() };
-    }
-    let prefix = member.split('*').next().unwrap_or("").trim_end_matches('/');
-    let base = root.join(prefix);
-    let mut dirs = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&base) {
-        for entry in entries.flatten() {
-            if entry.path().is_dir() {
-                dirs.push(entry.path());
+    let mut dirs = vec![root.to_owned()];
+    for component in Path::new(member).components() {
+        use std::path::Component;
+        let part = match component {
+            Component::CurDir => continue,
+            Component::Normal(part) => part,
+            _ => return Vec::new(),
+        };
+        let mut next = Vec::new();
+        for dir in dirs {
+            if part == "*" {
+                if let Ok(entries) = std::fs::read_dir(dir) {
+                    for entry in entries.flatten() {
+                        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                            next.push(entry.path());
+                        }
+                    }
+                }
+            } else {
+                let path = dir.join(part);
+                if path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+                    next.push(path);
+                }
             }
         }
+        dirs = next;
     }
     dirs.sort();
     dirs
@@ -179,29 +250,57 @@ fn expand_member(root: &Path, member: &str) -> Vec<PathBuf> {
 
 fn parse_npm_components(root: &Path) -> Vec<ComponentRecord> {
     let mut components = Vec::new();
-    let Ok(text) = std::fs::read_to_string(root.join("package.json")) else { return components };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else { return components };
+    let Some(text) = manifest_text(&root.join("package.json")) else {
+        return components;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return components;
+    };
     if let Some(name) = value.get("name").and_then(|n| n.as_str()) {
         components.push(ComponentRecord {
-            project_id: String::new(), id: name.to_string(), name: name.to_string(), root: ".".into(),
-            language: Some("typescript".into()), manifest: Some("package.json".into()),
+            project_id: String::new(),
+            id: name.to_string(),
+            name: name.to_string(),
+            root: ".".into(),
+            language: Some("typescript".into()),
+            manifest: Some("package.json".into()),
         });
     }
     let ws = value.get("workspaces");
     let patterns: Vec<String> = match ws {
-        Some(serde_json::Value::Array(arr)) => arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect(),
-        Some(serde_json::Value::Object(obj)) => obj.get("packages").and_then(|p| p.as_array()).map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect()).unwrap_or_default(),
+        Some(serde_json::Value::Array(arr)) => arr
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+            .collect(),
+        Some(serde_json::Value::Object(obj)) => obj
+            .get("packages")
+            .and_then(|p| p.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default(),
         _ => Vec::new(),
     };
     for pattern in patterns {
         for dir in expand_member(root, &pattern) {
-            if let Ok(pkg) = std::fs::read_to_string(dir.join("package.json")) {
+            if let Some(pkg) = manifest_text(&dir.join("package.json")) {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(&pkg) {
                     if let Some(name) = v.get("name").and_then(|n| n.as_str()) {
-                        let rel = dir.strip_prefix(root).unwrap_or(&dir).to_string_lossy().replace('\\', "/");
+                        let rel = dir
+                            .strip_prefix(root)
+                            .unwrap_or(&dir)
+                            .to_string_lossy()
+                            .replace('\\', "/");
+                        let rel = if rel.is_empty() { ".".into() } else { rel };
                         components.push(ComponentRecord {
-                            project_id: String::new(), id: name.to_string(), name: name.to_string(), root: rel,
-                            language: Some("typescript".into()), manifest: Some("package.json".into()),
+                            project_id: String::new(),
+                            id: name.to_string(),
+                            name: name.to_string(),
+                            root: rel,
+                            language: Some("typescript".into()),
+                            manifest: Some("package.json".into()),
                         });
                     }
                 }
@@ -232,21 +331,33 @@ fn component_for(rel: &str, components: &[ComponentRecord]) -> Option<String> {
 /// Incremental scan: only files whose blake3 hash changed are re-indexed (symbols replaced per path).
 pub fn index_project(root: &Path, project_id: &str, storage: &Storage) -> Result<IndexReport, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let root_str = root.to_str().ok_or("project path is not valid UTF-8")?;
+    let (generation, published) = storage
+        .index_checkpoint(project_id, root_str)
+        .map_err(|e| e.to_string())?;
     let mut files = Vec::new();
-    walk(&root, &root, &mut files);
-    let existing: HashMap<String, IndexedFileRecord> = storage
+    walk(&root, &mut files).map_err(|e| e.to_string())?;
+    let mut existing: HashMap<String, IndexedFileRecord> = storage
         .list_indexed_files(project_id)
         .map_err(|e| e.to_string())?
         .into_iter()
         .map(|f| (f.relative_path.clone(), f))
         .collect();
 
-    let mut components = parse_cargo_components(&root);
-    components.extend(parse_npm_components(&root));
+    let mut components = discover_components(&root);
     if components.is_empty() {
-        let name = root.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let name = root
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         components.push(ComponentRecord {
-            project_id: String::new(), id: name.clone(), name, root: ".".into(), language: None, manifest: None,
+            project_id: String::new(),
+            id: name.clone(),
+            name,
+            root: ".".into(),
+            language: None,
+            manifest: None,
         });
     }
     let mut seen_ids = HashSet::new();
@@ -254,59 +365,121 @@ pub fn index_project(root: &Path, project_id: &str, storage: &Storage) -> Result
     for c in &mut components {
         c.project_id = project_id.to_string();
     }
-    storage.replace_components(project_id, &components).map_err(|e| e.to_string())?;
-
-    let mut report = IndexReport { generation: storage.index_generation(project_id).map_err(|e| e.to_string())? + 1, components: components.len(), ..Default::default() };
+    let mut report = IndexReport {
+        generation: generation + 1,
+        components: components.len(),
+        ..Default::default()
+    };
     let mut fingerprint = blake3::Hasher::new();
-    let mut seen_paths: HashSet<String> = HashSet::new();
+    let mut changed = Vec::new();
     for path in files {
-        let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
-        seen_paths.insert(rel.clone());
-        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let rel = path
+            .strip_prefix(&root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let bytes = std::fs::read(&path).map_err(|e| format!("{rel}: {e}"))?;
         let hash = blake3::hash(&bytes).to_hex().to_string();
         report.files_scanned += 1;
         fingerprint.update(rel.as_bytes());
         fingerprint.update(hash.as_bytes());
-        if existing.get(&rel).map(|f| f.content_hash == hash).unwrap_or(false) {
+        let component = component_for(&rel, &components);
+        let old = existing.remove(&rel);
+        if published && old.is_some_and(|f| f.content_hash == hash && f.component_id == component) {
             report.files_unchanged += 1;
             continue;
         }
         let lang = language_for(&path);
-        let component = component_for(&rel, &components);
-        storage
-            .upsert_indexed_file(&IndexedFileRecord {
-                project_id: project_id.to_string(),
-                relative_path: rel.clone(),
-                content_hash: hash,
-                size_bytes: bytes.len() as i64,
-                language: lang.map(|s| s.to_string()),
-                component_id: component,
-                indexed_at: now_millis(),
-            })
-            .map_err(|e| e.to_string())?;
-        if let Ok(text) = std::str::from_utf8(&bytes) {
-            let symbols = extract_symbols(project_id, &rel, lang, text);
-            report.symbols += symbols.len();
-            storage.replace_symbols_for_path(project_id, &rel, &symbols).map_err(|e| e.to_string())?;
-        } else {
-            storage.replace_symbols_for_path(project_id, &rel, &[]).map_err(|e| e.to_string())?;
-        }
+        let symbols = std::str::from_utf8(&bytes)
+            .map(|text| extract_symbols(project_id, &rel, lang, text))
+            .unwrap_or_default();
+        report.symbols += symbols.len();
+        let file = IndexedFileRecord {
+            project_id: project_id.to_string(),
+            relative_path: rel,
+            content_hash: hash,
+            size_bytes: bytes.len() as i64,
+            language: lang.map(|s| s.to_string()),
+            component_id: component,
+            indexed_at: now_millis(),
+        };
+        changed.push((file, symbols));
         report.files_indexed += 1;
     }
-    for old in existing.keys() {
-        if !seen_paths.contains(old) {
-            storage.remove_indexed_file(project_id, old).map_err(|e| e.to_string())?;
-        }
-    }
-    let fp = fingerprint.finalize().to_hex().to_string();
-    storage.set_index_meta(project_id, &root.to_string_lossy(), report.generation, &fp).map_err(|e| e.to_string())?;
-    report.fingerprint = fp;
+    report.fingerprint = fingerprint.finalize().to_hex().to_string();
+    storage
+        .publish_index(&IndexUpdate {
+            project_id: project_id.into(),
+            root: root_str.into(),
+            base_generation: generation,
+            components,
+            changed,
+            removed: existing.into_keys().collect(),
+            fingerprint: report.fingerprint.clone(),
+        })
+        .map_err(|e| e.to_string())?;
     Ok(report)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn discovery_and_legacy_index_stay_inside_workspace() {
+        use std::fs;
+        use std::os::unix::fs::symlink;
+
+        let base = std::env::temp_dir().join(format!("forge-members-{}", uuid::Uuid::new_v4()));
+        let root = base.join("ws");
+        for dir in [
+            "crates/included",
+            "crates/excluded",
+            "modules/site",
+            "modules/linked",
+            "../outside",
+        ] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers=['crates/*','../outside']\nexclude=['crates/excluded']",
+        )
+        .unwrap();
+        for name in ["included", "excluded"] {
+            fs::write(
+                root.join(format!("crates/{name}/Cargo.toml")),
+                format!("[package]\nname='{name}'"),
+            )
+            .unwrap();
+        }
+        fs::write(base.join("outside/Cargo.toml"), "[package]\nname='outside'").unwrap();
+        fs::write(base.join("outside/leak.rs"), "fn outside() {}").unwrap();
+        fs::write(base.join("outside/package.json"), r#"{"name":"outside"}"#).unwrap();
+        fs::write(
+            root.join("package.json"),
+            r#"{"workspaces":["modules/*","../outside"]}"#,
+        )
+        .unwrap();
+        fs::write(root.join("modules/site/package.json"), r#"{"name":"site"}"#).unwrap();
+        symlink(base.join("outside"), root.join("crates/link")).unwrap();
+        symlink(
+            base.join("outside/package.json"),
+            root.join("modules/linked/package.json"),
+        )
+        .unwrap();
+        symlink(&root, root.join("loop")).unwrap();
+        let components = discover_components(&root);
+        assert_eq!(
+            components.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            ["included", "site"]
+        );
+        let storage = Storage::open_in_memory().unwrap();
+        index_project(&root, "p", &storage).unwrap();
+        assert!(storage.search_symbols("p", "outside", 10).unwrap().is_empty());
+        fs::remove_dir_all(base).unwrap();
+    }
 
     #[test]
     fn incremental_index_updates_only_changed_file_and_symbols() {
@@ -321,12 +494,21 @@ mod tests {
         let symbols = storage.search_symbols("p1", "hello", 10).unwrap();
         assert_eq!(symbols.len(), 1);
         assert_eq!(symbols[0].kind, "function");
+        storage.replace_symbols_for_path("p1", "src/lib.rs", &[]).unwrap();
+        let repaired = index_project(&root, "p1", &storage).unwrap();
+        assert_eq!(repaired.files_indexed, 2);
+        assert_eq!(storage.search_symbols("p1", "hello", 10).unwrap().len(), 1);
         std::fs::write(root.join("src/lib.rs"), "pub fn hello() {}\npub fn added() {}\n").unwrap();
         let second = index_project(&root, "p1", &storage).unwrap();
         assert_eq!(second.files_indexed, 1);
         assert_eq!(second.files_unchanged, 1);
         assert_eq!(storage.search_symbols("p1", "added", 10).unwrap().len(), 1);
         assert_eq!(storage.search_symbols("p1", "Thing", 10).unwrap().len(), 0);
+        std::fs::remove_file(root.join("src/lib.rs")).unwrap();
+        let third = index_project(&root, "p1", &storage).unwrap();
+        assert_eq!(third.files_indexed, 0);
+        assert_eq!(storage.list_indexed_files("p1").unwrap().len(), 1);
+        assert!(storage.search_symbols("p1", "hello", 10).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -912,17 +912,21 @@ fn api_advise_and_list_and_bad_project() {
     assert!(err.contains("project not found"));
 }
 
-#[test]
-fn api_create_detail_start_events_cancel_archive() {
-    let forge = test_forge();
+fn register_test_project(forge: &Forge) {
     let project = forge_domain::Project {
         id: forge_domain::ProjectId::from("proj-1"),
         name: "demo".into(),
-        root: "/tmp/demo".into(),
+        root: std::env::temp_dir().canonicalize().unwrap().to_string_lossy().into_owned(),
         created_at: 1,
         updated_at: 1,
     };
-    forge.storage.upsert_project(&project).unwrap();
+    forge.storage.register_project(&project, None).unwrap();
+}
+
+#[test]
+fn api_create_detail_start_events_cancel_archive() {
+    let forge = test_forge();
+    register_test_project(&forge);
     let created = api::dispatch(
         &forge,
         "/mission/create",
@@ -1441,14 +1445,7 @@ fn w2_budget_limits_dispatch() {
 #[test]
 fn w2_api_add_tasks_and_attempt_flow() {
     let forge = test_forge();
-    let project = forge_domain::Project {
-        id: forge_domain::ProjectId::from("proj-1"),
-        name: "demo".into(),
-        root: "/tmp/demo".into(),
-        created_at: 1,
-        updated_at: 1,
-    };
-    forge.storage.upsert_project(&project).unwrap();
+    register_test_project(&forge);
     let created = api::dispatch(
         &forge,
         "/mission/create",

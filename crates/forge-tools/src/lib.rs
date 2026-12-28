@@ -54,8 +54,7 @@ pub fn session_tool_names(context_mode: bool) -> Vec<String> {
 }
 
 /// Lean role-scoped toolset for Mission / Team coding workers.
-/// Cuts schema wire size from ~17 KB (32 tools) to ~4.5 KB (~8 core tools),
-/// omitting planner/chat/unconfigured tools (`submit_plan`, `ask_user`, `screenshot`,
+/// Omits planner/chat/unconfigured tools (`submit_plan`, `ask_user`, `screenshot`,
 /// `web_search`, unused `mcp_*`, unwired `team_*`, and overlapping read variants).
 pub fn worker_tool_names(has_mcp: bool, has_memory: bool) -> Vec<String> {
     let mut names: Vec<String> = vec![
@@ -67,6 +66,9 @@ pub fn worker_tool_names(has_mcp: bool, has_memory: bool) -> Vec<String> {
         "list_files",
         "run_command",
         "get_file_outline",
+        "codegraph_context",
+        "codegraph_impact",
+        "engineering_context",
     ]
     .into_iter()
     .map(String::from)
@@ -93,6 +95,9 @@ pub fn readonly_mission_tool_names() -> Vec<String> {
         "list_files",
         "get_file_outline",
         "read_symbols",
+        "codegraph_context",
+        "codegraph_impact",
+        "engineering_context",
     ]
     .into_iter()
     .map(String::from)
@@ -183,7 +188,7 @@ const SKIP_EXTENSIONS: &[&str] = &[
     "woff", "woff2", "eot", "sqlite", "db",
 ];
 
-fn is_skipped_file(name: &str) -> bool {
+pub fn is_skipped_file(name: &str) -> bool {
     if name == ".DS_Store" || name.starts_with("._") {
         return true;
     }
@@ -573,6 +578,8 @@ struct RunCommandArgs {
 #[derive(Deserialize)]
 struct CodegraphContextArgs {
     symbol: String,
+    path: Option<String>,
+    line: Option<u32>,
     #[serde(default)]
     depth: Option<usize>,
     #[serde(default)]
@@ -583,6 +590,8 @@ struct CodegraphContextArgs {
 #[derive(Deserialize)]
 struct CodegraphImpactArgs {
     symbol: String,
+    path: Option<String>,
+    line: Option<u32>,
     #[serde(default)]
     depth: Option<usize>,
 }

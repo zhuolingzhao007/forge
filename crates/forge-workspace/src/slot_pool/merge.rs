@@ -39,6 +39,17 @@ impl MergeWorkspace {
         check_owner: impl Fn() -> Result<(), String>,
         accept: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, ForgeError> {
+        self.apply_with_progress(merge, check_owner, accept, |_| {})
+    }
+
+    /// Report installed paths even if ownership changes or a later file conflicts.
+    pub fn apply_with_progress<T>(
+        &self,
+        merge: &MissionMerge,
+        check_owner: impl Fn() -> Result<(), String>,
+        accept: impl FnOnce() -> Result<T, String>,
+        installed: impl FnMut(&str),
+    ) -> Result<T, ForgeError> {
         let root = &merge.workspace.root;
         let project = self
             .objects
@@ -58,6 +69,7 @@ impl MergeWorkspace {
             source,
             || check_owner().map_err(ForgeError::Other),
             true,
+            installed,
         )?;
         accept().map_err(ForgeError::Other)
     }
@@ -149,6 +161,7 @@ pub(super) fn install(
     source: impl Fn(MergeVersion, &Path) -> PathBuf,
     check_owner: impl Fn() -> Result<(), ForgeError>,
     replay: bool,
+    mut installed: impl FnMut(&str),
 ) -> Result<usize, ForgeError> {
     let mut targets = HashSet::new();
     let mut pending = Vec::new();
@@ -162,6 +175,7 @@ pub(super) fn install(
         }
         let actual = current(merge, &rel)?;
         if replay && actual == file.after {
+            installed(&file.path);
             continue;
         }
         if actual != file.before {
@@ -230,9 +244,11 @@ pub(super) fn install(
                 if file.before.is_none() {
                     // A create must fail if another program just created the same path.
                     fs::hard_link(&staged, &dst)?;
+                    installed(&file.path);
                     fs::remove_file(&staged)?;
                 } else {
                     fs::rename(&staged, &dst)?;
+                    installed(&file.path);
                 }
                 Ok(())
             };
@@ -243,6 +259,7 @@ pub(super) fn install(
         } else if file.before.is_some() {
             check_target()?;
             fs::remove_file(&dst)?;
+            installed(&file.path);
         } else {
             continue;
         }

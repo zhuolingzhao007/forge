@@ -92,6 +92,21 @@ test_paths = ["app/unrelated.test.ts"]
         assert_eq!(hit.source, TestImpactSource::CodeGraph);
         assert!(!cg.selected.iter().any(|s| s.target.id == "unrelated"));
 
+        let graph = Arc::new(forge_codegraph::IndexedCodeGraphProvider::new(root2.clone(), root2.join(".forge")));
+        graph.refresh(false, |_| true).unwrap();
+        let engine = VerificationEngine::new(None).with_codegraph(graph.clone());
+        let changed = ["app/src/orders.ts".into()];
+        let plan = engine.plan(&root2, VerificationLevel::L2, &changed).unwrap();
+        assert_eq!(plan.checks.len(), 1);
+        assert_eq!(plan.checks[0].id, "test-target:cg-target");
+        assert!(plan.rationale.iter().any(|s| s.contains("codegraph references")));
+        let mixed = [changed[0].clone(), "deleted.rs".into()];
+        assert!(plan_action_graph(&engine, &root2, VerificationLevel::L2, &mixed, None).unwrap().test_impact.expand_all);
+        graph.invalidate(&changed);
+        let stale = plan_action_graph(&engine, &root2, VerificationLevel::L2, &changed, None).unwrap();
+        assert!(stale.test_impact.expand_all);
+        assert_eq!(stale.test_impact.selected.len(), 2);
+
         // unknown changed path expands to all declared targets
         let expanded = plan_test_impact(&root2, &["docs/readme.md".into()]).unwrap();
         assert!(expanded.expand_all);

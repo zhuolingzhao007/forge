@@ -157,15 +157,8 @@ impl Execution {
     ) -> Result<(), String> {
         let svc = &self.svc;
         let state = svc.state(&mission_id)?;
-        let projects = forge.storage.list_projects().map_err(|e| e.to_string())?;
-        let project = projects
-            .into_iter()
-            .find(|p| p.id.as_str() == state.project_id)
-            .ok_or_else(|| format!("project not found: {}", state.project_id))?;
+        let project = forge.projects.project_for_workspace(&state.project_id).map_err(|e| e.to_string())?;
         let workspace = PathBuf::from(&project.root);
-        if !workspace.is_dir() {
-            return Err(format!("workspace not found: {}", workspace.display()));
-        }
         let trace_id = format!("planner:{}", stage_id);
         // Zero-Planner fast path: when an initial focused objective explicitly names 1..=2
         // existing repo files (no decomposition cues), synthesize T1 deterministically in <1ms.
@@ -212,9 +205,11 @@ impl Execution {
         );
         let session_id = format!("mission-plan-{}-{}", mission_id, stage_id);
         let profile = self.hooks.resolve_execution(&forge, &state, None);
+        let graph = forge.workspace_graph(&project).map_err(|e| e.to_string())?;
         let gateway = Arc::new(
             ToolGateway::new(&workspace, WritePolicy::Deny)
                 .map_err(|e| e.to_string())?
+                .with_codegraph(graph.clone())
                 .with_sandbox_tier(profile.sandbox_tier)
                 .with_mcp_dir(forge.data_dir.clone())
                 .with_storage(forge.storage.clone(), None),
@@ -225,7 +220,9 @@ impl Execution {
             .map_err(|e| e.to_string())?;
 
         let result: Result<(), String> = async {
-            let context = self.hooks.workspace_context(&workspace, &state);
+            let context = crate::context::mission_context(&forge, &state.project_id, &session_id,
+                state.pending_followup.as_deref().unwrap_or(&state.objective),
+                self.hooks.workspace_context(&workspace, &state), vec![], &workspace, graph.as_ref());
             let system_prompt = format!(
                 "You are the Forge Mission planner. Analyze the goal and workspace (read-only tools only) and produce a maximally parallel task DAG. Reply with ONLY a JSON object, no prose, no markdown fences:\n\
                  {{\"tasks\":[{{\"id\":\"T1\",\"objective\":\"...\",\"dependsOn\":[],\"writeScope\":[\"src/**\"],\"readScope\":[],\"risk\":\"low\",\"verifyLevel\":2}}]}}\n\
@@ -279,7 +276,7 @@ impl Execution {
 
             let spec = SessionSpec {
                 session_id: session_id.clone(),
-                workspace_id: "workspace-local".into(),
+                workspace_id: state.project_id.clone(),
                 cwd: workspace.to_string_lossy().into_owned(),
                 system_prompt,
                 model: profile.model,

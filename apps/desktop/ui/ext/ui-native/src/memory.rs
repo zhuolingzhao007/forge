@@ -140,8 +140,7 @@ pub(crate) fn knowledge_list(data_dir: &Path, params: &Value) -> Result<String, 
 
     let mut instructions: Vec<Value> = Vec::new();
     if let Some(pid) = project_id {
-        if let Ok(projects) = forge.projects.list() {
-            if let Some(project) = projects.iter().find(|p| p.id.as_str() == pid) {
+        if let Ok(project) = forge.projects.project_for_workspace(pid) {
                 let root = std::path::PathBuf::from(&project.root);
                 if root.is_dir() {
                     instructions = crate::handlers::workspace_instruction_files(&root)
@@ -160,7 +159,6 @@ pub(crate) fn knowledge_list(data_dir: &Path, params: &Value) -> Result<String, 
                         })
                         .collect();
                 }
-            }
         }
     }
 
@@ -212,6 +210,9 @@ pub(crate) fn knowledge_add(data_dir: &Path, params: &Value) -> Result<String, S
     let kind = param_str(params, "kind").unwrap_or("fact");
     let project_id = param_str(params, "project_id");
     let forge = forge_for(data_dir)?;
+    if let Some(id) = project_id {
+        forge.projects.project_for_workspace(id).map_err(|e| e.to_string())?;
+    }
     let item = forge
         .knowledge()
         .add_knowledge(project_id, kind, title, content, Some("ui"))

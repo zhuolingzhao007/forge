@@ -7,7 +7,9 @@ license.workspace = true
 [dependencies]
 forge-application = { path = "../forge-application" }
 forge-codegraph = { path = "../forge-codegraph" }
+forge-context = { path = "../forge-context" }
 forge-domain = { path = "../forge-domain" }
+forge-knowledge = { path = "../forge-knowledge" }
 forge-mission = { path = "../forge-mission" }
 forge-observability = { path = "../forge-observability" }
 forge-protocol = { path = "../forge-protocol" }

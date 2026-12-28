@@ -4,6 +4,7 @@ import { Input } from "nsh/base";
 import { Icon } from "ui-native";
 import type { StoreCore } from "../state/core";
 import type { CodeSymbol } from "../types";
+import { graphFreshnessLabel } from "../ui/format";
 import { NoticeBar, PageContent, PageHeader, PageView } from "../ui/page";
 import { Btn, Chip, inputClass } from "../ui/primitives";
 import { SymbolDetail, type GraphPanelState } from "./graph/SymbolDetail";
@@ -47,7 +48,7 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
             <View class="flex-row items-center gap-2">
               <Text class="text-[11px] text-faint flex-1 truncate">
                 {s.graphListBusy()
-                  ? "正在扫描项目符号…"
+                  ? "正在查询项目符号…"
                   : s.project() === null
                     ? "未选择项目"
                     : `共 ${s.graphResults().length}${s.graphResultsTruncated() ? "+" : ""} 个符号`}
@@ -62,6 +63,14 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
                 <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>搜索</Text>
               </Btn>
             </View>
+            <If when={!!s.graphMetadata()}>
+              <Text class="text-[11px] text-muted-foreground truncate">
+                {s.graphMetadata()?.providers.join(" · ")} · 版本 {s.graphMetadata()?.graph_revision} · {graphFreshnessLabel(s.graphMetadata()?.freshness)}
+              </Text>
+              <If when={!!s.graphMetadata()?.incomplete_reasons.length}>
+                <Text class="text-[11px] text-warning">{s.graphMetadata()?.incomplete_reasons.join("，")}</Text>
+              </If>
+            </If>
           </View>
 
           <Scroll class="flex-1" style={{ minHeight: 0 }}>
@@ -84,9 +93,9 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
                       (isSelected(sym()) ? "bg-accent-weak" : "hover:bg-surface-2")
                     }
                     role="button"
-                    accessibilityLabel={`查看符号 ${sym().name}`}
-                    onPress={() => void s.selectGraphSymbol(sym().name)}
-                    testID={"graph-symbol-" + sym().name + "-" + sym().line}
+                    accessibilityLabel={"查看符号 " + sym().name + " " + sym().path + ":" + sym().line}
+                    onPress={() => void s.selectGraphSymbol(sym())}
+                    testID={"graph-symbol-" + sym().path + "-" + sym().name + "-" + sym().line}
                   >
                     <View class="flex-row items-center gap-1.5" style={{ minWidth: 0 }}>
                       <Chip label={sym().kind} />

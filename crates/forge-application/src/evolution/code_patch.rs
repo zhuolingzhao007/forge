@@ -214,6 +214,7 @@ pub fn find_forge_repo_root(
     if let Ok(storage) = forge_store::Storage::open(data_dir.join("forge.db")) {
         if let Ok(projects) = storage.list_projects() {
             for proj in projects {
+                let Ok(proj) = storage.project_for_workspace(proj.id.as_str()) else { continue };
                 if Path::new(&proj.root)
                     .join("crates/forge-application")
                     .is_dir()
@@ -429,28 +430,7 @@ impl EvolutionService {
             }
         }
 
-        let now = now_millis();
-        let project = match self
-            .storage
-            .find_project_by_root(&repo_root.to_string_lossy())?
-        {
-            Some(p) => p,
-            None => {
-                let p = Project {
-                    id: forge_domain::ProjectId::new(),
-                    name: repo_root
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("forge")
-                        .to_string(),
-                    root: repo_root.to_string_lossy().into_owned(),
-                    created_at: now,
-                    updated_at: now,
-                };
-                self.storage.upsert_project(&p)?;
-                p
-            }
-        };
+        let project = crate::ProjectService::new(self.storage.clone()).open_project(&repo_root)?;
         let store = ObjectStore::new(&self.data_dir, self.storage.clone());
         let snapshot =
             store.capture_snapshot(&project.id, &repo_root, &CaptureOptions::default())?;

@@ -292,7 +292,7 @@ describe("Settings MCP and context sections", () => {
 
     await app.press("id:context-purge-index");
     await app.press("id:context-purge-confirm");
-    await app.waitUntil(() => purged && textIncludes(app, "当前项目索引"));
+    await app.waitUntil(() => purged && textIncludes(app, "当前项目的 Context Mode 索引"));
     await app.waitUntil(() => !app.shows("id:context-purge-confirm"));
   });
 });

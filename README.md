@@ -22,7 +22,7 @@ On macOS, install [stable Rust](https://rustup.rs/), [Node.js 24](https://nodejs
 curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.10.1 sh
 ```
 
-If you already use Forge, close older instances before opening the same data directory. [Migration 0034](migrations/0034_mission_leases.sql) marks previously running Missions for recovery. [Migration 0035](migrations/0035_mission_merges.sql) adds a journal for pending workspace merges.
+Close older instances before reopening the same data directory. Forge upgrades the database on startup. [0034](migrations/0034_mission_leases.sql) marks running Missions for recovery, [0035](migrations/0035_mission_merges.sql) journals pending merges and [0036](migrations/0036_project_workspaces.sql) adds workspace identity and index publication tracking. Forge records the identity of an existing project on its first successful directory check.
 
 ```sh
 git clone https://github.com/zhuolingzhao007/forge.git
@@ -58,7 +58,7 @@ nsh check
 nsh test
 ```
 
-`nsh test` covers the Rust bridge, TypeScript units and headless UI. Live model tests are opt-in. See the [desktop test guide](apps/desktop/ui/README.md) and [CI workflow](.github/workflows/ci.yml).
+`nsh test` covers the Rust bridge, TypeScript units and headless UI. Live model tests are opt-in. See the [offline project checks](apps/desktop/ui/README.md#offline-project-checks) and [CI workflow](.github/workflows/ci.yml).
 
 </details>
 
@@ -71,6 +71,20 @@ nsh test
 | **工程** · Engineering | Explore callers in **代码图**, run project checks in **验证** and inspect changes in **Git**. |
 | **设置** · Settings | Add skills and stdio MCP servers, inspect project memory, or enable Context Mode under **上下文与索引** to search large tool outputs locally. |
 
+### Project initialization
+
+Open a folder, select a recent project or return to an earlier chat. Forge checks the workspace, reads project rules and starts indexing locally. You can send the first message while it works. Click the project name below the message box and choose **项目初始化**, or use the card in a new chat. For an empty folder, **描述要创建的项目** starts a draft.
+
+| Goal | In the app |
+| --- | --- |
+| Recover a moved project | Choose **重新定位** and select the original directory. If another repository occupies the old path, confirm **作为新项目打开** to give it separate history and knowledge. |
+| Check a module | Select a directory in **项目结构**. **开发环境** shows commands, sources, working directories and missing tools. **可执行** means the program is available. Run checks in **验证** to see results. |
+| Find a definition | **代码图** shows coverage, skipped files and the published revision. Pause, resume or rebuild there. Choose a definition by path and line in search or with `@`. The built-in graph updates changed files and infers references from source text. |
+| Inspect task context | **设置 → 项目记忆 → 最近一次上下文注入** lists items included or dropped under the context budget. Mission workers query and verify their own workspace. Incomplete change mappings expand verification to all declared test targets. |
+| Use an external graph | Put `@colbymchenry/codegraph` CLI 1.6.7 on `PATH` and choose **代码图 → 外部 CodeGraph**. Choose **初始化** to create `.codegraph/` in this folder. Forge syncs an existing local index and falls back to the built-in graph when unavailable. |
+
+Choose **项目结构 → AI 解读** to request an architecture review. This sends the overview, rule previews, README excerpts and symbol locations to your selected model. Edit the draft, then choose **存入项目知识** for later tasks or preview an append to `AGENTS.md`. Edit `.agent/project.toml` in **开发环境**. Both file edits require a diff preview and **确认写入**. If the file changes, preview it again.
+
 ### Resuming an interrupted merge
 
 Before copying changes from a slot, Forge saves the verified files and records their original and target versions. After an interruption, L0 and L1 Missions wait for **继续**. L2 and higher resume automatically when the journal is available. Forge skips files that already match the target and applies only the remaining changes.
@@ -79,7 +93,9 @@ If a file matches neither version, the Mission pauses. Save your edits elsewhere
 
 ### Data and model access
 
-Forge stores history and run state in `~/.forge/forge.db`. Provider settings live in `~/.forge/pi/models.json` and credentials in `~/.forge/pi/auth.json`. Set `FORGE_DATA_DIR` before launch to use another directory. Model requests send the prompt and relevant context, which can include source code and tool output, to the provider you select.
+The default data directory is `~/.forge/`. It contains history and run state in `forge.db`, provider settings in `pi/models.json` and credentials in `pi/auth.json`. Each `projects/<projectId>/` holds preferences and, for the built-in graph, a rebuildable `graph.db` with paths, hashes, identifiers and symbol signatures. Clearing the Context Mode index removes cached tool output and file text for this project.
+
+To try Forge with temporary app data, run `FORGE_DATA_DIR="$(mktemp -d)" nsh run .` from `apps/desktop/ui`. File edits and external indexing still target the selected folder. Forge sends your prompt and relevant context to the selected model provider. This can include source code, project knowledge and tool output.
 
 ### Running a packaged build
 

@@ -156,7 +156,8 @@ export function TaskCockpit(props: { state: AppState }) {
     // projectTreeError guards the retry loop: loadProjectTree resets busy on
     // failure, which would otherwise re-trigger this effect forever.
     if (effectiveTab() === "tree" && s.project() !== null && s.projectTree() === null && !s.projectTreeBusy() && !s.projectTreeError()) {
-      void s.loadProjectTree();
+      const timer = setTimeout(() => void s.loadProjectTree(), 0);
+      return () => clearTimeout(timer);
     }
   });
 

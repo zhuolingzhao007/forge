@@ -3,6 +3,8 @@ import type { EngineeringRoutes } from "./api/engineering";
 import type { EvolutionRoutes } from "./api/evolution";
 import type {
   AnswerRequest, ApproveRequest, LiveQuery, PlanDecisionRequest, RunIdRequest, RunRequest, RunResponse,
+  ProjectAnalysis, ProjectAnalyzeRequest, ProjectOverview, ProjectPrepareRequest, ProjectRebindRequest,
+  ProjectRuleApplyRequest, ProjectRulePreview, ProjectRuleRequest, ProjectStatusRequest,
   SyncWaitRequest, SyncWaitResponse,
 } from "./api/generated";
 import type { MissionRoutes } from "./api/mission";
@@ -47,11 +49,17 @@ type DesktopRoutes = {
   "/sync/wait": Route<SyncWaitRequest, SyncWaitResponse>;
   "/pick_project": Query<{ path: string | null }>;
   "/open_project": Route<{ path: string }, Project>;
+  "/project/prepare": Route<ProjectPrepareRequest, ProjectOverview>;
+  "/project/status": Route<ProjectStatusRequest, ProjectOverview>;
+  "/project/rebind": Route<ProjectRebindRequest, Project>;
+  "/project/analyze": Route<ProjectAnalyzeRequest, ProjectAnalysis>;
+  "/project/rules/preview": Route<ProjectRuleRequest, ProjectRulePreview>;
+  "/project/rules/apply": Route<ProjectRuleApplyRequest, Success>;
   "/open_path": Route<{ path: string }, Success>;
-  "/project/tree": Route<{ workspace: string }, { files: string[]; truncated: boolean }>;
-  "/file/content": Route<{ workspace: string; path: string }, { content: string; binary: boolean; truncated: boolean }>;
+  "/project/tree": Route<{ workspace: string; projectId?: string }, { files: string[]; truncated: boolean }>;
+  "/file/content": Route<{ workspace: string; projectId?: string; path: string }, { content: string; binary: boolean; truncated: boolean }>;
   "/file-icons": Query<FileIconPack>;
-  "/mentions": Route<{ workspace: string; query: string }, MentionResults>;
+  "/mentions": Route<{ workspace: string; projectId?: string; query: string }, MentionResults>;
   "/agents": Query<{ agents: AgentInfo[] }>;
   "/observability": Query<ObservabilityResponse, { run_id?: string }>;
 
@@ -73,7 +81,7 @@ type DesktopRoutes = {
   >;
   "/thread/policy": Route<{ threadId: string; policy: string }, Success & { policy: string }>;
   "/verify": Route<
-    { workspace: string; run_id: string; level: string },
+    { workspace: string; projectId?: string; run_id: string; level: string },
     Success & { level: string; result: VerificationResultPayload }
   >;
   "/run/undo": Route<{ runId: string; paths?: string[] }, Success & { restored: number; removed: number; remaining: number }>;

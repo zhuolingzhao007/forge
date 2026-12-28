@@ -100,6 +100,21 @@ async function openPendingQuestion(question: PendingQuestion) {
 }
 
 describe("Chat composer interaction dock", () => {
+  test("opening historical chat activates its workspace even before its next turn", async () => {
+    const other = { id: "other", name: "Other", root: "/tmp/other" };
+    const mock = createForgeMock({
+      bootstrap: { projects: [other, PROJECT], runs: [RUN_ROW], settings: { projectId: other.id } },
+      routes: { "/events": { ...RUN_DETAIL, run: { ...RUN_DETAIL.run, status: "completed" }, transcript: "历史回答" } },
+    });
+    const app = await openForge(mock);
+    await app.waitFor("id:task-open-thread-1");
+    expect(mock.last("/project/prepare")?.body.projectId).toBe(other.id);
+    await app.press("id:task-open-thread-1");
+    await waitText(app, "历史回答");
+    expect(mock.last("/project/prepare")?.body).toEqual({ projectId: PROJECT.id, action: "start" });
+    expect(mock.count("/project/prepare")).toBe(2);
+  });
+
   test("shows the answer committed as a task is reopened", async () => {
     let committed = false;
     const mock = createForgeMock({

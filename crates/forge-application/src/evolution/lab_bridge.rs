@@ -19,24 +19,7 @@ impl EvolutionService {
         if !root.is_dir() {
             return Err(ForgeError::InvalidInput("workspace is not a directory".into()));
         }
-        let now = now_millis();
-        let project = match self.storage.find_project_by_root(&root.to_string_lossy())? {
-            Some(project) => project,
-            None => {
-                let project = Project {
-                    id: forge_domain::ProjectId::new(),
-                    name: root
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| "workspace".into()),
-                    root: root.to_string_lossy().into_owned(),
-                    created_at: now,
-                    updated_at: now,
-                };
-                self.storage.upsert_project(&project)?;
-                project
-            }
-        };
+        let project = crate::ProjectService::new(self.storage.clone()).open_project(&root)?;
         let store = ObjectStore::new(&self.data_dir, self.storage.clone());
         let snapshot = store.capture_snapshot(&project.id, &root, &CaptureOptions::default())?;
         let lab = LabService::new(self.storage.clone(), &self.data_dir);

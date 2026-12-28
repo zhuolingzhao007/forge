@@ -10,7 +10,7 @@ pub mod runner;
 mod tests;
 
 #[cfg(test)]
-mod runner_e2e_tests;
+pub(crate) mod runner_e2e_tests;
 
 #[cfg(test)]
 mod real_verify_smoke;

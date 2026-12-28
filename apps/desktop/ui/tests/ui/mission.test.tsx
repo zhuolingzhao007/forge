@@ -177,7 +177,8 @@ describe("Mission Control", () => {
         })) };
       },
     } });
-    const state = createMission(core, mock.api);
+    core.projects.set([PROJECT]);
+    const state = createMission(core, { selectProject: core.project.set, refreshRunLists: async () => {} }, mock.api);
     await state.openMission("m1");
     await state.refreshActiveMission();
     await state.refreshActiveMission();
@@ -205,7 +206,8 @@ describe("Mission Control", () => {
         return { mission: detail("paused", { id, lastSeq: 2 }) };
       },
     } });
-    const state = createMission(core, mock.api);
+    core.projects.set([PROJECT]);
+    const state = createMission(core, { selectProject: core.project.set, refreshRunLists: async () => {} }, mock.api);
     const first = state.openMission("m1");
     await state.openMission("m2");
     finishDetail();
@@ -225,6 +227,30 @@ describe("Mission Control", () => {
     await opening;
     expect(core.selectedMissionId()).toBeNull();
     expect(core.missionDetail()).toBeNull();
+  });
+
+  test("opening another project's Mission follows its workspace and preserves the selected detail", async () => {
+    const other = { id: "other", name: "Other", root: "/tmp/other" };
+    const mock = createForgeMock({
+      bootstrap: { projects: [other, PROJECT], settings: { projectId: other.id } },
+      routes: {
+        "/mission/list": { missions: [summary()] },
+        "/mission/detail": { mission: detail() },
+      },
+    });
+    const app = await openForge(mock);
+    await app.waitFor("id:mission-nav-m1");
+    expect(mock.last("/project/prepare")?.body.projectId).toBe(other.id);
+    await app.press("id:mission-nav-m1");
+    await app.waitFor("id:mission-start");
+    expect(mock.last("/project/prepare")?.body).toEqual({ projectId: PROJECT.id, action: "start" });
+    expect(mock.last("/settings")?.body.projectId).toBe(PROJECT.id);
+    expect(mock.last("/mission/events")?.body.id).toBe("m1");
+    await app.press("id:composer-project-trigger");
+    await app.waitFor("id:project-setup");
+    await app.press("id:project-setup");
+    await waitText(app, "项目初始化 · Forge");
+    await waitText(app, PROJECT.root);
   });
 
   test("lists team tasks, opens detail and starts a draft mission", async () => {

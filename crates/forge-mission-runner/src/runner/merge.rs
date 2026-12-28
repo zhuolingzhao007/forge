@@ -39,9 +39,24 @@ fn finish_merge(
             .ok_or("missing merge manifest")?;
         let check = || service.check_merge(&service.state(id)?, &merge);
         check()?;
-        MergeWorkspace::new(&forge.data_dir, forge.storage.clone())
-            .apply(&merge, check, || service.accept_merge(&merge))
-            .map_err(|e| e.to_string())
+        let project = forge
+            .projects
+            .project_for_workspace(&merge.project_id)
+            .map_err(|e| e.to_string())?;
+        let mut installed = Vec::new();
+        let result = MergeWorkspace::new(&forge.data_dir, forge.storage.clone())
+            .apply_with_progress(
+                &merge,
+                check,
+                || service.accept_merge(&merge),
+                |path| installed.push(path.to_owned()),
+            );
+        if !installed.is_empty() {
+            if let Ok(graph) = forge.workspace_graph(&project) {
+                graph.invalidate(&installed);
+            }
+        }
+        result.map_err(|e| e.to_string())
     };
     match apply() {
         Ok(state) => Ok(state),

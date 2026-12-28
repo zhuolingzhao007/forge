@@ -2,9 +2,12 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::LazyLock;
 
-use forge_codegraph::CodeGraphProvider;
+use forge_application::workspaces::task_evidence;
+use forge_application::Forge;
+use forge_codegraph::{CodeGraphProvider, LocalCodeGraphProvider};
+use forge_context::{assemble_context, ContextItem};
+use forge_knowledge::MemoryBriefOptions;
 use forge_mission::guard;
 
 const MAX_PACKET_FILES: usize = 6;
@@ -12,23 +15,153 @@ const MAX_PACKET_CHARS: usize = 20_000;
 const MAX_SINGLE_FILE_CHARS: usize = 4_500;
 const MAX_SCAN_FILES: usize = 4_000;
 
-static CODEGRAPH: LazyLock<forge_codegraph::LocalCodeGraphProvider> =
-    LazyLock::new(forge_codegraph::LocalCodeGraphProvider::new);
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn mission_context(
+    forge: &Forge,
+    project_id: &str,
+    session_id: &str,
+    query: &str,
+    rules: String,
+    mut items: Vec<ContextItem>,
+    workspace: &Path,
+    graph: &dyn CodeGraphProvider,
+) -> String {
+    let brief = forge.workspace_brief(project_id);
+    if !rules.is_empty() {
+        items.push(ContextItem::new(
+            "workspace-rules",
+            "rules",
+            rules,
+            95,
+            1.0,
+            false,
+        ));
+    }
+    if !brief.is_empty() {
+        items.push(ContextItem::new(
+            "project-overview",
+            "project",
+            brief,
+            90,
+            1.0,
+            false,
+        ));
+    }
+    for (id, content) in task_evidence(graph, workspace, query) {
+        items.push(ContextItem::new(&id, "symbol", content, 88, 1.0, false));
+    }
+    let knowledge = forge.knowledge();
+    let opts = MemoryBriefOptions {
+        query,
+        ..Default::default()
+    };
+    let mut applied = None;
+    if let Ok((text, experiences, ids)) = knowledge.context_fragment_with_refs_for(Some(project_id), 6, &opts)
+    {
+        if !text.trim().is_empty() {
+            items.push(ContextItem::new(
+                "project-knowledge",
+                "knowledge",
+                text,
+                72,
+                0.8,
+                false,
+            ));
+            applied = Some((experiences, ids));
+        }
+    }
+    let budget = forge
+        .evolution()
+        .context_budget_for_project(Some(project_id), 8000);
+    let Ok(artifact) = assemble_context(items, budget) else {
+        return String::new();
+    };
+    if let Some((experiences, ids)) = applied {
+        if artifact
+            .manifest
+            .iter()
+            .any(|(_, id, _)| id == "project-knowledge")
+        {
+            let _ = knowledge.record_applied_memory(session_id, Some(project_id), &experiences, &ids);
+        }
+    }
+    forge.record_context_manifest(
+        session_id,
+        Some(project_id),
+        "mission",
+        budget,
+        artifact.used_tokens,
+        &artifact.manifest,
+        &artifact.dropped,
+    );
+    artifact.text
+}
+
+pub(crate) fn review_impacts(
+    workspace: &Path,
+    changed: &[String],
+    graph: &dyn CodeGraphProvider,
+) -> Vec<ContextItem> {
+    let mut symbols = Vec::new();
+    for path in changed.iter().take(MAX_PACKET_FILES) {
+        if let Ok(found) = graph.symbols_in_file(workspace, path) {
+            symbols.extend(found.into_iter().take(2));
+        }
+    }
+    if symbols.is_empty() {
+        return Vec::new();
+    }
+    let mut items = Vec::new();
+    for report in graph.impacts_at(workspace, &symbols, 1).unwrap_or_default() {
+        let paths = report
+            .tests
+            .iter()
+            .chain(report.affected_files.iter().map(|f| &f.path))
+            .take(8)
+            .cloned()
+            .collect::<Vec<_>>();
+        if paths.is_empty() {
+            continue;
+        }
+        let id = format!("impact:{}:{}", report.symbol.path, report.symbol.line);
+        let text = format!(
+            "Possible impact of {} ({}, verify against current files): {}",
+            report.symbol.name,
+            report.freshness,
+            paths.join(", ")
+        );
+        items.push(ContextItem::new(&id, "impact", text, 86, 0.9, false));
+    }
+    items
+}
 
 /// Deterministically resolves existing files matching `write_scope` (priority 1) and `read_scope`
 /// (priority 2) and formats a compact pre-packed context section with exact BLAKE3 hashes.
-pub fn build_task_context_packet(
+pub fn build_task_context_packet(workspace: &Path, write_scope: &[String], read_scope: &[String]) -> String {
+    let items = task_context_items(workspace, write_scope, read_scope, &LocalCodeGraphProvider::new());
+    if items.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\n[Pre-packed target files — use the sha256 directly as expected_hash for edit_file/write_file without re-reading]\n{}",
+        items.into_iter().map(|item| item.content).collect::<Vec<_>>().join("\n\n")
+    )
+}
+
+pub(crate) fn task_context_items(
     workspace: &Path,
     write_scope: &[String],
     read_scope: &[String],
-) -> String {
+    graph: &dyn CodeGraphProvider,
+) -> Vec<ContextItem> {
     if write_scope.is_empty() && read_scope.is_empty() {
-        return String::new();
+        return Vec::new();
     }
+    let Ok(root) = workspace.canonicalize() else {
+        return Vec::new();
+    };
+    let workspace = root.as_path();
     let matched = resolve_scope_files(workspace, write_scope, read_scope, MAX_PACKET_FILES);
-    if matched.is_empty() {
-        return String::new();
-    }
 
     let mut sections = Vec::new();
     let mut used_chars = 0usize;
@@ -37,6 +170,9 @@ pub fn build_task_context_packet(
             break;
         }
         let abs = workspace.join(rel);
+        if !abs.is_file() || !abs.canonicalize().is_ok_and(|path| path == abs) {
+            continue;
+        }
         let Ok(bytes) = std::fs::read(&abs) else {
             continue;
         };
@@ -59,29 +195,18 @@ pub fn build_task_context_packet(
             text
         } else {
             let head: String = text.chars().take(cap.saturating_sub(400).max(200)).collect();
-            let outline = symbol_outline_hint(workspace, rel);
+            let outline = symbol_outline_hint(graph, workspace, rel);
             if outline.is_empty() {
-                format!(
-                    "{head}\n… [truncated {char_count} chars; use read_file with offset/limit for rest]"
-                )
+                format!("{head}\n… [truncated {char_count} chars; use read_file with offset/limit for rest]")
             } else {
-                format!(
-                    "{head}\n… [truncated {char_count} chars; key symbols in {rel}:\n{outline}]"
-                )
+                format!("{head}\n… [truncated {char_count} chars; key symbols in {rel}:\n{outline}]")
             }
         };
         let section = format!("### {rel} (lines: {line_count}, sha256: {hash})\n{body}");
         used_chars += section.chars().count();
-        sections.push(section);
+        sections.push(ContextItem::new(rel, "file", section, 85, 1.0, false));
     }
-
-    if sections.is_empty() {
-        return String::new();
-    }
-    format!(
-        "\n\n[Pre-packed target files — use the sha256 directly as expected_hash for edit_file/write_file without re-reading]\n{}",
-        sections.join("\n\n")
-    )
+    sections
 }
 
 fn resolve_scope_files(
@@ -131,8 +256,8 @@ fn resolve_scope_files(
     ordered
 }
 
-fn symbol_outline_hint(workspace: &Path, rel: &str) -> String {
-    let Ok(symbols) = CODEGRAPH.search(workspace, "", 200) else {
+fn symbol_outline_hint(graph: &dyn CodeGraphProvider, workspace: &Path, rel: &str) -> String {
+    let Ok(symbols) = graph.symbols_in_file(workspace, rel) else {
         return String::new();
     };
     let lines: Vec<String> = symbols
@@ -246,6 +371,182 @@ pub fn try_synthesize_direct_task(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+
+    #[test]
+    fn outline_uses_the_scoped_file_even_after_hundreds_of_unrelated_symbols() {
+        let root = std::env::temp_dir().join(format!("forge-outline-{}", forge_domain::LeaseId::new()));
+        fs::create_dir_all(&root).unwrap();
+        let unrelated: String = (0..250).map(|n| format!("fn early_{n}() {{}}\n")).collect();
+        fs::write(root.join("a.rs"), unrelated).unwrap();
+        fs::write(
+            root.join("z.rs"),
+            format!("//{}\nfn late_symbol() {{}}\n", "x".repeat(5000)),
+        )
+        .unwrap();
+        let packet = build_task_context_packet(&root, &["z.rs".into()], &[]);
+        assert!(packet.contains("L2: function late_symbol"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn mission_context_and_verification_follow_the_slot_lease() {
+        use forge_domain::VerificationLevel;
+        use forge_tools::{ToolGateway, WritePolicy};
+        use forge_workspace::SlotPool;
+
+        let base = std::env::temp_dir().join(format!("forge-mission-{}", forge_domain::LeaseId::new()));
+        let root = base.join("workspace");
+        for dir in ["src", "tests", ".agent"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let source = "src/orders.js";
+        let definition = |n: u8| {
+            format!("function calculate_total() {{ return {n}; }}\nmodule.exports = {{ calculate_total }};\n")
+        };
+        fs::write(root.join(source), definition(1)).unwrap();
+        fs::write(
+            root.join("tests/receipt.test.js"),
+            "require('assert').strictEqual(require('../src/orders').calculate_total(), 2);\n",
+        )
+        .unwrap();
+        fs::write(root.join("tests/other.test.js"), "require('assert')(true);\n").unwrap();
+        fs::write(
+            root.join(".agent/project.toml"),
+            r#"
+[[test_targets]]
+id = "receipt"
+program = "node"
+args = ["tests/receipt.test.js"]
+test_paths = ["tests/receipt.test.js"]
+
+[[test_targets]]
+id = "other"
+program = "node"
+args = ["tests/other.test.js"]
+test_paths = ["tests/other.test.js"]
+"#,
+        )
+        .unwrap();
+        let forge = Forge::open(base.join("data")).unwrap();
+        let project = forge.projects.open_project(&root).unwrap();
+        let id = project.id.as_str();
+        forge
+            .knowledge()
+            .add_knowledge(
+                Some(id),
+                "fact",
+                "calculate_total",
+                "Use integer cents",
+                Some("test"),
+            )
+            .unwrap();
+        let unrelated = base.join("unrelated");
+        fs::create_dir(&unrelated).unwrap();
+        let foreign = forge.projects.open_project(&unrelated).unwrap();
+        forge
+            .knowledge()
+            .add_knowledge(
+                Some(foreign.id.as_str()),
+                "fact",
+                "calculate_total",
+                "Foreign currency",
+                Some("test"),
+            )
+            .unwrap();
+        let pool = SlotPool::new(base.join("slots"), 2);
+        let first = pool.acquire(&root).unwrap();
+        let second = pool.acquire(&root).unwrap();
+        fs::write(first.path.join(source), definition(2)).unwrap();
+        fs::write(second.path.join(source), definition(3)).unwrap();
+        let graph = forge.slot_graph(&project, &first.path, "first").unwrap();
+        let other = forge.slot_graph(&project, &second.path, "second").unwrap();
+        let query = "检查 calculate_total 的实现及关联测试";
+        let context = |path: &Path, graph: &dyn CodeGraphProvider| {
+            mission_context(
+                &forge,
+                id,
+                "mission-session",
+                query,
+                String::new(),
+                vec![],
+                path,
+                graph,
+            )
+        };
+        let message = context(&first.path, graph.as_ref());
+        assert!(
+            message.contains("return 2;") && message.contains("tests/receipt.test.js:1"),
+            "{message}"
+        );
+        assert!(message.contains("Use integer cents"));
+        assert!(!message.contains("Foreign currency"));
+        assert!(context(&second.path, other.as_ref()).contains("return 3;"));
+        let event = forge
+            .storage
+            .latest_event_by_type(Some(id), "context.manifest")
+            .unwrap()
+            .unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(&event.payload_json).unwrap();
+        assert_eq!(manifest["source"], "mission");
+        assert!(manifest["usedTokens"].as_u64().unwrap() <= manifest["budget"].as_u64().unwrap());
+        for kind in ["project", "symbol", "knowledge"] {
+            assert!(manifest["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["kind"] == kind));
+        }
+
+        let gateway = ToolGateway::new(&first.path, WritePolicy::Deny)
+            .unwrap()
+            .with_codegraph(graph.clone());
+        let baseline = gateway
+            .execute_direct(
+                "search_code",
+                serde_json::json!({"query":"calculate_total"}),
+                "baseline",
+            )
+            .await;
+        for path in ["src/orders.js:1", "tests/receipt.test.js:1"] {
+            assert!(baseline.content[0].text.contains(path));
+            assert!(message.contains(path));
+        }
+        let impacts = review_impacts(&first.path, &[source.into()], graph.as_ref());
+        assert!(impacts
+            .iter()
+            .any(|item| item.content.contains("tests/receipt.test.js")));
+        let engine = forge.verification.as_ref().clone().with_codegraph(graph.clone());
+        let plan = engine
+            .plan(&first.path, VerificationLevel::L2, &[source.into()])
+            .unwrap();
+        assert_eq!(plan.checks.len(), 1, "{plan:?}");
+        assert_eq!(plan.checks[0].id, "test-target:receipt");
+        let result = engine.execute(&first.path, &plan, Some(id), None).await.unwrap();
+        assert_eq!(result.outcome.as_str(), "passed", "{result:?}");
+        let second_engine = forge.verification.as_ref().clone().with_codegraph(other);
+        let second_plan = second_engine
+            .plan(&second.path, VerificationLevel::L2, &[source.into()])
+            .unwrap();
+        let failed = second_engine
+            .execute(&second.path, &second_plan, Some(id), None)
+            .await
+            .unwrap();
+        assert_eq!(failed.outcome.as_str(), "failed");
+        assert!(!failed.cached);
+        let path = first.path.clone();
+        drop(first);
+        let reused = pool.acquire(&root).unwrap();
+        assert_eq!(path, reused.path);
+        let fresh = forge.slot_graph(&project, &reused.path, "third").unwrap();
+        assert!(graph.symbols_in_file(&path, source).is_err());
+        assert!(context(&path, fresh.as_ref()).contains("return 1;"));
+        assert!(engine.execute(&path, &plan, Some(id), None).await.is_err());
+        let replacement = forge.verification.as_ref().clone().with_codegraph(fresh);
+        assert!(replacement.execute(&path, &plan, Some(id), None).await.is_err());
+        forge.workspaces.forget(id);
+        let _ = fs::remove_dir_all(base);
+    }
 
     #[test]
     fn context_packet_prepacks_direct_and_glob_files_with_exact_blake3_hashes() {

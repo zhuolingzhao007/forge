@@ -14,6 +14,7 @@ pub mod recovery;
 pub mod storage_admin;
 pub mod team_selection;
 pub mod teams;
+pub mod workspaces;
 pub use agents::{resolve_agent_tools, tool_aliases, AgentRegistry, ToolResolution};
 pub use app::*;
 pub use attachments::{base64_encode, AttachmentService};

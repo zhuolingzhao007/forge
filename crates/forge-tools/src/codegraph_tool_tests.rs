@@ -45,6 +45,12 @@
         assert!(impact.success, "error: {:?}", impact.error);
         assert!(impact.content[0].text.contains("src/screen.ts"));
 
+        std::fs::write(root.join("src/other.ts"), "export function OrdersSheet() { return 42; }\n").unwrap();
+        let exact = gateway.execute(params("codegraph_context",json!({"symbol":"OrdersSheet","path":"src/other.ts","line":1}))).await;
+        assert!(exact.success);
+        assert!(exact.content[0].text.contains("return 42;"));
+        let stale = gateway.execute(params("codegraph_impact",json!({"symbol":"OrdersSheet","path":"src/other.ts","line":5}))).await;
+        assert!(!stale.success);
         let missing = gateway
             .execute(params("codegraph_context", json!({"symbol": "MissingSymbol"})))
             .await;

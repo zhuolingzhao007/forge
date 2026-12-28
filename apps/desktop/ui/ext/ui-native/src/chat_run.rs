@@ -48,10 +48,14 @@ pub(crate) async fn run_agent_background(
         };
         let remembered = approvals::load(&data_dir, &thread_id);
         let sandbox_tier = crate::services::profile::resolve_sandbox_tier(&load_ui_settings(&data_dir));
+        let project = forge.projects.project_for_workspace(&project_id).map_err(|e| e.to_string())?;
+        if Path::new(&project.root) != workspace { return Err("项目工作目录已变化".into()); }
+        let graph = forge.workspace_graph(&project).map_err(|e|e.to_string())?;
         let gateway = Arc::new(
             ToolGateway::new(&workspace, policy)
                 .map_err(|e| e.to_string())?
                 .with_storage(forge.storage.clone(), Some(forge_domain::RunId::from(run_id.as_str())))
+                .with_codegraph(graph.clone())
                 .with_context_mode(context_mode)
                 .with_checkpoint_dir(data_dir.join("checkpoints"))
                 .with_mcp_dir(data_dir.clone())
@@ -82,7 +86,8 @@ pub(crate) async fn run_agent_background(
             ContextItem::new("base-instructions", "instruction", base_instructions, 100, 1.0, true),
             ContextItem::new("objective", "objective", prompt.clone(), 90, 1.0, true),
         ];
-        items.extend(crate::services::context::base_context_items(&workspace, &prompt, 85));
+        let brief = forge.workspace_brief(&project_id);
+        items.extend(crate::services::context::base_context_items(graph.as_ref(), &workspace, &prompt, &brief, 85));
         let agent_skill_ids = agent.as_ref().map(|r| r.skills.all()).unwrap_or_default();
         let mut skill_ids: Vec<String> = if !selected_skills.is_empty() {
             selected_skills.iter().take(8).cloned().collect()

@@ -22,6 +22,7 @@ import { SkillsView } from "./SkillsView";
 export function SettingsDialog(props: { state: AppState }) {
   const s = props.state;
   const navQuery = signal("");
+  const memoryScope = () => JSON.stringify([s.project()?.id, s.project()?.root]);
   const pages: Record<SettingsSectionId, Page> = {
     general: { render: () => <GeneralTab s={s} /> },
     models: { render: () => <ModelsTab s={s} /> },
@@ -29,7 +30,11 @@ export function SettingsDialog(props: { state: AppState }) {
     team: { render: () => <TeamTab s={s} /> },
     mcp: { render: () => <McpTab s={s} />, load: s.loadMcpServers },
     skills: { render: () => <SkillsView state={s} />, load: s.loadSkills },
-    memory: { render: () => <KnowledgeView state={s} />, load: s.loadKnowledge },
+    memory: {
+      render: () => <Each of={[memoryScope()]}>{() => <KnowledgeView state={s} />}</Each>,
+      load: s.loadKnowledge,
+      reloadOn: memoryScope,
+    },
     context: { render: () => <ContextTab s={s} />, load: s.loadContextIndexStats },
     evolution: {
       render: () => <EvolutionView state={s} />,

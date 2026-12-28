@@ -102,38 +102,9 @@ impl KnowledgeService {
             return Err(ForgeError::InvalidInput("title and content are required".into()));
         }
         let kind = if kind.trim().is_empty() { "fact" } else { kind.trim() };
-        let now = now_millis();
-        let existing = self
+        Ok(self
             .storage
-            .list_knowledge(project_id, 500)?
-            .into_iter()
-            .find(|item| item.title == title && item.project_id.as_deref() == project_id);
-        if let Some(mut item) = existing {
-            item.kind = kind.to_string();
-            item.content = content.to_string();
-            if let Some(src) = source {
-                item.source = Some(src.to_string());
-            }
-            item.enabled = true;
-            item.updated_at = now;
-            self.storage.update_knowledge_item(&item)?;
-            return Ok(item);
-        }
-        let item = KnowledgeItem {
-            id: uuid::Uuid::new_v4().to_string(),
-            project_id: project_id.map(|s| s.to_string()),
-            kind: kind.to_string(),
-            title: title.to_string(),
-            content: content.to_string(),
-            source: source.map(|s| s.to_string()),
-            created_at: now,
-            updated_at: now,
-            enabled: true,
-            applied_count: 0,
-            last_applied_at: None,
-        };
-        self.storage.insert_knowledge(&item)?;
-        Ok(item)
+            .save_knowledge_by_title(project_id, kind, title, content, source)?)
     }
 
     pub fn get_knowledge(&self, id: &str) -> Result<Option<KnowledgeItem>, ForgeError> {

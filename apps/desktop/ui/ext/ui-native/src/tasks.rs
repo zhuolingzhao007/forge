@@ -244,13 +244,7 @@ pub(crate) fn resolve_run_checkpoint(
             return Err("任务正在执行，不能修改文件".into());
         }
     }
-    let project = forge
-        .projects
-        .list()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|p| p.id.as_str() == run.project_id.as_str())
-        .ok_or("找不到运行对应的项目")?;
+    let project = forge.projects.project_for_workspace(run.project_id.as_str()).map_err(|e| e.to_string())?;
     let root =
         std::fs::canonicalize(&project.root).map_err(|e| format!("无法打开项目目录: {e}"))?;
     let run_dir = data_dir.join("checkpoints").join(run_id);
@@ -341,6 +335,7 @@ pub(crate) fn undo_run_route(data_dir: &Path, params: &Value) -> Result<String, 
             std::fs::remove_file(&target).map_err(|e| e.to_string())?;
             removed += 1;
         }
+        crate::project::file_changed(data_dir, &root, rel);
         matched += 1;
         if wanted.is_some() {
             let _ = std::fs::remove_file(run_dir.join("files").join(rel));

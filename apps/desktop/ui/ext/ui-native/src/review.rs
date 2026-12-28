@@ -198,6 +198,7 @@ pub(crate) fn revert_hunk_route(data_dir: &Path, params: &Value) -> Result<Strin
         std::fs::write(&target, &rebuilt).map_err(|e| e.to_string())?;
         false
     };
+    crate::project::file_changed(data_dir, &root, &rel);
     if clears_file {
         remove_checkpoint_entry(&run_dir, &rel);
     }

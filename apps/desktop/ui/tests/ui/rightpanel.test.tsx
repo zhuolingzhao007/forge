@@ -201,7 +201,7 @@ describe("page-scoped right panels", () => {
     await waitText(app, "今天想让 Forge 做什么？");
     await waitText(app, "README.md");
     expect(app.shows("id:right-panel-task")).toBe(true);
-    expect(mock.last("/project/tree")!.body).toEqual({ workspace: "/tmp/forge-project" });
+    expect(mock.last("/project/tree")!.body).toEqual({ projectId: PROJECT.id, workspace: "/tmp/forge-project" });
 
     // Explicitly choosing 任务 shows the empty hint and can jump back to the tree.
     await app.press("id:inspector-tab-overview");

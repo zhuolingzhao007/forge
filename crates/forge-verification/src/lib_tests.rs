@@ -11,6 +11,27 @@
     }
 
     #[tokio::test]
+    async fn verification_rejects_cross_workspace_plans_and_separates_cache_keys() {
+        let config = "[[commands]]\nid='check'\ncapability='test'\nprogram='sh'\nargs=['-c','pwd']";
+        let first = temp_project("workspace-a", config);
+        let second = temp_project("workspace-b", config);
+        let engine = VerificationEngine::new(Some(Arc::new(Storage::open_in_memory().unwrap())));
+        let plan = engine.plan(&first, VerificationLevel::L2, &[]).unwrap();
+        engine.execute(&first, &plan, None, None).await.unwrap();
+        assert!(engine.execute(&second, &plan, None, None).await.is_err());
+        let plan = engine.plan(&second, VerificationLevel::L2, &[]).unwrap();
+        let result = engine.execute(&second, &plan, None, None).await.unwrap();
+        assert!(!result.cached);
+        assert_eq!(result.checks[0].stdout_tail.trim(), second.to_str().unwrap());
+        std::fs::write(second.join(".agent/project.toml"), format!("{config}\ncwd='..'")).unwrap();
+        assert!(engine.plan(&second, VerificationLevel::L2, &[]).is_err());
+        assert!(validate_project_config("[[commands]]\nprogram='cargo'").is_err());
+        assert!(validate_project_config("[[verification.rules]]\nname='x'").is_err());
+        std::fs::remove_dir_all(first).unwrap();
+        std::fs::remove_dir_all(second).unwrap();
+    }
+
+    #[tokio::test]
     async fn executes_configured_checks_and_reports_pass() {
         let root = temp_project(
             "pass",
@@ -133,6 +154,29 @@ args = ["-c", "true"]
         let changed = engine.execute(&root, &plan, None, None).await.unwrap();
         assert!(!changed.cached);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn invalidates_cache_after_repeated_edits_to_staged_file_before_first_commit() {
+        let root = temp_project(
+            "unborn",
+            "[[commands]]\nid='unit'\ncapability='test'\nprogram='sh'\nargs=['-c','cat a.rs']",
+        );
+        git_output(&root, &["init", "-q"]).unwrap();
+        let file = root.join("a.rs");
+        std::fs::write(&file, "initial").unwrap();
+        git_output(&root, &["add", "a.rs"]).unwrap();
+        let engine = VerificationEngine::new(Some(Arc::new(Storage::open_in_memory().unwrap())));
+        let plan = engine.plan(&root, VerificationLevel::L2, &[]).unwrap();
+        std::fs::write(&file, "v1").unwrap();
+        let first = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert_eq!(first.checks[0].stdout_tail, "v1");
+        assert!(engine.execute(&root, &plan, None, None).await.unwrap().cached);
+        std::fs::write(&file, "v2").unwrap();
+        let changed = engine.execute(&root, &plan, None, None).await.unwrap();
+        assert!(!changed.cached);
+        assert_eq!(changed.checks[0].stdout_tail, "v2");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

@@ -2,10 +2,11 @@ import type {
   FabricSnapshot, GitAiReview, GitBranches, GitCommitDetail, GitDiff, GitLog, GitStatus, GitSyncOp,
   GitSyncResult, GraphContextResponse, GraphImpactResponse, LayerDiffResponse, WorkspaceLayer,
 } from "../types";
-import type { GraphSearchRequest, GraphSearchResponse } from "./generated";
+import type { GraphSearchRequest, GraphSearchResponse, SymbolInfo } from "./generated";
 import type { Query, Route, Success } from "./routes";
 
 type Workspace = { workspace: string };
+type GraphSelection = Workspace & { project_id?: string; selection?: SymbolInfo; revision?: number };
 type WorkspaceFile = Workspace & { path: string };
 type Branch = Route<Workspace & { name: string }, Success & { branch: string }>;
 type LayerWrite = { path: string; content: string; size: number; revision: number };
@@ -39,8 +40,8 @@ export type EngineeringRoutes = {
   "/git/ai/explain": Route<Workspace & ({ path: string } | { sha: string }), { explanation: string; truncated: boolean }>;
 
   "/graph/search": Route<GraphSearchRequest, GraphSearchResponse>;
-  "/graph/context": Route<Workspace & { symbols: string[]; depth?: number; max_tokens?: number }, GraphContextResponse>;
-  "/graph/impact": Route<Workspace & { symbol: string; depth?: number }, GraphImpactResponse>;
+  "/graph/context": Route<GraphSelection & { symbols: string[]; depth?: number; max_tokens?: number }, GraphContextResponse>;
+  "/graph/impact": Route<GraphSelection & { symbol: string; depth?: number }, GraphImpactResponse>;
 
   "/fabric/capture": Route<{ project_id: string }, { snapshot: FabricSnapshot }>;
   "/fabric/snapshots": Query<{ snapshots: FabricSnapshot[] }, { project_id?: string; limit?: number }>;

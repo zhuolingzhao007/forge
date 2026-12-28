@@ -67,7 +67,7 @@ impl WorkspaceSlot {
         let merge = self.capture(changed_files, None)?;
         let lock = open_lock(self.path.with_file_name("merge.lock"))?;
         lock.lock()?;
-        merge::install(&merge, |_, rel| self.path.join(rel), check_owner, false)
+        merge::install(&merge, |_, rel| self.path.join(rel), check_owner, false, |_| {})
     }
 
     pub fn release(self) {

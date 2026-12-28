@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use super::decide::Command;
 use super::service::MissionService;
 
-const FAKE_PI_JS: &str = r#"
+pub(crate) const FAKE_PI_JS: &str = r#"
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');

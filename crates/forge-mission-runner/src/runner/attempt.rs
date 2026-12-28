@@ -11,7 +11,7 @@ use forge_tools::{ToolGateway, WriteGuard};
 
 use super::warm::{park_warm_session, pop_warm_session};
 use super::Execution;
-use crate::context::{build_task_context_packet, build_worker_system_prompt};
+use crate::context::{build_worker_system_prompt, mission_context, task_context_items};
 use crate::isolation::TaskWorkspace;
 use crate::runtime::{
     record_usage_span, run_prompt_turn_with_failover, LoopControl, SessionSpec,
@@ -21,12 +21,15 @@ use crate::{event_field, summarize_tool_detail};
 
 struct MissionWriteGuard {
     service: Weak<MissionService>,
+    projects: Arc<forge_application::ProjectService>,
+    project_id: String,
     mission_id: String,
     attempt_id: String,
 }
 
 impl WriteGuard for MissionWriteGuard {
     fn check_write(&self, _tool: &str, _path: &str) -> Result<(), String> {
+        self.projects.project_for_workspace(&self.project_id).map_err(|e| e.to_string())?;
         self.service
             .upgrade()
             .ok_or("mission execution ended")?
@@ -70,15 +73,8 @@ impl Execution {
             None,
         )?;
 
-        let projects = forge.storage.list_projects().map_err(|e| e.to_string())?;
-        let project = projects
-            .into_iter()
-            .find(|p| p.id.as_str() == state.project_id)
-            .ok_or_else(|| format!("project not found: {}", state.project_id))?;
+        let project = forge.projects.project_for_workspace(&state.project_id).map_err(|e| e.to_string())?;
         let project_root = PathBuf::from(&project.root);
-        if !project_root.is_dir() {
-            return Err(format!("workspace not found: {}", project_root.display()));
-        }
 
         // Fast path: deterministic verify-only tasks (`kind == "verify"` + `verify:L1..L5` skill)
         // execute VerificationEngine directly with 0 LLM tokens!
@@ -170,6 +166,16 @@ impl Execution {
         };
         svc.check_attempt(&mission_id, &attempt_id)?;
         let workspace = task_ws.path().to_path_buf();
+        let workspace_id = match &task_ws {
+            TaskWorkspace::Direct(_) => state.project_id.clone(),
+            TaskWorkspace::Slot(slot) => format!("{}:slot-{}:{mission_id}:{attempt_id}:{}",
+                project.id, slot.index(), forge_domain::LeaseId::new()),
+        };
+        let graph = if task_ws.is_isolated() {
+            forge.slot_graph(&project, &workspace, &workspace_id)
+        } else {
+            forge.workspace_graph(&project)
+        }.map_err(|e| e.to_string())?;
 
         self.hooks.on_trace(
             &forge,
@@ -199,11 +205,14 @@ impl Execution {
             .write_policy(svc, &mission_id, &attempt_id, &profile);
         let write_guard = MissionWriteGuard {
             service: Arc::downgrade(svc),
+            projects: forge.projects.clone(),
+            project_id: state.project_id.clone(),
             mission_id: mission_id.clone(),
             attempt_id: attempt_id.clone(),
         };
         let gateway_builder = ToolGateway::new(&workspace, write_policy)
             .map_err(|e| e.to_string())?
+            .with_codegraph(graph.clone())
             .with_sandbox_tier(profile.sandbox_tier)
             .with_mcp_dir(forge.data_dir.clone())
             .with_write_scope(task.card.write_scope.clone())
@@ -253,7 +262,9 @@ impl Execution {
                 );
                 (None, retry_prompt)
             } else {
-                let ws_context = self.hooks.workspace_context(&workspace, &state);
+                let files = task_context_items(&workspace, &task.card.write_scope, &task.card.read_scope, graph.as_ref());
+                let ws_context = mission_context(&forge, &state.project_id, &session_id, &task.card.objective,
+                    self.hooks.workspace_context(&workspace, &state), files, &workspace, graph.as_ref());
                 let mcp_servers: Vec<String> =
                     forge_tools::configured_servers(&workspace, Some(&forge.data_dir))
                         .ok()
@@ -276,13 +287,8 @@ impl Execution {
                 };
                 let system_prompt =
                     build_worker_system_prompt(auto_verify, &mcp_hint, &ws_context);
-                let packet = build_task_context_packet(
-                    &workspace,
-                    &task.card.write_scope,
-                    &task.card.read_scope,
-                );
                 let prompt = format!(
-                    "Execute task {}: {}\nWrite scope: {}\nVerify level: L{}\nTask card: {}{}{}{}{}{}",
+                    "Execute task {}: {}\nWrite scope: {}\nVerify level: L{}\nTask card: {}{}{}{}{}",
                     task.id,
                     task.card.objective,
                     scope,
@@ -290,7 +296,6 @@ impl Execution {
                     card_json,
                     upstream,
                     extra_instr,
-                    packet,
                     convo_block,
                     prior_failures
                 );
@@ -300,7 +305,7 @@ impl Execution {
                     .unwrap_or_else(|| forge_tools::worker_tool_names(has_mcp, false));
                 let spec = SessionSpec {
                     session_id: session_id.clone(),
-                    workspace_id: "workspace-local".into(),
+                    workspace_id,
                     cwd: workspace.to_string_lossy().into_owned(),
                     system_prompt,
                     model: profile.model.clone(),
@@ -522,12 +527,13 @@ impl Execution {
                     &format!("Agent 已完成，正在运行 L{lvl} 合并前自动验证…"),
                 );
                 svc.check_attempt(&mission_id, &attempt_id)?;
-                match verification::verify_changes(
+                match verification::verify_with_graph(
                     &forge,
                     &workspace,
                     project.id.as_str(),
                     effective_level,
                     &changed,
+                    graph.clone(),
                 )
                 .await
                 {

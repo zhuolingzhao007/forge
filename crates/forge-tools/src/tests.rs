@@ -843,7 +843,11 @@ async fn parallel_same_file_edits_never_silently_overwrite_each_other() {
 #[test]
 fn worker_tool_names_keeps_core_set_lean_and_excludes_forbidden_tools() {
     let base = worker_tool_names(false, false);
-    assert!(base.len() <= 10, "worker toolset should stay lean: {base:?}");
+    assert!(base.len() <= 11, "worker toolset should stay lean: {base:?}");
+    for graph_tool in ["codegraph_context", "codegraph_impact", "engineering_context"] {
+        assert!(base.iter().any(|t| t == graph_tool));
+        assert!(readonly_mission_tool_names().iter().any(|t| t == graph_tool));
+    }
     for required in ["read_file", "edit_file", "write_file", "search_code", "list_files", "run_command"] {
         assert!(base.iter().any(|t| t == required), "missing core tool {required}");
     }

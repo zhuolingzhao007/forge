@@ -17,7 +17,6 @@ export function ProjectPopover(props: {
   const pick = (p: Project) => {
     if (props.disabled) return;
     props.setOpen(false);
-    if (s.project()?.id === p.id) return;
     s.selectProject(p);
   };
   effect(() => {
@@ -66,6 +65,13 @@ export function ProjectPopover(props: {
       }
     >
       <View class="flex-col" style={{ width: 320 }}>
+        <If when={!!s.project()}>
+          <Btn variant="item" onPress={() => { props.setOpen(false); s.openProjectPanel("structure"); }} testID="project-setup">
+            <Icon name="layers" size={14} />
+            <Text class="flex-1 text-[13px] text-foreground">项目初始化</Text>
+            <Text class="text-[11px] text-muted-foreground truncate">{s.project()?.name}</Text>
+          </Btn>
+        </If>
         <Text class="text-faint uppercase tracking-[0.05em] px-2 pt-[5px] pb-[3px]" style={{ fontSize: 11, fontWeight: 600 }}>
           当前对话项目
         </Text>
@@ -75,6 +81,7 @@ export function ProjectPopover(props: {
               variant="item"
               active={s.project()?.id === p().id}
               onPress={() => pick(p())}
+              testID={"project-select-" + p().id}
             >
               <Text class="text-[13px] text-foreground flex-1 truncate">{p().name}</Text>
               <Text class="text-[11px] text-muted-foreground truncate" style={{ maxWidth: 170 }}>

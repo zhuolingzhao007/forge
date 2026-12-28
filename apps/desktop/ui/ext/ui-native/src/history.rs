@@ -121,6 +121,7 @@ pub(crate) fn rollback_step_route(data_dir: &Path, params: &Value) -> Result<Str
             review::remove_checkpoint_entry(&run_dir, &rel);
             cleared.push(rel);
         }
+        crate::project::file_changed(data_dir, &root, path);
     }
     let keep: Vec<Value> = entries
         .iter()

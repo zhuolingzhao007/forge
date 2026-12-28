@@ -47,7 +47,7 @@ function RefSection(props: {
 
 /** Symbol detail tab: definition excerpt, same-file related symbols, references, tests and imports. */
 export function ContextPanel(props: {
-  s: Pick<GraphState, "selectGraphSymbol"> & Pick<FilesState, "openFileReview">;
+  s: Pick<GraphState, "selectRelatedSymbol"> & Pick<FilesState, "openFileReview">;
   item: () => GraphContextItem;
 }) {
   const s = props.s;
@@ -113,7 +113,7 @@ export function ContextPanel(props: {
               {(name) => (
                 <Btn
                   variant="pill"
-                  onPress={() => void s.selectGraphSymbol(name())}
+                  onPress={() => void s.selectRelatedSymbol(name())}
                   testID={"graph-related-" + name()}
                 >
                   <Text class="font-mono text-[11.5px] text-foreground">{name()}</Text>
@@ -126,7 +126,7 @@ export function ContextPanel(props: {
 
       <RefSection
         s={s}
-        title="消费者（引用）"
+        title="消费者（按标识符推断的引用）"
         empty="未发现其他文件引用该符号。"
         refs={() => item().consumers || []}
         showRelation={true}

@@ -52,11 +52,8 @@ pub(crate) async fn compact_thread_route(data_dir: &Path, params: &Value) -> Res
     }
     let project = forge
         .projects
-        .list()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|p| p.id.as_str() == latest_run.project_id.as_str())
-        .ok_or("找不到任务对应的项目")?;
+        .project_for_workspace(latest_run.project_id.as_str())
+        .map_err(|e| e.to_string())?;
     let session_id = format!("session-{thread_id}");
     let session_dir = data_dir.join("sessions").join(&session_id);
     if !has_session_files(&session_dir) {

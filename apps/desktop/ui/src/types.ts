@@ -1,3 +1,4 @@
+import type { QueryMetadata, SymbolInfo } from "./api/generated";
 export type { GraphSearchResponse, RunRequest } from "./api/generated";
 
 /** Open JSON fields persisted by tools and mission commands. */
@@ -764,15 +765,7 @@ export type LayerDiffResponse = {
   diff: { from: string; to: string; changes: SnapshotChangeItem[]; fingerprint: string };
 };
 
-export type CodeSymbol = {
-  name: string;
-  kind: string;
-  path: string;
-  line: number;
-  end_line?: number;
-  signature?: string;
-  stable_key?: string;
-};
+export type CodeSymbol = SymbolInfo;
 
 export type GraphReference = {
   path: string;
@@ -796,7 +789,7 @@ export type GraphContextItem = {
 
 export type GraphContextResponse = {
   context: {
-    metadata: { providers: string[]; freshness: string; incomplete_reasons: string[] };
+    metadata: QueryMetadata;
     results: GraphContextItem[];
     symbols_not_found: string[];
     truncated: boolean;

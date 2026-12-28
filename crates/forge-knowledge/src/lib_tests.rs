@@ -334,6 +334,26 @@
     }
 
     #[test]
+    fn saving_project_knowledge_finds_titles_outside_the_recent_list() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let service = KnowledgeService::new(storage.clone());
+        let original = service.add_knowledge(Some("p1"), "note", "Rules", "v1", Some("ui")).unwrap();
+        storage.mark_knowledge_applied(&original.id, 42).unwrap();
+        let mut newer = original.clone();
+        newer.updated_at += 1;
+        for i in 0..500 {
+            newer.id = format!("newer-{i}");
+            newer.title = format!("Rule {i}");
+            storage.insert_knowledge(&newer).unwrap();
+        }
+        let updated = service.add_knowledge(Some("p1"), "note", "Rules", "v2", None).unwrap();
+        assert_eq!(updated.id, original.id);
+        assert_eq!(updated.applied_count, 1);
+        assert_eq!(updated.last_applied_at, Some(42));
+        assert_eq!(service.list_knowledge(Some("p1"), 600).unwrap().len(), 501);
+    }
+
+    #[test]
     fn knowledge_management_dedupe_toggle_and_applied_tracking() {
         let storage = Arc::new(Storage::open_in_memory().unwrap());
         let project = Project {

@@ -366,9 +366,10 @@ fn inbox_cancellation_aborts_pending_while_pause_and_resume_retain_it() {
 async fn interrupted_batch_recovers_from_pinned_contents_without_restarting_worker() {
     let (test, owner) = Fixture::new();
     let merge = test.submit(&owner);
+    let mut installed = Vec::new();
     assert!(test
         .workspace()
-        .apply(
+        .apply_with_progress(
             &merge,
             || {
                 if fs::read(test.root.join("a")).unwrap() == b"new" {
@@ -376,9 +377,11 @@ async fn interrupted_batch_recovers_from_pinned_contents_without_restarting_work
                 }
                 Ok(())
             },
-            || Ok(())
+            || Ok(()),
+            |path| installed.push(path.to_owned()),
         )
         .is_err());
+    assert_eq!(installed, ["a"]);
     assert_eq!(fs::read(test.root.join("a")).unwrap(), b"new");
     assert!(test.root.join("b").exists());
     assert_eq!(

@@ -14,9 +14,14 @@ static CHANGES: LazyLock<watch::Sender<SyncVersion>> = LazyLock::new(|| {
         runs: 0,
         mission: 0,
         trace: 0,
+        project: Some(0),
     })
     .0
 });
+
+pub(super) fn project_changed() {
+    CHANGES.send_modify(|version| *version.project.get_or_insert(0) += 1);
+}
 
 pub(super) fn runs_changed() {
     CHANGES.send_modify(|version| version.runs += 1);
@@ -55,7 +60,8 @@ async fn wait(
         now.epoch != since.epoch
             || (request.runs && now.runs != since.runs)
             || (request.mission && (now.mission != since.mission || now.trace != since.trace))
-            || (!request.runs && !request.mission)
+            || (request.project == Some(true) && now.project != since.project)
+            || (!request.runs && !request.mission && request.project != Some(true))
     });
     let timed_out = tokio::time::timeout(limit, ready).await.is_err();
     let version = changes.borrow().clone();
@@ -90,14 +96,19 @@ mod tests {
             runs: 1,
             mission: 1,
             trace: 1,
+            project: Some(0),
         };
         let (tx, _) = watch::channel(initial.clone());
         let query = |since, runs, mission| SyncWaitRequest {
             since: Some(since),
             runs,
             mission,
+            project: None,
             wait_ms: 15,
         };
+        tx.send_modify(|v| v.project = Some(1));
+        let project_query = SyncWaitRequest { project: Some(true), ..query(initial.clone(), false, false) };
+        assert!(!wait(tx.subscribe(), project_query).await.timed_out);
         tx.send_modify(|v| v.runs += 1);
         assert!(
             wait(tx.subscribe(), query(initial.clone(), false, true))

@@ -23,4 +23,10 @@ function checkContracts(request: typeof api, mock: ForgeMock) {
   mock.set("/mission/list", () => ({ missions: ["m1"] }));
   // @ts-expect-error An unchanged mission response echoes the sequence cursor.
   mock.set("/mission/detail", { changed: false });
+  // @ts-expect-error Preparation requires the stable ID of the selected project.
+  request("/project/prepare", { workspace: "/tmp", action: "start" });
+  // @ts-expect-error Rule writes require the hash returned by the preview.
+  request("/project/rules/apply", { projectId: "p", target: "AGENTS.md", content: "draft" });
+  // @ts-expect-error Only managed rule files may be previewed.
+  request("/project/rules/preview", { projectId: "p", target: "other.md", content: "draft" });
 }

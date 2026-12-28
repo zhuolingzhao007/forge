@@ -48,6 +48,7 @@ mod memory_curator;
 mod mission;
 mod services;
 mod model_once;
+mod project;
 mod observability;
 mod review;
 mod settings_admin;
@@ -200,17 +201,17 @@ fn icon_markup(name: &str) -> String {
 // ---------------------------------------------------------------------------
 
 pub(crate) fn forge_for(data_dir: &Path) -> Result<Arc<Forge>, String> {
-    static CACHE: OnceLock<Mutex<Option<(PathBuf, Arc<Forge>)>>> = OnceLock::new();
-    let lock = CACHE.get_or_init(|| Mutex::new(None));
-    let mut guard = lock.lock().map_err(|e| e.to_string())?;
-    if let Some((dir, forge)) = guard.as_ref() {
-        if dir == data_dir {
-            return Ok(forge.clone());
-        }
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Arc<Forge>>>> = OnceLock::new();
+    let mut cache = CACHE.get_or_init(Mutex::default).lock().map_err(|e| e.to_string())?;
+    if let Some(forge) = cache.get(data_dir) {
+        return Ok(forge.clone());
     }
+    // Keep an in-flight request on its original workspace registry when data dirs change.
+    cache.retain(|_, forge| Arc::strong_count(forge) > 1);
     let forge = Arc::new(Forge::open(data_dir).map_err(|e| e.to_string())?);
     forge.storage.set_mission_notifier(ui_sync::mission_changed);
-    *guard = Some((data_dir.to_path_buf(), forge.clone()));
+    forge.workspaces.set_notifier(ui_sync::project_changed);
+    cache.insert(data_dir.to_path_buf(), forge.clone());
     Ok(forge)
 }
 
@@ -574,7 +575,10 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
     } else {
         serde_json::from_str(body).map_err(|e| format!("invalid json: {e}"))?
     };
-    let data_dir = default_data_dir();
+    dispatch(route, params, default_data_dir())
+}
+
+fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, String> {
     match route {
         "/bootstrap" => {
             let forge = forge_for(&data_dir)?;
@@ -714,7 +718,8 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
                     .list()
                     .map_err(|e| e.to_string())?
                     .iter()
-                    .filter_map(|p| std::fs::canonicalize(&p.root).ok())
+                    .filter_map(|p| forge.projects.project_for_workspace(p.id.as_str()).ok())
+                    .map(|p| PathBuf::from(p.root))
                     .collect()
             };
             if !open_path_allowed(&target, &data_root, &project_roots) {
@@ -737,6 +742,7 @@ fn handle(route: &str, body: &str) -> Result<String, String> {
             Ok(json!({"id": project.id, "name": project.name, "root": project.root}).to_string())
         }
         "/project/tree" => files::tree_route(&data_dir, &params),
+        other if other.starts_with("/project/") => project::handle(other, &params, &data_dir),
         "/file/content" => files::content_route(&data_dir, &params),
         "/mentions" => mentions::mentions_route(&data_dir, &params),
         "/mcp/servers" => settings_admin::mcp_servers_route(&data_dir, &params),

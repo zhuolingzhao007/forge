@@ -43,14 +43,9 @@ pub(crate) async fn retry_tool_with_forge(
         .ok_or("运行记录不存在")?;
     let project = forge
         .projects
-        .list()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|project| project.id.as_str() == run.project_id.as_str())
-        .ok_or("找不到运行对应的项目")?;
-    let root = PathBuf::from(&project.root)
-        .canonicalize()
-        .map_err(|e| format!("无法打开项目目录: {e}"))?;
+        .project_for_workspace(run.project_id.as_str())
+        .map_err(|e| e.to_string())?;
+    let root = PathBuf::from(&project.root);
     let args: Value = serde_json::from_str(&call.arguments_json).map_err(|e| format!("无法解析原工具参数: {e}"))?;
     if args.is_null() {
         return Err("原工具参数为空，无法重试".into());
@@ -78,6 +73,7 @@ pub(crate) async fn retry_tool_with_forge(
     let gateway = ToolGateway::new(&root, policy)
         .map_err(|e| e.to_string())?
         .with_storage(forge.storage.clone(), None)
+        .with_codegraph(forge.workspace_graph(&project).map_err(|e|e.to_string())?)
         .with_context_mode(context_mode)
         .with_mcp_dir(data_dir.to_path_buf())
         .with_command_allowlist(remembered.command_prefixes.clone())

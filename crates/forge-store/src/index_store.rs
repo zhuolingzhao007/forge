@@ -1,7 +1,86 @@
 use super::*;
 use rusqlite::{params, OptionalExtension};
 
+/// A scan is computed outside the SQLite lock and published at one generation.
+pub struct IndexUpdate {
+    pub project_id: String,
+    pub root: String,
+    pub base_generation: i64,
+    pub components: Vec<ComponentRecord>,
+    pub changed: Vec<(IndexedFileRecord, Vec<SymbolRecord>)>,
+    pub removed: Vec<String>,
+    pub fingerprint: String,
+}
+
 impl Storage {
+    // Offline index callers can supply an unregistered id. Once either the id
+    // or root has been registered, both must refer to the same live checkout.
+    fn verify_index_root(&self, id: &str, root: &str) -> Result<(), StorageError> {
+        let registered: bool = self.conn.lock().unwrap().query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 OR root=?2)",
+            params![id, root],
+            |r| r.get(0),
+        )?;
+        if registered && self.project_for_workspace(id)?.root != root {
+            return Err(StorageError::InvalidValue("index project root mismatch".into()));
+        }
+        Ok(())
+    }
+
+    pub fn index_checkpoint(&self, id: &str, root: &str) -> Result<(i64, bool), StorageError> {
+        self.verify_index_root(id, root)?;
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT generation, atomically_published AND root=?2 FROM project_index_meta WHERE project_id=?1",
+            params![id, root], |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?.unwrap_or_default())
+    }
+
+    pub fn publish_index(&self, update: &IndexUpdate) -> Result<(), StorageError> {
+        let id = update.project_id.as_str();
+        self.verify_index_root(id, &update.root)?;
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        if Self::generation(&tx, id)? != update.base_generation {
+            return Err(StorageError::InvalidValue(
+                "index changed during scan, retry".into(),
+            ));
+        }
+        let wrong_root: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE (id=?1 AND root<>?2) OR (id<>?1 AND root=?2))",
+            params![id, update.root],
+            |r| r.get(0),
+        )?;
+        if wrong_root {
+            return Err(StorageError::InvalidValue(
+                "project root changed during scan".into(),
+            ));
+        }
+        Self::write_components(&tx, id, &update.components)?;
+        for (file, symbols) in &update.changed {
+            if file.project_id != id {
+                return Err(StorageError::InvalidValue(
+                    "indexed file belongs to another project".into(),
+                ));
+            }
+            Self::write_file(&tx, file)?;
+            Self::write_symbols(&tx, id, &file.relative_path, symbols)?;
+        }
+        for path in &update.removed {
+            Self::delete_file(&tx, id, path)?;
+        }
+        Self::write_meta(
+            &tx,
+            id,
+            &update.root,
+            update.base_generation + 1,
+            &update.fingerprint,
+            true,
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn list_indexed_files(&self, project_id: &str) -> Result<Vec<IndexedFileRecord>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare("SELECT project_id, relative_path, content_hash, size_bytes, language, component_id, indexed_at FROM indexed_files WHERE project_id=?1")?;
@@ -13,7 +92,27 @@ impl Storage {
     }
 
     pub fn upsert_indexed_file(&self, f: &IndexedFileRecord) -> Result<(), StorageError> {
-        let conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        Self::write_file(&tx, f)?;
+        Self::advance_index(&tx, &f.project_id, false)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // An invalidation removes the file and its symbols together. Legacy
+    // single-table writes require a full scan before trusting hashes again.
+    fn advance_index(conn: &Connection, project_id: &str, atomic: bool) -> Result<(), StorageError> {
+        conn.execute(
+            "INSERT INTO project_index_meta(project_id, root, generation, updated_at) VALUES (?1,'',1,?2)
+             ON CONFLICT(project_id) DO UPDATE SET generation=generation+1, fingerprint='',
+             updated_at=excluded.updated_at, atomically_published=atomically_published AND ?3",
+            params![project_id, now_millis(), atomic],
+        )?;
+        Ok(())
+    }
+
+    fn write_file(conn: &Connection, f: &IndexedFileRecord) -> Result<(), StorageError> {
         conn.execute(
             "INSERT INTO indexed_files(project_id, relative_path, content_hash, size_bytes, language, component_id, indexed_at)\n             VALUES (?1,?2,?3,?4,?5,?6,?7)\n             ON CONFLICT(project_id, relative_path) DO UPDATE SET content_hash=excluded.content_hash, size_bytes=excluded.size_bytes, language=excluded.language, component_id=excluded.component_id, indexed_at=excluded.indexed_at",
             params![f.project_id, f.relative_path, f.content_hash, f.size_bytes, f.language, f.component_id, f.indexed_at],
@@ -22,14 +121,30 @@ impl Storage {
     }
 
     pub fn remove_indexed_file(&self, project_id: &str, relative_path: &str) -> Result<(), StorageError> {
-        let conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        Self::delete_file(&tx, project_id, relative_path)?;
+        Self::advance_index(&tx, project_id, true)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn delete_file(conn: &Connection, project_id: &str, relative_path: &str) -> Result<(), StorageError> {
         conn.execute("DELETE FROM indexed_files WHERE project_id=?1 AND relative_path=?2", params![project_id, relative_path])?;
         conn.execute("DELETE FROM project_symbols WHERE project_id=?1 AND path=?2", params![project_id, relative_path])?;
         Ok(())
     }
 
     pub fn replace_components(&self, project_id: &str, components: &[ComponentRecord]) -> Result<(), StorageError> {
-        let conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        Self::write_components(&tx, project_id, components)?;
+        Self::advance_index(&tx, project_id, false)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn write_components(conn: &Connection, project_id: &str, components: &[ComponentRecord]) -> Result<(), StorageError> {
         conn.execute("DELETE FROM project_components WHERE project_id=?1", params![project_id])?;
         for c in components {
             conn.execute(
@@ -50,13 +165,22 @@ impl Storage {
     }
 
     pub fn replace_symbols_for_path(&self, project_id: &str, path: &str, symbols: &[SymbolRecord]) -> Result<(), StorageError> {
-        let conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction()?;
+        Self::write_symbols(&tx, project_id, path, symbols)?;
+        Self::advance_index(&tx, project_id, false)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn write_symbols(conn: &Connection, project_id: &str, path: &str, symbols: &[SymbolRecord]) -> Result<(), StorageError> {
         conn.execute("DELETE FROM project_symbols WHERE project_id=?1 AND path=?2", params![project_id, path])?;
+        let mut stmt = conn.prepare_cached(
+            "INSERT INTO project_symbols(project_id, path, line, name, kind, container) VALUES (?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(project_id,path,line,name) DO NOTHING",
+        )?;
         for sym in symbols {
-            conn.execute(
-                "INSERT OR IGNORE INTO project_symbols(project_id, path, line, name, kind, container) VALUES (?1,?2,?3,?4,?5,?6)",
-                params![project_id, sym.path, sym.line, sym.name, sym.kind, sym.container],
-            )?;
+            stmt.execute(params![project_id, path, sym.line, sym.name, sym.kind, sym.container])?;
         }
         Ok(())
     }
@@ -73,17 +197,46 @@ impl Storage {
         Ok(mapped.collect::<Result<Vec<_>, _>>()?)
     }
 
-    pub fn set_index_meta(&self, project_id: &str, root: &str, generation: i64, fingerprint: &str) -> Result<(), StorageError> {
-        let conn = self.conn.lock().unwrap();
+    pub fn set_index_meta(
+        &self,
+        project_id: &str,
+        root: &str,
+        generation: i64,
+        fingerprint: &str,
+    ) -> Result<(), StorageError> {
+        Self::write_meta(
+            &self.conn.lock().unwrap(),
+            project_id,
+            root,
+            generation,
+            fingerprint,
+            false,
+        )
+    }
+
+    fn write_meta(
+        conn: &Connection,
+        project_id: &str,
+        root: &str,
+        generation: i64,
+        fingerprint: &str,
+        published: bool,
+    ) -> Result<(), StorageError> {
         conn.execute(
-            "INSERT INTO project_index_meta(project_id, root, generation, fingerprint, updated_at) VALUES (?1,?2,?3,?4,?5)\n             ON CONFLICT(project_id) DO UPDATE SET generation=excluded.generation, fingerprint=excluded.fingerprint, updated_at=excluded.updated_at",
-            params![project_id, root, generation, fingerprint, now_millis()],
+            "INSERT INTO project_index_meta(project_id, root, generation, fingerprint, updated_at, atomically_published)
+             VALUES (?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(project_id) DO UPDATE SET root=excluded.root, generation=excluded.generation,
+             fingerprint=excluded.fingerprint, updated_at=excluded.updated_at, atomically_published=excluded.atomically_published",
+            params![project_id, root, generation, fingerprint, now_millis(), published],
         )?;
         Ok(())
     }
 
     pub fn index_generation(&self, project_id: &str) -> Result<i64, StorageError> {
-        let conn = self.conn.lock().unwrap();
+        Self::generation(&self.conn.lock().unwrap(), project_id)
+    }
+
+    fn generation(conn: &Connection, project_id: &str) -> Result<i64, StorageError> {
         let gen: Option<i64> = conn.query_row("SELECT generation FROM project_index_meta WHERE project_id=?1", params![project_id], |r| r.get(0)).optional()?;
         Ok(gen.unwrap_or(0))
     }

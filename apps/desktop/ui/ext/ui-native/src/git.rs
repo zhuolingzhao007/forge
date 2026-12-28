@@ -777,7 +777,7 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
     let workspace = non_empty_param(params, "workspace").ok_or("missing workspace")?;
     let forge = forge_for(data_dir)?;
     let root = files::project_root(&forge, workspace)?;
-    match route {
+    let result = match route {
         "/git/status" => Ok(status_json(&root)?.to_string()),
         "/git/diff" => diff_route(&root, params),
         "/git/stage" => stage_route(&root, params),
@@ -793,7 +793,14 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
         "/git/ai/review" => crate::git_ai::review_route(&root, params, data_dir),
         "/git/ai/explain" => crate::git_ai::explain_route(&root, params, data_dir),
         other => Err(format!("unknown route: {other}")),
+    };
+    // A failed pull can still leave conflict markers on disk.
+    if matches!(route, "/git/branch/switch" | "/git/branch/create" | "/git/discard" | "/git/sync") {
+        if let Ok(Some(project)) = forge.storage.find_project_by_root(&root.to_string_lossy()) {
+            if let Ok(graph) = forge.workspace_graph(&project) { graph.invalidate(&[]); }
+        }
     }
+    result
 }
 
 #[cfg(test)]

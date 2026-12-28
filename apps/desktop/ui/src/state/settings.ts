@@ -1,4 +1,4 @@
-import { colorScheme, setColorScheme, setTheme, signal } from "nsh";
+import { batch, colorScheme, setColorScheme, setTheme, signal } from "nsh";
 import { api } from "../api";
 import type { ApprovalMutation, Catalog, McpDraft, McpLocation, McpSaveRequest, SettingsRequest } from "../api/settings";
 import type {
@@ -35,6 +35,8 @@ export type SettingsPatch = {
 export type McpSaveInput = Omit<McpSaveRequest, "workspace">;
 
 export type SettingsActionResult = { ok: boolean; error?: string };
+
+export type ProjectSelection = Pick<ReturnType<typeof createSettings>, "selectProject" | "refreshRunLists">;
 
 function isMissionConfirmMode(v: string): v is "auto" | "key" | "strict" {
   return v === "auto" || v === "key" || v === "strict";
@@ -121,7 +123,10 @@ function normalizeContextStats(raw: unknown): ContextIndexStats | null {
 }
 
 /** Bootstrap, persisted preferences, model catalogue and project switching. */
-export function createSettings(core: StoreCore, deps: { resetProjectState: () => void }) {
+export function createSettings(core: StoreCore, deps: {
+  resetProjectState: () => void;
+  activateProjectOverview: (project: Project, reopen?: boolean) => void;
+}) {
   const {
     projects, runs, models, providers, settings, project, model, thinkingLevel, dataDir, appVersion, piDir, legacyPiDir,
     modelConfigError, backendOk, activeRuns, liveRuns, turns, threadId, busy,
@@ -171,6 +176,7 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
 
   let bootstrapped = false;
   let bootstrapSeq = 0;
+  let projectChoice = 0;
   let listSeq = 0;
   let settingsQueue: Promise<void> = Promise.resolve();
   const writeSettings = (payload: SettingsRequest) => {
@@ -211,7 +217,7 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
         applyThemeScheme(nextSettings.theme);
         applyCodeTheme(nextSettings.codeTheme);
         const saved = nextProjects.find((p) => p.id === nextSettings.projectId);
-        if (!project() && nextProjects.length) project.set(saved || nextProjects[0]);
+        if (!project() && nextProjects.length) activateProject(saved || nextProjects[0]);
         const initial = data.live || {};
         const runningIds = Object.keys(initial).filter((id) => initial[id]?.running);
         if (runningIds.length) {
@@ -221,7 +227,8 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
       } else {
         const cur = project();
         const fresh = cur ? nextProjects.find((p) => p.id === cur.id) : undefined;
-        if (fresh) project.set(fresh);
+        if (fresh && fresh.root !== cur?.root) activateProject(fresh);
+        else if (fresh) project.set(fresh);
       }
     } catch (err) {
       if (request !== bootstrapSeq) return;
@@ -566,32 +573,46 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
     model.set(value);
   };
 
-  const activateProject = (p: Project) => {
-    deps.resetProjectState();
-    project.set(p);
+  const activateProject = (p: Project, reopen = false) => {
+    const changed = project()?.id !== p.id || project()?.root !== p.root;
+    // Tree loading reacts immediately to cache invalidation and needs the new root in the same update.
+    batch(() => {
+      if (changed && project()) deps.resetProjectState();
+      if (changed) project.set(p);
+      deps.activateProjectOverview(p, reopen);
+    });
   };
 
   const selectProject = (p: Project) => {
-    if (project()?.id === p.id) return;
+    if (project()?.id === p.id && project()?.root === p.root) return;
+    projectChoice += 1;
     activateProject(p);
     void saveSettings({ projectId: p.id });
     setNotice("");
   };
 
   const openProject = async () => {
+    const choice = ++projectChoice;
     try {
       const picked = await api("/pick_project");
-      if (!picked.path) return;
+      if (!picked.path || choice !== projectChoice) return;
       const p = await api("/open_project", { path: picked.path });
-      activateProject(p);
+      if (choice !== projectChoice) {
+        // The native open route also remembers the last folder.
+        const selected = project();
+        if (selected) void saveSettings({ projectId: selected.id });
+        return;
+      }
+      activateProject(p, true);
       await refreshBootstrap();
+      if (choice !== projectChoice) return;
       setNotice(`已打开项目 ${p.name}`);
     } catch (err) {
-      setNotice("打开项目失败: " + String(err));
+      if (choice === projectChoice) setNotice("打开项目失败: " + String(err));
     }
   };
 
-  /** Lightweight refresh of run/project lists after a run finishes. */
+  /** Refresh the run and project lists after a run finishes or a directory is rebound. */
   const refreshRunLists = async () => {
     const request = ++listSeq;
     try {
@@ -600,7 +621,7 @@ export function createSettings(core: StoreCore, deps: { resetProjectState: () =>
       if (data.runs) runs.set(data.runs);
       if (data.projects) projects.set(data.projects);
     } catch {
-      // the run itself is finished; a stale list refreshes on the next action
+      // The write succeeded. A stale list refreshes on the next action.
     }
   };
 

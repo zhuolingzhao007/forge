@@ -95,10 +95,8 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
         }
         "/mission/create" => {
             let project_id = str_field(p, "projectId")?;
-            let projects = forge.storage.list_projects().map_err(|e| e.to_string())?;
-            if !projects.iter().any(|pr| pr.id.as_str() == project_id) {
-                return Err(format!("project not found: {project_id}"));
-            }
+            forge.projects.project_for_workspace(&project_id)
+                .map_err(|e| format!("project not found or unavailable: {project_id} ({e})"))?;
             let objective = str_field(p, "objective")?;
             let title = p
                 .get("title")
@@ -707,6 +705,10 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
 
 fn run_command(svc: &MissionService, p: &Value, command: Command) -> Result<Value, String> {
     let id = id_field(p)?;
+    if matches!(command, Command::Start | Command::Resume) {
+        svc.forge().projects.project_for_workspace(&svc.state(&id)?.project_id)
+            .map_err(|e| e.to_string())?;
+    }
     let idem = p.get("idemKey").and_then(|v| v.as_str());
     let state = svc.execute(&id, command, "user", idem)?;
     super::auto_schedule(svc.forge(), &state);

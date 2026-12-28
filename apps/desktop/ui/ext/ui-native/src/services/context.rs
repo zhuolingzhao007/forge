@@ -5,13 +5,41 @@ use serde_json::Value;
 
 /// Base context items shared by chat and mission workers: project instructions
 /// (root + relevant nested AGENTS.md/CLAUDE.md), @mention references and repo map.
-pub(crate) fn base_context_items(root: &Path, prompt: &str, priority: u32) -> Vec<ContextItem> {
-    let mut items: Vec<ContextItem> = crate::handlers::project_instruction_items_for(root, prompt, priority);
-    if let Some(item) = crate::mentions::mention_items(root, prompt, priority.saturating_add(3)) {
+pub(crate) fn base_context_items(
+    graph: &dyn forge_codegraph::CodeGraphProvider,
+    root: &Path,
+    prompt: &str,
+    brief: &str,
+    priority: u32,
+) -> Vec<ContextItem> {
+    let mut items: Vec<ContextItem> =
+        crate::handlers::project_instruction_items_for(root, prompt, priority);
+    if let Some(item) =
+        crate::mentions::mention_items(graph, root, prompt, priority.saturating_add(3))
+    {
         items.push(item);
     }
-    if let Some(item) = crate::mentions::repo_map_item(root, priority.saturating_sub(5)) {
+    if !brief.is_empty() {
+        items.push(ContextItem::new(
+            "project-overview",
+            "reference",
+            brief,
+            priority.saturating_sub(5),
+            0.8,
+            false,
+        ));
+    } else if let Some(item) = crate::mentions::repo_map_item(root, priority.saturating_sub(5)) {
         items.push(item);
+    }
+    for (id, content) in forge_application::workspaces::task_evidence(graph, root, prompt) {
+        items.push(ContextItem::new(
+            &id,
+            "reference",
+            content,
+            priority,
+            0.9,
+            false,
+        ));
     }
     items
 }
@@ -50,7 +78,10 @@ pub(crate) fn rendered_workspace_context(
         ctx.push_str("\n\n[User attachments]\n");
         for a in attachments {
             if let Some(name) = a.get("name").and_then(|v| v.as_str()) {
-                ctx.push_str(&format!("- {name} ({})\n", a.get("mimeType").and_then(|v| v.as_str()).unwrap_or("")));
+                ctx.push_str(&format!(
+                    "- {name} ({})\n",
+                    a.get("mimeType").and_then(|v| v.as_str()).unwrap_or("")
+                ));
                 if let Some(t) = a.get("text").and_then(|v| v.as_str()) {
                     if !t.is_empty() {
                         ctx.push_str(t);

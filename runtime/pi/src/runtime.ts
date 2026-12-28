@@ -152,6 +152,8 @@ const TOOL_SCHEMAS: Record<string, { description: string; parameters: TSchema }>
       "Query the local CodeGraph for a symbol and get its definition excerpt, signature, consumers/callers, tests, imports and related symbols in one call. Prefer this over repeated search_code + read_file loops when exploring code structure.",
     parameters: Type.Object({
       symbol: Type.String({ description: "Symbol name to look up" }),
+      path: Type.Optional(Type.String({ description: "Workspace-relative definition file for same-name symbols" })),
+      line: Type.Optional(Type.Integer({ minimum: 1, description: "Definition line inside path (1-based)" })),
       depth: Type.Optional(Type.Number({ description: "Neighborhood depth (1-4, default 2)" })),
       include: Type.Optional(Type.Array(Type.String(), { description: "Optional sections to include (informational)" })),
       max_tokens: Type.Optional(Type.Number({ description: "Optional budget for the definition excerpt" })),
@@ -162,6 +164,8 @@ const TOOL_SCHEMAS: Record<string, { description: string; parameters: TSchema }>
       "Return an impact report for a symbol: files that transitively reference it (with distance), related tests and whether the list was truncated.",
     parameters: Type.Object({
       symbol: Type.String({ description: "Symbol name to analyze" }),
+      path: Type.Optional(Type.String({ description: "Workspace-relative definition file for same-name symbols" })),
+      line: Type.Optional(Type.Integer({ minimum: 1, description: "Definition line inside path (1-based)" })),
       depth: Type.Optional(Type.Number({ description: "Traversal depth (1-4, default 2)" })),
     }),
   },

@@ -121,6 +121,9 @@ pub(crate) fn collect_files(root: &Path, base: &Path, out: &mut Vec<String>) {
         if out.len() >= MAX_SCAN_FILES {
             break;
         }
+        if path.is_symlink() {
+            continue;
+        }
         if path.is_dir() {
             if SKIP_DIRS.contains(&name.as_str()) {
                 continue;

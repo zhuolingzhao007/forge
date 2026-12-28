@@ -7,6 +7,7 @@ import { statusLabel, statusTone, strategyLabel } from "../../ui/format";
 import { NoticeBar, PageContent, PageHeader, PageView } from "../../ui/page";
 import { Btn, Chip, IconBtn } from "../../ui/primitives";
 import { Composer } from "../Composer";
+import { ProjectCard } from "../project/ProjectCard";
 import { ChatTurn } from "./ChatTurn";
 import { PendingInteractionDock } from "./PendingInteractionDock";
 import { QueuedFollowUp } from "./QueuedFollowUp";
@@ -246,21 +247,27 @@ export function ChatPanel(props: { state: AppState }) {
       >
         <PageContent gap={16} selectable={true}>
           <If when={s.turns().length === 0 && !s.busy()}>
-            <View class="flex-col items-center px-4" style={{ width: "100%", maxWidth: 620, alignSelf: "center", paddingTop: 36 }}>
-              <View
-                class="items-center justify-center rounded-[12px] mb-3.5 border border-border bg-surface"
-                style={{ width: 42, height: 42 }}
-              >
-                <View class="text-accent">
-                  <Icon name="sparkles" size={20} />
+            <View class="flex-col items-center px-4" style={{ width: "100%", maxWidth: 620, alignSelf: "center", paddingTop: s.project() ? 12 : 36 }}>
+              <If when={!s.project()}>
+                <View
+                  class="items-center justify-center rounded-[12px] mb-3.5 border border-border bg-surface"
+                  style={{ width: 42, height: 42 }}
+                >
+                  <View class="text-accent">
+                    <Icon name="sparkles" size={20} />
+                  </View>
                 </View>
-              </View>
+              </If>
               <Text class="text-[21px] text-foreground" style={{ fontWeight: 680, letterSpacing: -0.45 }}>
                 今天想让 Forge 做什么？
               </Text>
-              <Text class="text-[12.5px] text-muted-foreground text-center mt-1.5" style={{ lineHeight: 20 }}>
-                选择项目并描述任务。Forge 会阅读代码、修改文件、运行验证，并把每一步都展示给你。
-              </Text>
+              <If when={!!s.project()} else={
+                <Text class="text-[12.5px] text-muted-foreground text-center mt-1.5" style={{ lineHeight: 20 }}>
+                  选择项目并描述任务。Forge 会阅读代码、修改文件、运行验证，并把每一步都展示给你。
+                </Text>
+              }>
+                <ProjectCard state={s} describe={() => suggest(s.draft() || "请帮我创建一个项目，需求是：")} />
+              </If>
 
               <View class="flex-col gap-2.5 pt-5" style={{ width: "100%" }}>
                 <Each of={SUGGESTION_ROWS} key={(row) => row[0].label}>

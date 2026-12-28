@@ -1,5 +1,7 @@
 import type { ResponseBody } from "../../src/api";
 import { describe, expect, test } from "nsh/test";
+import { createCore } from "../../src/state/core";
+import { createKnowledge } from "../../src/state/knowledge";
 import { createForgeMock, proposal, type BootstrapOverrides, type MockRoutes, openForge, textIncludes, waitText } from "../support/forgeMock";
 
 const PROJECT = {
@@ -146,6 +148,54 @@ async function openMemory(bootstrap: BootstrapOverrides = { projects: [PROJECT],
 }
 
 describe("Memory Center", () => {
+  test("switching projects releases the previous knowledge draft, rules and manifest", async () => {
+    const other = { id: "other", name: "Other", root: "/tmp/other" };
+    const { app, mock } = await openMemory({ projects: [PROJECT, other] });
+    await app.waitFor("id:knowledge-edit-k1");
+    await app.press("id:knowledge-edit-k1");
+    await waitText(app, "编辑知识 · k1");
+    await app.press("id:settings-close");
+    await app.press("id:composer-project-trigger");
+    await app.waitFor("id:project-select-other");
+    await app.press("id:project-select-other");
+    mock.set("/knowledge", () => { throw new Error("memory offline"); });
+    await app.press("id:sidebar-settings");
+    await waitText(app, "memory offline");
+    expect(mock.last("/knowledge")?.body.project_id).toBe(other.id);
+    expect(app.value("id:knowledge-title")).toBe("");
+    expect(app.shows("id:knowledge-edit-k1")).toBe(false);
+    expect(textIncludes(app, "预算 4756")).toBe(false);
+    expect(app.shows("id:instruction-toggle-CLAUDE.md")).toBe(false);
+  });
+
+  test("late memory reads and saves cannot overwrite a reopened project", async () => {
+    const core = createCore();
+    core.project.set(PROJECT);
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const mock = createForgeMock({ routes: {
+      "/knowledge": async () => { await pending; return memoryResponse(); },
+      "/knowledge_add": async () => { await pending; return { item: memoryResponse().items[0] }; },
+    } });
+    const state = createKnowledge(core, mock.api);
+    const reading = state.loadKnowledge();
+    const saving = state.addKnowledge("note", "old", "content");
+    state.resetKnowledge();
+    core.project.set({ id: "other", root: "/tmp/other", name: "Other" });
+    expect(core.knowledgeBusy()).toBe(false);
+    state.resetKnowledge();
+    core.project.set(PROJECT);
+    mock.set("/knowledge", { items: [], experiences: [], instructions: [], playbook: null, lastManifest: null });
+    await state.loadKnowledge();
+    release();
+    await reading;
+    expect(await saving).toBe(false);
+    expect(mock.count("/knowledge")).toBe(2);
+    expect(core.knowledgeItems()).toEqual([]);
+    expect(state.knowledgeManifest()).toBeNull();
+    expect(core.notice()).toBe("");
+  });
+
   test("renders manifest, repo rules, project knowledge and auto experiences", async () => {
     const { app } = await openMemory();
     await waitText(app, "最近一次上下文注入");

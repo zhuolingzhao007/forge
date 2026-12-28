@@ -31,23 +31,15 @@ impl GraphFileSnapshot {
             if language_for(Path::new(&path)).is_none() {
                 continue;
             }
-            match String::from_utf8(bytes) {
-                Ok(text) => {
-                    out.insert(path, text);
-                }
-                Err(_) => {}
+            if let Ok(text) = String::from_utf8(bytes) {
+                out.insert(path, text);
             }
         }
         Self::from_texts(out)
     }
 
     pub fn from_directory(root: &Path) -> Result<Self, ForgeError> {
-        let loaded = load_files(root)?;
-        let mut files = BTreeMap::new();
-        for file in loaded {
-            files.insert(file.path, file.lines.join("\n"));
-        }
-        Ok(Self::from_texts(files))
+        Ok(Self::from_texts(source::read_files(root)?))
     }
 
     pub fn content_hash(&self, path: &str) -> Option<&str> {
@@ -348,49 +340,32 @@ impl GraphOverlay {
         })
     }
 
-    /// Execute a query against the merged source view using a temporary
-    /// directory (the local provider reads from a real path).
-    fn with_merged_root<T>(&self, f: impl FnOnce(&Path) -> Result<T, ForgeError>) -> Result<T, ForgeError> {
-        let root = std::env::temp_dir().join(format!("forge-graph-overlay-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root)?;
-        for (path, text) in &self.merged.files {
-            let full = root.join(path);
-            if let Some(parent) = full.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::write(&full, text)?;
-        }
-        let result = f(&root);
-        let _ = std::fs::remove_dir_all(&root);
-        result
-    }
-
-    fn provider(&self) -> LocalCodeGraphProvider {
-        LocalCodeGraphProvider::new()
+    fn snapshot(&self) -> provider::Snapshot {
+        provider::Snapshot::new(source_files_from_snapshot(&self.merged))
     }
 
     pub fn context(&self, request: &GraphContextRequest) -> Result<GraphContext, ForgeError> {
-        let mut ctx = self.with_merged_root(|root| self.provider().context(root, request))?;
-        ctx.freshness = match self.freshness {
-            GraphFreshness::Current => "current".into(),
-            GraphFreshness::Updating => "updating".into(),
-            GraphFreshness::PartiallyStale => "partially_stale".into(),
-            GraphFreshness::Stale => "stale".into(),
-            GraphFreshness::Unknown => "unknown".into(),
-        };
+        let mut ctx = self.snapshot().context(request, None)?;
+        ctx.freshness = provider::freshness(self.freshness).into();
         Ok(ctx)
     }
 
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SymbolInfo>, ForgeError> {
-        self.with_merged_root(|root| self.provider().search(root, query, limit))
+        Ok(provider::search(&self.snapshot().symbols, query, limit))
     }
 
     pub fn impact(&self, symbol: &str, depth: usize) -> Result<ImpactReport, ForgeError> {
-        self.with_merged_root(|root| self.provider().impact(root, symbol, depth))
+        let mut impact = self.snapshot().impact(symbol, None, depth)?;
+        impact.freshness = provider::freshness(self.freshness).into();
+        Ok(impact)
     }
 
     pub fn symbols_in_file(&self, path: &str) -> Result<Vec<SymbolInfo>, ForgeError> {
-        self.with_merged_root(|root| self.provider().symbols_in_file(root, path))
+        let path = source::relative(path)?;
+        self.merged.files.get(&path)
+            .and_then(|text| source::source_file(&path, text))
+            .map(|file| extract_symbols(&file))
+            .ok_or_else(|| ForgeError::InvalidInput(format!("file not found: {path}")))
     }
 
     pub fn metadata(&self) -> QueryMetadata {
@@ -400,9 +375,7 @@ impl GraphOverlay {
             providers: vec!["local".into()],
             freshness: self.freshness,
             incomplete_reasons: {
-                let mut reasons = vec![
-                    "local provider: syntax-level symbols and identifier references only; no compiler/LSP call resolution".to_string(),
-                ];
+                let mut reasons = vec![provider::SYNTAX_LIMIT.to_string()];
                 reasons.extend(self.incomplete_reasons.clone());
                 reasons
             },

@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+forge-codegraph = { path = "../forge-codegraph" }
+forge-project = { path = "../forge-project" }
+forge-protocol = { path = "../forge-protocol" }
+notify = "8"
 forge-domain = { path = "../forge-domain" }
 forge-store = { path = "../forge-store" }
 forge-verification = { path = "../forge-verification" }

@@ -4,12 +4,11 @@ import { emptyTurn, liveBlocks, turnFromDetail } from "../lib/turns";
 import type { ChatAttachment, ChatTurn, LiveRun, Project, QueuedFollowUp, RunDetail, TaskRow } from "../types";
 import { approvalPolicyLabel } from "../ui/format";
 import type { StoreCore } from "./core";
+import type { ProjectSelection } from "./settings";
 import { verifyRun } from "./verification";
 
-type ChatDeps = {
+type ChatDeps = ProjectSelection & {
   clearAttachments: () => void;
-  refreshRunLists: () => Promise<void>;
-  selectProject: (p: Project) => void;
 };
 
 type ThreadConfig = {
@@ -232,11 +231,8 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         dispatchFollowUps();
         const changed = (detail.files || []).length > 0;
         const alreadyVerified = (detail.verification || []).length > 0;
-        const verifyRoot =
-          (detail.run?.projectId ? projects().find((p) => p.id === detail.run?.projectId)?.root : undefined) ||
-          project()?.root ||
-          "";
-        if (changed && !alreadyVerified && verifyRoot) void autoVerifyRun(rid, verifyRoot, activeTurnId);
+        const workspace = detail.run?.projectId ? projects().find((p) => p.id === detail.run?.projectId) : project();
+        if (changed && !alreadyVerified && workspace) void autoVerifyRun(rid, workspace, activeTurnId);
       } else {
         dispatchBackgroundFollowUps(rid, finishedThread);
       }
@@ -278,6 +274,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     try {
       const res = await api("/run", {
         workspace: cfg.workspace,
+        projectId: cfg.projectId,
         prompt: item.text,
         model: cfg.model,
         threadId: thread,
@@ -343,7 +340,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       // the composer model/project chips and follow-up workspace stay consistent.
       const taskProjectId = latest.run?.projectId || group[0]?.projectId;
       const taskProject = projects().find((p) => p.id === taskProjectId);
-      if (taskProject && taskProject.id !== project()?.id) deps.selectProject(taskProject);
+      if (taskProject) deps.selectProject(taskProject);
       const latestId = runIds[runIds.length - 1];
       selectedRun.set(latestId);
       nav.set("chat");
@@ -460,6 +457,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     try {
       const res = await api("/run", {
         workspace: p.root,
+        projectId: p.id,
         prompt,
         model: runModel,
         threadId: tid || undefined,
@@ -594,12 +592,12 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   };
 
   /** Runs L1 verification automatically after a chat turn that modified files. */
-  async function autoVerifyRun(rid: string, workspace: string, turnId: string) {
+  async function autoVerifyRun(rid: string, workspace: Project, turnId: string) {
     const view = viewSeq;
     try {
       const item = await verifyRun(workspace, rid, "L1");
-      turns.update((list) => list.map((t) => (t.id === turnId || t.runId === rid ? { ...t, verification: item } : t)));
       if (view !== viewSeq) return;
+      turns.update((list) => list.map((t) => (t.id === turnId || t.runId === rid ? { ...t, verification: item } : t)));
       const label = item.outcome === "passed" ? "通过" : item.outcome === "failed" ? "失败" : "未得出结论";
       setNotice(`自动验证 ${label}（${item.level}）`);
     } catch (err) {

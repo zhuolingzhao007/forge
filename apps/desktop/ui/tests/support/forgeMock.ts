@@ -1,8 +1,9 @@
 import { open, type App, type OpenOptions } from "nsh/test";
 
 import { createApi, type Bootstrap, type Path, type RequestBody, type ResponseBody } from "../../src/api";
+import type { ProjectOverview } from "../../src/api/generated";
 import type { Catalog } from "../../src/api/settings";
-import type { UiSettings } from "../../src/types";
+import type { Project, UiSettings } from "../../src/types";
 
 export type MockHandler<P extends Path> = (body: RequestBody<P>) => ResponseBody<P> | Promise<ResponseBody<P>>;
 export type MockRoute<P extends Path> = ResponseBody<P> | MockHandler<P>;
@@ -39,6 +40,16 @@ export const DEFAULT_UI_SETTINGS = {
   onboardingDone: true,
 };
 
+export function projectOverview(project: Project, overrides: Partial<ProjectOverview> = {}): ProjectOverview {
+  return {
+    projectId: project.id, root: project.root, phase: "empty", generation: 1, revision: 1, updatedAt: 1,
+    provider: "builtin", activeProvider: "builtin", externalAvailable: false, replaced: false, collapsed: false,
+    git: false, modules: [], module: "", rules: [], commands: [], configDraft: "", issues: [],
+    files: 0, total: 0, symbols: 0, skipped: 0, currentPath: "", recent: [], freshness: "current",
+    ...overrides,
+  };
+}
+
 /** Replaces the JSON bridge. Unconfigured routes fail like unrecognized native requests. */
 export function createForgeMock(options: ForgeMockOptions = {}): ForgeMock {
   const bootstrap: Bootstrap = {
@@ -53,6 +64,12 @@ export function createForgeMock(options: ForgeMockOptions = {}): ForgeMock {
     ...options.bootstrap,
     settings: { ...DEFAULT_UI_SETTINGS, ...options.bootstrap?.settings },
   };
+  const workspaces = new Map(bootstrap.projects.map((p) => [p.id, projectOverview(p)]));
+  const overview = (id: string) => {
+    const data = workspaces.get(id);
+    if (!data) throw new Error("Unknown project: " + id);
+    return data;
+  };
   const routes: MockRoutes = {
     "/bootstrap": (body) => body.listsOnly
       ? { projects: bootstrap.projects, runs: bootstrap.runs }
@@ -60,12 +77,19 @@ export function createForgeMock(options: ForgeMockOptions = {}): ForgeMock {
     "/agents": { agents: [] },
     "/skills": { skills: [] },
     "/live": { runs: {} },
-    "/sync/wait": { version: { epoch: "mock", runs: 0, mission: 0, trace: 0 }, timedOut: true },
+    "/sync/wait": { version: { epoch: "mock", runs: 0, mission: 0, trace: 0, project: 0 }, timedOut: true },
     "/mission/list": { missions: [] },
     "/mission/events": { events: [] },
     "/mission/trace": { trace: [] },
     "/settings": (body) => ({ ...EMPTY_CATALOG, settings: { ...bootstrap.settings, ...body } }),
     "/thread/approvals": { commandPrefixes: [], actions: [] },
+    "/project/prepare": ({ projectId, action, ...prefs }) => {
+      const data = overview(projectId);
+      if (action === "pause") data.phase = "paused";
+      if (action === "resume" || action === "rebuild") data.phase = "scanning";
+      return Object.assign(data, prefs);
+    },
+    "/project/status": ({ projectId }) => overview(projectId),
     "/project/tree": { files: [], truncated: false },
     ...options.routes,
   };

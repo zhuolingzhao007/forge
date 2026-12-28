@@ -38,11 +38,17 @@ pub fn preflight(root: &Path) -> PreflightReport {
         }
         Err(err) => report.errors.push(err),
     }
+    let base = root.canonicalize().unwrap_or_else(|_| root.to_owned());
     for command in &cfg.commands {
         if let Err(err) = validate_command(&cfg, &command.program, &command.args) {
             report.errors.push(format!("command '{}': {err}", command.id));
         }
-        if !program_available(&command.program) {
+        let cwd = crate::config::safe_relative(&command.cwd).ok().map(|dir| base.join(dir));
+        let Some(cwd) = cwd.filter(|p| p.is_dir() && p.canonicalize().is_ok_and(|dir| dir.starts_with(&base))) else {
+            report.errors.push(format!("command '{}' has invalid working directory '{}'", command.id, command.cwd));
+            continue;
+        };
+        if !program_available_in(&cwd, &command.program) {
             report.errors.push(format!(
                 "command '{}' program '{}' was not found on PATH",
                 command.id, command.program
@@ -54,9 +60,13 @@ pub fn preflight(root: &Path) -> PreflightReport {
 }
 
 pub fn program_available(program: &str) -> bool {
+    program_available_in(Path::new("."), program)
+}
+
+pub fn program_available_in(cwd: &Path, program: &str) -> bool {
     let candidate = Path::new(program);
     if candidate.components().count() > 1 || candidate.is_absolute() {
-        return is_executable(candidate);
+        return is_executable(&cwd.join(candidate));
     }
     let Some(path) = std::env::var_os("PATH") else { return false };
     std::env::split_paths(&path).any(|dir| is_executable(&dir.join(program)))
@@ -119,8 +129,27 @@ path = ".ref/missing"
         assert!(!report.ok);
         assert!(report.errors.iter().any(|e| e.contains("required reference 'legacy'")));
         assert!(report.errors.iter().any(|e| e.contains("bad-ios")));
-        assert!(report.errors.iter().any(|e| e.contains("'nsh' was not found")) || true);
+        assert!(report.errors.iter().any(|e| e.contains("'nsh' was not found")) || program_available("nsh"));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolves_relative_programs_from_the_declared_working_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_root("program");
+        std::fs::create_dir(root.join(".agent")).unwrap();
+        std::fs::create_dir(root.join("ui")).unwrap();
+        let tool = root.join("ui/check");
+        std::fs::write(&tool, "exit 1").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let config = root.join(".agent/project.toml");
+        let declaration = "[[commands]]\nid='ui'\nprogram='./check'\ncapability='test'\ncwd='ui'";
+        std::fs::write(&config, declaration).unwrap();
+        assert!(preflight(&root).ok);
+        std::fs::write(&config, declaration.replace("cwd='ui'", "cwd='..'")).unwrap();
+        assert!(preflight(&root).errors[0].contains("working directory"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -1,9 +1,9 @@
 import { api } from "../api";
-import type { VerificationItem } from "../types";
+import type { Project, VerificationItem } from "../types";
 import type { StoreCore } from "./core";
 
-export async function verifyRun(workspace: string, runId: string, level: string): Promise<VerificationItem> {
-  const res = await api("/verify", { workspace, run_id: runId, level });
+export async function verifyRun(project: Project, runId: string, level: string): Promise<VerificationItem> {
+  const res = await api("/verify", { projectId: project.id, workspace: project.root, run_id: runId, level });
   const result = res.result || {};
   return {
     outcome: result.outcome || "inconclusive",
@@ -25,7 +25,7 @@ export function createVerification(core: StoreCore, viewVersion: () => number) {
     core.verifyBusy.set(true);
     core.setNotice("");
     try {
-      const item = await verifyRun(p.root, runId, level);
+      const item = await verifyRun(p, runId, level);
       if (!stillMatches()) return;
       core.verification.update((list) => [...list, item]);
       core.verifyResult.set(item);

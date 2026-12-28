@@ -1,11 +1,45 @@
 use super::*;
 
 impl ToolGateway {
+    fn graph_location(
+        &self,
+        symbol: &str,
+        path: Option<&str>,
+        line: Option<u32>,
+    ) -> Result<Option<forge_codegraph::SymbolInfo>, ToolFailure> {
+        let Some(path) = path else {
+            if line.is_some() {
+                return Err(ToolFailure::new("INVALID_ARGS", "line requires a path"));
+            }
+            return Ok(None);
+        };
+        self.resolve_existing(path)?;
+        let mut hits = self
+            .codegraph
+            .symbols_in_file(&self.root, path)
+            .map_err(|e| graph_failure("symbols_in_file", e))?
+            .into_iter()
+            .filter(|s| s.name == symbol && line.is_none_or(|l| l == s.line));
+        let location = hits.next().ok_or_else(|| {
+            ToolFailure::new("NOT_FOUND", "symbol location changed, check path and line")
+        })?;
+        if hits.next().is_some() {
+            return Err(ToolFailure::new(
+                "INVALID_ARGS",
+                "multiple definitions in this file, specify line",
+            ));
+        }
+        Ok(Some(location))
+    }
+
     pub(crate) fn codegraph_context(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
         let args: CodegraphContextArgs = serde_json::from_value(args)
             .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("codegraph_context: {e}")))?;
         if args.symbol.trim().is_empty() {
-            return Err(ToolFailure::new("INVALID_ARGS", "codegraph_context: symbol is required"));
+            return Err(ToolFailure::new(
+                "INVALID_ARGS",
+                "codegraph_context: symbol is required",
+            ));
         }
         let request = forge_codegraph::GraphContextRequest {
             symbol: args.symbol.clone(),
@@ -13,10 +47,11 @@ impl ToolGateway {
             depth: args.depth.unwrap_or(2).clamp(1, 4),
             max_tokens: args.max_tokens,
         };
-        let context = self
-            .codegraph
-            .context(&self.root, &request)
-            .map_err(|e| graph_failure("codegraph_context", e))?;
+        let context = match self.graph_location(&args.symbol, args.path.as_deref(), args.line)? {
+            Some(location) => self.codegraph.context_at(&self.root, &request, &location),
+            None => self.codegraph.context(&self.root, &request),
+        }
+        .map_err(|e| graph_failure("codegraph_context", e))?;
         let text = serde_json::to_string_pretty(&context)
             .map_err(|e| ToolFailure::new("CODEGRAPH_ERROR", e.to_string()))?;
         Ok(ToolExecuteResult::text(
@@ -39,12 +74,17 @@ impl ToolGateway {
         let args: CodegraphImpactArgs = serde_json::from_value(args)
             .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("codegraph_impact: {e}")))?;
         if args.symbol.trim().is_empty() {
-            return Err(ToolFailure::new("INVALID_ARGS", "codegraph_impact: symbol is required"));
+            return Err(ToolFailure::new(
+                "INVALID_ARGS",
+                "codegraph_impact: symbol is required",
+            ));
         }
-        let report = self
-            .codegraph
-            .impact(&self.root, &args.symbol, args.depth.unwrap_or(2))
-            .map_err(|e| graph_failure("codegraph_impact", e))?;
+        let depth = args.depth.unwrap_or(2).clamp(1, 4);
+        let report = match self.graph_location(&args.symbol, args.path.as_deref(), args.line)? {
+            Some(location) => self.codegraph.impact_at(&self.root, &location, depth),
+            None => self.codegraph.impact(&self.root, &args.symbol, depth),
+        }
+        .map_err(|e| graph_failure("codegraph_impact", e))?;
         let text = serde_json::to_string_pretty(&report)
             .map_err(|e| ToolFailure::new("CODEGRAPH_ERROR", e.to_string()))?;
         Ok(ToolExecuteResult::text(
@@ -59,7 +99,10 @@ impl ToolGateway {
         ))
     }
 
-    pub(crate) fn engineering_context(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
+    pub(crate) fn engineering_context(
+        &self,
+        args: Value,
+    ) -> Result<ToolExecuteResult, ToolFailure> {
         let args: EngineeringContextArgs = serde_json::from_value(args)
             .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("engineering_context: {e}")))?;
         let service = forge_codegraph::EngineeringGraphService::new(self.codegraph.clone());

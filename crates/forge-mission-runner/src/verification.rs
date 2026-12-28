@@ -55,12 +55,29 @@ pub async fn verify_changes(
     card_level: u8,
     changed_files: &[String],
 ) -> Result<PreMergeVerification, String> {
+    let project = forge.projects.project_for_workspace(project_id).map_err(|e| e.to_string())?;
+    if workspace.canonicalize().map_err(|e| e.to_string())? != Path::new(&project.root) {
+        return Err("verification workspace does not match project".into());
+    }
+    let graph = forge.workspace_graph(&project).map_err(|e| e.to_string())?;
+    verify_with_graph(forge, workspace, project_id, card_level, changed_files, graph).await
+}
+
+pub(crate) async fn verify_with_graph(
+    forge: &Arc<Forge>,
+    workspace: &Path,
+    project_id: &str,
+    card_level: u8,
+    changed_files: &[String],
+    graph: Arc<dyn forge_codegraph::CodeGraphProvider>,
+) -> Result<PreMergeVerification, String> {
+    forge.projects.project_for_workspace(project_id).map_err(|e| e.to_string())?;
+    let engine = forge.verification.as_ref().clone().with_codegraph(graph);
     let level_num = clamp_level(card_level);
     let label = format!("L{level_num}");
     let level = VerificationLevel::parse(&label)
         .ok_or_else(|| format!("invalid verification level {label}"))?;
-    let plan = forge
-        .verification
+    let plan = engine
         .plan(workspace, level, changed_files)
         .map_err(|e| format!("生成 {} 验证计划失败: {e}", level.as_str()))?;
 
@@ -86,8 +103,7 @@ pub async fn verify_changes(
         });
     }
 
-    let result = forge
-        .verification
+    let result = engine
         .execute(workspace, &plan, Some(project_id), None)
         .await
         .map_err(|e| format!("{} 验证引擎执行出错: {e}", plan.level.as_str()))?;

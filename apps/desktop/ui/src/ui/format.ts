@@ -2,6 +2,16 @@ import { findModel } from "../lib/models";
 import { THINKING_LEVELS } from "../lib/options";
 import type { ModelInfo } from "../types";
 
+export function graphFreshnessLabel(freshness?: string): string {
+  switch (freshness) {
+    case "current": return "已更新";
+    case "updating": return "更新中";
+    case "partially_stale": return "部分过期";
+    case "stale": return "已过期";
+    default: return "版本待核对";
+  }
+}
+
 export function relativeTime(ts: number): string {
   const diff = Math.max(0, Date.now() - ts);
   const min = Math.floor(diff / 60000);
@@ -192,6 +202,10 @@ export function kindLabel(kind: string): string {
   }
 }
 
+export function projectPathLabel(root: string): string {
+  return root.startsWith("forge:detached:") ? "原目录已解绑" : root;
+}
+
 export function shortPath(root: string): string {
   const home = "/Users/";
   if (root.startsWith(home)) {
@@ -199,7 +213,7 @@ export function shortPath(root: string): string {
     const slash = rest.indexOf("/");
     if (slash > 0) return "~" + rest.slice(slash);
   }
-  return root;
+  return projectPathLabel(root);
 }
 
 export function strategyLabel(strategy: string): string {

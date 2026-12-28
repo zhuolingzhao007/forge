@@ -11,24 +11,23 @@ const SCAN_CAP: usize = 5000;
 
 pub(crate) fn project_root(forge: &Forge, workspace: &str) -> Result<PathBuf, String> {
     let root = std::fs::canonicalize(workspace).map_err(|e| format!("无效的项目目录: {e}"))?;
-    let known = forge
-        .projects
-        .list()
-        .map_err(|e| e.to_string())?
-        .iter()
-        .filter_map(|p| std::fs::canonicalize(&p.root).ok())
-        .any(|r| r == root);
-    if !known {
-        return Err("项目目录未打开".into());
-    }
+    forge.storage.find_project_by_root(&root.to_string_lossy())
+        .map_err(|e| e.to_string())?.ok_or("项目目录未打开")?;
     Ok(root)
+}
+
+fn request_root(forge: &Forge, workspace: &str, params: &Value) -> Result<PathBuf,String> {
+    match params.get("projectId").and_then(Value::as_str) {
+        Some(id) => project::resolve(forge, Some(id), Some(workspace)).map(|p| PathBuf::from(p.root)),
+        None => project_root(forge, workspace),
+    }
 }
 
 /// `/project/tree { workspace }` → `{ files: [relative paths], truncated }`.
 pub(crate) fn tree_route(data_dir: &Path, params: &Value) -> Result<String, String> {
     let workspace = params.get("workspace").and_then(|v| v.as_str()).ok_or("missing workspace")?;
     let forge = forge_for(data_dir)?;
-    let root = project_root(&forge, workspace)?;
+    let root = request_root(&forge, workspace, params)?;
     let files = workspace_files(&root, MAX_TREE_FILES);
     let truncated = files.len() >= MAX_TREE_FILES.min(SCAN_CAP);
     Ok(json!({"files": files, "truncated": truncated}).to_string())
@@ -42,7 +41,7 @@ pub(crate) fn content_route(data_dir: &Path, params: &Value) -> Result<String, S
         return Err("path not allowed".into());
     }
     let forge = forge_for(data_dir)?;
-    let root = project_root(&forge, workspace)?;
+    let root = request_root(&forge, workspace, params)?;
     let target = std::fs::canonicalize(root.join(rel)).map_err(|e| format!("无法读取文件: {e}"))?;
     if !target.starts_with(&root) {
         return Err("path not allowed".into());

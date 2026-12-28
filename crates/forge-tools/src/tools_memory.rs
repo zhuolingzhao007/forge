@@ -23,7 +23,10 @@ impl ToolGateway {
                 "memory tools require a storage-backed gateway",
             ));
         };
-        Ok((KnowledgeService::new(storage.clone()), self.memory_project_id()))
+        let project = self.memory_project_id().ok_or_else(|| ToolFailure::new(
+            "MEMORY_UNAVAILABLE", "memory tools require a registered project directory",
+        ))?;
+        Ok((KnowledgeService::new(storage.clone()), Some(project)))
     }
 
     pub(crate) fn memory_search(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {

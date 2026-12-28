@@ -19,12 +19,16 @@ pub struct ProjectInventory {
     pub is_git: bool,
 }
 
+pub const MANIFESTS: &[&str] = &[
+    "Cargo.toml", "package.json", "Package.swift", "pyproject.toml", "go.mod",
+    "nsh.json", "pnpm-workspace.yaml", "pom.xml", "build.gradle", "build.gradle.kts", ".agent/project.toml",
+];
+
 /// Cheap project discovery: manifest markers + declared commands from .agent/project.toml.
 pub fn discover(root: &Path) -> Result<ProjectInventory, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
-    let markers = ["Cargo.toml", "package.json", "Package.swift", "pyproject.toml", "go.mod", ".agent/project.toml"]
-        .into_iter()
-        .filter(|m| root.join(m).exists())
+    let markers = MANIFESTS.iter()
+        .filter(|m| root.join(m).is_file())
         .map(|m| m.to_string())
         .collect();
     #[derive(Deserialize)]

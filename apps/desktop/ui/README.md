@@ -12,11 +12,20 @@ nsh run .
 
 Run one NSH command at a time. The development host reloads TSX and rebuilds Rust in place. `scripts/restart-ui.sh` from the repository root triggers a rebuild on the existing host or launches one. Use `--force` only to recover a stuck host.
 
+## Project initialization
+
+For a manual smoke test, start a fresh host with `FORGE_DATA_DIR="$(mktemp -d)" nsh run .` and choose a disposable project directory. The temporary data directory isolates history, model settings and the built-in index. Confirmed file edits and an external index go into the selected project. [Migration 0036](../../../migrations/0036_project_workspaces.sql) adds directory identity and publication tracking to existing databases.
+
+1. Open an empty folder. In a new chat, choose **描述要创建的项目** and check the draft. Add a source file in your editor and watch the card update. Rename the folder, select its old entry and use **重新定位** to find it. For a replacement repository, **作为新项目打开** asks for confirmation and creates a separate identity.
+2. Click the project name below the composer, then **项目初始化 → 项目结构**. Select a module and inspect **开发环境** for command sources, working directories and available programs. Run checks separately in **验证**.
+3. Under **代码图**, check the active provider, revision and skipped count. Pause and resume indexing. The built-in graph skips symlinks, binary files and source files over 512 KiB. Search for duplicate names and check the chosen path and line in both the graph and `@` mentions.
+4. **项目结构 → AI 解读** sends selected project material to the configured model on click. Edit the draft, then choose **存入项目知识** to reuse it in chat and Missions. For `AGENTS.md` or `.agent/project.toml`, preview the diff and confirm the write. Editing the draft or changing the file requires another preview.
+
 ## Route contracts
 
 Register each request and response in [src/api.ts](src/api.ts) or its [domain modules](src/api). The client and [ForgeMock](tests/support/forgeMock.ts) derive route names, arguments and results from `Routes`. Use `Route` for required payloads and `Query` for optional ones. Keep flexible data confined to the specific JSON field that needs it. The native handler validates incoming values, including requests from older clients.
 
-Rust defines shared chat, Mission, sync and graph types in [forge-protocol](../../../crates/forge-protocol/src/desktop.rs). After changing a shared type, run the following from the repository root and commit [generated.ts](src/api/generated.ts) with the source change.
+Rust defines shared [desktop types](../../../crates/forge-protocol/src/desktop.rs) and [project requests and responses](../../../crates/forge-protocol/src/project.rs). After changing a shared type, run the following from the repository root and commit [generated.ts](src/api/generated.ts) with the source change.
 
 ```sh
 FORGE_UPDATE_BINDINGS=1 cargo test -p forge-protocol desktop_bindings
@@ -26,14 +35,38 @@ The regular Rust test compares the checked-in declarations against the Rust type
 
 ## Incremental updates
 
-- [Task sync](src/state/polling.ts) waits on `/sync/wait` while a run or Mission needs updates. The [native bridge](ext/ui-native/src/ui_sync.rs) returns a process epoch and counters for runs, Mission state and traces. A wake triggers the affected reads. The desktop batches bursts over 100 ms and reconciles about every two seconds to catch changes from other instances.
+- [Task sync](src/state/polling.ts) waits on `/sync/wait` for active runs, a Mission or a watched project. The [native bridge](ext/ui-native/src/ui_sync.rs) returns a process epoch and counters for runs, Mission state, traces and projects. The desktop batches bursts over 100 ms and reconciles active tasks about every two seconds.
+- [Project state](src/state/project.ts) calls `/project/prepare` when a workspace opens and `/project/status` on updates, even while chat is idle. A new host epoch restarts preparation. Responses must match the current selection, project ID and root. The [project bridge](ext/ui-native/src/project.rs) also handles relocation, AI analysis and rule previews. The apply request carries the preview hash.
 - On a failed wait, the client reads current data and retries with a delay of 250 ms to two seconds. A new epoch invalidates cached run revisions. The wait carries hints only. Each reader advances its own cursor after applying a valid response.
 - Chat starts with `/run`, reads `/live` with `runIds` and `since` and confirms completion through `/events`. A failed commit sets `saveFailed` so the UI can keep the local answer visible. An expired approval, plan or question returns `ok: false` and triggers a refresh.
 - Mission detail, events and traces use separate cursors. The client discards replies for a previous selection, drains full trace pages and retries incomplete feeds after completion. See [taskSync.test.tsx](tests/ui/taskSync.test.tsx).
 
 ## Tests
 
-`nsh test` runs two layers: `cargo test` for `ext/ui-native` (the Rust nshm), then every `*.test.ts` / `*.test.tsx` file that imports `nsh/test` (headless, one engine per file, run in parallel). Warm runs take a few seconds; the first run after a Rust change rebuilds the headless runner (~25-30s).
+`nsh test` runs `cargo test` for `ext/ui-native` (the Rust nshm), then runs the `*.test.ts` and `*.test.tsx` files that import `nsh/test` in parallel, with one headless engine per file. Rust changes trigger a runner rebuild.
+
+### Offline project checks
+
+Start at the repository root with Cargo dependencies and the NSH toolchain cached, and Node.js available. The [bridge test](ext/ui-native/src/project_tests.rs) runs a fake Pi process in a temporary workspace. The [UI tests](tests/ui/project.test.tsx) use ForgeMock. Both run without model credentials.
+
+```sh
+cargo test --locked --offline -p forge-store -p forge-project -p forge-codegraph -p forge-verification
+cargo test --locked --offline -p forge-protocol desktop_bindings
+cargo test --locked --offline -p forge-application workspaces::
+cargo test --locked --offline -p forge-mission-runner mission_context_and_verification_follow_the_slot_lease
+cargo test --locked --offline --manifest-path apps/desktop/ui/ext/ui-native/Cargo.toml project_routes_share
+cd apps/desktop/ui
+nsh test tests/ui/project.test.tsx
+```
+
+The optional external test uses `@colbymchenry/codegraph` CLI 1.6.7 on `PATH`. It creates `.codegraph/` inside a temporary project, checks search and impact, then moves the index to test fallback. In the app, **代码图 → 外部 CodeGraph → 初始化** runs `codegraph init --yes --local-only` in the selected folder. Run the test from the repository root.
+
+```sh
+codegraph --version
+cargo test --locked --offline -p forge-application external_init_search_impact_and_offline_fallback -- --ignored
+```
+
+### Headless test conventions
 
 ```text
 App.test.tsx                 app smoke test (isolated backend, opens ".")

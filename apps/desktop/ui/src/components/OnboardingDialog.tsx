@@ -2,6 +2,7 @@ import { effect, signal, Text, View } from "nsh";
 import { Dialog } from "nsh/base";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
+import { projectPathLabel } from "../ui/format";
 import { Btn, Chip } from "../ui/primitives";
 
 const CAPABILITIES = [
@@ -147,7 +148,7 @@ export function OnboardingDialog(props: { state: AppState }) {
                     <CheckRow
                       ok={() => s.project() !== null}
                       label="工作区"
-                      detail={() => (s.project() ? `${s.project()!.name} · ${s.project()!.root}` : "尚未打开项目，点击右侧按钮选择目录")}
+                      detail={() => (s.project() ? s.project()!.name + " · " + projectPathLabel(s.project()!.root) : "尚未打开项目，点击右侧按钮选择目录")}
                     />
                   </View>
                   <Btn variant="pill" onPress={() => void s.openProject()} testID="onboarding-open-project">

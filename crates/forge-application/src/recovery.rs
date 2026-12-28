@@ -495,6 +495,21 @@ impl RecoveryService {
                 run.status.as_str()
             )));
         }
+        let project = self.storage.project_for_workspace(run.project_id.as_str())?;
+        let roots = [
+            PathBuf::from(project.root),
+            self.data_dir.join("layerfs"),
+            self.data_dir.join("worktrees"),
+        ];
+        let state = self.get_state(run_id)?.ok_or_else(|| {
+            ForgeError::InvalidInput(format!("run {run_id} has no persisted resume state"))
+        })?;
+        let root = Path::new(&state.workspace_root).canonicalize()?;
+        if root != roots[0] && !roots[1..].iter().any(|dir| {
+            dir.canonicalize().is_ok_and(|base| root != base && root.starts_with(base))
+        }) {
+            return Err(ForgeError::InvalidInput("恢复目录与项目不匹配".into()));
+        }
         let (next, _lease) = self
             .storage
             .begin_run_resume(run_id, owner, pid, ttl_ms)?
@@ -505,18 +520,13 @@ impl RecoveryService {
             })?;
         let generation = next.generation;
         let result = (|| -> Result<ResumePlan, ForgeError> {
+            if next.workspace_root != state.workspace_root {
+                return Err(ForgeError::InvalidInput("恢复期间工作目录已变更".into()));
+            }
             let process_reconciliation =
                 forge_environment::ProcessSupervisor::new(Some(self.data_dir.clone()))
-                    .reconcile_for_run(
-                        run_id,
-                        &self.allowed_process_roots(&next.workspace_root, run.project_id.as_str()),
-                    );
-            let root = PathBuf::from(&next.workspace_root);
-            let edit_reconciliation = if root.is_dir() {
-                reconcile_edits_for_run(&self.storage, run_id, &root)?
-            } else {
-                ReconciliationReport::default()
-            };
+                    .reconcile_for_run(run_id, &roots);
+            let edit_reconciliation = reconcile_edits_for_run(&self.storage, run_id, &root)?;
             let task_rows = self.storage.list_task_ids_by_status(run_id)?;
             let mut completed_tasks = Vec::new();
             let mut pending_tasks = Vec::new();
@@ -583,21 +593,6 @@ impl RecoveryService {
                 Err(err)
             }
         }
-    }
-
-    fn allowed_process_roots(&self, workspace_root: &str, project_id: &str) -> Vec<PathBuf> {
-        let mut roots = Vec::new();
-        if !workspace_root.is_empty() {
-            roots.push(PathBuf::from(workspace_root));
-        }
-        if let Ok(projects) = self.storage.list_projects() {
-            if let Some(project) = projects.into_iter().find(|p| p.id.as_str() == project_id) {
-                roots.push(PathBuf::from(project.root));
-            }
-        }
-        roots.push(self.data_dir.join("layerfs"));
-        roots.push(self.data_dir.join("worktrees"));
-        roots
     }
 
     /// Mark a run finished/cancelled and append its final checkpoint.
@@ -779,14 +774,16 @@ mod tests {
     #[test]
     fn checkpoints_and_resume_bump_generation_and_fence_stale_writers() {
         let (storage, service) = setup();
+        let dir = service.data_dir.canonicalize().unwrap().join("ws");
+        std::fs::create_dir(&dir).unwrap();
         let project = forge_domain::Project {
             id: forge_domain::ProjectId::new(),
             name: "demo".into(),
-            root: "/tmp/demo".into(),
+            root: dir.to_string_lossy().into_owned(),
             created_at: 1,
             updated_at: 1,
         };
-        storage.upsert_project(&project).unwrap();
+        storage.register_project(&project, None).unwrap();
         let run = forge_domain::Run {
             id: forge_domain::RunId::new(),
             project_id: project.id.clone(),
@@ -806,7 +803,7 @@ mod tests {
                 &run_id,
                 "run",
                 Some("session-1"),
-                "/tmp/demo",
+                &project.root,
                 Some("snap-1"),
                 0,
                 &serde_json::json!({"prompt":"fix"}),
@@ -824,6 +821,15 @@ mod tests {
             )
             .unwrap();
         assert_eq!(cp.sequence, 2);
+
+        let moved = dir.with_file_name("moved");
+        std::fs::rename(&dir, &moved).unwrap();
+        std::fs::create_dir(&dir).unwrap();
+        assert!(service.begin_resume(&run_id, "owner-a", None, 60_000).is_err());
+        assert!(storage.get_run_lease(&run_id).unwrap().is_none());
+        assert_eq!(service.get_state(&run_id).unwrap().unwrap().generation, 1);
+        std::fs::remove_dir(&dir).unwrap();
+        std::fs::rename(&moved, &dir).unwrap();
 
         let mut guard = service
             .acquire_lease(&run_id, "owner-a", Some(1), 60_000)
@@ -880,7 +886,7 @@ mod tests {
     #[test]
     fn resume_reconciles_edits_and_reports_completed_and_pending_tasks() {
         let (storage, service) = setup();
-        let dir = service.data_dir.join("ws");
+        let dir = service.data_dir.canonicalize().unwrap().join("ws");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.txt"), "new").unwrap();
         let project = forge_domain::Project {
@@ -890,7 +896,7 @@ mod tests {
             created_at: 1,
             updated_at: 1,
         };
-        storage.upsert_project(&project).unwrap();
+        storage.register_project(&project, None).unwrap();
         let run = forge_domain::Run {
             id: forge_domain::RunId::new(),
             project_id: project.id.clone(),

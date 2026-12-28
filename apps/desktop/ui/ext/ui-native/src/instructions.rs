@@ -1,6 +1,7 @@
 use super::*;
+use forge_application::workspaces::read_project_text;
 
-pub(crate) const INSTRUCTION_FILES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", ".agent/memory.md"];
+pub(crate) use forge_application::workspaces::RULE_PATHS as INSTRUCTION_FILES;
 pub(crate) const MAX_INSTRUCTION_FILE_CHARS: usize = 8000;
 pub(crate) const MAX_INSTRUCTION_TOTAL_CHARS: usize = 16000;
 const NESTED_INSTRUCTION_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
@@ -413,12 +414,14 @@ pub(crate) fn workspace_instruction_files(root: &Path) -> Vec<InstructionFileSta
 /// ancestors (or the shallowest few when no paths are known), each compressed
 /// into at most MAX_NESTED_FILE_CHARS and MAX_NESTED_TOTAL_CHARS total.
 pub(crate) fn workspace_instruction_files_for(root: &Path, relevant_paths: &[String]) -> Vec<InstructionFileStatus> {
+    let Ok(root) = root.canonicalize() else { return Vec::new() };
+    let root = root.as_path();
     let mut out: Vec<InstructionFileStatus> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     let mut total = 0usize;
 
     for rel in INSTRUCTION_FILES {
-        let Ok(text) = std::fs::read_to_string(root.join(rel)) else { continue };
+        let Ok(text) = read_project_text(&root.join(rel)) else { continue };
         let trimmed = text.trim();
         if trimmed.is_empty() || seen.iter().any(|existing| existing == trimmed) {
             continue;
@@ -478,7 +481,7 @@ pub(crate) fn workspace_instruction_files_for(root: &Path, relevant_paths: &[Str
         if total >= MAX_INSTRUCTION_TOTAL_CHARS || nested_total >= MAX_NESTED_TOTAL_CHARS {
             break;
         }
-        let Ok(text) = std::fs::read_to_string(root.join(&rel)) else { continue };
+        let Ok(text) = read_project_text(&root.join(&rel)) else { continue };
         let trimmed = strip_instruction_noise(&text);
         let trimmed = trimmed.trim();
         if trimmed.is_empty() || seen.iter().any(|existing| existing == trimmed) {
@@ -514,14 +517,15 @@ pub(crate) fn workspace_instruction_files_for(root: &Path, relevant_paths: &[Str
 /// Compact index of nested instruction files so agents can read the full file
 /// on demand instead of loading every directory's rules upfront.
 pub(crate) fn nested_instruction_index(root: &Path) -> Option<String> {
-    let nested = discover_nested_instruction_files(root);
+    let root = root.canonicalize().ok()?;
+    let nested = discover_nested_instruction_files(&root);
     if nested.is_empty() {
         return None;
     }
     let mut text = String::from("Other nested AGENTS.md / CLAUDE.md files (use read_file when working in those directories):\n");
     let mut count = 0usize;
     for rel in nested {
-        let title = std::fs::read_to_string(root.join(&rel))
+        let title = read_project_text(&root.join(&rel))
             .ok()
             .and_then(|t| t.lines().find(|l| !l.trim().is_empty()).map(|l| l.trim().chars().take(70).collect::<String>()))
             .unwrap_or_default();

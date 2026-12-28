@@ -11,8 +11,9 @@ export function startTaskSync(opts: {
   wait: (request: SyncWaitRequest) => Promise<SyncWaitResponse>;
   pollRuns: (epoch?: string) => Promise<void>;
   pollMission: (detail: boolean, trace: boolean) => Promise<void>;
+  pollProject?: (changed: boolean, epoch?: string) => Promise<void>;
 }) {
-  if (!opts.runs && !opts.mission) return;
+  if (!opts.runs && !opts.mission && !opts.pollProject) return;
   let stopped = false;
   let timer: number | undefined;
   let since: SyncVersion | undefined;
@@ -26,6 +27,7 @@ export function startTaskSync(opts: {
       const { version, timedOut } = await opts.wait({
         runs: opts.runs,
         mission: opts.mission,
+        project: !!opts.pollProject,
         since,
         waitMs: Math.max(0, reconcileAt - started),
       });
@@ -40,6 +42,7 @@ export function startTaskSync(opts: {
       await Promise.all([
         opts.runs && runs && opts.pollRuns(version.epoch),
         opts.mission && (detail || trace) && opts.pollMission(detail, trace),
+        opts.pollProject?.(!since || since.project !== version.project, version.epoch),
       ]);
       since = version;
       retryMs = 250;
@@ -51,6 +54,7 @@ export function startTaskSync(opts: {
       await Promise.allSettled([
         opts.runs && opts.pollRuns(),
         opts.mission && opts.pollMission(true, true),
+        opts.pollProject?.(true),
       ]);
     }
     if (!stopped) timer = setTimeout(cycle, Math.max(0, delay - (Date.now() - started)));

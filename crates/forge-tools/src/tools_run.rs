@@ -494,6 +494,7 @@ impl ToolGateway {
     }
 
     pub(crate) fn finish_edit(&self, intent: Option<String>, rel: &str, after_hash: &str) {
+        self.codegraph.invalidate(&[rel.to_string()]);
         let Some(storage) = self.storage.as_ref() else {
             return;
         };
@@ -527,17 +528,7 @@ impl ToolGateway {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "project".into());
-        let markers: Vec<&str> = [
-            "Cargo.toml",
-            "package.json",
-            "Package.swift",
-            "pyproject.toml",
-            "go.mod",
-            ".agent/project.toml",
-        ]
-        .into_iter()
-        .filter(|m| self.root.join(m).exists())
-        .collect();
+        let markers = forge_project::discover(&self.root).unwrap_or_default().markers;
         ToolExecuteResult::text(
             format!(
                 "project: {name}\nroot: {}\nmarkers: {}",

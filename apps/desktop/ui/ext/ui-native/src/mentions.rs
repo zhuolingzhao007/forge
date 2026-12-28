@@ -2,7 +2,8 @@
 //! auto-generated repository map injected into chat/team prompts.
 
 use super::*;
-use forge_codegraph::{EngineeringGraphService, EngineeringQuery, EngineeringQueryResult};
+use forge_codegraph::CodeGraphProvider;
+use percent_encoding::percent_decode_str;
 use std::collections::BTreeMap;
 use forge_tools::workspace_files;
 
@@ -45,9 +46,12 @@ pub(crate) fn mentions_route(data_dir: &Path, params: &Value) -> Result<String, 
     let query = params.get("query").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let forge = forge_for(data_dir)?;
     let root = files::project_root(&forge, workspace)?;
+    let project = project::resolve(&forge, params.get("projectId").and_then(Value::as_str), Some(workspace))?;
+    let graph = forge.workspace_graph(&project).map_err(|e|e.to_string())?;
     let needle = query.to_lowercase();
-    let mut files: Vec<(u8, String)> = workspace_files(&root, 5000)
+    let mut files: Vec<(u8, String)> = graph.workspace_files(&root).map_err(|e|e.to_string())?
         .into_iter()
+        .filter(|path| !forge_tools::is_skipped_file(path))
         .filter_map(|path| {
             let lower = path.to_lowercase();
             if needle.is_empty() {
@@ -73,12 +77,7 @@ pub(crate) fn mentions_route(data_dir: &Path, params: &Value) -> Result<String, 
         .collect();
 
     let mut symbols: Vec<Value> = Vec::new();
-    if let Ok(EngineeringQueryResult::Symbols { symbols: found, .. }) = EngineeringGraphService::local()
-        .query(
-            &root,
-            &EngineeringQuery::FindSymbol { query: query.clone(), limit: Some(24) },
-        )
-    {
+    if let Ok(found) = graph.search(&root, &query, 24) {
         let mut ranked = found;
         if !query.is_empty() {
             ranked.sort_by_key(|s| symbol_rank(&s.name, &query));
@@ -109,8 +108,8 @@ fn mention_tokens(prompt: &str) -> Vec<String> {
             let start = i + 1;
             let mut j = start;
             while j < chars.len()
-                && (chars[j].is_ascii_alphanumeric()
-                    || matches!(chars[j], '_' | '-' | '.' | '/' | ':'))
+                && (chars[j].is_alphanumeric()
+                    || matches!(chars[j], '_' | '-' | '.' | '/' | ':' | '#' | '%' | '$' | '!' | '~' | '*' | '\'' | '(' | ')'))
             {
                 j += 1;
             }
@@ -132,7 +131,9 @@ fn mention_tokens(prompt: &str) -> Vec<String> {
 
 fn symbol_snippet(root: &Path, path: &str, line: usize) -> Option<String> {
     let rel = safe_rel(path)?;
-    let text = std::fs::read_to_string(root.join(rel)).ok()?;
+    let target = root.join(rel);
+    if target.canonicalize().ok()? != target || target.metadata().ok()?.len() > 4 * 1024 * 1024 { return None; }
+    let text = std::fs::read_to_string(target).ok()?;
     let lines: Vec<&str> = text.lines().collect();
     if lines.is_empty() {
         return None;
@@ -144,7 +145,7 @@ fn symbol_snippet(root: &Path, path: &str, line: usize) -> Option<String> {
 }
 
 /// Resolve `@file` and `@symbol` references in the prompt into one context item.
-pub(crate) fn mention_items(root: &Path, prompt: &str, priority: u32) -> Option<ContextItem> {
+pub(crate) fn mention_items(graph: &dyn CodeGraphProvider, root: &Path, prompt: &str, priority: u32) -> Option<ContextItem> {
     let tokens = mention_tokens(prompt);
     if tokens.is_empty() {
         return None;
@@ -152,10 +153,24 @@ pub(crate) fn mention_items(root: &Path, prompt: &str, priority: u32) -> Option<
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut sections: Vec<String> = Vec::new();
     for token in &tokens {
+        if let Some((position, name)) = token.rsplit_once('#') {
+            let selected = position.rsplit_once(':').and_then(|(raw, line)| {
+                let path = safe_rel(&percent_decode_str(raw).decode_utf8().ok()?)?;
+                let line: u32 = line.parse().ok()?;
+                let found = graph.symbols_in_file(&root, &path).ok()?.into_iter()
+                    .any(|s| s.path == path && s.line == line && s.name == name);
+                if !found { return None; }
+                let snippet = symbol_snippet(&root, &path, line as usize)?;
+                Some(format!("Referenced symbol @{name} → {path}:{line}\n{snippet}"))
+            });
+            sections.push(selected.unwrap_or_else(|| format!("Referenced @{token}: symbol location changed, verify in this checkout")));
+            continue;
+        }
         let mut handled = false;
-        if let Some(rel) = safe_rel(token) {
+        let decoded = percent_decode_str(token).decode_utf8_lossy();
+        if let Some(rel) = safe_rel(&decoded) {
             let target = root.join(&rel);
-            if target.is_file() && target.starts_with(&root) {
+            if target.is_file() && target.canonicalize().is_ok_and(|p| p == target) && target.metadata().is_ok_and(|m|m.len() <= 4 * 1024 * 1024) {
                 if let Some(text) = read_capped(&target, 4000) {
                     sections.push(format!("Referenced file @{rel}:\n{text}"));
                     handled = true;
@@ -165,14 +180,15 @@ pub(crate) fn mention_items(root: &Path, prompt: &str, priority: u32) -> Option<
         if handled {
             continue;
         }
-        let found = EngineeringGraphService::local().query(
-            &root,
-            &EngineeringQuery::FindSymbol { query: token.clone(), limit: Some(6) },
-        );
-        if let Ok(EngineeringQueryResult::Symbols { mut symbols, .. }) = found {
+        if let Ok(mut symbols) = graph.search(&root, token, 6) {
             if !symbols.is_empty() {
                 symbols.sort_by_key(|s| symbol_rank(&s.name, token));
                 let sym = &symbols[0];
+                if symbols.get(1).is_some_and(|s|symbol_rank(&s.name,token)==symbol_rank(&sym.name,token)) {
+                    let locations: Vec<_> = symbols.iter().map(|s|format!("{}:{}#{}",s.path,s.line,s.name)).collect();
+                    sections.push(format!("Ambiguous @{token}, verify definition: {}",locations.join(", ")));
+                    continue;
+                }
                 let snippet = symbol_snippet(&root, &sym.path, sym.line as usize);
                 let mut text = format!(
                     "Referenced symbol @{token} → {}:{} ({})",

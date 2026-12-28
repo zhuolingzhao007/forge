@@ -1,6 +1,7 @@
 import { keymap, signal, Text, View } from "nsh";
 import { formatBytes } from "../../lib/settings";
 import type { AppState } from "../../store";
+import { projectPathLabel } from "../../ui/format";
 import { Btn, Chip } from "../../ui/primitives";
 import { Icon } from "ui-native";
 import { GroupSection, InlineAlert, PathRow, SettingRow, SettingsPage, ShortcutRow } from "./parts";
@@ -105,8 +106,8 @@ export function DataTab(props: { s: AppState }) {
         <View class="border-t border-border">
           <PathRow
             label="当前项目目录"
-            path={() => s.project()?.root || ""}
-            onOpen={s.project() ? () => void openFolder(s.project()!.root) : undefined}
+            path={() => projectPathLabel(s.project()?.root || "")}
+            onOpen={s.project() && s.projectOverview()?.phase !== "unavailable" ? () => void openFolder(s.project()!.root) : undefined}
             openTestID="settings-open-project"
           />
         </View>

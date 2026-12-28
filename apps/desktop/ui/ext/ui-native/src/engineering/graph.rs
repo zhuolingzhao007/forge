@@ -1,9 +1,10 @@
-use super::{resolve_workspace, str_param, workspace_for};
+use super::str_param;
 use crate::forge_for;
+use forge_codegraph::{EngineeringContextResult, GraphContextRequest, SymbolInfo};
 use forge_codegraph::{EngineeringGraphService, EngineeringQuery, EngineeringQueryResult};
 use forge_protocol::desktop::decode;
 use forge_protocol::graph::{GraphSearchRequest, GraphSearchResponse};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::Path;
 
 fn depth_param(params: &Value) -> usize {
@@ -15,10 +16,40 @@ fn depth_param(params: &Value) -> usize {
 }
 
 pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<String, String> {
+    if !matches!(route, "/graph/search" | "/graph/context" | "/graph/impact") {
+        return Err(format!("unknown engineering route: {route}"));
+    }
     let forge = forge_for(data_dir)?;
+    let root = super::resolve_workspace(&forge, params)?;
+    let project = forge
+        .storage
+        .find_project_by_root(&root.to_string_lossy())
+        .map_err(|e| e.to_string())?;
+    let service = match project {
+        Some(p) => {
+            EngineeringGraphService::new(forge.workspace_graph(&p).map_err(|e| e.to_string())?)
+        }
+        None => EngineeringGraphService::local(),
+    };
+    let root = root.as_path();
+    let graph = service.provider();
+    let selection = params
+        .get("selection")
+        .map(decode::<SymbolInfo>)
+        .transpose()?;
+    let check_revision = || {
+        if params
+            .get("revision")
+            .and_then(Value::as_u64)
+            .is_some_and(|rev| rev != graph.metadata().graph_revision)
+        {
+            return Err("代码图已变化，请重新搜索并选择定义".to_string());
+        }
+        Ok(())
+    };
+    check_revision()?;
     match route {
         "/graph/context" => {
-            let root = resolve_workspace(&forge, params)?;
             let mut symbols: Vec<String> = Vec::new();
             if let Some(list) = params.get("symbols").and_then(|v| v.as_array()) {
                 for item in list {
@@ -43,28 +74,40 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                 .and_then(|v| v.as_u64())
                 .unwrap_or(6000)
                 .clamp(500, 40000) as usize;
-            let context = EngineeringGraphService::local()
-                .context(&root, &symbols, depth_param(params), Some(max_tokens))
-                .map_err(|e| e.to_string())?;
+            let context = if let Some(location) = selection {
+                if symbols != [location.name.as_str()] {
+                    return Err("符号与选择不匹配".into());
+                }
+                let request = GraphContextRequest {
+                    symbol: location.name.clone(),
+                    depth: depth_param(params),
+                    include: vec![],
+                    max_tokens: Some(max_tokens),
+                };
+                let result = graph
+                    .context_at(root, &request, &location)
+                    .map_err(|e| e.to_string())?;
+                EngineeringContextResult {
+                    metadata: graph.metadata(),
+                    truncated: result.truncated,
+                    results: vec![result],
+                    symbols_not_found: vec![],
+                }
+            } else {
+                service
+                    .context(root, &symbols, depth_param(params), Some(max_tokens))
+                    .map_err(|e| e.to_string())?
+            };
+            check_revision()?;
             Ok(json!({"context": context}).to_string())
         }
         "/graph/search" => {
             let request: GraphSearchRequest = decode(params)?;
-            let workspace = request.workspace.trim();
-            let root = workspace_for(
-                &forge,
-                (!workspace.is_empty()).then_some(workspace),
-                request
-                    .project_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty()),
-            )?;
             let query = request.query.trim().to_string();
             let limit = request.limit.unwrap_or(80).clamp(1, 100);
-            match EngineeringGraphService::local()
+            match service
                 .query(
-                    &root,
+                    root,
                     &EngineeringQuery::FindSymbol {
                         query,
                         limit: Some(limit),
@@ -86,26 +129,21 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             }
         }
         "/graph/impact" => {
-            let root = resolve_workspace(&forge, params)?;
             let symbol = str_param(params, "symbol")
                 .ok_or("missing symbol")?
                 .to_string();
-            match EngineeringGraphService::local()
-                .query(
-                    &root,
-                    &EngineeringQuery::Impact {
-                        symbol,
-                        depth: Some(depth_param(params)),
-                    },
-                )
-                .map_err(|e| e.to_string())?
-            {
-                EngineeringQueryResult::Impact { report, .. } => {
-                    Ok(json!({"report": report}).to_string())
+            let report = if let Some(location) = selection {
+                if symbol != location.name {
+                    return Err("符号与选择不匹配".into());
                 }
-                _ => Err("unexpected graph impact result".into()),
+                graph.impact_at(root, &location, depth_param(params))
+            } else {
+                graph.impact(root, &symbol, depth_param(params))
             }
+            .map_err(|e| e.to_string())?;
+            check_revision()?;
+            Ok(json!({"report": report}).to_string())
         }
-        other => Err(format!("unknown engineering route: {other}")),
+        _ => unreachable!(),
     }
 }

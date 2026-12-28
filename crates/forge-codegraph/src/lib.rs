@@ -1,11 +1,5 @@
-//! Lightweight local CodeGraph provider (Forge 2.0 Batch 05 / section 26).
-//!
-//! It scans the workspace source tree on demand and extracts syntax-level symbols,
-//! references, consumers, tests and impact neighborhoods. It implements the
-//! `CodeGraphProvider` boundary so external providers (codegraph MCP, tree-sitter,
-//! LSP, SCIP) can be substituted without changing the tool gateway contract.
-//! Incremental indexing and semantic call resolution are intentionally out of
-//! scope for this local provider.
+//! Local syntax-level queries, persistent project indexes and isolated workspace views.
+//! References are inferred from identifiers and are not compiler-resolved calls.
 
 use forge_domain::ForgeError;
 pub use forge_protocol::graph::{GraphFreshness, QueryMetadata, SymbolInfo};
@@ -15,13 +9,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod edit;
+mod indexed;
 mod overlay;
+mod source;
 pub use edit::{replace_symbol_body_text, symbol_body_range};
+pub use indexed::{GraphProgress, GraphStatus, IndexedCodeGraphProvider};
 pub use overlay::{
     ApiChange, GraphFileSnapshot, GraphFragment, GraphOverlay, InvalidatedConsumer,
 };
+pub use source::{excluded_path, file_symbols, workspace_files};
 
-const MAX_FILES: usize = 5000;
 const MAX_FILE_BYTES: u64 = 512 * 1024;
 const MAX_DEFINITION_LINES: usize = 80;
 const MAX_REFERENCES: usize = 60;
@@ -31,14 +28,6 @@ const SKIP_DIRS: &[&str] = &[
     "DerivedData", "__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".gradle",
     ".dart_tool", ".next", ".nuxt", "Pods", ".cache", ".codegraph",
 ];
-
-const BINARY_EXTS: &[&str] = &[
-    "jpg", "jpeg", "png", "gif", "webp", "bmp", "ico", "tiff", "tif", "heic", "mp3", "wav",
-    "ogg", "flac", "mp4", "mov", "avi", "mkv", "webm", "pdf", "zip", "tar", "gz", "bz2", "xz",
-    "7z", "rar", "jar", "bin", "dat", "class", "o", "a", "dylib", "so", "dll", "exe", "ttf",
-    "otf", "woff", "woff2", "eot", "sqlite", "db", "lock",
-];
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GraphDescriptor {
     pub id: String,
@@ -219,9 +208,53 @@ pub struct ImpactReport {
 pub trait CodeGraphProvider: Send + Sync {
     fn descriptor(&self) -> GraphDescriptor;
     fn capabilities(&self) -> GraphCapabilities;
+    fn metadata(&self) -> QueryMetadata {
+        QueryMetadata {
+            source_snapshot: None,
+            graph_revision: 0,
+            providers: vec![self.descriptor().id],
+            freshness: GraphFreshness::Unknown,
+            incomplete_reasons: vec![],
+        }
+    }
+    fn invalidate(&self, _paths: &[String]) {}
+    fn workspace_files(&self, root: &Path) -> Result<Vec<String>, ForgeError> {
+        workspace_files(root)
+    }
+    fn workspace_generation(&self, _root: &Path) -> Result<Option<u64>, ForgeError> {
+        Ok(None)
+    }
     fn search(&self, root: &Path, query: &str, limit: usize) -> Result<Vec<SymbolInfo>, ForgeError>;
     fn context(&self, root: &Path, request: &GraphContextRequest) -> Result<GraphContext, ForgeError>;
     fn impact(&self, root: &Path, symbol: &str, depth: usize) -> Result<ImpactReport, ForgeError>;
+    fn context_at(
+        &self,
+        root: &Path,
+        request: &GraphContextRequest,
+        location: &SymbolInfo,
+    ) -> Result<GraphContext, ForgeError> {
+        let context = self.context(root, request)?;
+        provider::verify_location(&context.symbol, location)?;
+        Ok(context)
+    }
+    fn impact_at(
+        &self,
+        root: &Path,
+        location: &SymbolInfo,
+        depth: usize,
+    ) -> Result<ImpactReport, ForgeError> {
+        let impact = self.impact(root, &location.name, depth)?;
+        provider::verify_location(&impact.symbol, location)?;
+        Ok(impact)
+    }
+    fn impacts_at(
+        &self,
+        root: &Path,
+        locations: &[SymbolInfo],
+        depth: usize,
+    ) -> Result<Vec<ImpactReport>, ForgeError> {
+        locations.iter().map(|s| self.impact_at(root, s, depth)).collect()
+    }
     /// Symbols defined in a single file (optional provider capability; default
     /// returns an empty list so older/external providers remain compatible).
     fn symbols_in_file(&self, _root: &Path, _path: &str) -> Result<Vec<SymbolInfo>, ForgeError> {
@@ -236,44 +269,7 @@ struct SourceFile {
     lines: Vec<String>,
 }
 
-struct CachedGraphSnapshot {
-    root: PathBuf,
-    stat_fingerprint: u64,
-    files: Arc<Vec<SourceFile>>,
-    symbols: Arc<Vec<SymbolInfo>>,
-}
-
-#[derive(Default)]
-pub struct LocalCodeGraphProvider {
-    cache: std::sync::Mutex<Option<CachedGraphSnapshot>>,
-}
-
-impl LocalCodeGraphProvider {
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-/// Fast metadata-only fingerprint of all recognized source files under `root` (~2ms for ~650 files).
-/// Avoids re-reading and re-parsing unchanged files across repeated search/context/impact calls.
-pub(crate) fn source_stat_fingerprint(paths: &[PathBuf]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    paths.len().hash(&mut h);
-    for p in paths {
-        p.hash(&mut h);
-        if let Ok(meta) = std::fs::metadata(p) {
-            meta.len().hash(&mut h);
-            if let Ok(m) = meta.modified() {
-                if let Ok(d) = m.duration_since(std::time::UNIX_EPOCH) {
-                    d.as_secs().hash(&mut h);
-                    d.subsec_nanos().hash(&mut h);
-                }
-            }
-        }
-    }
-    h.finish()
-}
+pub use provider::LocalCodeGraphProvider;
 
 fn language_for(path: &Path) -> Option<&'static str> {
     Some(match path.extension().and_then(|e| e.to_str())?.to_ascii_lowercase().as_str() {
@@ -291,64 +287,6 @@ fn language_for(path: &Path) -> Option<&'static str> {
         "sh" | "bash" | "zsh" => "shell",
         _ => return None,
     })
-}
-
-fn walk(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
-    if out.len() >= MAX_FILES {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
-    for path in paths {
-        if out.len() >= MAX_FILES {
-            return;
-        }
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if name == ".DS_Store" || name.starts_with("._") {
-            continue;
-        }
-        if path.is_dir() {
-            if SKIP_DIRS.contains(&name) || name.starts_with("._") {
-                continue;
-            }
-            walk(root, &path, out);
-        } else if let Ok(meta) = path.metadata() {
-            if !meta.is_file() || meta.len() > MAX_FILE_BYTES || meta.len() == 0 {
-                continue;
-            }
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.to_ascii_lowercase())
-                .unwrap_or_default();
-            if BINARY_EXTS.contains(&ext.as_str()) {
-                continue;
-            }
-            if language_for(&path).is_some() {
-                out.push(path);
-            }
-        }
-    }
-}
-
-fn load_files(root: &Path) -> Result<Vec<SourceFile>, ForgeError> {
-    let mut paths = Vec::new();
-    walk(root, root, &mut paths);
-    let mut files = Vec::new();
-    for path in paths {
-        let Some(lang) = language_for(&path) else { continue };
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        let rel = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        let lines = text.lines().map(|l| l.to_string()).collect::<Vec<_>>();
-        files.push(SourceFile { path: rel, lang, lines });
-    }
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(files)
 }
 
 fn strip_modifiers<'a>(lang: &str, line: &'a str) -> &'a str {
@@ -518,6 +456,26 @@ fn extract_symbols(file: &SourceFile) -> Vec<SymbolInfo> {
             stable_key,
         });
     }
+    // Keep the original key for unique definitions and qualify overloads by
+    // their enclosing declaration and signature, so edits above them are safe.
+    let mut keys = HashSet::new();
+    let mut duplicates = HashSet::new();
+    for symbol in &symbols {
+        if !keys.insert(&symbol.stable_key) {
+            duplicates.insert(symbol.stable_key.clone());
+        }
+    }
+    for i in 0..symbols.len() {
+        let symbol = &symbols[i];
+        if !duplicates.contains(&symbol.stable_key) {
+            continue;
+        }
+        let parent = symbols[..i].iter().rev().find(|s| s.end_line >= symbol.line);
+        let scope = parent.map(|s| s.signature.as_str()).unwrap_or_default();
+        let header = symbol.signature.split('{').next().unwrap_or_default().trim();
+        let key = format!("{}::{scope}::{header}", symbol.stable_key);
+        symbols[i].stable_key = key;
+    }
     symbols
 }
 
@@ -566,10 +524,14 @@ fn contains_identifier(line: &str, symbol: &str) -> bool {
     false
 }
 
-fn is_test_path(path: &str) -> bool {
+pub fn is_test_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     let file = lower.rsplit('/').next().unwrap_or(&lower);
-    lower.contains("/tests/")
+    lower.starts_with("tests/")
+        || lower.starts_with("__tests__/")
+        || lower.contains("/tests/")
+        || file == "tests.rs"
+        || file.ends_with("_tests.rs")
         || lower.contains("/__tests__/")
         || lower.contains(".test.")
         || lower.contains(".spec.")
@@ -594,25 +556,13 @@ fn find_references(
     for file in files {
         for (idx, line) in file.lines.iter().enumerate() {
             let line_no = (idx + 1) as u32;
-            if definition_locations.contains(&(file.path.clone(), line_no)) && (line.contains("fn ")
-                || line.contains("function ")
-                || line.contains("func ")
-                || line.contains("class ")
-                || line.contains("struct ")
-                || line.contains("def ")
-                || line.contains("type ")
-                || line.contains("interface "))
-            {
-                continue;
-            }
-            if !contains_identifier(line, symbol) {
+            if !contains_identifier(line, symbol) || definition_locations.contains(&(file.path.clone(), line_no)) {
                 continue;
             }
             total += 1;
             let trimmed = line.trim();
-            let is_def_self = definition_locations.contains(&(file.path.clone(), line_no));
             let snippet: String = trimmed.chars().take(200).collect();
-            let rel = if is_def_self { "definition".to_string() } else if line.contains(&format!("{symbol}(")) || line.contains(&format!("{symbol} (")) { "call".to_string() } else { relation.to_string() };
+            let rel = if line.contains(&format!("{symbol}(")) || line.contains(&format!("{symbol} (")) { "call".to_string() } else { relation.to_string() };
             if is_test_path(&file.path) {
                 if !tests.contains(&file.path) {
                     tests.push(file.path.clone());
@@ -697,20 +647,7 @@ impl EngineeringGraphService {
     }
 
     pub fn metadata(&self) -> QueryMetadata {
-        let descriptor = self.provider.descriptor();
-        let mut incomplete_reasons = Vec::new();
-        if descriptor.id == "local" {
-            incomplete_reasons.push(
-                "local provider: syntax-level symbols and identifier references only; no compiler/LSP call resolution".to_string(),
-            );
-        }
-        QueryMetadata {
-            source_snapshot: None,
-            graph_revision: 0,
-            providers: vec![descriptor.id],
-            freshness: GraphFreshness::Current,
-            incomplete_reasons,
-        }
+        self.provider.metadata()
     }
 
     /// Assemble bounded context for multiple symbols in one call. Unknown
@@ -723,11 +660,22 @@ impl EngineeringGraphService {
         depth: usize,
         max_tokens: Option<usize>,
     ) -> Result<EngineeringContextResult, ForgeError> {
-        let wanted: Vec<String> = symbols
+        let wanted: Vec<_> = symbols
             .iter()
-            .map(|s| s.trim().to_string())
+            .map(|s| s.trim())
             .filter(|s| !s.is_empty())
+            .map(|name| (name.to_string(), None))
             .collect();
+        self.contexts(root, wanted, depth, max_tokens)
+    }
+
+    fn contexts(
+        &self,
+        root: &Path,
+        wanted: Vec<(String, Option<SymbolInfo>)>,
+        depth: usize,
+        max_tokens: Option<usize>,
+    ) -> Result<EngineeringContextResult, ForgeError> {
         if wanted.is_empty() {
             return Err(ForgeError::InvalidInput("engineering.context requires at least one symbol or file".into()));
         }
@@ -735,20 +683,24 @@ impl EngineeringGraphService {
         let mut results = Vec::new();
         let mut symbols_not_found = Vec::new();
         let mut truncated = false;
-        for symbol in &wanted {
+        for (symbol, selection) in wanted {
             let request = GraphContextRequest {
-                symbol: symbol.clone(),
+                symbol,
                 include: Vec::new(),
                 depth: depth.clamp(1, 4),
                 max_tokens: per_symbol_budget,
             };
-            match self.provider.context(root, &request) {
+            let result = match selection {
+                Some(location) => self.provider.context_at(root, &request, &location),
+                None => self.provider.context(root, &request),
+            };
+            match result {
                 Ok(ctx) => {
                     truncated |= ctx.truncated;
                     results.push(ctx);
                 }
                 Err(err) if err.to_string().contains("symbol not found") => {
-                    symbols_not_found.push(symbol.clone());
+                    symbols_not_found.push(request.symbol);
                 }
                 Err(err) => return Err(err),
             }
@@ -762,22 +714,24 @@ impl EngineeringGraphService {
     }
 
     pub fn explore(&self, root: &Path, request: &ExploreRequest) -> Result<EngineeringContextResult, ForgeError> {
-        let mut symbols: Vec<String> = Vec::new();
+        let mut symbols = Vec::new();
         for symbol in &request.symbols {
             let symbol = symbol.trim();
-            if !symbol.is_empty() && !symbols.iter().any(|s| s == symbol) {
-                symbols.push(symbol.to_string());
+            if !symbol.is_empty() && !symbols.iter().any(|(name, _)| name == symbol) {
+                symbols.push((symbol.to_string(), None));
             }
         }
         for file in &request.files {
             let found = self.provider.symbols_in_file(root, file.trim())?;
             for symbol in found.into_iter().take(3) {
-                if !symbols.iter().any(|s| s == &symbol.name) {
-                    symbols.push(symbol.name);
+                if let Some((_, location)) = symbols.iter_mut().find(|(name, location)| name == &symbol.name && location.is_none()) {
+                    *location = Some(symbol);
+                } else if !symbols.iter().any(|(_, location)| location.as_ref() == Some(&symbol)) {
+                    symbols.push((symbol.name.clone(), Some(symbol)));
                 }
             }
         }
-        self.context(root, &symbols, request.depth_or_default(), request.max_tokens)
+        self.contexts(root, symbols, request.depth_or_default(), request.max_tokens)
     }
 
     pub fn query(&self, root: &Path, query: &EngineeringQuery) -> Result<EngineeringQueryResult, ForgeError> {

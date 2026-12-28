@@ -1,6 +1,14 @@
 import { signal } from "nsh";
 import { api } from "../api";
-import type { MentionResults } from "../types";
+import type { MentionResults, MentionSymbol, Project } from "../types";
+
+export function fileMention(path: string): string {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+
+export function symbolMention(symbol: MentionSymbol): string {
+  return fileMention(symbol.path) + ":" + symbol.line + "#" + symbol.name;
+}
 
 /** Debounced @file / @symbol autocomplete results for the composer. */
 export function createMentions() {
@@ -8,16 +16,13 @@ export function createMentions() {
   let timer: number | undefined;
   let seq = 0;
 
-  const searchMentions = (workspace: string, query: string): void => {
+  const searchMentions = (project: Project, query: string): void => {
     if (timer !== undefined) clearTimeout(timer);
-    if (!workspace) {
-      mentionResults.set({ query, files: [], symbols: [] });
-      return;
-    }
+    const my = ++seq;
+    mentionResults.set({ query, files: [], symbols: [] });
     timer = setTimeout(async () => {
-      const my = ++seq;
       try {
-        const res = await api("/mentions", { workspace, query });
+        const res = await api("/mentions", { projectId: project.id, workspace: project.root, query });
         if (my !== seq) return;
         mentionResults.set({
           query,

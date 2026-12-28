@@ -54,7 +54,7 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
         }
     }
     let forge = forge_for(data_dir)?;
-    let project = forge.projects.open_project(&workspace).map_err(|e| e.to_string())?;
+    let project = project::resolve(&forge, request.project_id.as_deref(), Some(&workspace))?;
     if !selected_skills.is_empty() {
         let registry =
             skills::load_registry_for_project(data_dir, Some(project.id.as_str())).unwrap_or_default();
@@ -106,6 +106,10 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
     let thread_id = turn.thread_id().to_string();
     let session_id = turn.session_id().to_string();
     let session_lease = crate::services::agent_session::acquire_session_lease(data_dir, &thread_id)?;
+    if forge.storage.list_runs_for_task(&thread_id, 1).map_err(|e| e.to_string())?
+        .iter().any(|(run, _)| run.project_id != project.id) {
+        return Err("该对话属于另一个项目".into());
+    }
     let approval_policy = if let Some(policy) = requested_policy {
         save_thread_policy(data_dir, &thread_id, &policy)?;
         policy
@@ -172,7 +176,7 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
         project_id: project.id.to_string(),
         thread_id,
         session_id,
-        workspace: PathBuf::from(workspace),
+        workspace: PathBuf::from(&project.root),
         prompt,
         model_prompt,
         model,
@@ -319,7 +323,7 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
     let mut tool_calls: Vec<Value> = Vec::new();
     for call in &calls {
         let item = tool_call_json(call);
-        if call.success && matches!(call.name.as_str(), "write_file" | "edit_file") {
+        if call.success && matches!(call.name.as_str(), "write_file" | "edit_file" | "replace_symbol_body") {
             if let Some(path) = item.get("path").and_then(|p| p.as_str()) {
                 if seen_files.insert(path.to_string()) {
                     files.push(json!({"path": path, "tool": call.name}));
@@ -402,8 +406,9 @@ pub(crate) fn verify(data_dir: &Path, params: &Value) -> Result<String, String> 
     let level = VerificationLevel::parse(level_raw).ok_or(format!("invalid level: {level_raw}"))?;
     let run_id = params.get("run_id").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let forge = forge_for(data_dir)?;
-    let root = PathBuf::from(&workspace);
-    let project = forge.projects.open_project(&root).map_err(|e| e.to_string())?;
+    let id = params.get("projectId").or_else(|| params.get("project_id")).and_then(Value::as_str);
+    let project = project::resolve(&forge, id, Some(&workspace))?;
+    let root = PathBuf::from(&project.root);
     if !run_id.is_empty() {
         let run = forge
             .storage
@@ -421,7 +426,7 @@ pub(crate) fn verify(data_dir: &Path, params: &Value) -> Result<String, String> 
     if !run_id.is_empty() {
         if let Ok(calls) = forge.storage.list_tool_calls(&run_id) {
             for call in calls {
-                if call.success && matches!(call.name.as_str(), "write_file" | "edit_file") {
+                if call.success && matches!(call.name.as_str(), "write_file" | "edit_file" | "replace_symbol_body") {
                     if let Ok(v) = serde_json::from_str::<Value>(&call.arguments_json) {
                         if let Some(p) = v.get("path").and_then(|p| p.as_str()) {
                             if !changed.iter().any(|c| c == p) {
@@ -433,15 +438,16 @@ pub(crate) fn verify(data_dir: &Path, params: &Value) -> Result<String, String> 
             }
         }
     }
-    let plan = forge.verification.plan(&root, level, &changed).map_err(|e| e.to_string())?;
-    let forge_c = forge.clone();
+    let verification = forge.verification.as_ref().clone()
+        .with_codegraph(forge.workspace_graph(&project).map_err(|e|e.to_string())?);
+    let plan = verification.plan(&root, level, &changed).map_err(|e| e.to_string())?;
     let root_c = root.clone();
     let pid = project.id.to_string();
     let rid = run_id.clone();
     let level_label = plan.level.as_str().to_string();
     let (tx, rx) = std::sync::mpsc::channel::<Result<Value, String>>();
     tokio_rt().spawn(async move {
-        let outcome = forge_c.verification.execute(&root_c, &plan, Some(&pid), Some(&rid)).await;
+        let outcome = verification.execute(&root_c, &plan, Some(&pid), Some(&rid)).await;
         let msg = match outcome {
             Ok(result) => serde_json::to_value(&result).map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),

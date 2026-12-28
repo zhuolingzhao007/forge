@@ -78,7 +78,7 @@ describe("App shell and navigation", () => {
       "/open_project": second,
     }, { projects: [first, second] });
     await app.press("id:nav-graph");
-    await app.waitFor("id:graph-symbol-Alpha-7");
+    await app.waitFor("id:graph-symbol-app.ts-Alpha-7");
     expect(mock.count("/graph/search")).toBe(1);
     await app.type("id:graph-search", "Alpha");
     await app.press("id:settings-open");
@@ -92,9 +92,9 @@ describe("App shell and navigation", () => {
     await app.press("id:settings-switch-project");
     await app.waitUntil(() => mock.last("/graph/search")?.body.workspace === second.root);
     await app.press("id:settings-close");
-    await app.waitFor("id:graph-symbol-Beta-7");
+    await app.waitFor("id:graph-symbol-app.ts-Beta-7");
     expect(app.value("id:graph-search")).toBe("");
-    expect(app.shows("id:graph-symbol-Alpha-7")).toBe(false);
+    expect(app.shows("id:graph-symbol-app.ts-Alpha-7")).toBe(false);
   });
 
   test("renders the workbench with sidebar groups and chat empty state", async () => {
