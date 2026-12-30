@@ -599,8 +599,7 @@ export function Composer(props: {
                   borderRadius: 10,
                   paddingLeft: !props.busy() && props.submitLabel ? 11 : 0,
                   paddingRight: !props.busy() && props.submitLabel ? 12 : 0,
-                  backgroundImage: props.busy() ? undefined : `linear-gradient(135deg, ${token("primary")}, ${token("brand-end")})`,
-                  boxShadow: props.busy() ? undefined : `0 2px 8px ${token("accent-weak")}`,
+                  backgroundColor: props.busy() ? undefined : token("primary"),
                 }}
               >
                 <AnimatedIcon name={props.busy() ? "square" : props.submitIcon || "send"} size={props.busy() ? 12 : 14} identity={props.busy()} />

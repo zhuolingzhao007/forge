@@ -121,11 +121,11 @@ export function Chip(props: {
 }) {
   const style = () => {
     switch (props.tone) {
-      case "success": return { bg: "#ecfdf3", fg: "#067647", border: "transparent" };
-      case "accent": return { bg: "#eef2ff", fg: "#4338ca", border: "transparent" };
-      case "warning": return { bg: "#fffaeb", fg: "#b54708", border: "transparent" };
-      case "danger": return { bg: "#fef3f2", fg: "#d92d20", border: "transparent" };
-      default: return { bg: "#f4f4f5", fg: "#52525b", border: "#e4e4e7" };
+      case "success": return { bg: token("success-weak"), fg: token("success"), border: "transparent" };
+      case "accent": return { bg: token("accent-weak"), fg: token("accent"), border: "transparent" };
+      case "warning": return { bg: token("warning-weak"), fg: token("warning"), border: "transparent" };
+      case "danger": return { bg: token("danger-weak"), fg: token("danger"), border: "transparent" };
+      default: return { bg: token("surface-2"), fg: token("muted-foreground"), border: token("border") };
     }
   };
   return (
