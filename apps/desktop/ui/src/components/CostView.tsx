@@ -1,5 +1,7 @@
 import { signal, Text, View } from "nsh";
 import { Icon } from "ui-native";
+import { Button } from "../ui/shadcn";
+import { COLOR_MOTION_CLASS } from "../ui/motion";
 import type { AppState } from "../store";
 import type { ObservabilityRun } from "../types";
 import { formatCost, formatDuration, formatTokens, relativeTime } from "../ui/format";
@@ -115,10 +117,10 @@ export function CostView(props: { state: AppState }) {
             <Each of={runs()} key={(run) => run.runId}>
               {(run) => (
                 <View class="flex-col gap-2">
-                  <View
+                  <Button variant="ghost"
                     class={
-                      "flex-col gap-1 rounded-[9px] border px-3 py-2.5 transition duration-150 " +
-                      (expandedRunId() === run().runId ? "border-primary bg-accent-weak" : "border-border bg-surface hover:bg-surface-2")
+                      "h-auto w-full flex-col items-stretch justify-start gap-1 rounded-[9px] border px-3 py-2.5 text-left whitespace-normal active:scale-100 " + COLOR_MOTION_CLASS + " " +
+                      (expandedRunId() === run().runId ? "border-primary bg-accent-weak hover:bg-accent-weak" : "border-border bg-surface hover:bg-surface-2")
                     }
                     role="button"
                     accessibilityLabel={`查看请求明细 ${run().request}`}
@@ -159,7 +161,7 @@ export function CostView(props: { state: AppState }) {
                     <Text class="text-[11px] text-faint truncate">
                       {run().model || "未知模型"}{run().agentId ? " · " + run().agentId : ""}
                     </Text>
-                  </View>
+                  </Button>
 
                   <If when={expandedRunId() === run().runId}>
                     <View class="flex-col gap-2.5 rounded-[9px] border border-border bg-surface px-3 py-2.5" testID="cost-inline-detail">

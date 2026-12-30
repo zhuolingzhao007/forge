@@ -1,5 +1,5 @@
 import { Scroll, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { NativeInput } from "../ui/input";
 import { Icon } from "ui-native";
 import type { StoreCore } from "../state/core";
 import type { GitState } from "../state/git";
@@ -7,7 +7,7 @@ import type { GitBranch, GitFileStatus } from "../types";
 import { diffLineClass, diffStats, parseDiffLines } from "../lib/diff";
 import { relativeTime } from "../ui/format";
 import { NoticeBar, PageHeader, PageView } from "../ui/page";
-import { Btn, Chip, IconBtn, inputClass } from "../ui/primitives";
+import { Btn, Chip, IconBtn } from "../ui/primitives";
 
 function DiffLines(props: { text: () => string }) {
   return (
@@ -283,7 +283,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
 
             <If when={s.gitTab() === "branches"}>
               <View class="flex-row items-center gap-1.5 border-b border-border px-2 py-1.5">
-                <Input
+                <NativeInput
                   value={s.gitNewBranch()}
                   onChange={(e) => s.gitNewBranch.set(e.value)}
                   autoCorrect={false}
@@ -291,7 +291,6 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                   placeholder="新分支名，例如 feat/xxx"
                   accessibilityLabel="新分支名"
                   testID="git-branch-input"
-                  class={inputClass}
                   style={{ height: 30, flex: 1 }}
                 />
                 <Btn

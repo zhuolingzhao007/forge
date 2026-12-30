@@ -1,5 +1,5 @@
 import { effect, signal, Text, View } from "nsh";
-import { Dialog } from "nsh/base";
+import { Dialog } from "../ui/overlays";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import { projectPathLabel } from "../ui/format";
@@ -74,7 +74,6 @@ export function OnboardingDialog(props: { state: AppState }) {
   return (
     <Dialog
       open={s.onboardingOpen()}
-      animation="fade"
       role="dialog"
       accessibilityLabel="新手引导"
       style={{ flex: 1 }}

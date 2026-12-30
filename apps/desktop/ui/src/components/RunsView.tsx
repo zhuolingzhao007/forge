@@ -1,4 +1,6 @@
 import { Text, View } from "nsh";
+import { Button } from "../ui/shadcn";
+import { COLOR_MOTION_CLASS } from "../ui/motion";
 import type { AppState } from "../store";
 import { relativeTime, statusLabel, statusTone, strategyLabel } from "../ui/format";
 import { NoticeBar, PageHeader, PageScroll, PageView } from "../ui/page";
@@ -19,8 +21,8 @@ export function RunsView(props: { state: AppState }) {
         </If>
         <Each of={s.missions()} key={(m) => m.id}>
           {(m) => (
-            <View
-              class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3 transition duration-150 hover:border-border-strong hover:bg-surface-2"
+            <Button variant="ghost"
+              class={"h-auto w-full flex-row items-center justify-start gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3 text-left whitespace-normal active:scale-100 hover:border-border-strong hover:bg-surface-2 " + COLOR_MOTION_CLASS}
               role="button"
               accessibilityLabel={m().title}
               testID={"runs-mission-" + m().id}
@@ -33,14 +35,14 @@ export function RunsView(props: { state: AppState }) {
               <Chip label="团队" tone="accent" />
               <Chip label={statusLabel(m().status)} tone={statusTone(m().status)} />
               <Text class="text-[11.5px] text-muted-foreground">{relativeTime(m().updatedAt)}</Text>
-            </View>
+            </Button>
           )}
         </Each>
         <Each of={s.filteredTasks()} key={(t) => t.id}>
           {(task) => (
             <View class="flex-row items-start rounded-[10px] border border-border bg-surface transition duration-150 hover:border-border-strong hover:bg-surface-2">
-              <View
-                class="flex-1 flex-col gap-2 px-3.5 py-3 transition duration-150 active:scale-[0.99]"
+              <Button variant="ghost"
+                class={"h-auto flex-1 flex-col items-stretch justify-start gap-2 rounded-none bg-transparent px-3.5 py-3 text-left whitespace-normal active:scale-100 hover:bg-transparent " + COLOR_MOTION_CLASS}
                 style={{ minWidth: 0 }}
                 role="button"
                 accessibilityLabel={task().title}
@@ -65,7 +67,7 @@ export function RunsView(props: { state: AppState }) {
                   <Text class="text-[11.5px] text-faint">·</Text>
                   <Text class="font-mono text-[11px] text-faint">{task().latestRunId.slice(0, 8)}</Text>
                 </View>
-              </View>
+              </Button>
               <View style={{ paddingTop: 10, paddingRight: 8, flexShrink: 0 }}>
                 <IconBtn
                   variant="icon-danger"

@@ -122,7 +122,7 @@ export function VerifyView(props: { state: Pick<AppState, "project" | "runVerify
                     style={{ flexShrink: 0 }}
                   >
                     <If when={s.verifyBusy()}>
-                      <View class="animate-spin text-primary-foreground">
+                      <View class="animate-spin text-primary-foreground motion-reduce:animate-none">
                         <Icon name="loader-circle" size={13} />
                       </View>
                     </If>

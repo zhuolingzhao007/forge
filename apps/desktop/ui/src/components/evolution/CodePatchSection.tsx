@@ -1,9 +1,9 @@
 import { signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input } from "../../ui/input";
 import type { EvolutionState } from "../../state/evolution";
 import type { EvolutionProposal } from "../../types";
 import { bestComparisonForProposal } from "../../lib/evolutionLevels";
-import { Btn, Chip, inputClass } from "../../ui/primitives";
+import { Btn, Chip } from "../../ui/primitives";
 
 const DEFAULT_CODE_OVERRIDE = "人工审阅源码 diff、沙箱编译日志与对照评测结果后确认激活";
 
@@ -267,7 +267,7 @@ export function CodePatchSection(props: { state: EvolutionState; proposal: () =>
             人工审阅后激活（promote_bundle）：必须已通过沙箱构建；若尚未评测或评测有回归，需保留非空跳过理由才会允许强制激活。
           </Text>
           <Input
-            class={inputClass + " h-[28px] w-full"}
+            class="h-[28px] w-full"
             value={overrideReason()}
             placeholder="激活/跳过理由（记录到审计）"
             testID={"code-override-input-" + pid()}

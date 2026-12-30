@@ -505,7 +505,7 @@ function PlannerBlock(props: {
         accessibilityLabel={open() ? "收起规划过程" : "展开规划过程"}
         onPress={() => props.setExpanded(props.seg.key + ":open", !open())}
       >
-        <View class={props.seg.running ? "animate-spin text-accent" : "text-muted-foreground"}>
+        <View class={props.seg.running ? "animate-spin motion-reduce:animate-none text-accent" : "text-muted-foreground"}>
           <Icon name={props.seg.running ? "loader-circle" : "list"} size={13} />
         </View>
         <Text class="text-[12px] text-foreground flex-1" style={{ fontWeight: 550 }}>

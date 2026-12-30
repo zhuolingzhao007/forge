@@ -1,5 +1,5 @@
 import { Text, View, signal } from "nsh";
-import { Input } from "nsh/base";
+import { Input } from "../../ui/input";
 import { Icon } from "ui-native";
 import { currentActivity, formatVerifyDuration, taskSummary, verificationChipLabel, verificationChipTone, type WorkerEntry } from "../../lib/timeline";
 import type { MissionAttemptVerification, MissionTraceItem, UiTool } from "../../types";
@@ -139,7 +139,7 @@ export function WorkerPanel(props: {
                   </View>
                   <If when={isRunning()}>
                     <View class="flex-row items-center gap-1.5">
-                      <View class="animate-spin text-accent">
+                      <View class="animate-spin motion-reduce:animate-none text-accent">
                         <Icon name="loader-circle" size={11} />
                       </View>
                       <Text class="text-[11.5px] text-accent flex-1 truncate" style={{ minWidth: 0 }}>
@@ -283,7 +283,7 @@ function WorkerControls(props: {
 }) {
   return (
     <View class="flex-row items-center gap-1.5 flex-wrap pt-1">
-      <View class="rounded-[7px] border border-border bg-surface px-2 flex-1" style={{ minWidth: 180, height: 30 }}>
+      <View class="flex-1" style={{ minWidth: 180, height: 30 }}>
         <Input
           value={props.draft()}
           onChange={(e) => props.setDraft(e.value)}

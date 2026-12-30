@@ -1,5 +1,7 @@
-import { View } from "nsh";
+import { computed, effect, reduceMotion, signal, View, type ViewRef } from "nsh";
 import type { AppState } from "../../store";
+import { MOTION, PANEL_IN } from "../../ui/motion";
+import { EntryView } from "../../ui/MotionView";
 import { GitCommitPanel } from "./GitCommitPanel";
 import { TaskCockpit } from "./TaskCockpit";
 import { ApprovalDetailPanel } from "./ApprovalDetailPanel";
@@ -17,30 +19,52 @@ export function RightPanelHost(props: { state: AppState }) {
     s.busy() ||
     s.live() !== null ||
     s.runMeta() !== null;
+  const panel = computed(() => {
+    const page = s.nav();
+    if (!isOpen(page)) return null;
+    if (page === "chat" && (hasTask() || s.project() !== null || s.approvalDetailOpen())) return "chat";
+    if (page === "team" && s.approvalDetailOpen() && s.approvalDetailItem() !== null) return "team";
+    if (page === "git" && s.project() !== null) return "git";
+    return null;
+  });
+  const slot = signal<ViewRef>();
+  let previousPage = s.nav();
+  let previousClosed = !isOpen(previousPage);
+  effect(() => {
+    const page = s.nav();
+    const closed = !isOpen(page);
+    if (page === previousPage && closed !== previousClosed && !reduceMotion()) {
+      // Only this slot's resize moves its neighbours; streamed content stays immediate.
+      slot()?.animateLayout({ type: "easeInEaseOut", duration: MOTION.slow });
+    }
+    previousPage = page;
+    previousClosed = closed;
+  });
   return (
-    <View class="flex-row" style={{ flexShrink: 0, minHeight: 0 }}>
-      <If
-        when={
-          s.nav() === "chat" &&
-          isOpen(s.nav()) &&
-          (hasTask() || s.project() !== null || s.approvalDetailOpen())
-        }
-      >
-        <TaskCockpit state={s} />
-      </If>
-      <If when={s.nav() === "team" && isOpen("team") && s.approvalDetailOpen() && s.approvalDetailItem() !== null}>
-        <ApprovalDetailPanel
-          s={s}
-          onClose={() => {
-            s.approvalSideDismissed.set(true);
-            s.approvalDetailOpen.set(false);
-            s.rightPanelClosed.update((m) => ({ ...m, team: true }));
-          }}
-        />
-      </If>
-      <If when={s.nav() === "git" && isOpen("git") && s.project() !== null}>
-        <GitCommitPanel state={s} />
-      </If>
+    <View
+      ref={slot}
+      testID="right-panel-slot"
+      class="flex-row overflow-hidden"
+      style={{ flexShrink: 0, minHeight: 0 }}
+    >
+      <Each of={panel() ? [panel()] : []}>
+        {(kind) => (
+          <EntryView preset={PANEL_IN} class="flex-1 flex-row" style={{ minHeight: 0 }}>
+            <If when={kind() === "chat"}><TaskCockpit state={s} /></If>
+            <If when={kind() === "team"}>
+              <ApprovalDetailPanel
+                s={s}
+                onClose={() => {
+                  s.approvalSideDismissed.set(true);
+                  s.approvalDetailOpen.set(false);
+                  s.rightPanelClosed.update((m) => ({ ...m, team: true }));
+                }}
+              />
+            </If>
+            <If when={kind() === "git"}><GitCommitPanel state={s} /></If>
+          </EntryView>
+        )}
+      </Each>
     </View>
   );
 }

@@ -1,11 +1,11 @@
 import { computed, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input } from "../../ui/input";
 import type { StoreCore } from "../../state/core";
 import type { EvolutionState } from "../../state/evolution";
 import type { EvolutionProposal } from "../../types";
 import { DEFAULT_OVERRIDE_REASON, proposalActionState, promotionImpact } from "../../lib/evolutionPlan";
 import { relativeTime } from "../../ui/format";
-import { Btn, Chip, inputClass } from "../../ui/primitives";
+import { Btn, Chip } from "../../ui/primitives";
 import { statusLabel, statusTone, targetLabel, truncateText } from "./labels";
 import { generatedLabel, proposalBody, proposalTitle } from "./model";
 import { ProposalDetailContent } from "./ProposalDetail";
@@ -258,7 +258,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                     确认采纳「{proposalTitle(proposal())}」→ 生效于：{impact().where}。采纳后可随时在下方「效果与回滚」或「生效中的版本」回滚。
                   </Text>
                   <Input
-                    class={inputClass + " h-[30px] w-full"}
+                    class="h-[30px] w-full"
                     value={s.evolutionOverrideReason()}
                     placeholder="采纳原因（会记录到审计，可修改）"
                     testID="evolution-override-reason"
@@ -365,7 +365,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                         >
                           <View class="flex-row items-center gap-1.5 pt-1 flex-wrap">
                             <Input
-                              class={inputClass + " h-[28px] w-[72px]"}
+                              class="h-[28px] w-[72px]"
                               value={s.evolutionSampleDraft()!.fixture}
                               placeholder="fixture"
                               testID="evolution-sample-fixture"
@@ -396,7 +396,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                               <Text class="text-[11.5px]">{s.evolutionSampleDraft()!.passed ? "通过" : "失败"}</Text>
                             </Btn>
                             <Input
-                              class={inputClass + " h-[28px] w-[84px]"}
+                              class="h-[28px] w-[84px]"
                               value={s.evolutionSampleDraft()!.durationMs}
                               placeholder="耗时 ms"
                               testID="evolution-sample-duration"

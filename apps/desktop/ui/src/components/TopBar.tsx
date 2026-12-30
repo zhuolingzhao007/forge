@@ -1,6 +1,6 @@
 import { colorScheme, Text, View } from "nsh";
 import { titleBar } from "nsh/desktop";
-import { Button, Separator } from "nsh-shadcn";
+import { Button, Separator } from "../ui/shadcn";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 

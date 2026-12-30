@@ -1,6 +1,6 @@
 import { effect, keymap, Scroll, signal, Text, token, View } from "nsh";
 import type { InputRef, PasteEvent, ScrollRef, Signal } from "nsh";
-import { Input } from "nsh/base";
+import { NativeInput } from "../ui/input";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import { MAX_ATTACHMENT_BYTES } from "../state/attachments";
@@ -13,6 +13,7 @@ import { AgentPopover } from "./AgentPopover";
 import { ModelPopover } from "./ModelPopover";
 import { ProjectPopover } from "./ProjectPopover";
 import { ThinkingPopover } from "./ThinkingPopover";
+import { AnimatedIcon } from "../ui/MotionView";
 
 export type ComposerAttachmentSource = {
   list: () => ChatAttachment[];
@@ -411,7 +412,8 @@ export function Composer(props: {
                 <HighlightedDraft text={() => props.draft()} />
               </View>
             </If>
-            <Input
+            <NativeInput
+              variant="plain"
               ref={props.inputRef}
               value={props.draft()}
               onChange={(e) => {
@@ -545,67 +547,52 @@ export function Composer(props: {
             <If when={!!props.extraFooterActions}>
               {props.extraFooterActions ? props.extraFooterActions() : null}
             </If>
-            <If when={props.busy()}>
-              <If when={canQueue()}>
-                <Btn
-                  onPress={() => submit()}
-                  accessibilityLabel="追加追问"
-                  testID={prefix() + "followup-button"}
-                  style={{ height: 34, borderRadius: 10, paddingLeft: 10, paddingRight: 11 }}
-                >
-                  <Icon name="send" size={12} />
-                  <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>追问</Text>
-                </Btn>
-              </If>
-              <If
-                when={!!props.canStop}
-                else={
-                  <Btn
-                    variant="primary"
-                    disabled={true}
-                    testID={prefix() + "busy-button"}
-                    style={{ height: 34, borderRadius: 10, paddingLeft: 11, paddingRight: 11 }}
-                  >
-                    <View class="animate-spin">
-                      <Icon name="loader-circle" size={12} />
-                    </View>
-                    <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>
-                      {props.busyLabel || "处理中…"}
-                    </Text>
-                  </Btn>
-                }
-              >
-                <Btn
-                  variant="stop"
-                  onPress={props.onStop}
-                  accessibilityLabel="停止"
-                  testID={prefix() + "stop-button"}
-                  style={{ height: 34, width: 34, borderRadius: 10 }}
-                >
-                  <Icon name="square" size={12} />
-                </Btn>
-              </If>
-            </If>
-            <If when={!props.busy()}>
+            <If when={props.busy() && canQueue()}>
               <Btn
-                variant="send"
-                disabled={!canSend()}
                 onPress={() => submit()}
-                accessibilityLabel={props.submitLabel || "发送"}
-                testID={prefix() + "send-button"}
+                accessibilityLabel="追加追问"
+                testID={prefix() + "followup-button"}
+                style={{ height: 34, borderRadius: 10, paddingLeft: 10, paddingRight: 11 }}
+              >
+                <Icon name="send" size={12} />
+                <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>追问</Text>
+              </Btn>
+            </If>
+            <If when={props.busy() && !props.canStop}>
+              <Btn
+                variant="primary"
+                disabled={true}
+                testID={prefix() + "busy-button"}
+                style={{ height: 34, borderRadius: 10, paddingLeft: 11, paddingRight: 11 }}
+              >
+                <View class="animate-spin motion-reduce:animate-none">
+                  <Icon name="loader-circle" size={12} />
+                </View>
+                <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>
+                  {props.busyLabel || "处理中…"}
+                </Text>
+              </Btn>
+            </If>
+            <If when={!props.busy() || !!props.canStop}>
+              <Btn
+                variant={props.busy() ? "stop" : "send"}
+                disabled={!props.busy() && !canSend()}
+                onPress={() => props.busy() ? props.onStop?.() : submit()}
+                accessibilityLabel={props.busy() ? "停止" : props.submitLabel || "发送"}
+                testID={prefix() + (props.busy() ? "stop-button" : "send-button")}
                 style={{
                   height: 34,
                   minWidth: 34,
-                  width: props.submitLabel ? "auto" : 34,
+                  width: props.busy() || !props.submitLabel ? 34 : "auto",
                   borderRadius: 10,
-                  paddingLeft: props.submitLabel ? 11 : 0,
-                  paddingRight: props.submitLabel ? 12 : 0,
-                  backgroundImage: `linear-gradient(135deg, ${token("primary")}, ${token("brand-end")})`,
-                  boxShadow: `0 2px 8px ${token("accent-weak")}`,
+                  paddingLeft: !props.busy() && props.submitLabel ? 11 : 0,
+                  paddingRight: !props.busy() && props.submitLabel ? 12 : 0,
+                  backgroundImage: props.busy() ? undefined : `linear-gradient(135deg, ${token("primary")}, ${token("brand-end")})`,
+                  boxShadow: props.busy() ? undefined : `0 2px 8px ${token("accent-weak")}`,
                 }}
               >
-                <Icon name={props.submitIcon || "send"} size={14} />
-                <If when={!!props.submitLabel}>
+                <AnimatedIcon name={props.busy() ? "square" : props.submitIcon || "send"} size={props.busy() ? 12 : 14} identity={props.busy()} />
+                <If when={!props.busy() && !!props.submitLabel}>
                   <Text class="text-[12px] text-primary-foreground whitespace-nowrap" style={{ fontWeight: 600 }}>
                     {props.submitLabel || ""}
                   </Text>

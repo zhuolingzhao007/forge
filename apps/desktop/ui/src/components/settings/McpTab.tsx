@@ -1,10 +1,10 @@
 import { signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input, NativeInput } from "../../ui/input";
 import { Icon } from "ui-native";
 import { parseArgsLines, parseEnvLines, validateMcpImportJson, validateMcpServerInput, type McpScope } from "../../lib/settings";
 import type { McpServerInfo } from "../../types";
 import type { AppState } from "../../store";
-import { Btn, Chip, Field, FormSelect, inputClass, Switch } from "../../ui/primitives";
+import { Btn, Chip, Field, FormSelect, Switch } from "../../ui/primitives";
 import { GroupSection, InlineAlert, InlineConfirm, SettingsPage } from "./parts";
 
 type McpView = "list" | "form" | "import";
@@ -290,7 +290,6 @@ export function McpTab(props: { s: AppState }) {
                     placeholder="例如 filesystem"
                     accessibilityLabel="MCP 服务器名称"
                     testID="mcp-name"
-                    class={inputClass}
                     style={{ height: 32 }}
                   />
                 </Field>
@@ -303,12 +302,11 @@ export function McpTab(props: { s: AppState }) {
                 placeholder="npx 或 uvx 或绝对路径"
                 accessibilityLabel="MCP 启动命令"
                 testID="mcp-command"
-                class={inputClass}
                 style={{ height: 32 }}
               />
             </Field>
             <Field label="参数 args（每行一个，避免引号歧义）">
-              <Input
+              <NativeInput
                 value={formArgs()}
                 onChange={(e) => { formArgs.set(e.value); draftTestResult.set(null); }}
                 placeholder={"-y\n@modelcontextprotocol/server-filesystem\n."}
@@ -317,12 +315,11 @@ export function McpTab(props: { s: AppState }) {
                 multiline
                 autoCorrect={false}
                 autoCapitalize="none"
-                class={inputClass}
                 style={{ minHeight: 60, paddingVertical: 6 }}
               />
             </Field>
             <Field label={editingExisting() ? "环境变量 env（每行 KEY=VALUE；留空保留原环境变量）" : "环境变量 env（每行 KEY=VALUE，可选）"}>
-              <Input
+              <NativeInput
                 value={formEnv()}
                 onChange={(e) => { formEnv.set(e.value); if (e.value.trim()) formClearEnv.set(false); draftTestResult.set(null); }}
                 placeholder={"API_KEY=sk-...\nREGION=us-west-2"}
@@ -331,7 +328,6 @@ export function McpTab(props: { s: AppState }) {
                 multiline
                 autoCorrect={false}
                 autoCapitalize="none"
-                class={inputClass}
                 style={{ minHeight: 56, paddingVertical: 6 }}
               />
             </Field>
@@ -406,7 +402,7 @@ export function McpTab(props: { s: AppState }) {
               />
             </Field>
             <Field label="配置 JSON（支持 Claude Desktop / Cursor 的 mcpServers 格式或按名称组织的对象）">
-              <Input
+              <NativeInput
                 value={importText()}
                 onChange={(e) => { importText.set(e.value); importError.set(""); }}
                 placeholder={'{\n  "mcpServers": {\n    "filesystem": {\n      "command": "npx",\n      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]\n    }\n  }\n}'}
@@ -415,7 +411,7 @@ export function McpTab(props: { s: AppState }) {
                 multiline
                 autoCorrect={false}
                 autoCapitalize="none"
-                class={inputClass + " font-mono text-[11.5px]"}
+                class="font-mono text-[11.5px]"
                 style={{ minHeight: 160, maxHeight: 260, paddingVertical: 8 }}
               />
             </Field>

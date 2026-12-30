@@ -1,6 +1,6 @@
-import { effect, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, Scroll, signal, Text, View } from "nsh";
 import type { InputRef, ScrollRef } from "nsh";
-import { Card } from "nsh-shadcn";
+import { Card } from "../../ui/shadcn";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import { statusLabel, statusTone, strategyLabel } from "../../ui/format";
@@ -11,6 +11,7 @@ import { ProjectCard } from "../project/ProjectCard";
 import { ChatTurn } from "./ChatTurn";
 import { PendingInteractionDock } from "./PendingInteractionDock";
 import { QueuedFollowUp } from "./QueuedFollowUp";
+import { createEntryTracker } from "../../ui/motionEntry";
 
 const SUGGESTION_CARDS = [
   { label: "修复一个 Bug", prompt: "修复一个 Bug：", icon: "circle-alert", hint: "定位根因并验证修复", testID: "suggest-fix" },
@@ -25,24 +26,26 @@ export function ChatPanel(props: { state: AppState }) {
   const inputRef = signal<InputRef>();
   const scrollRef = signal<ScrollRef>();
   const autoScroll = signal(true);
-  let lastTurnCount = 0;
-  let lastQueueCount = 0;
-  let lastSelected: string | null = null;
+  const viewKey = () => (s.settings().projectId || "") + ":" + (s.threadId() || s.selectedRun() || "draft");
+  let lastView = viewKey();
   let lastExpanded: Record<string, boolean> = {};
+  const trackEntries = createEntryTracker(viewKey(), s.turns().map((turn) => turn.id));
+  const entries = computed(() => {
+    const turns = s.turns();
+    const inserted = trackEntries(viewKey(), turns.map((turn) => turn.id));
+    const added = new Set(turns.filter((turn) => turn.live && turn.runId === null && inserted.has(turn.id)).map((turn) => turn.id));
+    return { turns, added };
+  });
 
   effect(() => {
     const list = s.turns();
-    const sel = s.selectedRun();
+    const view = viewKey();
     let shouldAutoScroll = false;
-    if (sel !== lastSelected) {
-      lastSelected = sel;
+    if (view !== lastView) {
+      lastView = view;
       shouldAutoScroll = true;
     }
-    if (list.length > lastTurnCount) shouldAutoScroll = true;
-    lastTurnCount = list.length;
-    const queued = s.followUps();
-    if (queued.length > lastQueueCount) shouldAutoScroll = true;
-    lastQueueCount = queued.length;
+    s.followUps().length;
     const expanded = s.expandedTools();
     if (expanded !== lastExpanded) {
       // Reveal newly expanded detail in the latest turn; leave history browsing alone.
@@ -312,8 +315,8 @@ export function ChatPanel(props: { state: AppState }) {
             </View>
           </If>
 
-          <Each of={s.turns()} key={(t) => t.id}>
-            {(turn) => <ChatTurn s={s} turn={() => turn()} />}
+          <Each of={entries().turns} key={(t) => t.id}>
+            {(turn) => <ChatTurn s={s} turn={() => turn()} animateEntry={entries().added.has(turn().id)} />}
           </Each>
 
           <Each of={s.followUps()} key={(item) => item.id}>

@@ -1,4 +1,6 @@
 import { effect, type JSX } from "nsh";
+import { RISE_IN } from "./motion";
+import { EntryView } from "./MotionView";
 
 export type Page = {
   render: () => JSX.Element;
@@ -25,5 +27,13 @@ export function PageOutlet<Id extends string>(props: {
   });
 
   // Each keys the single mounted page by ID, disposing its local state on navigation.
-  return <Each of={[props.active()]}>{(id) => props.pages[id()].render()}</Each>;
+  return (
+    <Each of={[props.active()]}>
+      {(id) => (
+        <EntryView preset={RISE_IN} class="flex-1 flex-col" style={{ minWidth: 0, minHeight: 0 }} testID={"page-outlet-" + id()}>
+          {props.pages[id()].render()}
+        </EntryView>
+      )}
+    </Each>
+  );
 }

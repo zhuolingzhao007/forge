@@ -1,5 +1,5 @@
 import { Image, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Textarea } from "../../ui/input";
 import { Icon } from "ui-native";
 import appIcon from "../../assets/app-icon.png";
 import type { AppState } from "../../store";
@@ -13,15 +13,19 @@ import { AttachmentChip } from "../../ui/attachments";
 import { ActivityDots } from "../../ui/activity";
 import { DiffCard, VerificationCard } from "../../ui/cards";
 import { CopyButton } from "../../ui/copy";
-import { Btn, Chip, inputClass } from "../../ui/primitives";
+import { Btn, Chip } from "../../ui/primitives";
 import { PlanCard } from "./PlanCard";
 import { FlowBlocks } from "../timeline/FlowBlocks";
+import { EntryView } from "../../ui/MotionView";
+import { FADE_IN } from "../../ui/motion";
 
 /** One user/agent turn in the conversation thread. */
-export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
+export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animateEntry?: boolean }) {
   const s = props.s;
   const t = () => props.turn();
   const isLive = () => t().live;
+  const activeAtMount = !!t().live;
+  const freshTurn = !!props.animateEntry;
   const prompt = () => t().prompt;
   const blocks = () => (isLive() && s.live() ? liveBlocks(s.live()!) : t().blocks);
   const text = () =>
@@ -59,7 +63,7 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
 
   return (
     <View class="flex-col gap-4">
-      <View class="flex-row gap-[10px]">
+      <EntryView enabled={freshTurn} class="flex-row gap-[10px]" testID={"user-message-" + t().id}>
         <View
           class="items-center justify-center rounded-[7px] bg-border"
           style={{ width: 24, height: 24, flexShrink: 0, marginTop: 1 }}
@@ -83,13 +87,11 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
           <View class="rounded-[10px] border border-border bg-surface px-3 py-[9px]">
             <If when={editing()}>
               <View class="flex-col gap-2">
-                <Input
+                <Textarea
                   value={editText()}
                   onChange={(e) => editText.set(e.value)}
-                  multiline
                   accessibilityLabel="编辑消息"
                   testID="edit-prompt-input"
-                  class={inputClass}
                   style={{ minHeight: 70, maxHeight: 200, paddingVertical: 8 }}
                 />
                 <View class="flex-row items-center justify-end gap-2">
@@ -119,7 +121,7 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
             </If>
           </View>
         </View>
-      </View>
+      </EntryView>
 
       <View class="flex-row gap-[10px]">
         <Image
@@ -144,7 +146,7 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
           </View>
 
           <If when={error() !== null}>
-            <View class="flex-col gap-1.5 rounded-[10px] border border-danger bg-danger-weak px-3 py-2.5 my-1.5">
+            <EntryView enabled={activeAtMount} preset={FADE_IN} class="flex-col gap-1.5 rounded-[10px] border border-danger bg-danger-weak px-3 py-2.5 my-1.5">
               <View class="flex-row items-center gap-1.5">
                 <View class="text-danger">
                   <Icon name="circle-alert" size={14} />
@@ -160,23 +162,26 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
                   <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>打开设置</Text>
                 </Btn>
               </View>
-            </View>
+            </EntryView>
           </If>
 
           <If when={blocks().length === 0 && running()}>
-            <View class="flex-row items-center gap-1.5">
+            <EntryView enabled={freshTurn} preset={FADE_IN} class="flex-row items-center gap-1.5">
               <Text class="text-[13px] text-muted-foreground" style={{ lineHeight: 21.5 }}>{statusText()}</Text>
               <ActivityDots />
-            </View>
+            </EntryView>
           </If>
 
-          <FlowBlocks
-            scope={() => t().id}
-            blocks={blocks}
-            running={running}
-            expanded={expanded}
-            onExpandedChange={setExpanded}
-          />
+          <If when={!isLive() || s.live() !== null}>
+            <FlowBlocks
+              scope={() => t().id}
+              blocks={blocks}
+              running={running}
+              expanded={expanded}
+              onExpandedChange={setExpanded}
+              animateInitial={freshTurn}
+            />
+          </If>
 
           <If when={t().plan !== null}>
             <PlanCard
@@ -186,7 +191,7 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
           </If>
 
           <If when={!running() && !error() && (t().changes.length > 0 || t().verification !== null)}>
-            <View class="flex-row items-center gap-2 pt-1 mt-1">
+            <EntryView enabled={activeAtMount} preset={FADE_IN} class="flex-row items-center gap-2 pt-1 mt-1">
               <View class="text-success">
                 <Icon name="circle-check" size={14} />
               </View>
@@ -194,7 +199,7 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel }) {
               <Text class="text-[11.5px] text-muted-foreground flex-1">
                 {t().changes.length > 0 ? `${t().changes.length} 个文件已修改` : "已完成"}
               </Text>
-            </View>
+            </EntryView>
           </If>
 
           <If when={t().changes.length > 0}>

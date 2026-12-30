@@ -44,7 +44,7 @@ export function ImpactPanel(props: {
 
       <If when={s.graphBusy() && report() === null}>
         <View class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3">
-          <View class="animate-spin text-accent">
+          <View class="animate-spin text-accent motion-reduce:animate-none">
             <Icon name="loader-circle" size={13} />
           </View>
           <Text class="text-[12px] text-muted-foreground">正在分析「{props.item().symbol.name}」的影响范围…</Text>

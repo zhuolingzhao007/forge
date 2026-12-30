@@ -5,7 +5,7 @@ import {
   InputGroupAddon,
   InputGroupInput,
   Separator,
-} from "nsh-shadcn";
+} from "../../ui/shadcn";
 import { Icon, SvgIcon } from "ui-native";
 import { isNewFileDiff } from "../../lib/diff";
 import { iconMarkup, resolveFileIcon, resolveFolderIcon, type FileIconPack } from "../../lib/fileIcons";
@@ -289,7 +289,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
           onPress={() => void s.loadProjectTree(true)}
           class="rounded-[6px] text-muted-foreground hover:text-foreground"
         >
-          <View class={s.projectTreeBusy() ? "animate-spin" : ""}>
+          <View class={s.projectTreeBusy() ? "animate-spin motion-reduce:animate-none" : ""}>
             <Icon name="refresh-cw" size={12} />
           </View>
         </Button>

@@ -1,5 +1,5 @@
 import { Scroll, Text, View } from "nsh";
-import { Dialog } from "nsh/base";
+import { Dialog } from "../ui/overlays";
 import type { AppState } from "../store";
 import { CopyButton } from "../ui/copy";
 import { Btn } from "../ui/primitives";
@@ -12,7 +12,6 @@ export function ExportDialog(props: { state: AppState }) {
   return (
     <Dialog
       open={s.exportOpen()}
-      animation="fade"
       role="dialog"
       accessibilityLabel="导出任务"
       style={{ flex: 1 }}

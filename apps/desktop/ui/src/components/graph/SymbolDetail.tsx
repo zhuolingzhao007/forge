@@ -83,7 +83,7 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
             </Btn>
             <View style={{ flex: 1 }} />
             <If when={s.graphBusy()}>
-              <View class="animate-spin text-muted-foreground">
+              <View class="animate-spin text-muted-foreground motion-reduce:animate-none">
                 <Icon name="loader-circle" size={12} />
               </View>
             </If>
@@ -106,7 +106,7 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
 
       <If when={item() === null && s.graphBusy()}>
         <View class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3">
-          <View class="animate-spin text-accent">
+          <View class="animate-spin text-accent motion-reduce:animate-none">
             <Icon name="loader-circle" size={13} />
           </View>
           <Text class="text-[12px] text-muted-foreground">正在查询符号…</Text>

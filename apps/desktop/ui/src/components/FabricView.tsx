@@ -1,10 +1,10 @@
 import { signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input, Textarea } from "../ui/input";
 import { Icon } from "ui-native";
 import type { StoreCore } from "../state/core";
 import type { FabricState } from "../state/fabric";
 import { relativeTime } from "../ui/format";
-import { Btn, Chip, inputClass } from "../ui/primitives";
+import { Btn, Chip } from "../ui/primitives";
 import { InlineNotice, SettingsPage } from "./settings/parts";
 
 export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice" | "project"> }) {
@@ -120,7 +120,6 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
                   placeholder="相对路径，例如 src/notes.md"
                   accessibilityLabel="层文件路径"
                   testID="fabric-layer-path"
-                  class={inputClass}
                   style={{ height: 32, flex: 1 }}
                 />
                 <Btn
@@ -135,14 +134,12 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
                   <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>写入层</Text>
                 </Btn>
               </View>
-              <Input
+              <Textarea
                 value={layerContent()}
                 onChange={(e) => layerContent.set(e.value)}
                 placeholder="文件内容…"
                 accessibilityLabel="层文件内容"
                 testID="fabric-layer-content"
-                multiline
-                class={inputClass}
                 style={{ minHeight: 54, maxHeight: 140, paddingVertical: 8 }}
               />
             </View>

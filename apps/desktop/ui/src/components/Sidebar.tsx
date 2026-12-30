@@ -2,7 +2,6 @@ import { keymap, Scroll, signal, Text, View } from "nsh";
 import {
   Badge,
   Button,
-  Input,
   Kbd,
   Sidebar as ShSidebar,
   SidebarContent,
@@ -16,11 +15,13 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarSeparator,
-} from "nsh-shadcn";
+} from "../ui/shadcn";
+import { Input } from "../ui/input";
 import { Icon } from "ui-native";
 import { NAV_GROUPS, type NavItem } from "../lib/navigation";
 import type { AppState } from "../store";
 import { pipelineLabel, relativeTime, statusLabel } from "../ui/format";
+import { COLOR_MOTION_CLASS } from "../ui/motion";
 
 function settingsShortcutLabel(): string {
   try {
@@ -160,7 +161,7 @@ export function Sidebar(props: { state: AppState }) {
                   return (
                     <View
                       class={
-                        "flex-row items-center rounded-[8px] border px-2 py-2 transition duration-150 " +
+                        "flex-row items-center rounded-[8px] border px-2 py-2 " + COLOR_MOTION_CLASS + " " +
                         (active() ? "bg-surface-2 border-border" : "border-transparent hover:bg-surface-2")
                       }
                       testID={openID()}

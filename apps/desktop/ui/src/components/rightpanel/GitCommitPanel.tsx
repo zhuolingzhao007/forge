@@ -1,8 +1,8 @@
 import { computed, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Textarea } from "../../ui/input";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
-import { inputClass, Btn } from "../../ui/primitives";
+import { Btn } from "../../ui/primitives";
 import { PanelSection, RightPanel } from "./RightPanel";
 
 /** Git right panel: staged files summary and the commit composer. */
@@ -54,14 +54,12 @@ export function GitCommitPanel(props: { state: AppState }) {
                 {s.gitAiBusy() === "message" ? "生成中…" : "AI 生成提交信息"}
               </Text>
             </Btn>
-            <Input
+            <Textarea
               value={s.gitCommitMessage()}
               onChange={(e) => s.gitCommitMessage.set(e.value)}
               placeholder="提交信息，例如：feat: 更新组件"
               accessibilityLabel="提交信息"
               testID="git-commit-message"
-              multiline
-              class={inputClass}
               style={{ minHeight: 72, maxHeight: 140, paddingVertical: 8 }}
             />
             <Btn

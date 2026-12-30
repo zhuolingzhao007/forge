@@ -1,12 +1,14 @@
 import type { JSX, ViewStyle } from "nsh";
 import { Text, token, View } from "nsh";
-import { Button as ShButton } from "nsh-shadcn";
+import { Button as ShButton } from "./shadcn";
 import type { ButtonSize as ShButtonSize, ButtonVariant as ShButtonVariant } from "nsh-shadcn";
+// shadcn lacks searchable Select, radio row children/axis and Switch thumb/hitSlop props.
 import { Radio, RadioGroup, Select, Switch as BaseSwitch } from "nsh/base";
 import { Icon } from "ui-native";
+import { inputClass } from "./input";
+import { COLOR_MOTION_CLASS, CONTROL_MOTION_CLASS, MOTION, POPUP_END_CLASS, POPUP_MOTION_CLASS, POPUP_START_CLASS } from "./motion";
 
-export const inputClass =
-  "rounded-[8px] border border-border-strong bg-surface px-2.5 text-[13px] text-foreground placeholder:text-faint focus:border-primary";
+export { inputClass } from "./input";
 
 export type BtnVariant =
   | "default"
@@ -55,24 +57,24 @@ export function Btn(props: {
         return {
           variant: "ghost",
           size: "sm",
-          className: "w-full justify-start rounded-[7px] px-2.5 font-normal " + (active ? "bg-accent-weak text-accent font-medium hover:bg-accent-weak" : "text-muted-foreground hover:bg-surface"),
+          className: "w-full justify-start rounded-[7px] px-2.5 font-normal " + (active ? "bg-accent-weak text-accent font-medium hover:bg-accent-weak hover:text-accent" : "text-muted-foreground hover:bg-surface hover:text-foreground"),
         };
       case "item":
         return {
           variant: "ghost",
           size: "sm",
-          className: "w-full justify-start rounded-[7px] px-2.5 font-normal " + (active ? "bg-accent-weak text-accent hover:bg-accent-weak" : "text-foreground hover:bg-surface-2"),
+          className: "w-full justify-start rounded-[7px] px-2.5 font-normal " + (active ? "bg-accent-weak text-accent hover:bg-accent-weak hover:text-accent" : "text-foreground hover:bg-surface-2 hover:text-foreground"),
         };
       case "pill":
         return {
           variant: active ? "secondary" : "outline",
           size: "sm",
-          className: "h-[28px] rounded-[7px] px-2.5 font-medium " + (active ? "bg-accent-weak text-accent border-transparent" : "bg-surface border-border text-foreground hover:bg-surface-2"),
+          className: "h-[28px] rounded-[7px] px-2.5 font-medium " + (active ? "bg-accent-weak text-accent border-transparent hover:bg-accent-weak hover:text-accent" : "bg-surface border-border text-foreground hover:bg-surface-2 hover:text-foreground"),
         };
       case "suggest":
-        return { variant: "outline", size: "sm", className: "rounded-[8px] bg-surface border-border text-foreground font-normal hover:bg-surface-2" };
+        return { variant: "outline", size: "sm", className: "rounded-[8px] bg-surface border-border text-foreground font-normal hover:bg-surface-2 hover:text-foreground" };
       default:
-        return { variant: "outline", size: "sm", className: "rounded-[8px] bg-surface border-border text-foreground font-medium hover:bg-surface-2" };
+        return { variant: "outline", size: "sm", className: "rounded-[8px] bg-surface border-border text-foreground font-medium hover:bg-surface-2 hover:text-foreground" };
     }
   };
   return (
@@ -128,7 +130,7 @@ export function Chip(props: {
   };
   return (
     <View
-      class="flex-row items-center rounded-[6px] px-[7px] py-[2px]"
+      class={"flex-row items-center rounded-[6px] px-[7px] py-[2px] " + COLOR_MOTION_CLASS}
       style={{
         flexShrink: 0,
         backgroundColor: style().bg,
@@ -149,12 +151,12 @@ export function StatusDot(props: { status: string }) {
     if (s === "completed") return "bg-success";
     if (s === "failed") return "bg-danger";
     if (["executing", "running", "verifying", "exploring", "planning", "integrating", "reviewing"].includes(s)) {
-      return "bg-primary animate-pulse";
+      return "bg-primary animate-pulse motion-reduce:animate-none";
     }
     if (["cancelled", "paused", "recovering", "waiting_approval", "created"].includes(s)) return "bg-warning";
     return "bg-faint";
   };
-  return <View class={cls() + " rounded-full"} style={{ width: 6, height: 6, flexShrink: 0 }} />;
+  return <View class={cls() + " rounded-full " + COLOR_MOTION_CLASS} style={{ width: 6, height: 6, flexShrink: 0 }} />;
 }
 
 export function FormSelect(props: {
@@ -197,11 +199,13 @@ export function FormSelect(props: {
           </View>
         ) : undefined
       }
-      popupClass="bg-surface border border-border rounded-[10px] p-1.5"
-      itemClass="rounded-[7px] px-2.5 py-1.5 text-[12.5px] text-foreground focus:bg-surface-2 selected:bg-accent-weak selected:text-accent"
+      popupClass={"bg-surface border border-border rounded-[10px] p-1.5 origin-top-left " + POPUP_MOTION_CLASS}
+      popupStartingClass={POPUP_START_CLASS}
+      popupEndingClass={POPUP_END_CLASS}
+      itemClass={"rounded-[7px] px-2.5 py-1.5 text-[12.5px] text-foreground focus:bg-surface-2 selected:bg-accent-weak selected:text-accent " + COLOR_MOTION_CLASS}
       style={{ width: "100%" }}
       trigger={
-        <View class="flex-row items-center justify-between gap-2 rounded-[8px] border border-border-strong bg-surface px-2.5 py-2">
+        <View class={"flex-row items-center justify-between gap-2 rounded-[8px] border border-border-strong bg-surface px-2.5 py-2 " + CONTROL_MOTION_CLASS}>
           <Text class="text-[13px] text-foreground truncate">{display()}</Text>
           <Icon name="chevron-down" size={14} />
         </View>
@@ -231,7 +235,7 @@ export function ChoiceCard(props: {
   return (
     <ShButton
       class={
-        "flex-1 flex-row items-center gap-2.5 rounded-[10px] border px-2.5 py-2.5 text-left transition duration-150 active:scale-[0.99] " +
+        "flex-1 flex-row items-center gap-2.5 rounded-[10px] border px-2.5 py-2.5 text-left " +
         (active() ? "border-primary bg-accent-weak" : "border-border-strong bg-surface hover:border-primary")
       }
       accessibilityLabel={props.title}
@@ -240,7 +244,7 @@ export function ChoiceCard(props: {
     >
       <View
         class={
-          "items-center justify-center rounded-[8px] border " +
+          "items-center justify-center rounded-[8px] border " + COLOR_MOTION_CLASS + " " +
           (active() ? "border-transparent bg-surface text-accent" : "border-border bg-surface-2 text-muted-foreground")
         }
         style={{ width: 30, height: 30, flexShrink: 0 }}
@@ -253,11 +257,12 @@ export function ChoiceCard(props: {
           <Text class="text-[11px] text-muted-foreground">{props.description || ""}</Text>
         </If>
       </View>
-      <If when={active()}>
-        <View class="text-accent">
-          <Icon name="check" size={15} />
-        </View>
-      </If>
+      <View
+        class={"text-accent transition duration-[120ms] motion-reduce:transition-none " + (active() ? "opacity-100 scale-100" : "opacity-0 scale-[0.9]")}
+        accessibilityElementsHidden={true}
+      >
+        <Icon name="check" size={15} />
+      </View>
     </ShButton>
   );
 }
@@ -280,8 +285,8 @@ export function Switch(props: {
         if (!props.disabled) props.onChange(e.checked);
       }}
       hitSlop={6}
-      trackClass="w-10 h-5 rounded-full bg-border-strong p-0.5 transition-colors duration-150 checked:bg-primary disabled:opacity-40 motion-reduce:transition-none"
-      thumbClass="size-4 rounded-full bg-surface shadow-sm transition-transform duration-150 checked:translate-x-5 motion-reduce:transition-none"
+      trackClass={"w-10 h-5 rounded-full bg-border-strong p-0.5 checked:bg-primary disabled:opacity-40 " + COLOR_MOTION_CLASS}
+      thumbClass={`size-4 rounded-full bg-surface shadow-sm transition-transform duration-[${MOTION.fast}ms] checked:translate-x-5 motion-reduce:transition-none`}
     />
   );
 }
@@ -309,10 +314,10 @@ export function ChoiceGroup(props: {
               onChange={() => props.onChange(o().value)}
               accessibilityLabel={o().title}
               testID={props.testIDPrefix ? props.testIDPrefix + "-" + o().value : undefined}
-              class="flex-row items-start justify-start gap-2.5 w-full rounded-[8px] px-3.5 py-2.5 transition-colors duration-150 hover:bg-surface-2 motion-reduce:transition-none"
+              class={"flex-row items-start justify-start gap-2.5 w-full rounded-[8px] px-3.5 py-2.5 hover:bg-surface-2 " + COLOR_MOTION_CLASS}
             >
               <View
-                class="rounded-full items-center justify-center"
+                class={"rounded-full items-center justify-center " + COLOR_MOTION_CLASS}
                 style={{
                   width: 16,
                   height: 16,
@@ -323,7 +328,7 @@ export function ChoiceGroup(props: {
                 }}
               >
                 <View
-                  class="rounded-full"
+                  class={"rounded-full " + COLOR_MOTION_CLASS}
                   style={{
                     width: 8,
                     height: 8,
@@ -366,11 +371,11 @@ export function SegmentedChoice(props: {
             onChange={() => props.onChange(o().value)}
             accessibilityLabel={o().label}
             testID={props.testIDPrefix ? props.testIDPrefix + "-" + o().value : undefined}
-            class="rounded-[6px] px-2.5 py-1 transition-colors duration-150 motion-reduce:transition-none"
+            class={"rounded-[6px] px-2.5 py-1 " + COLOR_MOTION_CLASS}
             style={{ backgroundColor: props.value === o().value ? token("accent-weak") : token("surface-2") }}
           >
             <Text
-              class="text-[12px]"
+              class={"text-[12px] " + COLOR_MOTION_CLASS}
               style={{
                 color: props.value === o().value ? token("accent") : token("muted-foreground"),
                 fontWeight: props.value === o().value ? 550 : 400,
@@ -397,7 +402,7 @@ export function ListRow(props: {
   return (
     <ShButton
       class={
-        "flex-col items-start justify-start w-full px-3 py-2.5 text-left transition-colors duration-150 motion-reduce:transition-none " +
+        "flex-col items-start justify-start w-full px-3 py-2.5 text-left " + COLOR_MOTION_CLASS + " " +
         (props.active ? "bg-accent-weak" : "bg-surface hover:bg-surface-2") +
         (props.divided ? " border-t border-border" : "")
       }

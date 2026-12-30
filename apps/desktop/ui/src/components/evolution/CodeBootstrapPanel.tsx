@@ -1,7 +1,7 @@
 import { computed, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input, NativeInput } from "../../ui/input";
 import type { EvolutionState } from "../../state/evolution";
-import { Btn, Chip, inputClass } from "../../ui/primitives";
+import { Btn, Chip } from "../../ui/primitives";
 
 function statusChip(status: string): { label: string; tone: "accent" | "success" | "warning" | "default" } {
   if (status === "running") return { label: "执行中", tone: "accent" };
@@ -125,8 +125,8 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
         <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>
           让 AI 修改 Forge 自身源码
         </Text>
-        <Input
-          class={inputClass + " w-full"}
+        <NativeInput
+          class="w-full"
           multiline
           autoCorrect={false}
           autoCapitalize="none"
@@ -153,14 +153,14 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
         <If when={advancedOpen()}>
           <View class="flex-col gap-1.5 pt-1">
             <Input
-              class={inputClass + " h-[30px] w-full"}
+              class="h-[30px] w-full"
               value={repoInput()}
               placeholder={s.defaultForgeRepo() ? "Forge 仓库根：" + s.defaultForgeRepo() : "Forge 仓库根路径（默认自动定位）"}
               testID="code-draft-repo-input"
               onChange={(e) => repoInput.set(e.value)}
             />
             <Input
-              class={inputClass + " h-[30px] w-full"}
+              class="h-[30px] w-full"
               value={pathsInput()}
               placeholder="指定源码文件（可选，逗号分隔，如 apps/desktop/ui/src/components/LabView.tsx；留空由模型挑选）"
               testID="code-draft-paths-input"
@@ -171,8 +171,8 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
 
         <If when={manualOpen()}>
           <View class="flex-col gap-1.5 pt-1">
-            <Input
-              class={inputClass + " w-full"}
+            <NativeInput
+              class="w-full"
               multiline
               autoCorrect={false}
               autoCapitalize="none"

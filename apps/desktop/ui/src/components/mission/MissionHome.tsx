@@ -10,7 +10,7 @@ import {
   ItemMedia,
   ItemTitle,
   Separator,
-} from "nsh-shadcn";
+} from "../../ui/shadcn";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import { pipelineLabel, relativeTime, statusLabel } from "../../ui/format";

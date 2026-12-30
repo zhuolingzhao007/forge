@@ -1,5 +1,7 @@
 import { colorScheme, Text, View } from "nsh";
 import { Icon } from "ui-native";
+import { Button } from "../../ui/shadcn";
+import { COLOR_MOTION_CLASS } from "../../ui/motion";
 import { CODE_PREVIEW_MARKDOWN, CODE_THEME_ROWS, codeThemeById, paletteSwatches, type CodeTheme } from "../../lib/codeThemes";
 import { THEME_OPTIONS } from "../../lib/settings";
 import type { AppState } from "../../store";
@@ -12,10 +14,10 @@ function CodeThemeCard(props: { s: AppState; theme: CodeTheme; dark: boolean; ac
   const swatches = () => paletteSwatches(props.theme, !!props.dark);
   const active = () => !!props.active;
   return (
-    <View
+    <Button variant="ghost"
       class={
-        "flex-1 flex-row items-center gap-2.5 rounded-[8px] border px-2.5 py-2 transition duration-150 " +
-        (active() ? "border-accent bg-accent-weak" : "border-border bg-surface hover:bg-surface-2")
+        "h-auto flex-1 flex-row items-center justify-start gap-2.5 rounded-[8px] border px-2.5 py-2 text-left whitespace-normal active:scale-100 " + COLOR_MOTION_CLASS + " " +
+        (active() ? "border-accent bg-accent-weak hover:bg-accent-weak" : "border-border bg-surface hover:bg-surface-2")
       }
       style={{ minWidth: 0 }}
       role="button"
@@ -48,7 +50,7 @@ function CodeThemeCard(props: { s: AppState; theme: CodeTheme; dark: boolean; ac
           <Icon name="check" size={13} />
         </View>
       </If>
-    </View>
+    </Button>
   );
 }
 

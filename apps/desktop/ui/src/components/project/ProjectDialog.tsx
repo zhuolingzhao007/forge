@@ -1,10 +1,12 @@
+import { Dialog } from "../../ui/overlays";
 import { Scroll, signal, Text, View } from "nsh";
-import { Dialog, DiffView, Input } from "nsh/base";
+import { DiffView } from "nsh/base";
+import { Input, Textarea } from "../../ui/input";
 import type { ProjectRuleTarget } from "../../api/generated";
 import type { ProjectPanel, ProjectSetup } from "../../state/project";
 import type { AppState } from "../../store";
 import { graphFreshnessLabel, projectPathLabel } from "../../ui/format";
-import { Btn, Chip, IconBtn, inputClass } from "../../ui/primitives";
+import { Btn, Chip, IconBtn } from "../../ui/primitives";
 import { GroupSection, InlineAlert, SettingRow } from "../settings/parts";
 import { ProjectRecovery, ProjectStatus } from "./ProjectCard";
 
@@ -32,7 +34,7 @@ function ProjectEditor(props: { state: ProjectSetup; target: ProjectRuleTarget }
           <InlineAlert tone="warning" text="代码图已更新，请按当前文件核对候选规则。" />
         </If>
       </If>
-      <Input class={inputClass + " font-mono"} multiline style={{ height: 140, paddingVertical: 8 }}
+      <Textarea class="font-mono" style={{ height: 140, paddingVertical: 8 }}
         value={draft()} onChange={(e) => s.editProjectDraft(props.target, e.value)}
         accessibilityLabel={rules ? "候选规则" : "验证配置"} testID={rules ? "project-draft" : "project-config"}
         placeholder={rules ? "填写开发约定，或从「项目结构」发起 AI 解读" : "填写 TOML 格式的验证命令"} />
@@ -41,7 +43,7 @@ function ProjectEditor(props: { state: ProjectSetup; target: ProjectRuleTarget }
       </If>
       <View class="flex-row gap-2 flex-wrap items-center">
         <If when={rules}>
-          <Input class={inputClass} style={{ height: 30, flex: 1, minWidth: 120 }} testID="project-knowledge-title"
+          <Input style={{ height: 30, flex: 1, minWidth: 120 }} testID="project-knowledge-title"
             accessibilityLabel="项目知识标题" value={title()} onChange={(e) => title.set(e.value)} />
           <Btn variant="pill" testID="project-knowledge" disabled={s.projectSaving() || !draft().trim() || !title().trim()}
             onPress={() => void s.saveProjectKnowledge(title())}>
@@ -99,7 +101,7 @@ function Structure(props: { state: ProjectSetup }) {
           )}
         </Each>
         <View class="flex-row gap-2 p-3 items-center border-t border-border">
-          <Input class={inputClass} style={{ flex: 1, height: 32 }} value={modulePath()} onChange={(e) => modulePath.set(e.value)}
+          <Input style={{ flex: 1, height: 32 }} value={modulePath()} onChange={(e) => modulePath.set(e.value)}
             placeholder="子目录，例如 apps/desktop/ui" accessibilityLabel="模块相对路径" testID="project-module-path" />
           <Btn variant="pill" disabled={s.projectBusy() || !modulePath().trim()} onPress={() => select(modulePath().trim())} testID="project-module-save">
             <Text class="text-[12px] text-foreground">使用此目录</Text>
@@ -199,7 +201,7 @@ export function ProjectDialog(props: { state: ProjectSetup & Pick<AppState, "pro
   const data = s.projectOverview;
   const close = () => s.projectPanel.set(null);
   return (
-    <Dialog open={s.projectPanel() !== null} animation="fade" role="dialog" accessibilityLabel="项目初始化"
+    <Dialog open={s.projectPanel() !== null} role="dialog" accessibilityLabel="项目初始化"
       style={{ flex: 1 }} onOpenChange={(e) => { if (!e.open) close(); }} onCancel={close}>
       <View class="fixed inset-0" style={{ backgroundColor: "rgba(16,24,40,0.35)" }} onPress={close} />
       <View class="fixed inset-0 items-center justify-center p-4" style={{ pointerEvents: "box-none" }}>

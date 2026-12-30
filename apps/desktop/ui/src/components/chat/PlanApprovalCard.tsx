@@ -1,5 +1,5 @@
 import { Scroll, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input } from "../../ui/input";
 import { Icon } from "ui-native";
 import type { PendingPlan } from "../../types";
 import { Btn, Chip } from "../../ui/primitives";
@@ -71,7 +71,7 @@ export function PlanApprovalCard(props: {
           </View>
         </If>
         <View class="flex-col gap-1.5 pt-0.5">
-          <View class="rounded-[8px] border border-border-strong bg-surface px-2.5">
+          <View class="flex-col">
             <Input
               value={feedback()}
               onChange={(e) => feedback.set(e.value)}

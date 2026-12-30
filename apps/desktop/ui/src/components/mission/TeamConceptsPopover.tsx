@@ -1,5 +1,5 @@
 import { Scroll, signal, Text, View } from "nsh";
-import { Popover } from "nsh/base";
+import { Popover } from "../../ui/overlays";
 import { Icon } from "ui-native";
 import { VERIFY_LEVELS } from "../../lib/options";
 import {
@@ -12,6 +12,7 @@ import {
   VERIFY_RULES_NOTE,
 } from "../../lib/teamConcepts";
 import { Btn, Chip } from "../../ui/primitives";
+import { CONTROL_MOTION_CLASS } from "../../ui/motion";
 
 export type TeamConceptTab = "pipeline" | "confirm" | "verify";
 
@@ -40,7 +41,7 @@ export function TeamConceptsPopover(props: {
       popupStyle={{ boxShadow: "0 12px 32px rgba(16,24,40,0.14)" }}
       trigger={
         <View
-          class="flex-row items-center gap-1.5 h-[28px] rounded-[8px] px-2.5 border border-border bg-surface hover:bg-surface-2 transition duration-150"
+          class={"flex-row items-center gap-1.5 h-[28px] rounded-[8px] px-2.5 border border-border bg-surface hover:bg-surface-2 " + CONTROL_MOTION_CLASS}
           role="button"
           accessibilityLabel="团队模式概念说明"
           testID={props.triggerTestID || "team-concepts-trigger"}

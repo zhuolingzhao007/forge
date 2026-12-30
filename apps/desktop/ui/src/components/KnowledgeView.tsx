@@ -1,9 +1,9 @@
 import { signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input, Textarea } from "../ui/input";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import type { KnowledgeItem } from "../types";
-import { Btn, FormSelect, inputClass } from "../ui/primitives";
+import { Btn, FormSelect } from "../ui/primitives";
 import { InlineNotice, SettingsPage } from "./settings/parts";
 import {
   ExperienceCard,
@@ -111,18 +111,15 @@ export function KnowledgeView(props: { state: AppState }) {
               placeholder="标题，例如：接口字段使用 camelCase"
               accessibilityLabel="知识标题"
               testID="knowledge-title"
-              class={inputClass}
               style={{ height: 36, flex: 1 }}
             />
           </View>
-          <Input
+          <Textarea
             value={content()}
             onChange={(e) => content.set(e.value)}
             placeholder="内容：写明事实、约束和适用范围…"
             accessibilityLabel="知识内容"
             testID="knowledge-content"
-            multiline
-            class={inputClass}
             style={{ minHeight: 64, maxHeight: 160, paddingVertical: 8 }}
           />
           <View class="flex-row items-center justify-end gap-2">

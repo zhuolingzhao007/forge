@@ -1,5 +1,6 @@
+import { Dialog } from "../../ui/overlays";
 import { computed, signal, Text, View } from "nsh";
-import { Dialog, DiffView, Editor } from "nsh/base";
+import { DiffView, Editor } from "nsh/base";
 import type { DiffViewRef, EditorDecoration } from "nsh/base";
 import { Icon } from "ui-native";
 import { addedLineNumbers, diffHunkCount, isDiffUsable, isNewFileDiff } from "../../lib/diff";
@@ -110,7 +111,6 @@ export function FileReview(props: { s: AppState }) {
   return (
     <Dialog
       open={path() !== null}
-      animation="fade"
       role="dialog"
       accessibilityLabel="文件审查"
       style={{ flex: 1 }}

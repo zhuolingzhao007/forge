@@ -1,9 +1,10 @@
 import { effect, Text, View } from "nsh";
-import { Popover } from "nsh/base";
+import { Popover } from "../ui/overlays";
 import { Icon } from "ui-native";
 import { THINKING_LEVELS } from "../lib/options";
 import { thinkingLevelLabel } from "../ui/format";
 import { Btn } from "../ui/primitives";
+import { CONTROL_MOTION_CLASS } from "../ui/motion";
 
 /** Per-conversation reasoning-effort picker shown in the composer footer. */
 export function ThinkingPopover(props: {
@@ -35,17 +36,15 @@ export function ThinkingPopover(props: {
       placement="top"
       align="start"
       offset={6}
-      popupClass="bg-surface border border-border rounded-[10px] p-1.5 transition duration-150"
-      popupStartingClass="opacity-0 translate-y-1"
-      popupEndingClass="opacity-0 translate-y-1"
+      popupClass="bg-surface border border-border rounded-[10px] p-1.5"
       popupStyle={{ boxShadow: "0 8px 24px rgba(16,24,40,0.12), 0 2px 6px rgba(16,24,40,0.06)" }}
       trigger={
         <View
           class={
-            "flex-row items-center gap-1 h-[28px] rounded-[8px] px-[5px] transition duration-150 " +
+            "flex-row items-center gap-1 h-[28px] rounded-[8px] px-[5px] " + (props.disabled ? "" : CONTROL_MOTION_CLASS + " ") +
             (props.disabled
               ? "opacity-55"
-              : "active:scale-[0.98] hover:bg-surface hover:shadow-[0_1px_2px_rgba(16,24,40,0.06)]")
+              : "hover:bg-surface hover:shadow-[0_1px_2px_rgba(16,24,40,0.06)]")
           }
           role="button"
           accessibilityLabel={`选择思考程度：${thinkingLevelLabel(props.value())}`}

@@ -1,9 +1,9 @@
 import { computed, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input } from "../../ui/input";
 import type { StoreCore } from "../../state/core";
 import type { EvolutionState } from "../../state/evolution";
 import { EVOLUTION_LEVELS, type EvolutionLevelId } from "../../lib/evolutionLevels";
-import { Btn, Chip, inputClass } from "../../ui/primitives";
+import { Btn, Chip } from "../../ui/primitives";
 
 const PENDING = ["proposed", "candidate", "experimenting", "eligible", "awaiting_approval"];
 
@@ -104,7 +104,7 @@ export function LevelOverview(props: { state: EvolutionState & Pick<StoreCore, "
           <If when={selectedLevel() === "L3"}>
             <View class="flex-row items-center gap-2 pt-1 flex-wrap">
               <Input
-                class={inputClass + " h-[28px] flex-1 min-w-[200px]"}
+                class="h-[28px] flex-1 min-w-[200px]"
                 value={providerModelDraft()}
                 placeholder="已配置模型 provider::model（留空取当前默认模型）"
                 testID="level-provider-model-input"

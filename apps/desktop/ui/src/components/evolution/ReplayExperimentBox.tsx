@@ -1,9 +1,9 @@
 import { signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input } from "../../ui/input";
 import type { EvolutionState } from "../../state/evolution";
 import type { EvolutionProposal } from "../../types";
 import { bestComparisonForProposal } from "../../lib/evolutionLevels";
-import { Btn, Chip, inputClass } from "../../ui/primitives";
+import { Btn, Chip } from "../../ui/primitives";
 
 export function ReplayExperimentBox(props: { state: EvolutionState; proposal: () => EvolutionProposal }) {
   const s = props.state;
@@ -41,7 +41,7 @@ export function ReplayExperimentBox(props: { state: EvolutionState; proposal: ()
 
       <View class="flex-row items-center gap-1.5 flex-wrap">
         <Input
-          class={inputClass + " h-[26px] flex-1 min-w-[180px]"}
+          class="h-[26px] flex-1 min-w-[180px]"
           value={fixtureDir()}
           placeholder={s.defaultReplayFixtureDir() ? "fixture 目录（默认 " + s.defaultReplayFixtureDir().split("/").pop() + "）" : "fixture 目录（留空用默认）"}
           testID={"replay-fixture-" + pid()}

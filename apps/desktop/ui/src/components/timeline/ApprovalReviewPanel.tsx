@@ -1,5 +1,5 @@
 import { Scroll, Text, View, signal } from "nsh";
-import { Input } from "nsh/base";
+import { Input } from "../../ui/input";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import type { MissionDetail, PendingApproval, PendingPlan, PendingQuestion } from "../../types";

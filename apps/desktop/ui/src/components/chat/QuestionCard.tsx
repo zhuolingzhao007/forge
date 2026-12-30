@@ -1,5 +1,5 @@
 import { signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input } from "../../ui/input";
 import { Icon } from "ui-native";
 import type { PendingQuestion } from "../../types";
 import { Btn, Chip } from "../../ui/primitives";
@@ -60,7 +60,7 @@ export function QuestionCard(props: { question: () => PendingQuestion; onAnswer:
           </View>
         </If>
         <View class="flex-row items-center gap-2">
-          <View class="flex-1 rounded-[8px] border border-border-strong bg-surface px-2.5">
+          <View class="flex-1">
             <Input
               value={draft()}
               onChange={(e) => draft.set(e.value)}

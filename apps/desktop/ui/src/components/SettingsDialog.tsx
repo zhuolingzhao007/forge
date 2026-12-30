@@ -1,10 +1,11 @@
 import { keymap, Scroll, signal, Text, View } from "nsh";
-import { Dialog, Input } from "nsh/base";
+import { Input } from "../ui/input";
+import { Dialog } from "../ui/overlays";
 import { Icon } from "ui-native";
 import { filterSettingsSections, groupSettingsSections, type SettingsSectionId } from "../lib/settings";
 import type { AppState } from "../store";
 import { PageOutlet, type Page } from "../ui/PageOutlet";
-import { Btn, IconBtn, inputClass } from "../ui/primitives";
+import { Btn, IconBtn } from "../ui/primitives";
 import { CostView } from "./CostView";
 import { EvolutionView } from "./EvolutionView";
 import { FabricView } from "./FabricView";
@@ -63,7 +64,6 @@ export function SettingsDialog(props: { state: AppState }) {
   return (
     <Dialog
       open={s.settingsOpen()}
-      animation="fade"
       role="dialog"
       accessibilityLabel="设置"
       style={{ flex: 1 }}
@@ -107,7 +107,7 @@ export function SettingsDialog(props: { state: AppState }) {
                     placeholder="搜索设置…"
                     accessibilityLabel="搜索设置"
                     testID="settings-search"
-                    class={inputClass + " pl-7 text-[12px]"}
+                    class="pl-7 text-[12px]"
                     style={{ height: 30 }}
                   />
                 </View>

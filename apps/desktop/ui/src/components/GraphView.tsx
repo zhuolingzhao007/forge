@@ -1,12 +1,14 @@
 import { effect, Scroll, signal, Text, View } from "nsh";
 import type { ScrollRef } from "nsh";
-import { Input } from "nsh/base";
+import { Input } from "../ui/input";
+import { Button } from "../ui/shadcn";
+import { COLOR_MOTION_CLASS } from "../ui/motion";
 import { Icon } from "ui-native";
 import type { StoreCore } from "../state/core";
 import type { CodeSymbol } from "../types";
 import { graphFreshnessLabel } from "../ui/format";
 import { NoticeBar, PageContent, PageHeader, PageView } from "../ui/page";
-import { Btn, Chip, inputClass } from "../ui/primitives";
+import { Btn, Chip } from "../ui/primitives";
 import { SymbolDetail, type GraphPanelState } from "./graph/SymbolDetail";
 
 /** Code Graph page: browse/search project symbols on the left, inspect context and impact on the right. */
@@ -42,7 +44,6 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
               placeholder="搜索符号名（如 GraphView、run_agent）"
               accessibilityLabel="搜索符号"
               testID="graph-search"
-              class={inputClass}
               style={{ height: 34 }}
             />
             <View class="flex-row items-center gap-2">
@@ -87,10 +88,10 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
               </If>
               <Each of={s.graphResults()} key={(sym) => sym.path + ":" + sym.line + ":" + sym.name}>
                 {(sym) => (
-                  <View
+                  <Button variant="ghost"
                     class={
-                      "flex-col gap-[2px] rounded-[7px] px-2 py-[6px] transition duration-150 " +
-                      (isSelected(sym()) ? "bg-accent-weak" : "hover:bg-surface-2")
+                      "h-auto w-full flex-col items-stretch justify-start gap-[2px] rounded-[7px] px-2 py-[6px] text-left whitespace-normal active:scale-100 " + COLOR_MOTION_CLASS + " " +
+                      (isSelected(sym()) ? "bg-accent-weak hover:bg-accent-weak" : "hover:bg-surface-2")
                     }
                     role="button"
                     accessibilityLabel={"查看符号 " + sym().name + " " + sym().path + ":" + sym().line}
@@ -106,7 +107,7 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
                     <Text class="text-[11px] text-muted-foreground truncate">
                       {sym().path}:{sym().line}
                     </Text>
-                  </View>
+                  </Button>
                 )}
               </Each>
             </View>
