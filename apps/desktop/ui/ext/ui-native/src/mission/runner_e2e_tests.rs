@@ -724,6 +724,10 @@ fn fake_pi_redteam_breach_pauses_and_followup_drives_delta_repair_to_completion(
 #[test]
 fn parallel_workers_are_isolated_from_each_others_verification() {
     if forge_workspace::find_layerfs().is_none() {
+        assert!(
+            std::env::var_os("FORGE_REQUIRE_LAYERFS").is_none(),
+            "FORGE_REQUIRE_LAYERFS is set but layerfs was not found"
+        );
         eprintln!("skipping: layerfs is not installed");
         return;
     }
@@ -836,6 +840,10 @@ fn parallel_workers_are_isolated_from_each_others_verification() {
 #[test]
 fn changes_that_only_break_together_are_rejected_before_reaching_the_user_tree() {
     if forge_workspace::find_layerfs().is_none() {
+        assert!(
+            std::env::var_os("FORGE_REQUIRE_LAYERFS").is_none(),
+            "FORGE_REQUIRE_LAYERFS is set but layerfs was not found"
+        );
         eprintln!("layerfs not installed; skipping combined verification e2e");
         return;
     }
