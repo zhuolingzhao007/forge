@@ -125,6 +125,7 @@ impl Execution {
                     Command::FailAttempt {
                         attempt_id: attempt_id.clone(),
                         reason: vout.failure_reason,
+                        infra: false,
                     },
                     "runner",
                     None,
@@ -607,6 +608,7 @@ impl Execution {
                                 Command::FailAttempt {
                                     attempt_id: attempt_id.clone(),
                                     reason: vout.failure_reason.clone(),
+                                    infra: false,
                                 },
                                 "runner",
                                 None,
@@ -685,6 +687,7 @@ impl Execution {
                                         "verification failed to execute engine checks (infrastructure, retry after fix): {}",
                                         verr.chars().take(300).collect::<String>()
                                     ),
+                                    infra: true,
                                 },
                                 "runner",
                                 None,

@@ -13,7 +13,10 @@ struct Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         // A LayerFS daemon never exits once its root is deleted, so end it first.
-        let _ = Command::new("pkill").arg("-f").arg(self.base.join("data/layerfs/root")).status();
+        let _ = Command::new("pkill")
+            .arg("-f")
+            .arg(self.base.join("data/layerfs/root"))
+            .status();
         let _ = fs::remove_dir_all(&self.base);
     }
 }
@@ -35,6 +38,10 @@ fn sh(dir: &Path, script: &str) {
 /// `None` when this machine has no LayerFS; the caller then has nothing to check.
 fn fixture(tag: &str) -> Option<Fixture> {
     let Some(cli) = find_layerfs() else {
+        assert!(
+            std::env::var_os("FORGE_REQUIRE_LAYERFS").is_none(),
+            "FORGE_REQUIRE_LAYERFS is set but layerfs was not found"
+        );
         eprintln!("layerfs not installed; skipping {tag}");
         return None;
     };
@@ -83,7 +90,10 @@ fn fixture(tag: &str) -> Option<Fixture> {
 
 impl Fixture {
     fn write_back(&self, integration: &Integration) {
-        let (workspace, _gc) = self.merge.prepare(&integration.path, &integration.root, &integration.files).unwrap();
+        let (workspace, _gc) = self
+            .merge
+            .prepare(&integration.path, &integration.root, &integration.files)
+            .unwrap();
         let merge = MissionMerge {
             mission_id: "m".into(),
             attempt_id: "a".into(),
@@ -244,7 +254,10 @@ fn a_second_project_shares_the_data_dir() {
     put(root.join("src/c.txt"), "c\n");
     let other = LayerFs::new(find_layerfs().unwrap(), &fx.base.join("data"), &root).unwrap();
     let second = other.acquire().unwrap();
-    assert_eq!(fs::read_to_string(second.path().join("src/c.txt")).unwrap(), "c\n");
+    assert_eq!(
+        fs::read_to_string(second.path().join("src/c.txt")).unwrap(),
+        "c\n"
+    );
     assert!(first.path().join("src/b.txt").is_file());
 }
 
@@ -254,8 +267,16 @@ fn identical_rewrites_reported_by_tools_count_even_with_absolute_paths() {
     let mut work = fx.layer.acquire().unwrap();
     sh(work.path(), "printf 'b\\n' > src/b.txt");
     let absolute = work.path().join("src/b.txt").to_string_lossy().into_owned();
-    let resolved = work.path().canonicalize().unwrap().join("src/b.txt").to_string_lossy().into_owned();
-    let changed = work.changes(&[absolute, resolved, "src/b.txt".into(), "/etc/hosts".into()]).unwrap();
+    let resolved = work
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("src/b.txt")
+        .to_string_lossy()
+        .into_owned();
+    let changed = work
+        .changes(&[absolute, resolved, "src/b.txt".into(), "/etc/hosts".into()])
+        .unwrap();
     assert_eq!(changed, ["src/b.txt"]);
     let done = work.integrate().unwrap();
     assert_eq!(paths(&done), ["src/b.txt"]);
@@ -274,7 +295,10 @@ fn explicit_writes_to_ignored_paths_return_but_command_output_stays_behind() {
     put(work.path().join("docs/old.md"), "edited\n");
     sh(work.path(), "echo noise > docs/from-command.log");
     let written = ["docs/new.md".to_string(), "./docs/old.md".to_string()];
-    assert_eq!(work.changes(&written).unwrap(), ["docs/new.md", "docs/old.md"]);
+    assert_eq!(
+        work.changes(&written).unwrap(),
+        ["docs/new.md", "docs/old.md"]
+    );
     let done = work.integrate().unwrap();
     fx.write_back(&done);
     assert_eq!(fx.read("docs/new.md"), "new\n");

@@ -1445,6 +1445,7 @@ fn w2_budget_limits_dispatch() {
             Command::FailAttempt {
                 attempt_id: "T1-a1".into(),
                 reason: "boom".into(),
+                infra: false,
             },
             "worker",
             None,
@@ -2358,6 +2359,7 @@ fn w5_triage_env_retry_inbox_and_circuit_breaker() {
             Command::FailAttempt {
                 attempt_id: "T1-a1".into(),
                 reason: "ETIMEDOUT: tests timed out".into(),
+                infra: false,
             },
             "kernel",
             None,
@@ -2387,6 +2389,7 @@ fn w5_triage_env_retry_inbox_and_circuit_breaker() {
             Command::FailAttempt {
                 attempt_id: "T1-a2".into(),
                 reason: "ETIMEDOUT: tests timed out".into(),
+                infra: false,
             },
             "kernel",
             None,
@@ -2433,6 +2436,7 @@ fn w5_triage_env_retry_inbox_and_circuit_breaker() {
                 Command::FailAttempt {
                     attempt_id: attempt,
                     reason: "assertion failed: expected 1 got 2".into(),
+                    infra: false,
                 },
                 "kernel",
                 None,
@@ -2476,6 +2480,7 @@ fn w5_triage_env_retry_inbox_and_circuit_breaker() {
             Command::FailAttempt {
                 attempt_id: "T1-a1".into(),
                 reason: "ambiguous requirement: unclear target format".into(),
+                infra: false,
             },
             "kernel",
             None,
@@ -2489,6 +2494,170 @@ fn w5_triage_env_retry_inbox_and_circuit_breaker() {
         .iter()
         .any(|i| i.kind == "triage" && i.payload["category"] == "spec_ambiguity"));
     assert_eq!(s3.attempts.len(), 1, "spec ambiguity must not auto retry");
+}
+
+#[test]
+fn infra_and_non_healable_env_failures_never_auto_retry() {
+    use crate::state::Attention;
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    let mk = || {
+        start_with_tasks(
+            &svc,
+            json!({"maxAgents": 1}),
+            vec![task_card("T1", &[], &["src/a/**"], est(1000, 0.1))],
+        )
+    };
+
+    // Runtime process error from the runner: contains "error" but is infrastructure.
+    let id = mk();
+    svc.execute(
+        &id,
+        Command::StartAttempt {
+            attempt_id: "T1-a1".into(),
+            run_id: None,
+            snap_start: None,
+        },
+        "worker",
+        None,
+    )
+    .unwrap();
+    let s = svc
+        .execute(
+            &id,
+            Command::FailAttempt {
+                attempt_id: "T1-a1".into(),
+                reason: "runtime process error: runtime entry not found".into(),
+                infra: true,
+            },
+            "kernel",
+            None,
+        )
+        .unwrap();
+    assert_eq!(s.triage[0].category, "env");
+    assert_eq!(s.triage[0].action, "inbox");
+    assert_eq!(s.attempts.len(), 1, "infra failure must not auto-retry");
+    assert_eq!(s.attention(), Some(Attention::Failure));
+    let inbox_id = s
+        .inbox
+        .iter()
+        .find(|i| i.kind == "env" && i.status == "open")
+        .expect("env inbox item opened")
+        .id
+        .clone();
+
+    // User retry answers the env item and requeues the task with nothing left open.
+    let after = svc
+        .execute(
+            &id,
+            Command::AnswerInbox {
+                item_id: inbox_id,
+                answer: json!({"decision": "retry"}),
+            },
+            "user",
+            None,
+        )
+        .unwrap();
+    assert!(after.inbox.iter().all(|i| i.status != "open"));
+    assert_eq!(after.attention(), None);
+
+    // Pause + resume requeues a failed task and settles its failure reports too.
+    let s2 = svc
+        .execute(
+            &id,
+            Command::FailAttempt {
+                attempt_id: "T1-a2".into(),
+                reason: "runtime process error: address already in use".into(),
+                infra: true,
+            },
+            "kernel",
+            None,
+        )
+        .unwrap();
+    assert!(s2
+        .inbox
+        .iter()
+        .any(|i| i.kind == "env" && i.status == "open"));
+    svc.execute(
+        &id,
+        Command::Pause {
+            reason: Some("fix runtime".into()),
+        },
+        "user",
+        None,
+    )
+    .unwrap();
+    let resumed = svc.execute(&id, Command::Resume, "user", None).unwrap();
+    assert_eq!(
+        resumed.attention(),
+        None,
+        "resume must settle failure inbox items"
+    );
+    assert!(resumed
+        .tasks
+        .iter()
+        .any(|t| t.id == "T1" && t.status != "failed"));
+
+    // Non-healable env reason arriving through a verification path (infra=false).
+    let id_env = mk();
+    svc.execute(
+        &id_env,
+        Command::StartAttempt {
+            attempt_id: "T1-a1".into(),
+            run_id: None,
+            snap_start: None,
+        },
+        "worker",
+        None,
+    )
+    .unwrap();
+    let s_env = svc
+        .execute(
+            &id_env,
+            Command::FailAttempt {
+                attempt_id: "T1-a1".into(),
+                reason: "verification failed L1: cargo: command not found".into(),
+                infra: false,
+            },
+            "test",
+            None,
+        )
+        .unwrap();
+    assert_eq!(s_env.triage[0].category, "env");
+    assert_eq!(
+        s_env.attempts.len(),
+        1,
+        "command-not-found must not auto-retry"
+    );
+    assert_eq!(s_env.attention(), Some(Attention::Failure));
+
+    // Policy failure opens a report instead of stalling silently in "running".
+    let id_pol = mk();
+    svc.execute(
+        &id_pol,
+        Command::StartAttempt {
+            attempt_id: "T1-a1".into(),
+            run_id: None,
+            snap_start: None,
+        },
+        "worker",
+        None,
+    )
+    .unwrap();
+    let s_pol = svc
+        .execute(
+            &id_pol,
+            Command::FailAttempt {
+                attempt_id: "T1-a1".into(),
+                reason: "out of write scope: other/x.rs".into(),
+                infra: false,
+            },
+            "worker",
+            None,
+        )
+        .unwrap();
+    assert_eq!(s_pol.triage[0].category, "policy");
+    assert_eq!(s_pol.attention(), Some(Attention::Failure));
 }
 
 fn drive_to_verify(svc: &MissionService, id: &str, task_id: &str, files: &[&str]) -> MissionState {
@@ -3793,6 +3962,7 @@ fn resume_and_followup_requeue_failed_tasks_without_looping() {
                 Command::FailAttempt {
                     attempt_id: aid,
                     reason: "verification failed L1: error[E0308]".into(),
+                    infra: false,
                 },
                 "test",
                 None,
@@ -3839,6 +4009,7 @@ fn resume_and_followup_requeue_failed_tasks_without_looping() {
             Command::FailAttempt {
                 attempt_id: retry_attempt,
                 reason: "verification failed L1: still broken".into(),
+                infra: false,
             },
             "test",
             None,
@@ -4242,6 +4413,7 @@ fn answer_triage_inbox_requeues_failed_task_with_guidance_instead_of_stalling() 
             Command::FailAttempt {
                 attempt_id: aid,
                 reason: "worker produced no file changes".into(),
+                infra: false,
             },
             "runner",
             None,
@@ -4299,8 +4471,15 @@ fn key_mode_quick_mission_runs_without_plan_approval() {
     for (pipeline, waits) in [("quick", false), ("standard", true)] {
         let id = svc
             .create_started(
-                "proj-1".into(), "".into(), "改一个文件".into(), Some(pipeline.into()),
-                Some(1), json!({"confirmMode": "key"}), json!({}), "user", None,
+                "proj-1".into(),
+                "".into(),
+                "改一个文件".into(),
+                Some(pipeline.into()),
+                Some(1),
+                json!({"confirmMode": "key"}),
+                json!({}),
+                "user",
+                None,
             )
             .unwrap()
             .id;
@@ -4309,10 +4488,22 @@ fn key_mode_quick_mission_runs_without_plan_approval() {
         }))
         .unwrap();
         let state = svc
-            .execute(&id, Command::AddTasks { plan_version: 1, tasks: vec![task] }, "planner", None)
+            .execute(
+                &id,
+                Command::AddTasks {
+                    plan_version: 1,
+                    tasks: vec![task],
+                },
+                "planner",
+                None,
+            )
             .unwrap();
         assert_eq!(state.status, STATUS_RUNNING);
-        assert_eq!(state.attention(), waits.then_some(Attention::Approval), "{pipeline}");
+        assert_eq!(
+            state.attention(),
+            waits.then_some(Attention::Approval),
+            "{pipeline}"
+        );
         assert_eq!(state.tasks[0].status == "running", !waits, "{pipeline}");
     }
 }
@@ -4335,13 +4526,32 @@ fn failed_task_asks_for_attention_and_can_be_retried_or_skipped() {
             .unwrap()
             .to_string();
         dispatch("/mission/tasks/add", json!({"id": id, "tasks": tasks})).unwrap();
-        svc.execute(&id, Command::StartAttempt { attempt_id: "T1-a1".into(), run_id: None, snap_start: None }, "worker", None)
-            .unwrap();
-        svc.execute(&id, Command::FailAttempt { attempt_id: "T1-a1".into(), reason: "boom".into() }, "worker", None)
-            .unwrap();
+        svc.execute(
+            &id,
+            Command::StartAttempt {
+                attempt_id: "T1-a1".into(),
+                run_id: None,
+                snap_start: None,
+            },
+            "worker",
+            None,
+        )
+        .unwrap();
+        svc.execute(
+            &id,
+            Command::FailAttempt {
+                attempt_id: "T1-a1".into(),
+                reason: "boom".into(),
+                infra: false,
+            },
+            "worker",
+            None,
+        )
+        .unwrap();
         id
     };
-    let detail = |id: &str| dispatch("/mission/detail", json!({"id": id})).unwrap()["mission"].clone();
+    let detail =
+        |id: &str| dispatch("/mission/detail", json!({"id": id})).unwrap()["mission"].clone();
     let failure_item = |id: &str| {
         detail(id)["inbox"]
             .as_array()
@@ -4361,12 +4571,23 @@ fn failed_task_asks_for_attention_and_can_be_retried_or_skipped() {
     let item = failure_item(&alone);
     assert_eq!(item["actions"], json!(["retry"]));
     let answer = |id: &str, item: &Value, decision: &str| {
-        dispatch("/mission/inbox/answer", json!({"id": id, "inboxId": item["id"], "decision": decision}))
+        dispatch(
+            "/mission/inbox/answer",
+            json!({"id": id, "inboxId": item["id"], "decision": decision}),
+        )
     };
-    assert!(answer(&alone, &item, "skip").unwrap_err().contains("cannot be skipped"));
-    assert!(answer(&alone, &item, "pass").unwrap_err().contains("retry or skip"));
+    assert!(answer(&alone, &item, "skip")
+        .unwrap_err()
+        .contains("cannot be skipped"));
+    assert!(answer(&alone, &item, "pass")
+        .unwrap_err()
+        .contains("retry or skip"));
     // Repeated failures add a second report on the same task; one decision settles both.
-    let replan = Command::OpenInbox { kind: "replan".into(), blocking: true, payload: json!({"taskId": "T1"}) };
+    let replan = Command::OpenInbox {
+        kind: "replan".into(),
+        blocking: true,
+        payload: json!({"taskId": "T1"}),
+    };
     svc.execute(&alone, replan, "kernel", None).unwrap();
     answer(&alone, &item, "retry").unwrap();
     let retried = detail(&alone);

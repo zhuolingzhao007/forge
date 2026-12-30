@@ -79,6 +79,8 @@ pub enum Command {
     FailAttempt {
         attempt_id: String,
         reason: String,
+        /// Environment/runtime failure from outside the task's code; never auto-retried as a bug.
+        infra: bool,
     },
     SteerAttempt {
         attempt_id: String,

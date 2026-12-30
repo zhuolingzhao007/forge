@@ -217,6 +217,7 @@ pub(super) fn handle(
                         Some(&task_id),
                         Some(attempt_id),
                         &reason,
+                        false,
                     ));
                     Ok(events)
                 }
@@ -292,10 +293,15 @@ pub(super) fn handle(
                 Some(&task_id),
                 Some(attempt_id),
                 reason,
+                false,
             ));
             Ok(events)
         }
-        Command::FailAttempt { attempt_id, reason } => {
+        Command::FailAttempt {
+            attempt_id,
+            reason,
+            infra,
+        } => {
             let s = state.ok_or_else(|| "mission not found".to_string())?;
             let attempt = find_attempt(s, attempt_id)?;
             if attempt.status != "queued" && attempt.status != "running" {
@@ -340,6 +346,7 @@ pub(super) fn handle(
                 Some(&task_id),
                 Some(attempt_id),
                 reason,
+                *infra,
             ));
             Ok(events)
         }
