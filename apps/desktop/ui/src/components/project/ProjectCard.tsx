@@ -5,6 +5,9 @@ import type { ProjectSetup } from "../../state/project";
 import { Btn, Chip } from "../../ui/primitives";
 import { SurfaceCard } from "../../ui/shadcn";
 import { InlineConfirm } from "../settings/parts";
+import { Disclosure } from "../../ui/Disclosure";
+import { AnimatedIcon, EntryView, SwitchView } from "../../ui/MotionView";
+import { CARD_IN, DETAIL_IN } from "../../ui/motion";
 
 const phaseLabels: Record<ProjectPhase, string> = {
   starting: "正在识别项目", scanning: "正在建立代码图", paused: "建图已暂停", ready: "代码图已就绪",
@@ -17,7 +20,7 @@ export function ProjectStatus(props: { state: ProjectSetup }) {
   const busy = () => phase() === "scanning" || phase() === "starting";
   return (
     <View class="flex-row items-center gap-2 flex-wrap">
-      <Chip label={phaseLabels[phase()]} tone={phase() === "ready" ? "success" : busy() ? "accent" : "warning"} />
+      <SwitchView identity={phase()} preset={DETAIL_IN}><Chip label={phaseLabels[phase()]} tone={phase() === "ready" ? "success" : busy() ? "accent" : "warning"} /></SwitchView>
       <If when={busy() || phase() === "paused"}>
         <Btn variant="pill" disabled={s.projectBusy()} testID={busy() ? "project-pause" : "project-resume"}
           onPress={() => void s.prepareProject({ action: busy() ? "pause" : "resume" })}>
@@ -65,7 +68,7 @@ export function ProjectCard(props: { state: ProjectSetup & Pick<StoreCore, "proj
   const collapsed = () => !!data()?.collapsed;
   const summary = () => data()?.modules.slice(0, 4).map((m) => m.name).join(" · ") || s.project()?.root;
   return (
-    <View class="pt-4" style={{ width: "100%" }}>
+    <EntryView preset={CARD_IN} class="pt-4" style={{ width: "100%" }}>
       <SurfaceCard compact testID="project-card">
         <View class="flex-col gap-2">
           <View class="flex-row items-center gap-2 flex-wrap">
@@ -75,18 +78,20 @@ export function ProjectCard(props: { state: ProjectSetup & Pick<StoreCore, "proj
               <If when={data()?.phase !== "unavailable"}>
                 <Btn variant="pill" testID="project-collapse" disabled={s.projectBusy()}
                   onPress={() => void s.prepareProject({ collapsed: !collapsed() })}>
+                  <View class={"transition-transform duration-[220ms] motion-reduce:transition-none " + (collapsed() ? "rotate-0" : "rotate-90")}><AnimatedIcon identity={collapsed()} name="chevron-right" size={12} /></View>
                   <Text class="text-[12px] text-muted-foreground">{collapsed() ? "展开" : "收起"}</Text>
                 </Btn>
               </If>
             </If>
           </View>
           <If when={!s.projectPanel() && (!!s.projectError() || data()?.phase === "unavailable")}>
-            <ProjectRecovery state={s} />
+            <EntryView preset={CARD_IN}><ProjectRecovery state={s} /></EntryView>
           </If>
           <If when={!data() && !s.projectError()}>
             <Text class="text-[12px] text-muted-foreground">正在识别项目…</Text>
           </If>
-          <If when={!!data() && !collapsed() && data()?.phase !== "unavailable"}>
+          <Disclosure open={!!data() && !collapsed() && data()?.phase !== "unavailable"} content={
+            <View class="flex-col gap-2">
             <Text class="text-[12px] text-muted-foreground truncate">{summary()}</Text>
             <If when={!!data()?.currentPath}>
               <Text class="font-mono text-[11px] text-muted-foreground truncate">正在分析 {data()?.currentPath}</Text>
@@ -113,9 +118,10 @@ export function ProjectCard(props: { state: ProjectSetup & Pick<StoreCore, "proj
                 <Text class="text-[12px] text-foreground">查看范围 · {data()?.files} 个文件</Text>
               </Btn>
             </View>
-          </If>
+            </View>
+          } />
         </View>
       </SurfaceCard>
-    </View>
+    </EntryView>
   );
 }

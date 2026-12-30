@@ -1,3 +1,5 @@
+import { SwitchView } from "../../ui/MotionView";
+import { DETAIL_IN } from "../../ui/motion";
 import { computed, signal, Text, View } from "nsh";
 import { Input } from "../../ui/input";
 import type { StoreCore } from "../../state/core";
@@ -69,7 +71,7 @@ export function LevelOverview(props: { state: EvolutionState & Pick<StoreCore, "
       </View>
 
       <If when={activeMeta() !== null}>
-        <View class="flex-col gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 py-2" testID="level-detail-box">
+        <SwitchView identity={selectedLevel()} preset={DETAIL_IN} class="flex-col gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 py-2" testID="level-detail-box">
           <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>
             {activeMeta()!.id} · {activeMeta()!.title}
           </Text>
@@ -158,7 +160,7 @@ export function LevelOverview(props: { state: EvolutionState & Pick<StoreCore, "
               </Btn>
             </View>
           </If>
-        </View>
+        </SwitchView>
       </If>
     </View>
   );

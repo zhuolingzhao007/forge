@@ -1,3 +1,5 @@
+import { EntryView, SwitchView } from "../../ui/MotionView";
+import { CARD_IN, DETAIL_IN } from "../../ui/motion";
 import { computed, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import type { EvolutionState } from "../../state/evolution";
@@ -62,7 +64,7 @@ export function ProposalDetailContent(props: { state: EvolutionState; onClose?: 
 
   return (
     <If when={selected() !== null}>
-      <View class="flex-col gap-3 rounded-[8px] border border-border bg-surface px-3 py-2.5" testID="evolution-inline-detail">
+      <SwitchView identity={selected()!.id + ":" + selected()!.status} preset={DETAIL_IN} class="flex-col gap-3 rounded-[8px] border border-border bg-surface px-3 py-2.5" testID="evolution-inline-detail">
         <View class="flex-row items-center gap-2">
           <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>提案详情</Text>
           <Chip label={targetLabel(selected()!.target_kind)} tone="accent" />
@@ -96,8 +98,8 @@ export function ProposalDetailContent(props: { state: EvolutionState; onClose?: 
             </Text>
           </If>
           <Each of={experiments()} key={(exp) => exp.id}>
-            {(exp) => (
-              <View class="flex-col gap-1 rounded-[8px] border border-border bg-surface-2 px-2.5 py-2 mb-1.5">
+            {(exp, index) => (
+              <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-col gap-1 rounded-[8px] border border-border bg-surface-2 px-2.5 py-2 mb-1.5">
                 <View class="flex-row items-center gap-1.5">
                   <Chip label={statusLabel(exp().status)} tone={statusTone(exp().status)} />
                   <Text class="font-mono text-[11px] text-faint flex-1 truncate">{exp().id}</Text>
@@ -113,7 +115,7 @@ export function ProposalDetailContent(props: { state: EvolutionState; onClose?: 
                     </Text>
                   )}
                 </Each>
-              </View>
+              </EntryView>
             )}
           </Each>
         </DetailSection>
@@ -191,7 +193,7 @@ export function ProposalDetailContent(props: { state: EvolutionState; onClose?: 
             <Text class="text-[11px] text-faint">更新于 {relativeTime(selected()!.updated_at)}</Text>
           </View>
         </DetailSection>
-      </View>
+      </SwitchView>
     </If>
   );
 }

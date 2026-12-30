@@ -12,6 +12,7 @@ import {
   VERIFY_RULES_NOTE,
 } from "../../lib/teamConcepts";
 import { Btn, Chip } from "../../ui/primitives";
+import { SwitchView } from "../../ui/MotionView";
 import { CONTROL_MOTION_CLASS } from "../../ui/motion";
 
 export type TeamConceptTab = "pipeline" | "confirm" | "verify";
@@ -89,7 +90,7 @@ export function TeamConceptsPopover(props: {
           </View>
 
           <Scroll style={{ maxHeight: 396 }} fadingEdgeLength={{ end: 10 }} testID="team-concepts-scroll">
-            <View class="flex-col pb-1" style={{ minWidth: 0 }}>
+            <SwitchView identity={tab()} class="flex-col pb-1" style={{ minWidth: 0 }} testID="team-concepts-content">
               <If when={tab() === "pipeline"}>
                 <View class="flex-col">
                   <Each of={PIPELINE_GUIDE} key={(p) => p.id}>
@@ -180,7 +181,7 @@ export function TeamConceptsPopover(props: {
                   <Text class="text-[10.5px] text-faint mt-1" style={{ lineHeight: 16 }}>{VERIFY_RULES_NOTE}</Text>
                 </View>
               </If>
-            </View>
+            </SwitchView>
           </Scroll>
         </View>
       </View>

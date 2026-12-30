@@ -1,4 +1,4 @@
-import { effect, keymap, Scroll, signal, Text, token, View } from "nsh";
+import { computed, effect, keymap, Scroll, signal, Text, token, View } from "nsh";
 import type { InputRef, PasteEvent, ScrollRef, Signal } from "nsh";
 import { NativeInput } from "../ui/input";
 import { Icon } from "ui-native";
@@ -13,7 +13,10 @@ import { AgentPopover } from "./AgentPopover";
 import { ModelPopover } from "./ModelPopover";
 import { ProjectPopover } from "./ProjectPopover";
 import { ThinkingPopover } from "./ThinkingPopover";
-import { AnimatedIcon } from "../ui/MotionView";
+import { AnimatedIcon, EntryView } from "../ui/MotionView";
+import { CARD_IN, DETAIL_IN } from "../ui/motion";
+import { Disclosure } from "../ui/Disclosure";
+import { createEntryTracker } from "../ui/motionEntry";
 
 export type ComposerAttachmentSource = {
   list: () => ChatAttachment[];
@@ -95,6 +98,11 @@ export function Composer(props: {
 }) {
   const s = props.s;
   const prefix = () => props.idPrefix || "";
+  const trackAttachments = createEntryTracker(prefix(), props.attachments.list().map((a) => a.id));
+  const attachmentEntries = computed(() => {
+    const list = props.attachments.list();
+    return { list, added: trackAttachments(prefix(), list.map((a) => a.id)) };
+  });
   const projectOpen = signal(false);
   const agentOpen = signal(false);
   const modelOpen = signal(false);
@@ -314,16 +322,20 @@ export function Composer(props: {
           boxShadow: "0 10px 30px rgba(16,24,40,0.08), 0 1px 3px rgba(16,24,40,0.05)",
         }}
       >
-        <If when={props.attachments.list().length > 0}>
+        <Disclosure open={attachmentEntries().list.length > 0} testID={prefix() + "attachment-reveal"} content={
           <View class="flex-row flex-wrap gap-2 px-3.5 pt-3">
-            <Each of={props.attachments.list()} key={(a) => a.id}>
-              {(att) => <PendingAttachmentTile att={() => att()} onRemove={() => props.attachments.remove(att().id)} />}
+            <Each of={attachmentEntries().list} key={(a) => a.id}>
+              {(att, index) => (
+                <EntryView enabled={attachmentEntries().added.has(att().id)} preset={CARD_IN} delay={index() * 35}>
+                  <PendingAttachmentTile att={() => att()} onRemove={() => props.attachments.remove(att().id)} />
+                </EntryView>
+              )}
             </Each>
           </View>
-        </If>
+        } />
 
         <If when={mentionVisible()}>
-          <View class="flex-col border-b border-border bg-surface px-2.5 py-1.5">
+          <EntryView preset={DETAIL_IN} class="flex-col border-b border-border bg-surface px-2.5 py-1.5">
             <View class="flex-row items-center gap-1.5 pb-1">
               <View class="text-accent">
                 <Icon name="search" size={12} />
@@ -360,11 +372,11 @@ export function Composer(props: {
                 </Text>
               </If>
             </Scroll>
-          </View>
+          </EntryView>
         </If>
 
         <If when={slashVisible()}>
-          <View class="flex-col border-b border-accent bg-surface px-2.5 py-1.5">
+          <EntryView preset={DETAIL_IN} class="flex-col border-b border-accent bg-surface px-2.5 py-1.5">
             <View class="flex-row items-center gap-1.5 pb-1">
               <View class="text-accent">
                 <Icon name="terminal" size={12} />
@@ -399,7 +411,7 @@ export function Composer(props: {
                 <Text class="text-[11.5px] text-muted-foreground px-1 py-1">没有匹配的命令或技能</Text>
               </If>
             </Scroll>
-          </View>
+          </EntryView>
         </If>
 
         <View class="px-[15px] pt-[11px] pb-1">

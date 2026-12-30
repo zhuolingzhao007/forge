@@ -5,7 +5,10 @@ import { Icon } from "ui-native";
 import { filterSettingsSections, groupSettingsSections, type SettingsSectionId } from "../lib/settings";
 import type { AppState } from "../store";
 import { PageOutlet, type Page } from "../ui/PageOutlet";
-import { Btn, IconBtn } from "../ui/primitives";
+import { IconBtn } from "../ui/primitives";
+import { SelectionTab, SelectionTabs } from "../ui/SelectionTabs";
+import { SwitchView } from "../ui/MotionView";
+import { DETAIL_IN } from "../ui/motion";
 import { CostView } from "./CostView";
 import { EvolutionView } from "./EvolutionView";
 import { FabricView } from "./FabricView";
@@ -91,6 +94,9 @@ export function SettingsDialog(props: { state: AppState }) {
         >
           <View class="flex-row items-center justify-between border-b border-border px-4" style={{ height: 52, flexShrink: 0 }}>
             <Text class="text-[14px] text-foreground" style={{ fontWeight: 650 }}>设置</Text>
+            <SwitchView identity={s.settingsSaving() ? "saving" : s.settingsSaveError() ? "error" : "saved"} preset={DETAIL_IN} testID="settings-save-status">
+              <Text class={s.settingsSaveError() ? "text-[11px] text-danger" : "text-[11px] text-faint"}>{s.settingsSaving() ? "正在保存…" : s.settingsSaveError() ? "保存失败" : "自动保存"}</Text>
+            </SwitchView>
             <IconBtn name="x" label="关闭设置" size={15} onPress={closeSettings} testID="settings-close" />
           </View>
 
@@ -114,7 +120,7 @@ export function SettingsDialog(props: { state: AppState }) {
               </View>
 
               <Scroll class="flex-1" style={{ minHeight: 0 }}>
-                <View class="flex-col gap-1">
+                <SelectionTabs orientation="vertical" accessibilityLabel="设置分类" class="gap-1">
                   <Each of={groupSettingsSections(filterSettingsSections(navQuery()))} key={(g) => g.group}>
                     {(g) => (
                       <View class="flex-col gap-[2px]">
@@ -123,9 +129,8 @@ export function SettingsDialog(props: { state: AppState }) {
                         </View>
                         <Each of={g().items} key={(item) => item.id}>
                           {(item) => (
-                            <Btn
-                              variant="nav"
-                              active={s.settingsSection() === item().id}
+                            <SelectionTab
+                              selected={s.settingsSection() === item().id}
                               onPress={() => s.settingsSection.set(item().id)}
                               class="w-full justify-start"
                               testID={"settings-tab-" + item().id}
@@ -134,7 +139,7 @@ export function SettingsDialog(props: { state: AppState }) {
                               <Text class="text-[12.5px]" style={{ fontWeight: s.settingsSection() === item().id ? 550 : 400 }}>
                                 {item().label}
                               </Text>
-                            </Btn>
+                            </SelectionTab>
                           )}
                         </Each>
                       </View>
@@ -143,7 +148,7 @@ export function SettingsDialog(props: { state: AppState }) {
                   <If when={filterSettingsSections(navQuery()).length === 0}>
                     <Text class="px-2.5 py-3 text-[12px] text-faint">没有匹配「{navQuery().trim()}」的设置项。</Text>
                   </If>
-                </View>
+                </SelectionTabs>
               </Scroll>
 
               <View class="px-2 pt-2.5 mt-1.5 border-t border-border">

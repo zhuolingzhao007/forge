@@ -1,3 +1,5 @@
+import { SwitchView } from "../ui/MotionView";
+import { DETAIL_IN } from "../ui/motion";
 import { effect, Scroll, signal, Text, View } from "nsh";
 import type { ScrollRef } from "nsh";
 import { Input } from "../ui/input";
@@ -75,7 +77,7 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
           </View>
 
           <Scroll class="flex-1" style={{ minHeight: 0 }}>
-            <View class="flex-col gap-[2px] p-1.5">
+            <SwitchView identity={s.graphResults().map((sym) => sym.path + ":" + sym.line + ":" + sym.name).join("|")} preset={DETAIL_IN} testID="graph-results-motion" class="flex-col gap-[2px] p-1.5">
               <If when={s.project() === null}>
                 <Text class="text-[12px] text-muted-foreground p-3" style={{ lineHeight: 18 }}>
                   先在对话页选择项目，再回到这里浏览该项目的符号与影响范围。
@@ -110,13 +112,13 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
                   </Button>
                 )}
               </Each>
-            </View>
+            </SwitchView>
           </Scroll>
         </View>
 
         <Scroll ref={detailRef} class="flex-1" style={{ minHeight: 0 }}>
           <PageContent maxWidth={860} gap={12}>
-            <SymbolDetail s={s} />
+            <SwitchView identity={selected() ? selected()!.path + ":" + selected()!.line + ":" + selected()!.name : "empty"} preset={DETAIL_IN} class="flex-col" testID="graph-detail-motion"><SymbolDetail s={s} /></SwitchView>
           </PageContent>
         </Scroll>
       </View>

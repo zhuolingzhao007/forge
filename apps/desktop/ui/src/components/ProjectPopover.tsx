@@ -5,7 +5,8 @@ import type { AppState } from "../store";
 import type { Project } from "../types";
 import { shortPath } from "../ui/format";
 import { Btn } from "../ui/primitives";
-import { CONTROL_MOTION_CLASS } from "../ui/motion";
+import { CONTROL_MOTION_CLASS, DETAIL_IN } from "../ui/motion";
+import { AnimatedIcon, SwitchView } from "../ui/MotionView";
 
 /** Per-conversation project switcher embedded in the composer footer. */
 export function ProjectPopover(props: {
@@ -54,10 +55,12 @@ export function ProjectPopover(props: {
           <View class={s.project() ? "text-faint" : "text-warning"}>
             <Icon name="folder" size={12} />
           </View>
+          <SwitchView identity={s.project()?.id ?? "none"} preset={DETAIL_IN} style={{ minWidth: 0 }}>
           <Text class="text-[11.5px] truncate" style={{ fontWeight: 600, maxWidth: 110, minWidth: 0 }}>
             {s.project() ? s.project()!.name : "选择项目"}
           </Text>
-          <View class="text-faint">
+          </SwitchView>
+          <View class={"text-faint transition-transform duration-[180ms] motion-reduce:transition-none " + (props.open() ? "rotate-180" : "rotate-0")}>
             <Icon name="chevron-down" size={11} />
           </View>
         </View>
@@ -82,6 +85,9 @@ export function ProjectPopover(props: {
               onPress={() => pick(p())}
               testID={"project-select-" + p().id}
             >
+              <View class={"transition duration-[180ms] motion-reduce:transition-none " + (s.project()?.id === p().id ? "opacity-100 scale-100" : "opacity-0 scale-[0.7]")} style={{ width: 12 }}>
+                <AnimatedIcon identity={s.project()?.id === p().id} name="check" size={12} />
+              </View>
               <Text class="text-[13px] text-foreground flex-1 truncate">{p().name}</Text>
               <Text class="text-[11px] text-muted-foreground truncate" style={{ maxWidth: 170 }}>
                 {shortPath(p().root)}

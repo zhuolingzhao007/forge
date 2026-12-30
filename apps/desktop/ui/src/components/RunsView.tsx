@@ -1,3 +1,5 @@
+import { EntryView } from "../ui/MotionView";
+import { CARD_IN } from "../ui/motion";
 import { Text, View } from "nsh";
 import { Button } from "../ui/shadcn";
 import { COLOR_MOTION_CLASS } from "../ui/motion";
@@ -14,14 +16,14 @@ export function RunsView(props: { state: AppState }) {
       <NoticeBar message={() => s.notice()} />
       <PageScroll gap={10}>
         <If when={s.filteredTasks().length === 0 && s.missions().length === 0}>
-          <View class="items-center pt-16">
+          <EntryView preset={CARD_IN} class="items-center pt-16">
             <Text class="text-[15px] text-foreground" style={{ fontWeight: 600 }}>还没有任务记录</Text>
             <Text class="text-[13px] text-muted-foreground pt-1.5">回到对话页或团队任务页创建第一个任务，记录会出现在这里。</Text>
-          </View>
+          </EntryView>
         </If>
         <Each of={s.missions()} key={(m) => m.id}>
-          {(m) => (
-            <Button variant="ghost"
+          {(m, index) => (
+            <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-col" testID={"runs-card-" + m().id}><Button variant="ghost"
               class={"h-auto w-full flex-row items-center justify-start gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3 text-left whitespace-normal active:scale-100 hover:border-border-strong hover:bg-surface-2 " + COLOR_MOTION_CLASS}
               role="button"
               accessibilityLabel={m().title}
@@ -35,12 +37,12 @@ export function RunsView(props: { state: AppState }) {
               <Chip label="团队" tone="accent" />
               <Chip label={statusLabel(m().status)} tone={statusTone(m().status)} />
               <Text class="text-[11.5px] text-muted-foreground">{relativeTime(m().updatedAt)}</Text>
-            </Button>
+            </Button></EntryView>
           )}
         </Each>
         <Each of={s.filteredTasks()} key={(t) => t.id}>
-          {(task) => (
-            <View class="flex-row items-start rounded-[10px] border border-border bg-surface transition duration-150 hover:border-border-strong hover:bg-surface-2">
+          {(task, index) => (
+            <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} testID={"runs-card-" + task().id} class="flex-row items-start rounded-[10px] border border-border bg-surface transition duration-150 hover:border-border-strong hover:bg-surface-2">
               <Button variant="ghost"
                 class={"h-auto flex-1 flex-col items-stretch justify-start gap-2 rounded-none bg-transparent px-3.5 py-3 text-left whitespace-normal active:scale-100 hover:bg-transparent " + COLOR_MOTION_CLASS}
                 style={{ minWidth: 0 }}
@@ -78,7 +80,7 @@ export function RunsView(props: { state: AppState }) {
                   testID={"runs-delete-" + task().id}
                 />
               </View>
-            </View>
+            </EntryView>
           )}
         </Each>
       </PageScroll>

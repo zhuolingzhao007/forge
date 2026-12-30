@@ -9,6 +9,8 @@ import { PanelSection, RightPanel } from "./RightPanel";
 import { buildInspectorModel, type AcceptanceItem, type AttentionItem, type FileRow } from "./presenter";
 import { ProjectTree } from "./ProjectTree";
 import { ApprovalDetailPanel } from "./ApprovalDetailPanel";
+import { SwitchView } from "../../ui/MotionView";
+import { DETAIL_IN } from "../../ui/motion";
 
 function FileRowView(props: { file: () => FileRow; selected: () => boolean; onPress: () => void }) {
   return (
@@ -229,7 +231,7 @@ export function TaskCockpit(props: { state: AppState }) {
           <If when={model().hasRun}>
             <View class="flex-col gap-1 border-b border-border px-3.5 py-3">
               <View class="flex-row items-center gap-1.5">
-                <Chip label={statusLabel(model().status)} tone={statusTone(model().status)} />
+                <SwitchView identity={model().status} preset={DETAIL_IN}><Chip label={statusLabel(model().status)} tone={statusTone(model().status)} /></SwitchView>
                 <If when={model().roundCount > 0}>
                   <Text class="text-[11px] text-faint">{model().roundCount} 轮</Text>
                 </If>

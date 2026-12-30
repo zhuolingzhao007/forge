@@ -1,4 +1,4 @@
-import { Scroll, Text, token, View, signal } from "nsh";
+import { cleanup, computed, effect, Scroll, Text, token, View, signal } from "nsh";
 import type { InputRef, ScrollRef } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
@@ -26,6 +26,10 @@ import { FlowBlocks } from "../timeline/FlowBlocks";
 import { ApprovalReviewPanel } from "../timeline/ApprovalReviewPanel";
 import { OutcomeCard } from "../timeline/OutcomeCard";
 import { WorkerPanel } from "../timeline/WorkerPanel";
+import { Disclosure } from "../../ui/Disclosure";
+import { AnimatedIcon, EntryView, SwitchView } from "../../ui/MotionView";
+import { CARD_IN, PANEL_IN } from "../../ui/motion";
+import { createEntryTracker } from "../../ui/motionEntry";
 
 export function MissionDetailView(props: { s: AppState; mission: MissionDetail; onCloseDiagnostics?: () => void; diagnosticsOpen?: boolean }) {
   const s = props.s;
@@ -38,14 +42,26 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
   const drawerOpen = () => props.diagnosticsOpen === true;
   const diagnosticsTab = signal<"events" | "gates">("events");
   const scrollRef = signal<ScrollRef | undefined>(undefined);
+  const autoScroll = signal(true);
+  let scrollMission = m().id;
   let lastScrollKey = "";
-  const autoFollow = () => {
-    const sig = m().id + ":" + s.missionTrace().length + ":" + (m().tasks.length) + ":" + (m().attempts.map((a) => a.status).join(","));
-    if (sig !== lastScrollKey) {
-      lastScrollKey = sig;
-      setTimeout(() => scrollRef()?.scrollToEnd({ animated: false }), 20);
+  let scrollTimer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => { if (scrollTimer !== undefined) clearTimeout(scrollTimer); });
+  effect(() => {
+    const id = m().id;
+    const signature = id + ":" + s.missionTrace().length + ":" + m().tasks.length + ":" + m().attempts.map((attempt) => attempt.status).join(",");
+    if (id !== scrollMission) {
+      scrollMission = id;
+      autoScroll.set(true);
     }
-  };
+    if (signature === lastScrollKey) return;
+    lastScrollKey = signature;
+    if (scrollTimer !== undefined) clearTimeout(scrollTimer);
+    if (!autoScroll()) return;
+    scrollTimer = setTimeout(() => {
+      if (autoScroll() && m().id === id) scrollRef()?.scrollToEnd({ animated: false });
+    }, 20);
+  });
 
   const getExpanded = (key: string) => expanded()[key];
   const setExpanded = (key: string, value: boolean) => expanded.update((map) => ({ ...map, [key]: value }));
@@ -53,6 +69,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
   const sendMessage = () => {
     const text = messageDraft().trim();
     if (!text) return;
+    autoScroll.set(true);
     messageDraft.set("");
     void s.sendMissionMessage(text);
   };
@@ -104,8 +121,6 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
     return "描述团队目标，自动拆分并行任务…";
   };
 
-  autoFollow();
-
   const hasPendingApprovals = () => {
     if (status() !== "running") return false;
     return m().inbox.some((i) => {
@@ -116,7 +131,22 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
   };
   const pendingCount = () => m().inbox.filter((i) => i.status === "open").length;
 
-  const segments = () => buildTeamSegments(m(), s.missionTrace(), s.missionAttemptTools());
+  const trackSegments = createEntryTracker(m().id, buildTeamSegments(m(), s.missionTrace(), s.missionAttemptTools()).map((segment) => segment.key), true);
+  const segmentEntries = computed(() => {
+    const list = buildTeamSegments(m(), s.missionTrace(), s.missionAttemptTools());
+    return { list, added: trackSegments(m().id, list.map((segment) => segment.key)) };
+  });
+  let outcomeMission = m().id;
+  let outcomeStatus = status();
+  const newlyFinished = computed(() => {
+    const id = m().id;
+    const next = status();
+    const animate = id === outcomeMission && next !== outcomeStatus && ["running", "draft", "paused"].includes(outcomeStatus);
+    outcomeMission = id;
+    outcomeStatus = next;
+    return animate;
+  });
+  effect(() => { newlyFinished(); });
 
   const outcomeSummary = () => {
     const done = activeTasks(m()).filter((t) => t.status === "merged");
@@ -144,11 +174,13 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
     <View class="flex-col flex-1 bg-background" style={{ minHeight: 0, minWidth: 0, position: "relative" }}>
       {/* Top status strip — single compact row, never wrapping */}
       <View class="flex-row items-center gap-3 px-4 border-b border-border bg-surface" style={{ height: 38, flexShrink: 0 }}>
+        <SwitchView identity={status()} testID="mission-status-motion">
         <StatusBadge
           label={statusLabel(status())}
           tone={status() === "completed" ? "success" : status() === "failed" ? "danger" : status() === "running" ? "brand" : "neutral"}
           dot={status() === "running"}
         />
+        </SwitchView>
         <StageStepper
           steps={() =>
             stagesView().map((st) => {
@@ -170,16 +202,18 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
           }
         />
         <View class="flex-1" />
+        <SwitchView identity={status() + ":" + mergedCount() + ":" + totalTasks()} testID="mission-stats-motion">
         <Text class="text-[11px] text-muted-foreground whitespace-nowrap" style={{ flexShrink: 0 }}>
           {status() === "completed" ? "用时 " + elapsedText() : elapsedText()}
           {spentTokens() > 0 ? " · " + formatTokens(spentTokens()) : ""}
           {spentCost() > 0 ? " · " + formatCostUsd(spentCost()) : ""}
         </Text>
+        </SwitchView>
       </View>
 
       {/* Scrollable conversation stream */}
       <View class="flex-1 flex-col" style={{ minHeight: 0 }}>
-        <Scroll ref={scrollRef} class="flex-1" style={{ minHeight: 0 }}>
+        <Scroll ref={scrollRef} onScrollDragStart={() => autoScroll.set(false)} testID="mission-conversation-scroll" class="flex-1" style={{ minHeight: 0 }}>
           <View class="flex-col gap-5" style={{ width: "100%", maxWidth: 840, alignSelf: "center", paddingLeft: 20, paddingRight: 20, paddingTop: 20, paddingBottom: 24 }}>
             <If when={!!m().forkVariant && !!m().parentId}>
               <View class="flex-row items-center gap-2 flex-wrap">
@@ -190,30 +224,35 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
               </View>
             </If>
 
-            <Each of={segments()} key={(seg) => seg.key}>
-              {(seg) => <TeamSegmentView seg={seg()} m={m} s={s} getExpanded={getExpanded} setExpanded={setExpanded} />}
+            <Each of={segmentEntries().list} key={(seg) => seg.key}>
+              {(seg, index) => <EntryView enabled={segmentEntries().added.has(seg().key)} preset={CARD_IN} delay={index() * 30}><TeamSegmentView seg={seg()} m={m} s={s} getExpanded={getExpanded} setExpanded={setExpanded} /></EntryView>}
             </Each>
 
             {/* Status banners for cancelled / paused / failed */}
             <If when={status() === "cancelled" || status() === "paused"}>
+              <EntryView enabled={newlyFinished()} preset={CARD_IN}>
               <OutcomeCard
                 status={status() === "cancelled" ? "cancelled" : "paused"}
                 title={() => (status() === "cancelled" ? "已取消" : "已暂停")}
                 summary={outcomeSummary}
                 files={() => []}
               />
+              </EntryView>
             </If>
 
             <If when={status() === "failed"}>
+              <EntryView enabled={newlyFinished()} preset={CARD_IN}>
               <OutcomeCard
                 status="failed"
                 title={() => "任务未能完成"}
                 summary={outcomeSummary}
                 files={() => []}
               />
+              </EntryView>
             </If>
 
             <If when={status() === "completed"}>
+              <EntryView enabled={newlyFinished()} preset={CARD_IN}>
               <OutcomeCard
                 status="completed"
                 title={() => "已完成交付"}
@@ -224,6 +263,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
                 extraActionLabel="继续提要求"
                 testID="mission-outcome"
               />
+              </EntryView>
             </If>
           </View>
         </Scroll>
@@ -284,21 +324,21 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
               pointerEvents: "auto",
             }}
           >
-            <View style={{ width: "100%", maxWidth: 880, minWidth: 0 }}>
+            <EntryView preset={CARD_IN} style={{ width: "100%", maxWidth: 880, minWidth: 0 }}>
               <ApprovalReviewPanel
                 s={s}
                 mission={m}
                 onClose={() => approvalCollapsed.set(true)}
                 onSetConfirmMode={(mode) => void s.setMissionConfirmMode(mode)}
               />
-            </View>
+            </EntryView>
           </View>
         </If>
       </View>
 
       {/* Diagnostics / secondary actions drawer */}
       <If when={drawerOpen()}>
-        <View
+        <EntryView preset={PANEL_IN}
           class="flex-col bg-surface border-l border-border"
           style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: 360, zIndex: 30 }}
         >
@@ -372,6 +412,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
                 </Btn>
               </View>
 
+              <SwitchView identity={diagnosticsTab()} class="flex-col" testID="mission-diagnostics-content">
               <If when={diagnosticsTab() === "events"}>
                 <View class="flex-col gap-1.5">
                   <Each of={s.missionEvents().slice(-50)} key={(e) => String(e.seq)}>
@@ -397,12 +438,14 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
                 </View>
               </If>
 
+              </SwitchView>
+
               <Text class="text-[10.5px] text-faint" style={{ lineHeight: 16 }}>
                 {`任务 ID：${m().id}\n计划 v${m().planVersion || 0} · 模板 ${pipelineLabel(m().pipeline)} · ${confirmModeLabel(confirmModeOf(m(), s.missionConfirmMode()))}`}
               </Text>
             </View>
           </Scroll>
-        </View>
+        </EntryView>
       </If>
     </View>
   );
@@ -498,7 +541,16 @@ function PlannerBlock(props: {
 }) {
   const open = () => props.getExpanded(props.seg.key + ":open") === true;
   return (
-    <View class="flex-col rounded-[10px] border border-border bg-surface px-3.5 py-2.5 gap-2">
+    <Disclosure open={open()} class="flex-col rounded-[10px] border border-border bg-surface px-3.5 py-2.5 gap-2" content={
+
+        <FlowBlocks
+          scope={() => props.seg.key}
+          blocks={() => stepsToBlocks(props.seg.steps)}
+          running={() => props.seg.running}
+          expanded={props.getExpanded}
+          onExpandedChange={props.setExpanded}
+        />
+    }>
       <View
         class="flex-row items-center gap-2"
         role="button"
@@ -515,18 +567,13 @@ function PlannerBlock(props: {
             ? `已生成 ${activeTasks(props.m()).length} 个任务`
             : "规划过程"}
         </Text>
-        <Text class="text-[11px] text-muted-foreground">{open() ? "收起详情" : "查看详情"}</Text>
+        <SwitchView identity={props.seg.running} class="flex-row items-center gap-1">
+          <Text class="text-[11px] text-muted-foreground">{open() ? "收起详情" : "查看详情"}</Text>
+          <AnimatedIcon name={open() ? "chevron-up" : "chevron-down"} identity={open()} size={12} />
+        </SwitchView>
       </View>
-      <If when={open()}>
-        <FlowBlocks
-          scope={() => props.seg.key}
-          blocks={() => stepsToBlocks(props.seg.steps)}
-          running={() => props.seg.running}
-          expanded={props.getExpanded}
-          onExpandedChange={props.setExpanded}
-        />
-      </If>
-    </View>
+
+    </Disclosure>
   );
 }
 

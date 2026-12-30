@@ -172,6 +172,11 @@ describe("Git page", () => {
     expect(mock.last("/git/diff")!.body).toEqual({ workspace: "/tmp/forge-project", path: "src/a.ts" });
     expect(app.texts()).toContain("-old line");
     expect(app.texts()).toContain("已暂存");
+    await app.type("id:git-commit-message", "保留提交草稿");
+    await app.press("id:git-file-src/b.ts");
+    await app.waitUntil(() => mock.last("/git/diff")?.body.path === "src/b.ts");
+    expect(app.value("id:git-commit-message")).toBe("保留提交草稿");
+    expect(app.shows("id:git-detail-motion")).toBe(true);
   });
 
   test("stages and unstages files through the backend", async () => {

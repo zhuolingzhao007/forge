@@ -1,3 +1,5 @@
+import { EntryView, SwitchView } from "../../ui/MotionView";
+import { CARD_IN, DETAIL_IN } from "../../ui/motion";
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { FilesState } from "../../state/files";
@@ -12,7 +14,7 @@ export type GraphPanelState = GraphState & Pick<FilesState, "openFileReview">;
 
 function EmptyGuide() {
   return (
-    <View class="flex-col gap-2.5 rounded-[10px] border border-border bg-surface px-4 py-4">
+    <EntryView preset={CARD_IN} class="flex-col gap-2.5 rounded-[10px] border border-border bg-surface px-4 py-4">
       <View class="flex-row items-center gap-2">
         <View class="text-accent">
           <Icon name="git-branch" size={15} />
@@ -28,7 +30,7 @@ function EmptyGuide() {
       <Text class="text-[11.5px] text-faint" style={{ lineHeight: 18 }}>
         文件修改后可重新搜索，查看最新发布的代码图版本。
       </Text>
-    </View>
+    </EntryView>
   );
 }
 
@@ -41,7 +43,7 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
     "text-[11.5px] " + (s.graphTab() === tab ? "text-primary-foreground" : "text-foreground");
 
   return (
-    <View class="flex-col gap-3">
+    <SwitchView identity={s.graphTab()} preset={DETAIL_IN} testID="graph-tab-motion" class="flex-col gap-3">
       <If when={item() !== null}>
         <View class="flex-col gap-2.5 rounded-[10px] border border-border bg-surface px-3.5 py-3">
           <View class="flex-row items-center gap-2 flex-wrap">
@@ -125,6 +127,6 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
       <If when={item() === null && !s.graphBusy() && ctx() === null}>
         <EmptyGuide />
       </If>
-    </View>
+    </SwitchView>
   );
 }

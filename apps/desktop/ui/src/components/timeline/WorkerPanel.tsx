@@ -1,4 +1,4 @@
-import { Text, View, signal } from "nsh";
+import { computed, Text, View, signal } from "nsh";
 import { Input } from "../../ui/input";
 import { Icon } from "ui-native";
 import { currentActivity, formatVerifyDuration, taskSummary, verificationChipLabel, verificationChipTone, type WorkerEntry } from "../../lib/timeline";
@@ -8,6 +8,10 @@ import { statusLabel } from "../../ui/format";
 import { Btn, Chip } from "../../ui/primitives";
 import { StatusBadge, SurfaceCard, type Tone } from "../../ui/shadcn";
 import { FlowBlocks } from "./FlowBlocks";
+import { Disclosure } from "../../ui/Disclosure";
+import { AnimatedIcon, EntryView, SwitchView } from "../../ui/MotionView";
+import { CARD_IN } from "../../ui/motion";
+import { createEntryTracker } from "../../ui/motionEntry";
 
 const AVATAR_CLASSES = [
   "bg-accent-weak text-accent",
@@ -33,6 +37,11 @@ export function WorkerPanel(props: {
   onHandback: (attemptId: string, summary?: string) => void;
   testIDPrefix?: string;
 }) {
+  const track = createEntryTracker(props.testIDPrefix || "worker", props.entries().map((entry) => entry.key), true);
+  const rows = computed(() => {
+    const list = props.entries();
+    return { list, added: track(props.testIDPrefix || "worker", list.map((entry) => entry.key)) };
+  });
   const isOpen = (e: WorkerEntry) => {
     const explicit = props.expanded("worker-open:" + e.key);
     if (explicit !== undefined) return explicit;
@@ -68,7 +77,7 @@ export function WorkerPanel(props: {
       class="rounded-[10px] border border-border bg-surface overflow-hidden shadow-none"
     >
       <View class="flex-col" style={{ paddingHorizontal: 0 }}>
-      <Each of={props.entries()} key={(e) => e.key}>
+      <Each of={rows().list} key={(e) => e.key}>
         {(entry, idx) => {
           const e = () => entry();
           const st = () => e().attempt?.status || e().task.status;
@@ -89,9 +98,36 @@ export function WorkerPanel(props: {
           };
           const attId = () => e().attempt?.id || "";
           return (
-            <View
+            <EntryView enabled={rows().added.has(e().key)} preset={CARD_IN} delay={idx() * 35}>
+            <Disclosure
+              open={isOpen(e())}
               class="flex-col gap-2 px-4 py-3"
               style={{ minWidth: 0, borderTopWidth: idx() > 0 ? 1 : 0, borderTopColor: "#f0f0f2" }}
+              content={
+                <View class="pl-[34px] flex-col gap-2.5" style={{ minWidth: 0 }}>
+                  <If when={!!e().attempt?.verification}>
+                    <VerificationCard v={e().attempt!.verification!} />
+                  </If>
+                  <FlowBlocks
+                    scope={() => "worker-" + e().key}
+                    blocks={() => blocksOf(e(), props.toolsFor)}
+                    running={isRunning}
+                    expanded={props.expandedShared}
+                    onExpandedChange={props.onExpandedShared}
+                  />
+                  <If when={e().attempt && (st() === "running" || st() === "queued" || st() === "takeover")}>
+                    <WorkerControls
+                      attemptId={attId}
+                      status={st}
+                      draft={() => steerDraft()[attId()] || ""}
+                      setDraft={(v) => steerDraft.update((m) => ({ ...m, [attId()]: v }))}
+                      onSteer={props.onSteer}
+                      onTakeover={props.onTakeover}
+                      onHandback={props.onHandback}
+                    />
+                  </If>
+                </View>
+              }
             >
               <View
                 class="flex-row items-start gap-2.5"
@@ -159,40 +195,18 @@ export function WorkerPanel(props: {
                   </If>
                 </View>
                 <View class="flex-col items-end gap-1.5 pt-[1px]" style={{ flexShrink: 0, minWidth: 62 }}>
-                  <StatusBadge label={chipLabel()} tone={chipTone()} dot={isRunning()} />
+                  <SwitchView identity={st()} testID={"worker-phase-" + e().task.id}>
+                    <StatusBadge label={chipLabel()} tone={chipTone()} dot={isRunning()} />
+                  </SwitchView>
                   <View class="flex-row items-center gap-1 text-faint">
                     <Text class="text-[10.5px] text-faint">{isOpen(e()) ? "收起" : "详情"}</Text>
-                    <Icon name={isOpen(e()) ? "chevron-up" : "chevron-down"} size={11} />
+                    <AnimatedIcon name={isOpen(e()) ? "chevron-up" : "chevron-down"} identity={isOpen(e())} size={11} />
                   </View>
                 </View>
               </View>
 
-              <If when={isOpen(e())}>
-                <View class="pl-[34px] flex-col gap-2.5" style={{ minWidth: 0 }}>
-                  <If when={!!e().attempt?.verification}>
-                    <VerificationCard v={e().attempt!.verification!} />
-                  </If>
-                  <FlowBlocks
-                    scope={() => "worker-" + e().key}
-                    blocks={() => blocksOf(e(), props.toolsFor)}
-                    running={isRunning}
-                    expanded={props.expandedShared}
-                    onExpandedChange={props.onExpandedShared}
-                  />
-                  <If when={e().attempt && (st() === "running" || st() === "queued" || st() === "takeover")}>
-                    <WorkerControls
-                      attemptId={attId}
-                      status={st}
-                      draft={() => steerDraft()[attId()] || ""}
-                      setDraft={(v) => steerDraft.update((m) => ({ ...m, [attId()]: v }))}
-                      onSteer={props.onSteer}
-                      onTakeover={props.onTakeover}
-                      onHandback={props.onHandback}
-                    />
-                  </If>
-                </View>
-              </If>
-            </View>
+            </Disclosure>
+            </EntryView>
           );
         }}
       </Each>
@@ -204,7 +218,7 @@ export function WorkerPanel(props: {
 function VerificationCard(props: { v: MissionAttemptVerification }) {
   const v = () => props.v;
   return (
-    <View
+    <SwitchView identity={v().skipped + ":" + (v().checks || []).map((check) => check.id + check.outcome).join(",")}
       class="flex-col gap-1.5 rounded-[8px] border border-border bg-surface-2 px-2.5 py-2"
       style={{ minWidth: 0 }}
       testID="worker-verify-card"
@@ -232,7 +246,7 @@ function VerificationCard(props: { v: MissionAttemptVerification }) {
           </View>
         )}
       </Each>
-    </View>
+    </SwitchView>
   );
 }
 
@@ -282,7 +296,7 @@ function WorkerControls(props: {
   onHandback: (attemptId: string, summary?: string) => void;
 }) {
   return (
-    <View class="flex-row items-center gap-1.5 flex-wrap pt-1">
+    <SwitchView identity={props.status()} class="flex-row items-center gap-1.5 flex-wrap pt-1">
       <View class="flex-1" style={{ minWidth: 180, height: 30 }}>
         <Input
           value={props.draft()}
@@ -324,6 +338,6 @@ function WorkerControls(props: {
           <Text class="text-[11px] text-primary-foreground" style={{ fontWeight: 550 }}>交还</Text>
         </Btn>
       </If>
-    </View>
+    </SwitchView>
   );
 }

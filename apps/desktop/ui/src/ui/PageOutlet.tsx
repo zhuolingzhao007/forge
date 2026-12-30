@@ -1,5 +1,5 @@
 import { effect, type JSX } from "nsh";
-import { RISE_IN } from "./motion";
+import { NAV_IN } from "./motion";
 import { EntryView } from "./MotionView";
 
 export type Page = {
@@ -30,7 +30,7 @@ export function PageOutlet<Id extends string>(props: {
   return (
     <Each of={[props.active()]}>
       {(id) => (
-        <EntryView preset={RISE_IN} class="flex-1 flex-col" style={{ minWidth: 0, minHeight: 0 }} testID={"page-outlet-" + id()}>
+        <EntryView preset={NAV_IN} class="flex-1 flex-col" style={{ minWidth: 0, minHeight: 0 }} testID={"page-outlet-" + id()}>
           {props.pages[id()].render()}
         </EntryView>
       )}

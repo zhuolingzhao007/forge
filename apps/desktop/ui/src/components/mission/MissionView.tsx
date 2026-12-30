@@ -15,6 +15,8 @@ import type { MissionDetail } from "../../types";
 import { pipelineLabel } from "../../ui/format";
 import { MissionDetailView } from "./MissionDetailView";
 import { MissionHome } from "./MissionHome";
+import { SwitchView } from "../../ui/MotionView";
+import { NAV_IN } from "../../ui/motion";
 
 export function MissionView(props: { state: AppState }) {
   const s = props.state;
@@ -121,6 +123,7 @@ export function MissionView(props: { state: AppState }) {
         </If>
       </View>
 
+      <SwitchView identity={detail()?.id || (s.selectedMissionId() ? "loading" : "home")} preset={NAV_IN} class="flex-1 flex-col" style={{ minHeight: 0 }} testID="mission-page-motion">
       <If when={detail() !== null}>
         <MissionDetailView
           s={s}
@@ -135,6 +138,7 @@ export function MissionView(props: { state: AppState }) {
       <If when={s.selectedMissionId() === null}>
         <MissionHome s={s} />
       </If>
+      </SwitchView>
     </View>
   );
 }

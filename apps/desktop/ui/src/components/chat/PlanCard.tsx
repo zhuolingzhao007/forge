@@ -1,26 +1,17 @@
-import { Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { RunPlan } from "../../types";
 import { Btn, Chip } from "../../ui/primitives";
+import { Disclosure } from "../../ui/Disclosure";
+import { AnimatedIcon, SwitchView } from "../../ui/MotionView";
 
 /** Execution plan submitted by the agent via submit_plan; can be handed off to a Mission. */
 export function PlanCard(props: { plan: () => RunPlan; onRunTeam: () => void }) {
+  const open = signal(true);
   const tasks = () => (props.plan().plan?.tasks || []);
   const objective = () => props.plan().plan?.objective || "";
   return (
-    <View class="flex-col my-2.5 rounded-[10px] border border-border bg-surface overflow-hidden">
-      <View class="flex-row items-center gap-2 border-b border-border px-3 py-[9px]">
-        <View class="text-accent">
-          <Icon name="list" size={14} />
-        </View>
-        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>执行计划</Text>
-        <Chip label={`Mission · ${tasks().length} 个任务`} tone="accent" />
-        <View class="flex-1" />
-        <Btn variant="primary" onPress={() => props.onRunTeam()} testID="plan-run-team">
-          <Icon name="play" size={11} />
-          <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>创建团队任务</Text>
-        </Btn>
-      </View>
+    <Disclosure open={open()} class="flex-col my-2.5 rounded-[10px] border border-border bg-surface overflow-hidden" testID="plan-card-reveal" content={
       <View class="flex-col gap-[3px] px-3 py-2.5">
         <If when={objective() !== ""}>
           <Text class="text-[12px] text-muted-foreground pb-1">{objective()}</Text>
@@ -41,6 +32,23 @@ export function PlanCard(props: { plan: () => RunPlan; onRunTeam: () => void }) 
           <Text class="text-[12px] text-muted-foreground">计划里没有任务</Text>
         </If>
       </View>
-    </View>
+    }>
+      <View class="flex-row items-center gap-2 border-b border-border px-3 py-[9px]">
+        <View class="text-accent">
+          <Icon name="list" size={14} />
+        </View>
+        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>执行计划</Text>
+        <SwitchView identity={tasks().length}><Chip label={`Mission · ${tasks().length} 个任务`} tone="accent" /></SwitchView>
+        <View class="flex-1" />
+        <Btn variant="icon-sm" onPress={() => open.update((value) => !value)} accessibilityLabel={open() ? "收起执行计划" : "展开执行计划"} testID="plan-card-toggle">
+          <AnimatedIcon name={open() ? "chevron-up" : "chevron-down"} identity={open()} size={13} />
+        </Btn>
+        <Btn variant="primary" onPress={() => props.onRunTeam()} testID="plan-run-team">
+          <Icon name="play" size={11} />
+          <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>创建团队任务</Text>
+        </Btn>
+      </View>
+
+    </Disclosure>
   );
 }

@@ -1,3 +1,5 @@
+import { EntryView, SwitchView } from "../ui/MotionView";
+import { DETAIL_IN } from "../ui/motion";
 import { Scroll, signal, Text, View } from "nsh";
 import { Input, NativeInput } from "../ui/input";
 import { Icon } from "ui-native";
@@ -370,7 +372,7 @@ export function SkillsView(props: { state: AppState }) {
           </View>
 
           <Scroll class="flex-1" style={{ minHeight: 0 }}>
-            <View class="flex-col gap-[2px] p-1.5">
+            <SwitchView identity={sourceFilter() + ":" + visibleSkills().map((skill) => skill.id).join("|")} preset={DETAIL_IN} testID="skill-results-motion" class="flex-col gap-[2px] p-1.5">
               <If when={visibleSkills().length === 0}>
                 <Text class="px-2 py-3 text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
                   {s.skills().length === 0
@@ -413,11 +415,11 @@ export function SkillsView(props: { state: AppState }) {
                   </Btn>
                 )}
               </Each>
-            </View>
+            </SwitchView>
           </Scroll>
         </View>
 
-        <View class="flex-1 flex-col bg-surface" style={{ minWidth: 0, minHeight: 0 }}>
+        <SwitchView identity={loadingInitial() ? "loading" : showForm() ? "form:" + (editingId() || "new") : "detail:" + s.skillsSelectedId()} preset={DETAIL_IN} testID="skill-pane-motion" class="flex-1 flex-col bg-surface" style={{ minWidth: 0, minHeight: 0 }}>
           <If when={loadingInitial()}>
             <View class="items-center justify-center py-16">
               <Text class="text-[12.5px] text-muted-foreground">正在读取技能…</Text>
@@ -426,7 +428,7 @@ export function SkillsView(props: { state: AppState }) {
 
           <If when={!loadingInitial() && showForm()}>
             <Scroll class="flex-1" style={{ minHeight: 0 }}>
-              <View class="flex-col gap-3 px-6 pt-4 pb-6">
+              <EntryView preset={DETAIL_IN} class="flex-col gap-3 px-6 pt-4 pb-6">
                 <Text class="text-[13.5px] text-foreground" style={{ fontWeight: 600 }}>
                   {editingId() !== null
                     ? editingBuiltin()
@@ -542,7 +544,7 @@ export function SkillsView(props: { state: AppState }) {
                   />
                 </Field>
 
-              </View>
+              </EntryView>
             </Scroll>
           </If>
 
@@ -592,7 +594,7 @@ export function SkillsView(props: { state: AppState }) {
               </View>
             </Scroll>
           </If>
-        </View>
+        </SwitchView>
       </View>
     </View>
   );

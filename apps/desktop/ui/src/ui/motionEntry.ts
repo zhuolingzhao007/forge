@@ -12,3 +12,17 @@ export function createEntryTracker(initialScope: string, initialKeys: string[], 
     return added;
   };
 }
+
+/** Phase identity excludes growing text so streaming never restarts a transition. */
+export function chatMotionPhase(running: boolean, pending: boolean, error: boolean, status: string, lastKind?: string) {
+  if (error || status === "failed") return "failed";
+  if (status === "cancelled") return "cancelled";
+  if (status === "paused") return "paused";
+  if (status === "interrupted") return "interrupted";
+  if (!running) return status === "completed" ? "completed" : "ended";
+  if (pending) return "approval";
+  if (lastKind === "thinking") return "thinking";
+  if (lastKind === "tools") return "tools";
+  if (lastKind === "text") return "answer";
+  return "waiting";
+}

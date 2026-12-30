@@ -21,7 +21,8 @@ import { Icon } from "ui-native";
 import { NAV_GROUPS, type NavItem } from "../lib/navigation";
 import type { AppState } from "../store";
 import { pipelineLabel, relativeTime, statusLabel } from "../ui/format";
-import { COLOR_MOTION_CLASS } from "../ui/motion";
+import { COLOR_MOTION_CLASS, DETAIL_IN } from "../ui/motion";
+import { SwitchView } from "../ui/MotionView";
 
 function settingsShortcutLabel(): string {
   try {
@@ -74,7 +75,8 @@ export function Sidebar(props: { state: AppState }) {
                 <SidebarMenu class="gap-[2px]">
                   <Each<NavItem> of={group().items} key={(item) => item.id}>
                     {(item) => (
-                      <SidebarMenuItem>
+                      <SidebarMenuItem class="relative">
+                        <View class={"absolute left-0 top-[7px] h-[16px] w-[3px] rounded-full bg-accent transition duration-[240ms] motion-reduce:transition-none " + (s.nav() === item().id ? "scale-y-100 translate-x-0" : "scale-y-0 -translate-x-1")} style={{ pointerEvents: "none", zIndex: 1 }} />
                         <SidebarMenuButton
                           label={item().label}
                           icon={item().icon}
@@ -172,11 +174,13 @@ export function Sidebar(props: { state: AppState }) {
                     >
                       <View class="flex-col gap-1 flex-1" style={{ minWidth: 0, flex: 1 }}>
                         <View class="flex-row items-center gap-1.5">
+                          <SwitchView identity={u().status} preset={DETAIL_IN}>
                           {isMission() ? (
                             <Badge variant="secondary" label="团队" class="px-1.5 py-0 text-[10px] h-[18px] rounded-[4px]" />
                           ) : (
                             <View class="rounded-full" style={{ width: 6, height: 6, backgroundColor: dotColor(u().status), flexShrink: 0 }} />
                           )}
+                          </SwitchView>
                           <Text class="text-[12.5px] text-foreground flex-1 truncate" style={{ fontWeight: 500, lineHeight: 17 }}>
                             {u().title}
                           </Text>

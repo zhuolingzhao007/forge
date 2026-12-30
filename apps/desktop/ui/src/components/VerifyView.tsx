@@ -1,3 +1,5 @@
+import { AnimatedIcon, EntryView, SwitchView } from "../ui/MotionView";
+import { CARD_IN, DETAIL_IN } from "../ui/motion";
 import { signal, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import { VERIFY_LEVELS } from "../lib/options";
@@ -6,6 +8,7 @@ import type { AppState } from "../store";
 import type { VerificationItem } from "../types";
 import { formatDuration, outcomeLabel } from "../ui/format";
 import { PageHeader, PageScroll, PageView } from "../ui/page";
+import { Disclosure } from "../ui/Disclosure";
 import { Btn, Chip } from "../ui/primitives";
 import { TeamConceptsPopover } from "./mission/TeamConceptsPopover";
 
@@ -23,10 +26,10 @@ function ResultCard(props: { item: () => VerificationItem }) {
     return "warning" as const;
   };
   return (
-    <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
+    <SwitchView identity={props.item().outcome + ":" + checks().map((check) => check.check_id + ":" + check.outcome).join("|")} preset={DETAIL_IN} testID={"verify-result-" + props.item().level} class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
       <View class="flex-row items-center gap-2 border-b border-border px-3.5 py-2.5">
         <View class={cls()}>
-          <Icon name={props.item().outcome === "passed" ? "circle-check" : props.item().outcome === "failed" ? "circle-alert" : "clock"} size={15} />
+          <AnimatedIcon identity={props.item().outcome} name={props.item().outcome === "passed" ? "circle-check" : props.item().outcome === "failed" ? "circle-alert" : "clock"} size={15} />
         </View>
         <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>
           {props.item().level} 验证{outcomeLabel(props.item().outcome)}
@@ -54,13 +57,13 @@ function ResultCard(props: { item: () => VerificationItem }) {
                   {outcomeLabel(check().outcome)} · {formatDuration(check().duration_ms)}
                 </Text>
               </View>
-              <If when={check().outcome !== "passed" && ((check().stderr_tail || "") !== "" || (check().stdout_tail || "") !== "" || !!check().error)}>
+              <Disclosure open={check().outcome !== "passed" && ((check().stderr_tail || "") !== "" || (check().stdout_tail || "") !== "" || !!check().error)} content={<View class="flex-col">
                 <View class="rounded-[6px] bg-surface-2 px-2.5 py-2">
                   <Text class="font-mono text-[11px] text-muted-foreground" style={{ lineHeight: 16.5 }}>
                     {[check().error || "", check().stderr_tail || "", check().stdout_tail || ""].filter((x) => x !== "").join("\n")}
                   </Text>
                 </View>
-              </If>
+              </View>} />
             </View>
           )}
         </Each>
@@ -76,7 +79,7 @@ function ResultCard(props: { item: () => VerificationItem }) {
           </View>
         </If>
       </View>
-    </View>
+    </SwitchView>
   );
 }
 
@@ -147,7 +150,7 @@ export function VerifyView(props: { state: Pick<AppState, "project" | "runVerify
                   )}
                 </Each>
               </View>
-              <View class="flex-col gap-1 border-t border-border pt-2.5" testID="verify-level-guide-list">
+              <SwitchView identity={level()} preset={DETAIL_IN} class="flex-col gap-1 border-t border-border pt-2.5" testID="verify-level-guide-list">
                 <Each of={VERIFY_LEVELS} key={(l) => l.value}>
                   {(l) => (
                     <Btn
@@ -174,18 +177,18 @@ export function VerifyView(props: { state: Pick<AppState, "project" | "runVerify
                   )}
                 </Each>
                 <Text class="text-[10.5px] text-faint pt-1" style={{ lineHeight: 16 }}>{VERIFY_RULES_NOTE}</Text>
-              </View>
+              </SwitchView>
             </View>
 
             <If when={s.verification().length === 0}>
-              <View class="flex-col items-center gap-2 pt-10 px-4">
+              <EntryView preset={CARD_IN} class="flex-col items-center gap-2 pt-10 px-4">
                 <View class="text-faint">
                   <Icon name="circle-check" size={28} />
                 </View>
                 <Text class="text-[13px] text-muted-foreground text-center" style={{ lineHeight: 21 }}>
                   还没有验证结果。选择级别后点击「运行验证」，结果会记录到当前运行。
                 </Text>
-              </View>
+              </EntryView>
             </If>
             <Each of={s.verification()} key="index">
               {(item) => <ResultCard item={() => item()} />}

@@ -1,3 +1,5 @@
+import { EntryView, SwitchView } from "../ui/MotionView";
+import { CARD_IN, DETAIL_IN } from "../ui/motion";
 import { computed, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { EvolutionState } from "../state/evolution";
@@ -32,13 +34,13 @@ type KindGroup = {
 
 function KpiCard(props: { label: string; value: () => string; hint?: () => string }) {
   return (
-    <View class="flex-col gap-0.5 rounded-[10px] border border-border bg-surface px-3 py-2" style={{ flex: 1 }}>
+    <EntryView preset={CARD_IN} class="flex-col gap-0.5 rounded-[10px] border border-border bg-surface px-3 py-2" style={{ flex: 1 }}>
       <Text class="text-[10.5px] text-faint uppercase tracking-[0.05em]">{props.label}</Text>
       <Text class="text-[18px] text-foreground" style={{ fontWeight: 650 }}>{props.value()}</Text>
       <If when={!!props.hint}>
         <Text class="text-[11px] text-muted-foreground truncate">{props.hint ? props.hint() : ""}</Text>
       </If>
-    </View>
+    </EntryView>
   );
 }
 
@@ -102,7 +104,7 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
       description={`${openOpportunities()} 条待处理机会 · ${pendingProposals()} 个待验证候选 · ${s.activeRevisions().length} 个激活指针`}
     >
       <InlineNotice message={() => s.notice()} />
-      <View class="flex-col gap-3.5">
+      <SwitchView identity={s.evolutionViewScope()} preset={DETAIL_IN} testID="evolution-scope-motion" class="flex-col gap-3.5">
         <View class="flex-row items-center gap-1.5 flex-wrap">
           <Text class="text-[11.5px] text-muted-foreground">进化作用域</Text>
           <Btn
@@ -229,8 +231,8 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
             </Text>
           </If>
           <Each of={kindGroups()} key={(g) => g.kind}>
-            {(group) => (
-              <View class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-2.5">
+            {(group, index) => (
+              <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-2.5">
                 <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>
                   {kindLabel(group().kind)}
                 </Text>
@@ -240,7 +242,7 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
                   {group().avoidedMs > 0 ? ` · 预计可省 ${formatMs(group().avoidedMs)}` : ""}
                 </Text>
                 <Chip label={statusLabel(group().status)} tone={statusTone(group().status)} />
-              </View>
+              </EntryView>
             )}
           </Each>
         </View>
@@ -256,8 +258,8 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
             of={s.activeRevisions()}
             key={(p) => p.target_kind + ":" + p.target_id + ":" + p.scope_kind + ":" + p.scope_id}
           >
-            {(ptr) => (
-              <View class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-2.5">
+            {(ptr, index) => (
+              <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-2.5">
                 <Chip label={targetLabel(ptr().target_kind)} tone="accent" />
                 <Text class="text-[12px] text-foreground flex-1 truncate">
                   {pointerTitle(ptr().target_kind, ptr().target_id)} · 当前 rev {ptr().active_revision}（上一版{" "}
@@ -287,7 +289,7 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
                 >
                   <Text class="text-[12px]">回滚</Text>
                 </Btn>
-              </View>
+              </EntryView>
             )}
           </Each>
         </View>
@@ -300,8 +302,8 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
             <Text class="text-[12.5px] text-muted-foreground">暂无晋升记录。</Text>
           </If>
           <Each of={s.promotions()} key={(p) => p.id}>
-            {(promo) => (
-              <View class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-2.5">
+            {(promo, index) => (
+              <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-2.5">
                 <Chip
                   label={promo().decision === "promoted" ? "已晋升" : "已回滚"}
                   tone={promo().decision === "promoted" ? "success" : "warning"}
@@ -318,11 +320,11 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
                   <Chip label="跳过验证" tone="warning" />
                 </If>
                 <Text class="text-[11px] text-faint">{relativeTime(promo().created_at)}</Text>
-              </View>
+              </EntryView>
             )}
           </Each>
         </View>
-      </View>
+      </SwitchView>
     </SettingsPage>
   );
 }

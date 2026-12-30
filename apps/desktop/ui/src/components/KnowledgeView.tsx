@@ -1,3 +1,5 @@
+import { EntryView, SwitchView } from "../ui/MotionView";
+import { CARD_IN, DETAIL_IN } from "../ui/motion";
 import { signal, Text, View } from "nsh";
 import { Input, Textarea } from "../ui/input";
 import { Icon } from "ui-native";
@@ -71,7 +73,7 @@ export function KnowledgeView(props: { state: AppState }) {
         <ManifestCard state={s} />
         <InstructionsCard state={s} />
 
-        <View class="flex-col gap-2.5 rounded-[10px] border border-border bg-surface px-3.5 py-3">
+        <SwitchView identity={editingId() || "new"} preset={DETAIL_IN} testID="knowledge-editor-motion" class="flex-col gap-2.5 rounded-[10px] border border-border bg-surface px-3.5 py-3">
           <View class="flex-row items-center gap-2">
             <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>
               {editingId() ? `编辑知识 · ${editingId()!.slice(0, 8)}` : "添加一条知识"}
@@ -133,20 +135,20 @@ export function KnowledgeView(props: { state: AppState }) {
               </Text>
             </Btn>
           </View>
-        </View>
+        </SwitchView>
 
         <View class="flex-col gap-2">
           <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>
             项目知识 (KNOWLEDGE)
           </Text>
           <If when={s.knowledgeItems().length === 0}>
-            <View class="flex-col items-center gap-2 pt-6 px-4">
+            <EntryView preset={CARD_IN} class="flex-col items-center gap-2 pt-6 px-4">
               <View class="text-faint"><Icon name="book-open" size={28} /></View>
               <Text class="text-[13px] text-muted-foreground">还没有知识条目。添加第一条项目事实、约定或踩坑吧。</Text>
-            </View>
+            </EntryView>
           </If>
           <Each of={s.knowledgeItems()} key={(item) => item.id}>
-            {(item) => <KnowledgeCard state={s} item={() => item()} onEdit={beginEdit} />}
+            {(item, index) => <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-col"><KnowledgeCard state={s} item={() => item()} onEdit={beginEdit} /></EntryView>}
           </Each>
         </View>
 
@@ -161,7 +163,7 @@ export function KnowledgeView(props: { state: AppState }) {
             <Text class="text-[12px] text-muted-foreground">还没有自动经验。完成几次运行后会自动出现。</Text>
           </If>
           <Each of={s.experiences()} key={(exp) => exp.id}>
-            {(exp) => <ExperienceCard state={s} item={() => exp()} />}
+            {(exp, index) => <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-col"><ExperienceCard state={s} item={() => exp()} /></EntryView>}
           </Each>
         </View>
       </View>

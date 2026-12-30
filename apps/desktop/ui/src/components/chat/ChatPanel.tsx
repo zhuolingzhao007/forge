@@ -11,6 +11,7 @@ import { ProjectCard } from "../project/ProjectCard";
 import { ChatTurn } from "./ChatTurn";
 import { PendingInteractionDock } from "./PendingInteractionDock";
 import { QueuedFollowUp } from "./QueuedFollowUp";
+import { Disclosure } from "../../ui/Disclosure";
 import { createEntryTracker } from "../../ui/motionEntry";
 
 const SUGGESTION_CARDS = [
@@ -29,6 +30,11 @@ export function ChatPanel(props: { state: AppState }) {
   const viewKey = () => (s.settings().projectId || "") + ":" + (s.threadId() || s.selectedRun() || "draft");
   let lastView = viewKey();
   let lastExpanded: Record<string, boolean> = {};
+  const trackQueue = createEntryTracker(viewKey(), s.followUps().map((item) => item.id));
+  const queueEntries = computed(() => {
+    const list = s.followUps();
+    return { list, added: trackQueue(viewKey(), list.map((item) => item.id)) };
+  });
   const trackEntries = createEntryTracker(viewKey(), s.turns().map((turn) => turn.id));
   const entries = computed(() => {
     const turns = s.turns();
@@ -319,9 +325,13 @@ export function ChatPanel(props: { state: AppState }) {
             {(turn) => <ChatTurn s={s} turn={() => turn()} animateEntry={entries().added.has(turn().id)} />}
           </Each>
 
-          <Each of={s.followUps()} key={(item) => item.id}>
-            {(item) => <QueuedFollowUp item={() => item()} onRemove={() => s.removeFollowUp(item().id)} />}
-          </Each>
+          <Disclosure open={queueEntries().list.length > 0} testID="followup-queue-reveal" content={
+            <View class="flex-col gap-4">
+              <Each of={queueEntries().list} key={(item) => item.id}>
+                {(item, index) => <QueuedFollowUp item={() => item()} animateEntry={queueEntries().added.has(item().id)} delay={index() * 40} onRemove={() => s.removeFollowUp(item().id)} />}
+              </Each>
+            </View>
+          } />
         </PageContent>
       </Scroll>
 
