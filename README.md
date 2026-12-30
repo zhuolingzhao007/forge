@@ -19,7 +19,7 @@ Open a repository, ask a question about the code, or give Forge a change to impl
 On macOS, install [stable Rust](https://rustup.rs/), [Node.js 24](https://nodejs.org/) and [pnpm 10](https://pnpm.io/installation). If you need [NSH](https://nsh.dev/), install the version used in CI and follow the installer’s `PATH` instructions.
 
 ```sh
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.10.1 sh
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.12.0 sh
 ```
 
 Close older instances before reopening the same data directory. Forge upgrades the database on startup. [0034](migrations/0034_mission_leases.sql) marks running Missions for recovery, [0035](migrations/0035_mission_merges.sql) journals pending merges and [0036](migrations/0036_project_workspaces.sql) adds workspace identity and index publication tracking. Forge records the identity of an existing project on its first successful directory check.
@@ -61,6 +61,8 @@ nsh test
 `nsh test` covers the Rust bridge, TypeScript units and headless UI. Live model tests are opt-in. See the [offline project checks](apps/desktop/ui/README.md#offline-project-checks) and [CI workflow](.github/workflows/ci.yml).
 
 </details>
+
+See [Contributing](CONTRIBUTING.md) for feature branches, pull requests and the required CI gate before merging.
 
 ## Using Forge
 

@@ -559,12 +559,8 @@ impl ForgeApi {
             return ui_sync::wait_for_changes(&body).await;
         }
         if route == "/pick_project" {
-            let dialog = nsh_core::file_dialog::OpenDialog::folders();
-            let answer = nsh_core::element::pick_paths(dialog).await.map_err(|e| e.to_string())?;
-            return match answer {
-                Some(paths) if !paths.is_empty() => Ok(json!({"path": paths[0]}).to_string()),
-                _ => Ok(json!({"path": null}).to_string()),
-            };
+            let path = file_dialog().open_folder().await?;
+            return Ok(json!({"path": path}).to_string());
         }
         blocking(move || handle(&route, &body)).await.map_err(|e| e.to_string())?
     }

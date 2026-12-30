@@ -5,7 +5,12 @@ on:
     branches: [master, main]
     tags: ["v*"]
   pull_request:
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -13,7 +18,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  NSH_VERSION: v0.10.1
+  NSH_VERSION: v0.12.0
 
 jobs:
   rust:
@@ -60,6 +65,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -78,3 +86,19 @@ jobs:
       - name: Test
         working-directory: apps/desktop/ui
         run: nsh test
+
+  gate:
+    name: CI gate
+    if: ${{ always() }}
+    needs: [rust, runtime, ui]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every check to succeed
+        env:
+          RUST_RESULT: ${{ needs.rust.result }}
+          RUNTIME_RESULT: ${{ needs.runtime.result }}
+          UI_RESULT: ${{ needs.ui.result }}
+        run: |
+          printf 'Rust: %s\nPi runtime: %s\nDesktop UI: %s\n' "$RUST_RESULT" "$RUNTIME_RESULT" "$UI_RESULT"
+          [[ "$RUST_RESULT" == success && "$RUNTIME_RESULT" == success && "$UI_RESULT" == success ]]

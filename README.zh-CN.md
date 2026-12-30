@@ -19,7 +19,7 @@
 在 macOS 上安装 [Rust 稳定版](https://rustup.rs/)、[Node.js 24](https://nodejs.org/) 和 [pnpm 10](https://pnpm.io/installation)。首次安装 [NSH](https://nsh.dev/) 时，运行下面的命令安装与 CI 一致的版本，并按提示配置 `PATH`。
 
 ```sh
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.10.1 sh
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.12.0 sh
 ```
 
 复用同一数据目录前请先退出旧版 Forge。启动时会自动升级数据库。[迁移 0034](migrations/0034_mission_leases.sql) 把正在运行的团队任务标记为待恢复，[0035](migrations/0035_mission_merges.sql) 记录待合并变更，[0036](migrations/0036_project_workspaces.sql) 增加目录身份和索引发布标记。旧项目首次成功校验目录时会补录身份信息。
@@ -61,6 +61,8 @@ nsh test
 `nsh test` 覆盖 Rust 原生桥、TypeScript 单元测试和无头界面测试。真实模型测试需单独开启。详见[项目初始化离线验证](apps/desktop/ui/README.md#offline-project-checks)和 [CI 配置](.github/workflows/ci.yml)。
 
 </details>
+
+开发、提交与合并请遵守[贡献流程](CONTRIBUTING.md)：使用功能分支和 PR，等待 CI 门禁通过后合并。
 
 ## 工作台
 
