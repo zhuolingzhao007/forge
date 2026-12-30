@@ -125,6 +125,7 @@ impl Execution {
                     Command::FailAttempt {
                         attempt_id: attempt_id.clone(),
                         reason: vout.failure_reason,
+                        infra: false,
                     },
                     "runner",
                     None,
@@ -607,6 +608,7 @@ impl Execution {
                                 Command::FailAttempt {
                                     attempt_id: attempt_id.clone(),
                                     reason: vout.failure_reason.clone(),
+                                    infra: false,
                                 },
                                 "runner",
                                 None,
@@ -685,6 +687,7 @@ impl Execution {
                                         "verification failed to execute engine checks (infrastructure, retry after fix): {}",
                                         verr.chars().take(300).collect::<String>()
                                     ),
+                                    infra: true,
                                 },
                                 "runner",
                                 None,
@@ -771,7 +774,18 @@ impl Execution {
                             None,
                         )?;
                         if vout.ran_checks && !vout.passed {
-                            return Err(format!("合并并行改动后验证失败：{}", vout.failure_reason));
+                            // Code integration failure, not an environment error: send the task back like pre-merge checks do.
+                            svc.execute(
+                                &mission_id,
+                                Command::FailAttempt {
+                                    attempt_id: attempt_id.clone(),
+                                    reason: vout.failure_reason,
+                                    infra: false,
+                                },
+                                "runner",
+                                None,
+                            )?;
+                            return Ok(());
                         }
                     }
                     let forge = forge.clone();

@@ -327,23 +327,43 @@ impl MissionState {
         if self.status != STATUS_RUNNING {
             return None;
         }
-        let mut open = self.inbox.iter().filter(|i| i.blocking && i.status == "open").peekable();
-        open.peek()?;
-        Some(if open.any(|i| is_failure_inbox(&i.kind)) {
-            Attention::Failure
-        } else {
-            Attention::Approval
-        })
+        let mut open = self
+            .inbox
+            .iter()
+            .filter(|i| i.blocking && i.status == "open")
+            .peekable();
+        if open.peek().is_some() {
+            return Some(if open.any(|i| is_failure_inbox(&i.kind)) {
+                Attention::Failure
+            } else {
+                Attention::Approval
+            });
+        }
+        let stranded = self.tasks.iter().any(|t| t.status == "failed")
+            && !self.attempts.iter().any(|a| {
+                matches!(
+                    a.status.as_str(),
+                    "queued" | "running" | "takeover" | "submitted"
+                )
+            });
+        stranded.then_some(Attention::Failure)
     }
 
     /// Skipping a failed task must leave other work behind and nothing waiting on it,
     /// otherwise the stage could never finish.
     pub fn can_skip(&self, task_id: &str) -> bool {
         let live = |status: &str| !matches!(status, "stale" | "superseded");
-        let mut others = self.tasks.iter().filter(|t| t.id != task_id && live(&t.status)).peekable();
-        self.tasks.iter().any(|t| t.id == task_id && t.status == "failed")
+        let mut others = self
+            .tasks
+            .iter()
+            .filter(|t| t.id != task_id && live(&t.status))
+            .peekable();
+        self.tasks
+            .iter()
+            .any(|t| t.id == task_id && t.status == "failed")
             && others.peek().is_some()
-            && others.all(|t| t.status == "merged" || t.card.depends_on.iter().all(|d| d != task_id))
+            && others
+                .all(|t| t.status == "merged" || t.card.depends_on.iter().all(|d| d != task_id))
     }
 
     pub fn blocking_inbox(&self) -> usize {

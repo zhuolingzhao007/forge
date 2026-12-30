@@ -363,6 +363,7 @@ mod tests {
                         attempt_id: current.clone(),
                         reason: "verification failed L1: error[E0308] mismatched types in src/lib.rs"
                             .into(),
+                        infra: false,
                     },
                     "test",
                     None,

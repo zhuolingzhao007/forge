@@ -23,12 +23,22 @@ env:
 jobs:
   rust:
     name: Rust workspace
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      FORGE_REQUIRE_LAYERFS: "1"
     steps:
       - uses: actions/checkout@v4
       - name: Test agent test runner
         run: bash scripts/agent-test.test.sh
+      - name: Install LayerFS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fuse3 libfuse3-3 procps
+          curl -fsSL https://raw.githubusercontent.com/Ephemeral-AI-Lab/layerfs/v2.0.1/install.sh -o /tmp/layerfs-install.sh
+          sh /tmp/layerfs-install.sh --version v2.0.1
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/layerfs" --version
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Check
@@ -60,26 +70,42 @@ jobs:
         run: pnpm --filter @forge/pi-runtime test
 
   ui:
-    name: Desktop UI (macOS)
-    runs-on: macos-latest
+    name: Desktop UI
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      FORGE_REQUIRE_LAYERFS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - name: Cache cargo and target
+        uses: actions/cache@v4
         with:
-          workspaces: |
-            apps/desktop/ui/ext/ui-native -> target
-            apps/desktop/ui/.nsh/rust -> target
-            apps/desktop/ui/.nsh/rust-describe -> target
+          save-always: true
+          path: |
+            target
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ui-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'apps/desktop/ui/ext/ui-native/Cargo.lock') }}
+          restore-keys: |
+            ui-cargo-${{ runner.os }}-${{ runner.arch }}-
       - name: Install NSH
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - name: Install LayerFS and GTK runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-1 fuse3 libfuse3-3 procps
+          curl -fsSL https://raw.githubusercontent.com/Ephemeral-AI-Lab/layerfs/v2.0.1/install.sh -o /tmp/layerfs-install.sh
+          sh /tmp/layerfs-install.sh --version v2.0.1
+          "$HOME/.local/bin/layerfs" --version
       - name: Check
         working-directory: apps/desktop/ui
         run: nsh check

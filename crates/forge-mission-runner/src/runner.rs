@@ -243,6 +243,7 @@ impl Execution {
                             Command::FailAttempt {
                                 attempt_id: attempt_id.clone(),
                                 reason: err.chars().take(240).collect::<String>(),
+                                infra: true,
                             },
                             "runner",
                             None,

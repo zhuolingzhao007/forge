@@ -4,8 +4,8 @@ use super::Command;
 use crate::events::MissionEvent;
 use crate::pipeline;
 use crate::state::{
-    MissionState, STATUS_CANCELLED, STATUS_COMPLETED, STATUS_DRAFT, STATUS_FAILED, STATUS_PAUSED,
-    STATUS_RUNNING,
+    is_failure_inbox, MissionState, STATUS_CANCELLED, STATUS_COMPLETED, STATUS_DRAFT,
+    STATUS_FAILED, STATUS_PAUSED, STATUS_RUNNING,
 };
 
 pub(super) fn handle(
@@ -294,6 +294,7 @@ pub(super) fn handle(
 /// one retry round; subsequent verification failures hit triage pause again instead of looping).
 fn requeue_failed_tasks_events(s: &MissionState) -> Vec<MissionEvent> {
     let mut out = Vec::new();
+    let mut requeued = Vec::new();
     for t in &s.tasks {
         if t.status != "failed" {
             continue;
@@ -306,10 +307,24 @@ fn requeue_failed_tasks_events(s: &MissionState) -> Vec<MissionEvent> {
                 )
         });
         if !has_active {
+            requeued.push(t.id.as_str());
             out.push(MissionEvent::TaskReady {
                 task_id: t.id.clone(),
             });
         }
+    }
+    for item in s.inbox.iter().filter(|i| {
+        i.status == "open"
+            && is_failure_inbox(&i.kind)
+            && i.payload
+                .get("taskId")
+                .and_then(|v| v.as_str())
+                .is_some_and(|id| requeued.contains(&id))
+    }) {
+        out.push(MissionEvent::InboxAnswered {
+            item_id: item.id.clone(),
+            answer: json!({"decision": "resume"}),
+        });
     }
     out
 }

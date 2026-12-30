@@ -582,21 +582,20 @@ fn start_token_sync(pid: u32) -> Option<String> {
 
 #[cfg(unix)]
 async fn kill_group(pid: u32, signal: &str) {
-    let _ = tokio::process::Command::new("kill")
-        .args([&format!("-{signal}"), &format!("-{pid}")])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .await;
+    kill_group_sync(pid, signal);
 }
 
 #[cfg(unix)]
 fn kill_group_sync(pgid: u32, signal: &str) {
-    let _ = std::process::Command::new("kill")
-        .args([&format!("-{signal}"), &format!("-{pgid}")])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    // Signal the process group directly: an external `kill` binary may parse the negative pgid as a flag.
+    let sig = match signal {
+        "TERM" => libc::SIGTERM,
+        "KILL" => libc::SIGKILL,
+        _ => return,
+    };
+    unsafe {
+        libc::kill(-(pgid as i32), sig);
+    }
 }
 
 #[cfg(not(unix))]

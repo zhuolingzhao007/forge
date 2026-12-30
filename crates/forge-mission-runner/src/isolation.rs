@@ -54,7 +54,12 @@ impl TaskWorkspace {
         }
         let Some(cli) = find_layerfs() else {
             return match mode {
-                IsolationMode::LayerFs => Err("未找到 layerfs 命令（可设置 FORGE_LAYERFS_BIN）".into()),
+                IsolationMode::LayerFs => {
+                    Err("未找到 layerfs 命令（可设置 FORGE_LAYERFS_BIN）".into())
+                }
+                _ if std::env::var_os("FORGE_REQUIRE_LAYERFS").is_some() => {
+                    Err("FORGE_REQUIRE_LAYERFS is set but layerfs was not found".into())
+                }
                 _ => Ok(direct()),
             };
         };
