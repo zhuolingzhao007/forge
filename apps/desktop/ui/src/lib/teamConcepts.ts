@@ -41,8 +41,8 @@ export const PIPELINE_GUIDE: PipelineGuideItem[] = [
   {
     id: "bugfix",
     label: "修复",
-    summary: "先复现缺陷确认现象，再修改并验证；不走交付与复盘阶段。",
-    flow: "复现 → 执行 → 验证",
+    summary: "先复现缺陷确认现象，再制定计划、修改并验证；不走交付与复盘阶段。",
+    flow: "复现 → 计划 → 执行 → 验证",
     bestFor: "明确的 Bug、报错、失败或崩溃修复。",
   },
   {
@@ -72,7 +72,7 @@ export const CONFIRM_MODE_GUIDE: ConfirmModeGuideItem[] = [
     title: "关键节点确认",
     badge: "推荐",
     autoLevel: 1,
-    desc: "首次计划审批由你确认；你批准过一次计划后，后续计划审批与验收确认自动推进，计划被拒修改时会再次请你确认。",
+    desc: "快速流程提交后直接执行。其他流程的首次计划审批由你确认；批准过一次后，后续计划审批与验收确认自动推进，计划被拒修改时会再次请你确认。",
   },
   {
     value: "auto",
@@ -104,7 +104,7 @@ export const AUTONOMY_GUIDE: AutonomyGuideItem[] = [
   {
     level: 1,
     title: "L1 · 关键节点自治",
-    summary: "对应「关键节点确认」（默认）。首次计划由人把关；重启中断后同样保持暂停；计划外调整仍需审批。",
+    summary: "对应「关键节点确认」（默认）。快速流程之外的首次计划由人把关；重启中断后同样保持暂停；计划外调整仍需审批。",
   },
   {
     level: 2,

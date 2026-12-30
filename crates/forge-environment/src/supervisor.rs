@@ -158,7 +158,7 @@ impl ProcessSupervisor {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("PATH", crate::preflight::tool_path())
             .env("HOME", std::env::var_os("HOME").unwrap_or_default())
             .env("CI", "1");
         for (k, v) in &spec.env {

@@ -75,8 +75,8 @@ export function progressText(mission: MissionDetail): string {
   if (mission.status === "failed") return "执行中断或失败";
   if (mission.status === "running") {
     if (mission.pendingFollowup) return "正在理解你的新需求并规划增量任务";
-    const open = openInboxItems(mission);
-    if (open.length > 0) return `等你确认 ${open.length} 项`;
+    if (mission.attention === "failure") return "有任务失败，等你决定重试还是跳过";
+    if (mission.attention === "approval") return `等你确认 ${mission.inbox.filter((i) => i.status === "open" && i.blocking).length} 项`;
     const activeStage = mission.stages.find((s) => s.status === "running" || s.status === "gating");
     if (activeStage?.kind === "plan") return "正在分析项目并规划任务";
     if (activeStage?.kind === "deliver") return "正在整理交付结果";
@@ -84,16 +84,6 @@ export function progressText(mission: MissionDetail): string {
     return "执行中";
   }
   return mission.status;
-}
-
-export function openInboxItems(mission: MissionDetail): MissionInboxItem[] {
-  return mission.inbox.filter((i) => {
-    if (i.status !== "open") return false;
-    if (i.kind === "tool_approval") return true;
-    if (!i.payload || typeof i.payload !== "object") return false;
-    const p = i.payload as Record<string, unknown>;
-    return !!(p.gateId || p.proposalId);
-  });
 }
 
 export function latestAttemptForTask(attempts: MissionAttempt[], taskId: string): MissionAttempt | undefined {

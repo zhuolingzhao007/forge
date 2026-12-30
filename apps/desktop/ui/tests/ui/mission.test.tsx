@@ -288,13 +288,13 @@ describe("Mission Control", () => {
     expect(textIncludes(app, "RefundService.create")).toBe(true);
   });
 
-  test("creates a mission from the empty team page and posts the objective", async () => {
+  test("submitting an objective starts the mission without a second step", async () => {
     const mock = createForgeMock({
       bootstrap: { projects: [PROJECT], missions: [], settings: { projectId: "proj-1" } },
       routes: {
         "/mission/list": { missions: [] },
         "/mission/create": () => ({
-          mission: detail("draft", { id: "m2", title: "给首页加个按钮", objective: "给首页加个按钮" }),
+          mission: detail("running", { id: "m2", title: "给首页加个按钮", objective: "给首页加个按钮" }),
         }),
       },
     });
@@ -311,7 +311,41 @@ describe("Mission Control", () => {
     expect(body.pipeline).toBe("quick");
     expect(body.autonomy).toBe(1);
     await waitText(app, "给首页加个按钮");
-    expect(app.shows("id:mission-start")).toBe(true);
+    await waitText(app, "执行中");
+    expect(app.shows("id:mission-start")).toBe(false);
+  });
+
+  test("a failed task reads as needing action and offers retry, skip and stop", async () => {
+    const failed = detail("running", {
+      attention: "failure",
+      inbox: [
+        { id: "inbox-triage-1", kind: "triage", blocking: true, payload: { taskId: "T1", reason: "worker produced no file changes" }, status: "open", answer: null, createdAt: 1, answeredAt: null, actions: ["retry", "skip"] },
+      ],
+    });
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], missions: [summary({ status: "running", attention: "failure" })], settings: { projectId: "proj-1" } },
+      routes: {
+        "/mission/list": { missions: [summary({ status: "running", attention: "failure" })] },
+        "/mission/detail": () => ({ mission: failed }),
+        "/mission/inbox/answer": () => ({ mission: detail("running") }),
+      },
+    });
+    const app = await openForge(mock);
+    await waitText(app, "今天想让 Forge 做什么？");
+    await app.press("id:nav-team");
+    await waitText(app, "需要处理");
+    await app.press("id:mission-open-m1");
+    await app.waitFor("id:inbox-retry");
+    expect(app.shows("id:inbox-skip")).toBe(true);
+    expect(app.shows("id:inbox-stop")).toBe(true);
+    expect(textIncludes(app, "worker produced no file changes")).toBe(true);
+    expect(textIncludes(app, "批准此项")).toBe(false);
+
+    await app.press("id:inbox-retry");
+    await app.waitUntil(() => mock.count("/mission/inbox/answer") >= 1);
+    expect(mock.last("/mission/inbox/answer")!.body).toEqual({ id: "m1", inboxId: "inbox-triage-1", decision: "retry" });
+    await app.waitUntil(() => !app.shows("id:inbox-retry"));
+    await waitText(app, "执行中");
   });
 
   test("answers an open inbox gate from the mission detail", async () => {

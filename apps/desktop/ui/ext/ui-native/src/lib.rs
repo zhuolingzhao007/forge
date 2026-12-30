@@ -337,8 +337,9 @@ pub(crate) async fn install_test_runtime(data_dir: &Path, rt_dir: &Path) -> Resu
     Ok(TestRuntimeCleanup { data_dir: data_dir.to_path_buf() })
 }
 
+/// The repository root, from this crate's source folder (see `build.rs`).
 pub(crate) fn crate_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
+    Path::new(env!("FORGE_UI_CRATE_DIR"))
         .join("../../../../..")
         .canonicalize()
         .unwrap_or_else(|_| PathBuf::from("."))

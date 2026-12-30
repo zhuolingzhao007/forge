@@ -17,7 +17,8 @@ import {
   type ConfirmMode,
   type TeamSegment,
 } from "../../lib/timeline";
-import { gateNameLabel, pipelineLabel, relativeTime, stageKindLabel, statusLabel } from "../../ui/format";
+import { gateNameLabel, missionStatusLabel, pipelineLabel, relativeTime, stageKindLabel, statusLabel } from "../../ui/format";
+import { missionApprovalItems } from "../../lib/approvalReview";
 import { MarkdownText } from "../../ui/markdown";
 import { Btn, Chip } from "../../ui/primitives";
 import { StageStepper, StatusBadge } from "../../ui/shadcn";
@@ -121,14 +122,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
     return "描述团队目标，自动拆分并行任务…";
   };
 
-  const hasPendingApprovals = () => {
-    if (status() !== "running") return false;
-    return m().inbox.some((i) => {
-      if (i.status !== "open") return false;
-      const p = (i.payload || {}) as Record<string, unknown>;
-      return i.kind === "tool_approval" || i.kind === "plan_change" || !!p.gateId || !!p.proposalId;
-    });
-  };
+  const hasPendingApprovals = () => status() === "running" && missionApprovalItems(m()).length > 0;
   const pendingCount = () => m().inbox.filter((i) => i.status === "open").length;
 
   const trackSegments = createEntryTracker(m().id, buildTeamSegments(m(), s.missionTrace(), s.missionAttemptTools()).map((segment) => segment.key), true);
@@ -174,10 +168,10 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
     <View class="flex-col flex-1 bg-background" style={{ minHeight: 0, minWidth: 0, position: "relative" }}>
       {/* Top status strip — single compact row, never wrapping */}
       <View class="flex-row items-center gap-3 px-4 border-b border-border bg-surface" style={{ height: 38, flexShrink: 0 }}>
-        <SwitchView identity={status()} testID="mission-status-motion">
+        <SwitchView identity={missionStatusLabel(m())} testID="mission-status-motion">
         <StatusBadge
-          label={statusLabel(status())}
-          tone={status() === "completed" ? "success" : status() === "failed" ? "danger" : status() === "running" ? "brand" : "neutral"}
+          label={missionStatusLabel(m())}
+          tone={m().attention === "failure" || status() === "failed" ? "danger" : m().attention === "approval" ? "warning" : status() === "completed" ? "success" : status() === "running" ? "brand" : "neutral"}
           dot={status() === "running"}
         />
         </SwitchView>
@@ -306,7 +300,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
               <Btn variant="primary" onPress={() => approvalCollapsed.set(false)} testID="mission-approval-reopen">
                 <Icon name="shield-check" size={13} />
                 <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>
-                  有 {pendingCount()} 项待你确认 · 点击展开审批
+                  有 {pendingCount()} 项{m().attention === "failure" ? "需要处理" : "待你确认"} · 点击展开
                 </Text>
               </Btn>
             </View>

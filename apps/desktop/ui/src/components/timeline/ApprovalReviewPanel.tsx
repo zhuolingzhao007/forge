@@ -69,6 +69,7 @@ export function ApprovalReviewPanel(props: {
   };
 
   const isChat = () => !props.mission;
+  const failureActions = () => activeItem()?.actions;
   const isChatQuestion = () => activeItem()?.kind === "chat_question";
 
   const hasOpenPlanInbox = () => {
@@ -224,7 +225,7 @@ export function ApprovalReviewPanel(props: {
             if (isChatQuestion()) answerDraft.set(e.value);
             else feedback.set(e.value);
           }}
-          placeholder={isChatQuestion() ? "输入自定义回答…" : isChat() ? "修改意见或拒绝理由（可选）…" : "修改意见（打回计划时作为反馈重新规划）…"}
+          placeholder={failureActions() ? "给重试的补充说明（可选）…" : isChatQuestion() ? "输入自定义回答…" : isChat() ? "修改意见或拒绝理由（可选）…" : "修改意见（打回计划时作为反馈重新规划）…"}
           accessibilityLabel="审批修改意见"
           class="rounded-[8px] border border-border-strong bg-surface px-3 text-[12.5px] text-foreground placeholder:text-faint"
           testID={isChatQuestion() ? "question-input" : "approval-panel-feedback"}
@@ -277,7 +278,21 @@ export function ApprovalReviewPanel(props: {
             </Btn>
           </If>
 
-          <If when={!isChat()}>
+          <If when={!!failureActions()}>
+            <Btn variant="primary" disabled={busy()} onPress={() => answerFailure("retry")} testID="inbox-retry">
+              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>重试</Text>
+            </Btn>
+            <If when={failureActions()?.includes("skip") === true}>
+              <Btn disabled={busy()} onPress={() => answerFailure("skip")} testID="inbox-skip">
+                <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>跳过此任务</Text>
+              </Btn>
+            </If>
+            <Btn disabled={busy()} onPress={() => void submit(() => props.s.cancelMission())} testID="inbox-stop">
+              <Text class="text-[12px] text-danger" style={{ fontWeight: 550 }}>停止团队任务</Text>
+            </Btn>
+          </If>
+
+          <If when={!isChat() && !failureActions()}>
             <If when={hasOpenPlanInbox()}>
               <Btn variant="primary" disabled={busy()} onPress={() => {
                 const id = planInboxId();
@@ -330,6 +345,11 @@ export function ApprovalReviewPanel(props: {
       const id = props.chatApproval()!.id;
       void submit(() => props.s.approve(id, false, false));
     }
+  }
+
+  function answerFailure(decision: "retry" | "skip") {
+    const id = activeItem()?.inboxId;
+    if (id) void submit(() => props.s.answerInbox(id, decision, feedback().trim() || undefined));
   }
 
   function rejectSelected() {

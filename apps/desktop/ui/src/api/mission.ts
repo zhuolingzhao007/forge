@@ -121,7 +121,7 @@ export type MissionRoutes = {
   "/mission/answer": Command<{ itemId: string; answer: JsonValue }>;
   "/mission/inbox/answer": Command<{
     inboxId: string;
-    decision: "pass" | "fail" | "allow" | "deny";
+    decision: "pass" | "fail" | "allow" | "deny" | "retry" | "skip";
     feedback?: string;
     operationId?: string;
     decidedBy?: string;

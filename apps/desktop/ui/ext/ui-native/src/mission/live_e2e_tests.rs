@@ -61,19 +61,18 @@ fn mission_live_e2e_confirm_policy_steer_and_delta_followup() {
         let project = forge.projects.open_project(&workspace).unwrap();
         let pid = project.id.as_str().to_string();
 
-        // 1. key mode: create draft, start -> must stop at plan_approval.
+        // 1. key mode: a standard mission starts on create and must stop at plan_approval.
         let created = call_api(
             &forge,
             "/mission/create",
             json!({
                 "projectId": pid,
                 "objective": "创建 note.txt，内容写 hello。只改 note.txt 这一个文件，不创建其他文件，任务非常简单。",
-                "pipeline": "quick",
+                "pipeline": "standard",
                 "policy": {"confirmMode": "key", "thinkingLevel": "low", "model": "magpie::mistral/deepseek-v4-1-flash-1017"}
             }),
         );
         let mid = created["mission"]["id"].as_str().unwrap().to_string();
-        api::dispatch(&forge, "/mission/start", &json!({"id": mid})).unwrap();
 
         // Wait for planner to finish and gate to be waiting_human.
         let mut saw_plan_waiting = false;
@@ -192,7 +191,6 @@ fn mission_live_steer_delivery_and_auto_mode_no_deadlock() {
             }),
         );
         let mid = created["mission"]["id"].as_str().unwrap().to_string();
-        api::dispatch(&forge, "/mission/start", &json!({"id": mid})).unwrap();
 
         // Send a message while planner is running too — must not deadlock.
         let mut completed = false;
@@ -228,7 +226,6 @@ fn mission_live_steer_delivery_and_auto_mode_no_deadlock() {
             }),
         );
         let mid2 = created2["mission"]["id"].as_str().unwrap().to_string();
-        api::dispatch(&forge, "/mission/start", &json!({"id": mid2})).unwrap();
 
         // Wait until a worker attempt becomes running.
         let mut sent_steer = false;

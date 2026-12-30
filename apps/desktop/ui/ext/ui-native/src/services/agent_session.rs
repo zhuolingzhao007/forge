@@ -72,6 +72,9 @@ fn prompt_and_compaction_exclude_each_other_until_session_closes() {
     assert!(acquire_session_lease(&dir, "thread").is_err());
     assert!(acquire_session_lease(&dir, "other").is_ok());
     drop(first);
-    assert!(acquire_session_lease(&dir, "thread").is_ok());
+    // A child forked by a concurrent test holds the lock until it execs.
+    while acquire_session_lease(&dir, "thread").is_err() {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }

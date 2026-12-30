@@ -13,7 +13,9 @@ use super::decide::{decide, Command};
 use super::events::MissionEvent;
 use super::gates;
 use super::scheduler;
-use super::state::{is_terminal, reduce, replay, MissionState, STATUS_CANCELLED, STATUS_RUNNING};
+use super::state::{
+    is_failure_inbox, is_terminal, reduce, replay, MissionState, STATUS_CANCELLED, STATUS_RUNNING,
+};
 use crate::now_ms;
 
 pub const MISSION_LEASE_TTL_MS: i64 = 30_000;
@@ -388,6 +390,38 @@ impl MissionService {
         actor: &str,
         idem_key: Option<&str>,
     ) -> Result<MissionState, String> {
+        self.create_inner(project_id, title, objective, pipeline, autonomy, policy, budget, actor, idem_key, false)
+    }
+
+    /// Create a mission that is already running, in one commit: no draft can be left behind.
+    pub fn create_started(
+        &self,
+        project_id: String,
+        title: String,
+        objective: String,
+        pipeline: Option<String>,
+        autonomy: Option<u8>,
+        policy: Value,
+        budget: Value,
+        actor: &str,
+        idem_key: Option<&str>,
+    ) -> Result<MissionState, String> {
+        self.create_inner(project_id, title, objective, pipeline, autonomy, policy, budget, actor, idem_key, true)
+    }
+
+    fn create_inner(
+        &self,
+        project_id: String,
+        title: String,
+        objective: String,
+        pipeline: Option<String>,
+        autonomy: Option<u8>,
+        policy: Value,
+        budget: Value,
+        actor: &str,
+        idem_key: Option<&str>,
+        start: bool,
+    ) -> Result<MissionState, String> {
         if let Some(key) = idem_key {
             if let Some(existing) = self
                 .storage()
@@ -412,7 +446,7 @@ impl MissionService {
             policy,
             budget,
         };
-        let events = decide(None, &command)?;
+        let mut events = decide(None, &command)?;
         let id = new_mission_id();
         let lock = lock_for(&id);
         let _guard = lock.lock().unwrap();
@@ -421,8 +455,19 @@ impl MissionService {
             id: id.clone(),
             ..MissionState::default()
         };
-        for (i, event) in events.iter().enumerate() {
-            reduce(&mut state, event, (i + 1) as i64, ts);
+        let mut next_seq = 1;
+        for event in &events {
+            reduce(&mut state, event, next_seq, ts);
+            next_seq += 1;
+        }
+        if start {
+            let started = decide(Some(&state), &Command::Start)?;
+            for event in &started {
+                reduce(&mut state, event, next_seq, ts);
+                next_seq += 1;
+            }
+            events.extend(started);
+            reconcile(&mut state, &mut events, &mut next_seq, ts);
         }
         let new_events: Vec<NewMissionEvent> = events
             .iter()
@@ -560,21 +605,7 @@ impl MissionService {
             reduce(&mut post, event, next_seq, ts);
             next_seq += 1;
         }
-        // Reconcile: schedule ready tasks (and follow-ups unlocked by merges).
-        for _ in 0..16 {
-            let mut extra = scheduler::reconcile_events(&post);
-            if extra.is_empty() {
-                extra = gates::reconcile_events(&post);
-            }
-            if extra.is_empty() {
-                break;
-            }
-            for event in &extra {
-                reduce(&mut post, event, next_seq, ts);
-                next_seq += 1;
-            }
-            events.extend(extra);
-        }
+        reconcile(&mut post, &mut events, &mut next_seq, ts);
         // Gate feedback and reconciliation can also roll back or end a mission.
         // Only explicit cancellation and confirmed installation retire a pending batch.
         for pending in state.attempts.iter().filter(|a| a.pending_merge()) {
@@ -706,6 +737,24 @@ impl MissionService {
     }
 }
 
+/// Schedule ready tasks and advance gates until the events settle.
+fn reconcile(post: &mut MissionState, events: &mut Vec<MissionEvent>, next_seq: &mut i64, ts: i64) {
+    for _ in 0..16 {
+        let mut extra = scheduler::reconcile_events(post);
+        if extra.is_empty() {
+            extra = gates::reconcile_events(post);
+        }
+        if extra.is_empty() {
+            break;
+        }
+        for event in &extra {
+            reduce(post, event, *next_seq, ts);
+            *next_seq += 1;
+        }
+        events.extend(extra);
+    }
+}
+
 fn detail_value(state: &MissionState) -> Result<Value, String> {
     let mut value = serde_json::to_value(state).map_err(|e| e.to_string())?;
     if let Some(obj) = value.as_object_mut() {
@@ -714,6 +763,18 @@ fn detail_value(state: &MissionState) -> Result<Value, String> {
             "activeStageId".into(),
             json!(state.active_stage().map(|s| s.id.clone())),
         );
+        obj.insert("attention".into(), json!(state.attention()));
+        if let Some(items) = obj.get_mut("inbox").and_then(Value::as_array_mut) {
+            for (value, item) in items.iter_mut().zip(&state.inbox) {
+                if item.status == "open" && is_failure_inbox(&item.kind) {
+                    let task = item.payload.get("taskId").and_then(Value::as_str);
+                    value["actions"] = match task.is_some_and(|t| state.can_skip(t)) {
+                        true => json!(["retry", "skip"]),
+                        false => json!(["retry"]),
+                    };
+                }
+            }
+        }
     }
     Ok(value)
 }

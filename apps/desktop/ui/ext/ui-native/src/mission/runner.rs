@@ -53,7 +53,7 @@ impl RunnerHooks for DesktopRunnerHooks {
             .get("isolation")
             .and_then(|v| v.as_str())
             .and_then(|s| IsolationMode::parse(s).ok())
-            .unwrap_or(IsolationMode::Slot);
+            .unwrap_or(IsolationMode::Auto);
         let explicit_policy_model = state
             .policy
             .get("model")

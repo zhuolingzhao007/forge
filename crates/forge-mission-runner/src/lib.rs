@@ -1,7 +1,7 @@
 //! Mission execution engine for the desktop host.
 //!
 //! Owns the single Pi session pump, `<50ms` deterministic Task Context Packet builder,
-//! fixed-slot APFS CoW isolation adapter, shift-left `VerificationEngine` runner,
+//! LayerFS isolation adapter, shift-left `VerificationEngine` runner,
 //! read-only review/redteam gates, and DAG worker/planner scheduling loop.
 
 pub mod context;
@@ -53,7 +53,7 @@ impl Default for ExecutionProfile {
             thinking_level: "medium".into(),
             approval_policy: "allow".into(),
             sandbox_tier: SandboxTier::Workspace,
-            isolation: IsolationMode::Slot,
+            isolation: IsolationMode::Auto,
             extra_instructions: None,
             tools_override: None,
             skills: Vec::new(),

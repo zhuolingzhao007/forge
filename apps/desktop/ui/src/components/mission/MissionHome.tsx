@@ -13,7 +13,7 @@ import {
 } from "../../ui/shadcn";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
-import { pipelineLabel, relativeTime, statusLabel } from "../../ui/format";
+import { missionStatusLabel, pipelineLabel, relativeTime } from "../../ui/format";
 import { autonomyShortLabel, pipelineGuide } from "../../lib/teamConcepts";
 import { Composer } from "../Composer";
 import { EntryView, SwitchView } from "../../ui/MotionView";
@@ -133,6 +133,10 @@ export function MissionHome(props: { s: AppState }) {
                   ? "#16a34a"
                   : m().status === "failed" || m().status === "cancelled"
                   ? "#e11d48"
+                  : m().attention === "failure"
+                  ? "#e11d48"
+                  : m().attention === "approval"
+                  ? "#d97706"
                   : m().status === "running"
                   ? "#4f46e5"
                   : "#a1a1aa";
@@ -155,16 +159,16 @@ export function MissionHome(props: { s: AppState }) {
                     </ItemContent>
                     <View class="flex-row items-center gap-2" style={{ flexShrink: 0 }}>
                       <Badge variant="outline" label={pipelineLabel(m().pipeline)} />
-                      <SwitchView identity={m().status} testID={"mission-card-phase-" + m().id}>
+                      <SwitchView identity={missionStatusLabel(m())} testID={"mission-card-phase-" + m().id}>
                       <Badge
                         variant={
                           m().status === "completed"
                             ? "secondary"
-                            : m().status === "failed"
+                            : m().status === "failed" || m().attention === "failure"
                             ? "destructive"
                             : "default"
                         }
-                        label={statusLabel(m().status)}
+                        label={missionStatusLabel(m())}
                       />
                       </SwitchView>
                       <Text class="text-[11px] text-faint ml-1 whitespace-nowrap">{`${autonomyShortLabel(m().autonomy)} · ${relativeTime(m().updatedAt)}`}</Text>

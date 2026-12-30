@@ -6,7 +6,7 @@ use crate::events::{
 };
 use crate::judge::{self, Verdict};
 use crate::redteam::{self, RedteamVerdict};
-use crate::state::{is_terminal, MissionState, STATUS_PAUSED, STATUS_RUNNING};
+use crate::state::{is_failure_inbox, is_terminal, MissionState, STATUS_PAUSED, STATUS_RUNNING};
 
 pub(super) fn handle(
     state: Option<&MissionState>,
@@ -264,10 +264,7 @@ pub(super) fn handle(
                 item_id: item_id.clone(),
                 answer: answer.clone(),
             }];
-            if matches!(
-                item.kind.as_str(),
-                "triage" | "env" | "replan" | "planner_error"
-            ) {
+            if is_failure_inbox(&item.kind) {
                 let raw_action = answer
                     .as_str()
                     .or_else(|| answer.get("action").and_then(|v| v.as_str()))
@@ -313,6 +310,9 @@ pub(super) fn handle(
                 } else if matches!(lower.as_str(), "skip" | "跳过") {
                     if let Some(tid) = task_id {
                         if s.tasks.iter().any(|t| t.id == tid && t.status == "failed") {
+                            if !s.can_skip(&tid) {
+                                return Err(format!("task {tid} cannot be skipped: retry it or stop the mission"));
+                            }
                             events.push(MissionEvent::TaskStaled {
                                 task_id: tid,
                                 reason: "人工选择跳过失败任务".into(),
@@ -355,6 +355,20 @@ pub(super) fn handle(
                     if s.status == STATUS_PAUSED {
                         events.push(MissionEvent::MissionResumed);
                     }
+                }
+                // Retrying or skipping settles the task: close its other failure reports too.
+                if !matches!(lower.as_str(), "pause" | "暂停" | "abort" | "cancel" | "reject" | "取消" | "终止") {
+                    let task = item.payload.get("taskId").and_then(|v| v.as_str());
+                    events.extend(
+                        s.inbox
+                            .iter()
+                            .filter(|i| i.id != item.id && i.status == "open" && is_failure_inbox(&i.kind))
+                            .filter(|i| task.is_some() && i.payload.get("taskId").and_then(|v| v.as_str()) == task)
+                            .map(|i| MissionEvent::InboxAnswered {
+                                item_id: i.id.clone(),
+                                answer: answer.clone(),
+                            }),
+                    );
                 }
             }
             Ok(events)

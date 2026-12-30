@@ -20,7 +20,7 @@ import { Input } from "../ui/input";
 import { Icon } from "ui-native";
 import { NAV_GROUPS, type NavItem } from "../lib/navigation";
 import type { AppState } from "../store";
-import { pipelineLabel, relativeTime, statusLabel } from "../ui/format";
+import { missionStatusLabel, pipelineLabel, relativeTime, statusLabel } from "../ui/format";
 import { COLOR_MOTION_CLASS, DETAIL_IN } from "../ui/motion";
 import { SwitchView } from "../ui/MotionView";
 
@@ -145,7 +145,7 @@ export function Sidebar(props: { state: AppState }) {
                   };
                   const subtitle = () =>
                     isMission()
-                      ? `${u().mission ? pipelineLabel(u().mission!.pipeline) : "团队"} · ${statusLabel(u().status)} · ${relativeTime(u().updatedAt)}`
+                      ? `${u().mission ? pipelineLabel(u().mission!.pipeline) : "团队"} · ${missionStatusLabel(u().mission ?? u())} · ${relativeTime(u().updatedAt)}`
                       : `${u().project} · ${statusLabel(u().status)}${(u().chat?.runCount || 1) > 1 ? ` · ${u().chat!.runCount} 轮` : ""} · ${relativeTime(u().updatedAt)}`;
                   const onDelete = () => {
                     if (u().kind === "mission") {

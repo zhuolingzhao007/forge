@@ -4,7 +4,7 @@ import { Text, View } from "nsh";
 import { Button } from "../ui/shadcn";
 import { COLOR_MOTION_CLASS } from "../ui/motion";
 import type { AppState } from "../store";
-import { relativeTime, statusLabel, statusTone, strategyLabel } from "../ui/format";
+import { missionStatusLabel, missionStatusTone, relativeTime, statusLabel, statusTone, strategyLabel } from "../ui/format";
 import { NoticeBar, PageHeader, PageScroll, PageView } from "../ui/page";
 import { Chip, IconBtn, StatusDot } from "../ui/primitives";
 
@@ -35,7 +35,7 @@ export function RunsView(props: { state: AppState }) {
                 <Text class="text-[11.5px] text-muted-foreground truncate">{m().objective}</Text>
               </View>
               <Chip label="团队" tone="accent" />
-              <Chip label={statusLabel(m().status)} tone={statusTone(m().status)} />
+              <Chip label={missionStatusLabel(m())} tone={missionStatusTone(m())} />
               <Text class="text-[11.5px] text-muted-foreground">{relativeTime(m().updatedAt)}</Text>
             </Button></EntryView>
           )}
