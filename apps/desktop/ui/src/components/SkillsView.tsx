@@ -1,5 +1,7 @@
+import { EntryView, SwitchView } from "../ui/MotionView";
+import { DETAIL_IN } from "../ui/motion";
 import { Scroll, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input, NativeInput } from "../ui/input";
 import { Icon } from "ui-native";
 import {
   SKILL_PHASE_OPTIONS,
@@ -12,7 +14,7 @@ import {
 } from "../lib/skills";
 import type { AppState } from "../store";
 import type { SkillInfo } from "../types";
-import { Btn, Chip, Field, FormSelect, inputClass } from "../ui/primitives";
+import { Btn, Chip, Field, FormSelect } from "../ui/primitives";
 import { GroupSection, InlineAlert, InlineConfirm, InlineNotice, SettingRow } from "./settings/parts";
 
 function SkillDetailPane(props: {
@@ -327,7 +329,7 @@ export function SkillsView(props: { state: AppState }) {
               placeholder="搜索 id、描述、阶段…"
               accessibilityLabel="搜索技能"
               testID="skill-search"
-              class={inputClass + " text-[12px]"}
+              class="text-[12px]"
               style={{ height: 30 }}
             />
             <View class="flex-row items-center gap-1">
@@ -370,7 +372,7 @@ export function SkillsView(props: { state: AppState }) {
           </View>
 
           <Scroll class="flex-1" style={{ minHeight: 0 }}>
-            <View class="flex-col gap-[2px] p-1.5">
+            <SwitchView identity={sourceFilter() + ":" + visibleSkills().map((skill) => skill.id).join("|")} preset={DETAIL_IN} testID="skill-results-motion" class="flex-col gap-[2px] p-1.5">
               <If when={visibleSkills().length === 0}>
                 <Text class="px-2 py-3 text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
                   {s.skills().length === 0
@@ -413,11 +415,11 @@ export function SkillsView(props: { state: AppState }) {
                   </Btn>
                 )}
               </Each>
-            </View>
+            </SwitchView>
           </Scroll>
         </View>
 
-        <View class="flex-1 flex-col bg-surface" style={{ minWidth: 0, minHeight: 0 }}>
+        <SwitchView identity={loadingInitial() ? "loading" : showForm() ? "form:" + (editingId() || "new") : "detail:" + s.skillsSelectedId()} preset={DETAIL_IN} testID="skill-pane-motion" class="flex-1 flex-col bg-surface" style={{ minWidth: 0, minHeight: 0 }}>
           <If when={loadingInitial()}>
             <View class="items-center justify-center py-16">
               <Text class="text-[12.5px] text-muted-foreground">正在读取技能…</Text>
@@ -426,7 +428,7 @@ export function SkillsView(props: { state: AppState }) {
 
           <If when={!loadingInitial() && showForm()}>
             <Scroll class="flex-1" style={{ minHeight: 0 }}>
-              <View class="flex-col gap-3 px-6 pt-4 pb-6">
+              <EntryView preset={DETAIL_IN} class="flex-col gap-3 px-6 pt-4 pb-6">
                 <Text class="text-[13.5px] text-foreground" style={{ fontWeight: 600 }}>
                   {editingId() !== null
                     ? editingBuiltin()
@@ -441,7 +443,7 @@ export function SkillsView(props: { state: AppState }) {
                 </Text>
 
                 <Field label={editingId() !== null ? "技能 id（编辑时不可改名）" : "技能 id"}>
-                  <Input
+                  <NativeInput
                     value={formId()}
                     onChange={(e) => formId.set(e.value)}
                     readonly={editingId() !== null}
@@ -450,7 +452,6 @@ export function SkillsView(props: { state: AppState }) {
                     placeholder="技能 id，例如 my-review"
                     accessibilityLabel="技能 id"
                     testID="skill-id"
-                    class={inputClass}
                     style={{ height: 32 }}
                   />
                 </Field>
@@ -461,7 +462,6 @@ export function SkillsView(props: { state: AppState }) {
                     placeholder="什么时候使用这个技能"
                     accessibilityLabel="技能描述"
                     testID="skill-description"
-                    class={inputClass}
                     style={{ height: 32 }}
                   />
                 </Field>
@@ -518,7 +518,7 @@ export function SkillsView(props: { state: AppState }) {
                 </View>
 
                 <Field label="依赖工具（可选，逗号分隔；元数据记录，不限制其他工具调用）">
-                  <Input
+                  <NativeInput
                     value={formTools()}
                     onChange={(e) => formTools.set(e.value)}
                     autoCorrect={false}
@@ -526,13 +526,12 @@ export function SkillsView(props: { state: AppState }) {
                     placeholder="例如 read_file, edit_file"
                     accessibilityLabel="技能依赖工具"
                     testID="skill-requires-tools"
-                    class={inputClass}
                     style={{ height: 32 }}
                   />
                 </Field>
 
                 <Field label="技能正文（Markdown 步骤/检查清单）">
-                  <Input
+                  <NativeInput
                     value={formContent()}
                     onChange={(e) => formContent.set(e.value)}
                     placeholder="技能正文（Markdown 步骤/检查清单）…"
@@ -541,12 +540,11 @@ export function SkillsView(props: { state: AppState }) {
                     multiline
                     autoCorrect={false}
                     autoCapitalize="none"
-                    class={inputClass}
                     style={{ minHeight: 170, maxHeight: 280, paddingVertical: 8 }}
                   />
                 </Field>
 
-              </View>
+              </EntryView>
             </Scroll>
           </If>
 
@@ -596,7 +594,7 @@ export function SkillsView(props: { state: AppState }) {
               </View>
             </Scroll>
           </If>
-        </View>
+        </SwitchView>
       </View>
     </View>
   );

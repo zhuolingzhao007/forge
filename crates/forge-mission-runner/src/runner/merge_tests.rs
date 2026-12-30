@@ -1,7 +1,7 @@
 use super::*;
 use crate::runner::{active_worker_count, tests::TestHooks, MissionRunner};
-use forge_store::MissionMerge;
-use forge_workspace::SlotPool;
+use forge_store::{MissionMerge, WorkspaceMerge};
+use forge_workspace::file_version;
 use serde_json::json;
 use std::fs;
 use std::path::PathBuf;
@@ -97,20 +97,36 @@ impl Fixture {
         owner
     }
 
+    /// Stand-in for an isolated workspace: apply `edit` to a copy of the tree and
+    /// pin `paths` against what the project held when the copy was made.
+    fn prepare(&self, paths: &[String], edit: impl Fn(&std::path::Path)) -> (WorkspaceMerge, fs::File) {
+        let copy = self.forge.data_dir.join("attempt");
+        fs::create_dir_all(&copy).unwrap();
+        let root = self.root.canonicalize().unwrap();
+        for entry in fs::read_dir(&root).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), copy.join(entry.file_name())).unwrap();
+        }
+        let files: Vec<_> = paths
+            .iter()
+            .map(|path| (path.clone(), file_version(&root.join(path)).unwrap()))
+            .collect();
+        edit(&copy);
+        let prepared = self.workspace().prepare(&copy, &root, &files).unwrap();
+        // Recovery must work even when the attempt's workspace is gone.
+        fs::remove_dir_all(copy).unwrap();
+        prepared
+    }
+
     fn submit(&self, owner: &MissionService) -> MissionMerge {
-        let pool = SlotPool::new(self.forge.data_dir.join("slots"), 1);
-        let slot = pool.acquire(&self.root).unwrap();
-        fs::write(slot.path.join("a"), "new").unwrap();
-        fs::remove_file(slot.path.join("b")).unwrap();
-        fs::write(slot.path.join("c"), [0xff, 0x00]).unwrap();
         let paths = vec!["a".into(), "b".into(), "c".into()];
-        let (workspace, gc_guard) = self.workspace().prepare(&slot, &paths).unwrap();
+        let (workspace, gc_guard) = self.prepare(&paths, |copy| {
+            fs::write(copy.join("a"), "new").unwrap();
+            fs::remove_file(copy.join("b")).unwrap();
+            fs::write(copy.join("c"), [0xff, 0x00]).unwrap();
+        });
         let merge = owner.submit_merge(submission(paths), workspace).unwrap();
         drop(gc_guard);
-        let path = slot.path.clone();
-        drop(slot);
-        // Recovery must work even when the original slot is gone.
-        fs::remove_dir_all(path).unwrap();
         merge
     }
 
@@ -155,10 +171,12 @@ fn runner_policy_rejection_pauses_with_the_guard_reason_and_no_manifest() {
         let (test, owner) = Fixture::new();
         let command = submission(vec!["outside".into()]);
         let result = if isolated {
-            let pool = SlotPool::new(test.forge.data_dir.join("slots"), 1);
-            let slot = pool.acquire(&test.root).unwrap();
-            fs::write(slot.path.join("outside"), "denied").unwrap();
-            submit_slot(&test.forge, &owner, slot, command)
+            let (workspace, gc_guard) = test.prepare(&["outside".into()], |copy| {
+                fs::write(copy.join("outside"), "denied").unwrap();
+            });
+            let result = owner.submit_merge(command, workspace);
+            drop(gc_guard);
+            result.map(|_| owner.state(&test.id).unwrap())
         } else {
             owner.execute(&test.id, command, "runner", None)
         };

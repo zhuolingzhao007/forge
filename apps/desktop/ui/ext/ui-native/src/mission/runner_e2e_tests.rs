@@ -96,7 +96,7 @@ rl.on('line', (line) => {
           } catch (err) {
             notify('agent.failed', { sessionId: p.sessionId, invocationId: p.invocationId, error: String(err) });
           }
-        }, 40);
+        }, rule.delayMs || 40);
         return;
       }
       case 'session.steer':
@@ -125,6 +125,12 @@ fn write_cargo_project(dir: &Path, pkg: &str) {
     )
     .unwrap();
     std::fs::write(dir.join("src/lib.rs"), "pub fn add(a: i32, b: i32) -> i32 { a + b }\n").unwrap();
+}
+
+/// A LayerFS daemon never exits once its root is deleted, so end it first.
+fn remove_test_dir(base: &Path) {
+    let _ = std::process::Command::new("pkill").arg("-f").arg(base.join("data/layerfs/root")).status();
+    let _ = std::fs::remove_dir_all(base);
 }
 
 fn write_scenario(path: &Path, rules: Value) {
@@ -577,7 +583,14 @@ fn fake_pi_mission_verification_and_review_gates_end_to_end() {
         assert_eq!(paused5.tasks.iter().find(|t| t.id == "T1").map(|t| t.status.as_str()), Some("failed"));
         assert!(paused5.attempts.len() >= 3, "expected 3 automatic attempts before pause");
         // Confirm failed task cannot merge broken code into delivery.
-        assert!(!std::fs::read_to_string(ws5.join("src/lib.rs")).unwrap().contains("a + b"), "broken code must not be merged");
+        // Without LayerFS the attempt writes the project directory itself.
+        if forge_workspace::find_layerfs().is_some() {
+            assert_eq!(
+                std::fs::read_to_string(ws5.join("src/lib.rs")).unwrap(),
+                "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+                "failed attempts must leave the user's tree untouched"
+            );
+        }
 
         // User sends adjustment instruction on paused mission -> requeues failed task -> fixed & completes.
         super::api::dispatch(&forge, "/mission/message", &json!({"id": m5, "text": "请按 FIX_AFTER_PAUSE 修复类型错误"})).unwrap();
@@ -591,7 +604,7 @@ fn fake_pi_mission_verification_and_review_gates_end_to_end() {
 
     });
 
-    let _ = std::fs::remove_dir_all(&base);
+    remove_test_dir(&base);
 }
 
 #[test]
@@ -705,15 +718,19 @@ fn fake_pi_redteam_breach_pauses_and_followup_drives_delta_repair_to_completion(
         assert!(std::fs::read_to_string(ws.join("src/lib.rs")).unwrap().contains("let lower = s.to_lowercase()"));
         assert!(final_st.tasks.iter().any(|t| t.id == "T2" && t.status == "merged"), "delta task T2 must merge: {:?}", final_st.tasks.iter().map(|t| (&t.id, &t.status)).collect::<Vec<_>>());
     });
-    let _ = std::fs::remove_dir_all(&base);
+    remove_test_dir(&base);
 }
 
 #[test]
-fn parallel_workers_isolated_in_slots_prevent_cross_worker_verify_contamination() {
+fn parallel_workers_are_isolated_from_each_others_verification() {
+    if forge_workspace::find_layerfs().is_none() {
+        eprintln!("skipping: layerfs is not installed");
+        return;
+    }
     let _serial = E2E_LOCK.lock().unwrap();
     let id = UNIQUE.fetch_add(1, Ordering::SeqCst);
     let stamp = crate::now_ms();
-    let base = std::env::temp_dir().join(format!("forge-mission-slot-iso-{stamp}-{id}"));
+    let base = std::env::temp_dir().join(format!("forge-mission-iso-{stamp}-{id}"));
     let data_dir = base.join("data");
     let rt_dir = base.join("fake-runtime");
     std::fs::create_dir_all(rt_dir.join("dist")).unwrap();
@@ -753,7 +770,7 @@ fn parallel_workers_isolated_in_slots_prevent_cross_worker_verify_contamination(
         let forge = Arc::new(Forge::open(&data_dir).unwrap());
         let p = forge.projects.open_project(&ws).unwrap();
         // T1 writes invalid syntax on attempt 1 (and fixes on retry); T2 writes valid code immediately.
-        // Without slot isolation, T1's broken src/a.rs would fail T2's cargo check!
+        // Without isolation, T1's broken src/a.rs would fail T2's cargo check!
         write_scenario(
             &scenario_path,
             json!([
@@ -804,7 +821,7 @@ fn parallel_workers_isolated_in_slots_prevent_cross_worker_verify_contamination(
         .unwrap();
         svc.execute(&m, Command::AddTasks { plan_version: 1, tasks: vec![t1, t2] }, "test", None).unwrap();
         start_and_schedule(&forge, &m);
-        let done = wait_for(&forge, &m, Duration::from_secs(90), "parallel slot mission completed", |st| st.status == "completed");
+        let done = wait_for(&forge, &m, Duration::from_secs(90), "parallel mission completed", |st| st.status == "completed");
         assert_eq!(done.status, "completed");
         assert!(std::fs::read_to_string(ws.join("src/a.rs")).unwrap().contains("10"));
         assert!(std::fs::read_to_string(ws.join("src/b.rs")).unwrap().contains("20"));
@@ -813,5 +830,79 @@ fn parallel_workers_isolated_in_slots_prevent_cross_worker_verify_contamination(
         assert_eq!(unchanged["changed"], json!(false));
         assert_eq!(unchanged["lastSeq"], json!(done.last_seq));
     });
-    let _ = std::fs::remove_dir_all(&base);
+    remove_test_dir(&base);
+}
+
+#[test]
+fn changes_that_only_break_together_are_rejected_before_reaching_the_user_tree() {
+    if forge_workspace::find_layerfs().is_none() {
+        eprintln!("layerfs not installed; skipping combined verification e2e");
+        return;
+    }
+    let _serial = E2E_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let id = UNIQUE.fetch_add(1, Ordering::SeqCst);
+    let base = std::env::temp_dir().join(format!("forge-mission-combined-{}-{id}", crate::now_ms()));
+    let data_dir = base.join("data");
+    let rt_dir = base.join("fake-runtime");
+    std::fs::create_dir_all(rt_dir.join("dist")).unwrap();
+    std::fs::create_dir_all(&data_dir).unwrap();
+    std::fs::write(rt_dir.join("dist/main.js"), FAKE_PI_JS).unwrap();
+    std::fs::write(
+        data_dir.join("ui-settings.json"),
+        json!({"model": "fake/model", "thinkingLevel": "low", "sandboxTier": "workspace", "contextMode": false, "missionConfirmMode": "auto", "onboardingDone": true}).to_string(),
+    )
+    .unwrap();
+    let ws = base.join("ws");
+    std::fs::create_dir_all(ws.join("src")).unwrap();
+    std::fs::write(ws.join("Cargo.toml"), "[package]\nname = \"combined_fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    std::fs::write(ws.join("Cargo.lock"), "version = 4\n\n[[package]]\nname = \"combined_fixture\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(ws.join("src/lib.rs"), "pub mod user;\npub fn add(a: i32, b: i32) -> i32 { a + b }\n").unwrap();
+    std::fs::write(ws.join("src/user.rs"), "\n").unwrap();
+
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(4).build().unwrap();
+    rt.block_on(async {
+        let _runtime_cleanup = crate::install_test_runtime(&data_dir, &rt_dir).await.expect("install fake Pi test runtime");
+        let forge = Arc::new(Forge::open(&data_dir).unwrap());
+        let p = forge.projects.open_project(&ws).unwrap();
+        // T1 renames `add`; T2 adds a caller of `add`. Each compiles alone, not together.
+        write_scenario(
+            &rt_dir.join("scenario.json"),
+            json!([
+                {
+                    "contains": "[Previous attempts failed",
+                    "writes": [{"path": "src/user.rs", "content": "pub fn two() -> i32 { crate::sum(1, 1) }\n"}],
+                    "text": "called the renamed function"
+                },
+                {
+                    "contains": "Execute task T1",
+                    "writes": [{"path": "src/lib.rs", "content": "pub mod user;\npub fn sum(a: i32, b: i32) -> i32 { a + b }\n"}],
+                    "text": "renamed add to sum"
+                },
+                {
+                    "contains": "Execute task T2",
+                    "delayMs": 8000,
+                    "writes": [{"path": "src/user.rs", "content": "pub fn two() -> i32 { crate::add(1, 1) }\n"}],
+                    "text": "added a caller"
+                }
+            ]),
+        );
+        let svc = MissionService::new(&forge);
+        let m = svc
+            .create(p.id.as_str().into(), "".into(), "重命名与新增调用并行".into(), Some("quick".into()), Some(3), json!({"confirmMode": "auto", "maxAgents": 2}), json!({}), "test", None)
+            .unwrap()
+            .id;
+        let card = |id: &str, objective: &str, file: &str| -> super::events::TaskCard {
+            serde_json::from_value(json!({"id": id, "objective": objective, "dependsOn": [], "writeScope": [file], "risk": "low", "verifyLevel": 1})).unwrap()
+        };
+        let tasks = vec![card("T1", "将 add 重命名为 sum", "src/lib.rs"), card("T2", "在 user.rs 调用加法", "src/user.rs")];
+        svc.execute(&m, Command::AddTasks { plan_version: 1, tasks }, "test", None).unwrap();
+        start_and_schedule(&forge, &m);
+        let done = wait_for(&forge, &m, Duration::from_secs(90), "combined verification mission completed", |st| st.status == "completed");
+        let trace = trace_texts(&forge, &m);
+        assert!(trace.contains("正在验证合并后的结果"), "second result must be verified on the combined tree: {trace}");
+        assert!(done.attempts.iter().filter(|a| a.task_id.as_deref() == Some("T2")).count() >= 2, "the combined failure must send T2 back");
+        assert_eq!(std::fs::read_to_string(ws.join("src/user.rs")).unwrap(), "pub fn two() -> i32 { crate::sum(1, 1) }\n");
+        assert!(std::fs::read_to_string(ws.join("src/lib.rs")).unwrap().contains("fn sum"));
+    });
+    remove_test_dir(&base);
 }

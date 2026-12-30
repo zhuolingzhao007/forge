@@ -1,14 +1,16 @@
 use forge_domain::ForgeError;
 pub mod changeset;
+pub mod layerfs;
 pub mod materialize;
-pub mod slot_pool;
+pub mod merge;
 pub mod virtual_ws;
 pub use changeset::*;
+pub use layerfs::*;
 pub use materialize::*;
-pub use slot_pool::*;
-pub use virtual_ws::*;
+pub use merge::*;
 use std::path::Path;
 use tokio::process::Command;
+pub use virtual_ws::*;
 
 pub struct WorkspaceManager;
 
@@ -23,7 +25,9 @@ impl WorkspaceManager {
         if !output.status.success() {
             return Ok(None);
         }
-        Ok(Some(String::from_utf8_lossy(&output.stdout).trim().to_string()))
+        Ok(Some(
+            String::from_utf8_lossy(&output.stdout).trim().to_string(),
+        ))
     }
 
     pub async fn is_git_repo(project_root: &Path) -> bool {

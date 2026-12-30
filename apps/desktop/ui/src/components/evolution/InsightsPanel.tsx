@@ -1,3 +1,5 @@
+import { EntryView, SwitchView } from "../../ui/MotionView";
+import { CARD_IN, DETAIL_IN } from "../../ui/motion";
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { StoreCore } from "../../state/core";
@@ -21,7 +23,7 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
   const pendingCount = () => rows().filter((row) => !appliedId(row.index)).length;
 
   return (
-    <View
+    <SwitchView identity={s.evolutionInsightsBusy() ? "loading" : result() ? String(result()!.generatedAt) : "empty"} preset={DETAIL_IN}
       class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3"
       testID="evolution-insights"
     >
@@ -121,8 +123,8 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
             </Text>
           </If>
           <Each of={rows()} key={(row) => String(row.index)}>
-            {(row) => (
-              <View
+            {(row, index) => (
+              <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25}
                 class="flex-col gap-1.5 rounded-[8px] border border-border bg-background px-2.5 py-2"
                 testID={"insight-card-" + row().index}
               >
@@ -196,11 +198,11 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
                     </Text>
                   </If>
                 </View>
-              </View>
+              </EntryView>
             )}
           </Each>
         </View>
       </If>
-    </View>
+    </SwitchView>
   );
 }

@@ -1,5 +1,5 @@
 import { Scroll, signal, Text, View } from "nsh";
-import { Popover } from "nsh/base";
+import { Popover } from "../../ui/overlays";
 import { Icon } from "ui-native";
 import { VERIFY_LEVELS } from "../../lib/options";
 import {
@@ -12,6 +12,8 @@ import {
   VERIFY_RULES_NOTE,
 } from "../../lib/teamConcepts";
 import { Btn, Chip } from "../../ui/primitives";
+import { SwitchView } from "../../ui/MotionView";
+import { CONTROL_MOTION_CLASS } from "../../ui/motion";
 
 export type TeamConceptTab = "pipeline" | "confirm" | "verify";
 
@@ -40,7 +42,7 @@ export function TeamConceptsPopover(props: {
       popupStyle={{ boxShadow: "0 12px 32px rgba(16,24,40,0.14)" }}
       trigger={
         <View
-          class="flex-row items-center gap-1.5 h-[28px] rounded-[8px] px-2.5 border border-border bg-surface hover:bg-surface-2 transition duration-150"
+          class={"flex-row items-center gap-1.5 h-[28px] rounded-[8px] px-2.5 border border-border bg-surface hover:bg-surface-2 " + CONTROL_MOTION_CLASS}
           role="button"
           accessibilityLabel="团队模式概念说明"
           testID={props.triggerTestID || "team-concepts-trigger"}
@@ -88,7 +90,7 @@ export function TeamConceptsPopover(props: {
           </View>
 
           <Scroll style={{ maxHeight: 396 }} fadingEdgeLength={{ end: 10 }} testID="team-concepts-scroll">
-            <View class="flex-col pb-1" style={{ minWidth: 0 }}>
+            <SwitchView identity={tab()} class="flex-col pb-1" style={{ minWidth: 0 }} testID="team-concepts-content">
               <If when={tab() === "pipeline"}>
                 <View class="flex-col">
                   <Each of={PIPELINE_GUIDE} key={(p) => p.id}>
@@ -179,7 +181,7 @@ export function TeamConceptsPopover(props: {
                   <Text class="text-[10.5px] text-faint mt-1" style={{ lineHeight: 16 }}>{VERIFY_RULES_NOTE}</Text>
                 </View>
               </If>
-            </View>
+            </SwitchView>
           </Scroll>
         </View>
       </View>

@@ -257,7 +257,6 @@ const TOOL_SCHEMAS: Record<string, { description: string; parameters: TSchema }>
           skills: Type.Array(Type.String()),
           kind: Type.Optional(Type.String({ description: "explore|analyze|specify|design|implement|test|verify|review|integrate|audit" })),
           resources: Type.Optional(Type.Array(Type.String({ description: "Exclusive resource keys, e.g. heavy_build, light_tests, llm_sessions, worktrees, integration_tests" }))),
-          isolation: Type.Optional(Type.String({ description: "layerfs|shared; default layerfs runs each task in its own LayerFS branch workspace (legacy worktree maps to layerfs; use shared only for tiny read-only tasks)" })),
           writeScope: Type.Array(Type.String()),
           acceptanceIds: Type.Array(Type.String()),
         }),

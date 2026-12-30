@@ -19,7 +19,7 @@ describe("team concept guides match kernel semantics", () => {
     expect(pipelineGuide("quick").flow).toBe("计划 → 执行 → 交付");
     expect(pipelineGuide("standard").flow).toBe("计划 → 执行 → 验证 → 交付");
     expect(pipelineGuide("full").flow).toBe("需求 → 计划 → 执行 → 验证 → 交付 → 复盘");
-    expect(pipelineGuide("bugfix").flow).toBe("复现 → 执行 → 验证");
+    expect(pipelineGuide("bugfix").flow).toBe("复现 → 计划 → 执行 → 验证");
     expect(pipelineGuide("refactor").flow).toBe("基线 → 计划 → 执行 → 验证");
     expect(PIPELINE_GUIDE.every((p) => p.summary.length > 0 && p.bestFor.length > 0)).toBe(true);
     expect(pipelineGuide("unknown").id).toBe("standard");

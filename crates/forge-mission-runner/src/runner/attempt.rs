@@ -13,9 +13,7 @@ use super::warm::{park_warm_session, pop_warm_session};
 use super::Execution;
 use crate::context::{build_worker_system_prompt, mission_context, task_context_items};
 use crate::isolation::TaskWorkspace;
-use crate::runtime::{
-    record_usage_span, run_prompt_turn_with_failover, LoopControl, SessionSpec,
-};
+use crate::runtime::{record_usage_span, run_prompt_turn_with_failover, LoopControl, SessionSpec};
 use crate::verification;
 use crate::{event_field, summarize_tool_detail};
 
@@ -29,7 +27,9 @@ struct MissionWriteGuard {
 
 impl WriteGuard for MissionWriteGuard {
     fn check_write(&self, _tool: &str, _path: &str) -> Result<(), String> {
-        self.projects.project_for_workspace(&self.project_id).map_err(|e| e.to_string())?;
+        self.projects
+            .project_for_workspace(&self.project_id)
+            .map_err(|e| e.to_string())?;
         self.service
             .upgrade()
             .ok_or("mission execution ended")?
@@ -73,7 +73,10 @@ impl Execution {
             None,
         )?;
 
-        let project = forge.projects.project_for_workspace(&state.project_id).map_err(|e| e.to_string())?;
+        let project = forge
+            .projects
+            .project_for_workspace(&state.project_id)
+            .map_err(|e| e.to_string())?;
         let project_root = PathBuf::from(&project.root);
 
         // Fast path: deterministic verify-only tasks (`kind == "verify"` + `verify:L1..L5` skill)
@@ -85,7 +88,10 @@ impl Execution {
                 &attempt_id,
                 "status",
                 None,
-                &format!("执行确定性 L{det_level} 验证任务（无需模型）：{}", task.card.objective),
+                &format!(
+                    "执行确定性 L{det_level} 验证任务（无需模型）：{}",
+                    task.card.objective
+                ),
             );
             svc.check_attempt(&mission_id, &attempt_id)?;
             let vout = verification::verify_changes(
@@ -96,7 +102,14 @@ impl Execution {
                 &[],
             )
             .await?;
-            self.hooks.on_trace(&forge, &mission_id, &attempt_id, "status", None, &vout.summary);
+            self.hooks.on_trace(
+                &forge,
+                &mission_id,
+                &attempt_id,
+                "status",
+                None,
+                &vout.summary,
+            );
             let _ = svc.execute(
                 &mission_id,
                 Command::RecordAttemptVerification {
@@ -143,17 +156,12 @@ impl Execution {
 
         let profile = self.hooks.resolve_execution(&forge, &state, Some(&task));
         let verification_only = forge_mission::guard::is_verification_only(&task.card);
-        let parallel_attempts = state
-            .attempts
-            .iter()
-            .filter(|a| matches!(a.status.as_str(), "queued" | "running"))
-            .count();
-        let needs_isolation = !verification_only && parallel_attempts > 1;
+        // With LayerFS every write is isolated: chat, other missions and later tasks share the tree.
         let acquire = TaskWorkspace::acquire_async(
             profile.isolation,
             &forge.data_dir,
             &project_root,
-            needs_isolation,
+            !verification_only,
         );
         tokio::pin!(acquire);
         let task_ws = loop {
@@ -168,14 +176,19 @@ impl Execution {
         let workspace = task_ws.path().to_path_buf();
         let workspace_id = match &task_ws {
             TaskWorkspace::Direct(_) => state.project_id.clone(),
-            TaskWorkspace::Slot(slot) => format!("{}:slot-{}:{mission_id}:{attempt_id}:{}",
-                project.id, slot.index(), forge_domain::LeaseId::new()),
+            TaskWorkspace::LayerFs(work) => format!(
+                "{}:layer-{}:{mission_id}:{attempt_id}:{}",
+                project.id,
+                work.slot(),
+                forge_domain::LeaseId::new()
+            ),
         };
         let graph = if task_ws.is_isolated() {
             forge.slot_graph(&project, &workspace, &workspace_id)
         } else {
             forge.workspace_graph(&project)
-        }.map_err(|e| e.to_string())?;
+        }
+        .map_err(|e| e.to_string())?;
 
         self.hooks.on_trace(
             &forge,
@@ -185,6 +198,16 @@ impl Execution {
             None,
             &format!("开始执行任务：{}", task.card.objective),
         );
+        if !verification_only && !task_ws.is_isolated() {
+            self.hooks.on_trace(
+                &forge,
+                &mission_id,
+                &attempt_id,
+                "status",
+                None,
+                "本次直接在项目目录执行，没有隔离（未安装 layerfs，或任务指定了 shared）",
+            );
+        }
 
         let model_key = profile
             .model
@@ -197,8 +220,8 @@ impl Execution {
             None
         };
         let reusing_warm = warm_session_id.is_some();
-        let session_id = warm_session_id
-            .unwrap_or_else(|| format!("mission-{}-{}", mission_id, attempt_id));
+        let session_id =
+            warm_session_id.unwrap_or_else(|| format!("mission-{}-{}", mission_id, attempt_id));
 
         let write_policy = self
             .hooks
@@ -508,15 +531,30 @@ impl Execution {
                     return Err(err);
                 }
             };
+            // LayerFS knows every changed file; write-tool events miss what commands did.
+            let task_ws = match task_ws {
+                TaskWorkspace::LayerFs(mut work) => {
+                    let written = std::mem::take(&mut changed);
+                    let (work, files) = tokio::task::spawn_blocking(move || {
+                        let files = work.changes(&written);
+                        (work, files)
+                    })
+                    .await
+                    .map_err(|e| e.to_string())?;
+                    changed = files.map_err(|e| e.to_string())?;
+                    TaskWorkspace::LayerFs(work)
+                }
+                other => other,
+            };
             if changed.is_empty() && !verification_only {
                 return Err("worker produced no file changes".into());
             }
 
+            let effective_level = forge
+                .evolution()
+                .workflow_policy_for_project(Some(state.project_id.as_str()))
+                .effective_verify_level(task.card.verify_level);
             if auto_verify && (!changed.is_empty() || verification_only) {
-                let effective_level = forge
-                    .evolution()
-                    .workflow_policy_for_project(Some(state.project_id.as_str()))
-                    .effective_verify_level(task.card.verify_level);
                 let lvl = verification::clamp_level(effective_level);
                 self.hooks.on_trace(
                     &forge,
@@ -614,7 +652,11 @@ impl Execution {
                                     &attempt_id,
                                     "status",
                                     None,
-                                    "验证未通过，已退回任务并携带错误诊断自动重试（复用暖会话）",
+                                    if keep_session_parked {
+                                        "验证未通过，已退回任务并携带错误诊断自动重试（复用暖会话）"
+                                    } else {
+                                        "验证未通过，已退回任务并携带错误诊断自动重试"
+                                    },
                                 );
                             }
                             return Ok(());
@@ -688,11 +730,54 @@ impl Execution {
                 cost_usd: run.usage.cost_usd,
             };
             let accepted_state = match task_ws {
-                TaskWorkspace::Slot(slot) => {
+                TaskWorkspace::LayerFs(work) => {
+                    let integration = tokio::task::spawn_blocking(move || work.integrate())
+                        .await
+                        .map_err(|e| e.to_string())?
+                        .map_err(|e| e.to_string())?;
+                    // Work landed since this attempt forked, so the combined tree is unverified.
+                    if integration.rebased && auto_verify {
+                        svc.check_attempt(&mission_id, &attempt_id)?;
+                        self.hooks.on_trace(
+                            &forge,
+                            &mission_id,
+                            &attempt_id,
+                            "status",
+                            None,
+                            "其他改动已先落盘，正在验证合并后的结果…",
+                        );
+                        let combined = forge
+                            .slot_graph(&project, &integration.path, &format!("{}:merged:{}", project.id, forge_domain::LeaseId::new()))
+                            .map_err(|e| e.to_string())?;
+                        let files: Vec<String> =
+                            integration.files.iter().map(|(path, _)| path.clone()).collect();
+                        let vout = verification::verify_with_graph(
+                            &forge,
+                            &integration.path,
+                            project.id.as_str(),
+                            effective_level,
+                            &files,
+                            combined,
+                        )
+                        .await?;
+                        self.hooks.on_trace(&forge, &mission_id, &attempt_id, "status", None, &vout.summary);
+                        svc.execute(
+                            &mission_id,
+                            Command::RecordAttemptVerification {
+                                attempt_id: attempt_id.clone(),
+                                verification: vout.record,
+                            },
+                            "runner",
+                            None,
+                        )?;
+                        if vout.ran_checks && !vout.passed {
+                            return Err(format!("合并并行改动后验证失败：{}", vout.failure_reason));
+                        }
+                    }
                     let forge = forge.clone();
                     let service = svc.clone();
                     tokio::task::spawn_blocking(move || {
-                        super::merge::submit_slot(&forge, &service, slot, submit)
+                        super::merge::submit_integration(&forge, &service, integration, submit)
                     })
                     .await
                     .map_err(|e| e.to_string())??
@@ -793,6 +878,9 @@ pub(super) fn upstream_handoffs(state: &MissionState, depends_on: &[String]) -> 
     if lines.is_empty() {
         String::new()
     } else {
-        format!("\n\n[Completed upstream dependencies]\n{}", lines.join("\n"))
+        format!(
+            "\n\n[Completed upstream dependencies]\n{}",
+            lines.join("\n")
+        )
     }
 }

@@ -1,3 +1,6 @@
+import { Disclosure } from "../../ui/Disclosure";
+import { SwitchView } from "../../ui/MotionView";
+import { DETAIL_IN } from "../../ui/motion";
 import { signal, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
@@ -17,7 +20,7 @@ export function PlaybookCard(props: { state: AppState }) {
   const s = props.state;
   const playbook = () => s.memoryPlaybook();
   return (
-    <View class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3" testID="memory-playbook-card">
+    <SwitchView identity={playbook()?.revision ?? "empty"} preset={DETAIL_IN} class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3" testID="memory-playbook-card">
       <View class="flex-row items-center gap-2">
         <View class="text-accent"><Icon name="sparkles" size={14} /></View>
         <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>记忆手册 (Playbook)</Text>
@@ -55,7 +58,7 @@ export function PlaybookCard(props: { state: AppState }) {
           </View>
         </View>
       </If>
-    </View>
+    </SwitchView>
   );
 }
 
@@ -66,7 +69,7 @@ export function ManifestCard(props: { state: AppState }) {
   const items = () => (manifest() && manifest()!.items ? manifest()!.items! : []);
   const dropped = () => (manifest() && manifest()!.dropped ? manifest()!.dropped! : []);
   return (
-    <View class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3" testID="memory-manifest-card">
+    <SwitchView identity={manifest()?.runId ?? "empty"} preset={DETAIL_IN} class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3" testID="memory-manifest-card">
       <View class="flex-row items-center gap-2">
         <View class="text-accent"><Icon name="cpu" size={14} /></View>
         <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>最近一次上下文注入</Text>
@@ -117,7 +120,7 @@ export function ManifestCard(props: { state: AppState }) {
           </If>
         </View>
       </If>
-    </View>
+    </SwitchView>
   );
 }
 
@@ -168,13 +171,11 @@ export function InstructionsCard(props: { state: AppState }) {
                 read_file 或 @.agent/memory.md 读取。
               </Text>
             </If>
-            <If when={expanded() === file().name}>
-              <View class="rounded-[6px] border border-border bg-surface px-2 py-1.5">
+            <Disclosure open={expanded() === file().name} content={<View class="rounded-[6px] border border-border bg-surface px-2 py-1.5">
                 <Text class="font-mono text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>
                   {file().injectedContent}
                 </Text>
-              </View>
-            </If>
+              </View>} />
           </View>
         )}
       </Each>
@@ -200,7 +201,7 @@ export function KnowledgeCard(props: {
   const s = props.state;
   const item = () => props.item();
   return (
-    <View
+    <SwitchView identity={item().enabled} preset={DETAIL_IN}
       class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3.5 py-3"
       testID={"knowledge-card-" + item().id}
     >
@@ -236,7 +237,7 @@ export function KnowledgeCard(props: {
           <Text class="text-[11.5px] text-danger">删除</Text>
         </Btn>
       </View>
-    </View>
+    </SwitchView>
   );
 }
 
@@ -262,7 +263,7 @@ export function ExperienceCard(props: { state: AppState; item: () => ExperienceI
   const enabled = () =>
     exp().policy === "pinned" || (exp().policy !== "muted" && isEnabledExperience(exp().status));
   return (
-    <View
+    <SwitchView identity={exp().status + ":" + exp().policy} preset={DETAIL_IN}
       class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3.5 py-3"
       testID={"experience-card-" + exp().id}
     >
@@ -304,6 +305,6 @@ export function ExperienceCard(props: { state: AppState; item: () => ExperienceI
           <Text class="text-[11.5px]">沉淀为知识</Text>
         </Btn>
       </View>
-    </View>
+    </SwitchView>
   );
 }

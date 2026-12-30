@@ -5,6 +5,9 @@ import { diffStats } from "../lib/tools";
 import type { ChangeItem, RunHunkState, RunStep, VerificationItem } from "../types";
 import { formatDuration, outcomeLabel } from "./format";
 import { Btn, Chip } from "./primitives";
+import { Disclosure } from "./Disclosure";
+import { AnimatedIcon, SwitchView } from "./MotionView";
+import { COLOR_MOTION_CLASS } from "./motion";
 
 /** Per-file change summary; every file can be opened to its complete diff. */
 export function DiffCard(props: {
@@ -92,12 +95,12 @@ export function DiffCard(props: {
           <Text class="font-mono text-[11.5px] text-danger">−{totals().del}</Text>
         </If>
         <Text class="text-[11.5px] text-muted-foreground">{open() ? "收起" : "展开"}</Text>
-        <View class="text-muted-foreground">
-          <Icon name={open() ? "chevron-up" : "chevron-down"} size={14} />
+        <View class={"text-muted-foreground transition-transform duration-200 ease-out motion-reduce:transition-none"} style={{ transform: [{ rotate: open() ? 180 : 0 }] }}>
+          <Icon name="chevron-down" size={14} />
         </View>
       </View>
 
-      <If when={open()}>
+      <Disclosure open={open()}>
         <View class="flex-col border-t border-border">
           <If when={!!props.onUndo || !!props.onLoadSteps}>
             <View class="flex-row items-center gap-2 border-b border-border bg-surface-2 px-3 py-1.5">
@@ -118,7 +121,7 @@ export function DiffCard(props: {
               </If>
             </View>
           </If>
-          <If when={historyOpen()}>
+          <Disclosure open={historyOpen()}>
             <View class="flex-col gap-1 border-b border-border bg-surface px-3 py-2">
               <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>
                 回滚会恢复所选步骤之后修改过的文件；更晚的编辑记录会被丢弃，无法再向前恢复。
@@ -160,7 +163,7 @@ export function DiffCard(props: {
                 </If>
               </If>
             </View>
-          </If>
+          </Disclosure>
           <Each of={props.changes()} key={(change) => change.path}>
             {(change) => {
               const c = () => change();
@@ -197,12 +200,12 @@ export function DiffCard(props: {
                     <Text class="font-mono text-[11px] text-danger" style={{ flexShrink: 0 }}>
                       −{stats().del}
                     </Text>
-                    <View class="text-faint" style={{ flexShrink: 0 }}>
-                      <Icon name={isFileOpen(c().path) ? "chevron-down" : "chevron-right"} size={12} />
+                    <View class="text-faint transition-transform duration-200 ease-out motion-reduce:transition-none" style={{ flexShrink: 0, transform: [{ rotate: isFileOpen(c().path) ? 90 : 0 }] }}>
+                      <Icon name="chevron-right" size={12} />
                     </View>
                   </View>
 
-                  <If when={isFileOpen(c().path)}>
+                  <Disclosure open={isFileOpen(c().path)}>
                     <View class="border-t border-border bg-surface-2 px-3 py-2">
                       <If when={!!props.onUndoFile}>
                         <View class="flex-row items-center justify-end pb-1.5">
@@ -291,13 +294,13 @@ export function DiffCard(props: {
                         </If>
                       </If>
                     </View>
-                  </If>
+                  </Disclosure>
                 </View>
               );
             }}
           </Each>
         </View>
-      </If>
+      </Disclosure>
     </View>
   );
 }
@@ -323,9 +326,7 @@ export function VerificationCard(props: { item: () => VerificationItem }) {
   return (
     <View class="flex-col my-2.5 rounded-[10px] border border-border bg-surface overflow-hidden">
       <View class="flex-row items-center gap-2 border-b border-border px-3 py-[9px]">
-        <View class={colorCls()}>
-          <Icon name={icon()} size={14} />
-        </View>
+        <AnimatedIcon class={colorCls() + " " + COLOR_MOTION_CLASS} identity={props.item().outcome} name={icon()} size={14} />
         <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>
           {props.item().level || "L2"} 验证{outcomeLabel(props.item().outcome)}
         </Text>
@@ -341,12 +342,14 @@ export function VerificationCard(props: { item: () => VerificationItem }) {
               <Text class="text-[12px] text-muted-foreground flex-1 truncate">
                 {check().kind} · {check().check_id}
               </Text>
-              <Text
-                class={"text-[12px] " + (check().outcome === "passed" ? "text-success" : check().outcome === "failed" ? "text-danger" : "text-warning")}
-                style={{ fontWeight: 550 }}
-              >
-                {outcomeLabel(check().outcome)} · {formatDuration(check().duration_ms)}
-              </Text>
+              <SwitchView identity={check().outcome}>
+                <Text
+                  class={"text-[12px] " + (check().outcome === "passed" ? "text-success" : check().outcome === "failed" ? "text-danger" : "text-warning")}
+                  style={{ fontWeight: 550 }}
+                >
+                  {outcomeLabel(check().outcome)} · {formatDuration(check().duration_ms)}
+                </Text>
+              </SwitchView>
             </View>
           )}
         </Each>

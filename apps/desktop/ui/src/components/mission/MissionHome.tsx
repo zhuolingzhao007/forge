@@ -1,4 +1,4 @@
-import { Text, View, signal } from "nsh";
+import { computed, Text, View, signal } from "nsh";
 import type { InputRef } from "nsh";
 import {
   Badge,
@@ -10,12 +10,15 @@ import {
   ItemMedia,
   ItemTitle,
   Separator,
-} from "nsh-shadcn";
+} from "../../ui/shadcn";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
-import { pipelineLabel, relativeTime, statusLabel } from "../../ui/format";
+import { missionStatusLabel, pipelineLabel, relativeTime } from "../../ui/format";
 import { autonomyShortLabel, pipelineGuide } from "../../lib/teamConcepts";
 import { Composer } from "../Composer";
+import { EntryView, SwitchView } from "../../ui/MotionView";
+import { CARD_IN } from "../../ui/motion";
+import { createEntryTracker } from "../../ui/motionEntry";
 
 export function MissionHome(props: { s: AppState }) {
   const s = props.s;
@@ -23,6 +26,11 @@ export function MissionHome(props: { s: AppState }) {
   const inputRef = signal<InputRef | undefined>(undefined);
   const pipeline = signal("quick");
   const list = () => s.missions();
+  const track = createEntryTracker(s.settings().projectId || "", list().map((mission) => mission.id), true);
+  const entries = computed(() => {
+    const missions = list();
+    return { missions, added: track(s.settings().projectId || "", missions.map((mission) => mission.id)) };
+  });
 
   const supervisionLabel = () => {
     switch (s.missionConfirmMode()) {
@@ -73,7 +81,7 @@ export function MissionHome(props: { s: AppState }) {
               多成员并行拆分与隔离执行；明确的小任务自动走单任务快路径，无需等待计划审批。
             </Text>
           </View>
-          <Badge variant="secondary" label={`${list().length} 个任务`} class="rounded-[6px]" />
+          <SwitchView identity={list().length}><Badge variant="secondary" label={`${list().length} 个任务`} class="rounded-[6px]" /></SwitchView>
         </View>
 
         <View class="flex-row items-center gap-2">
@@ -95,9 +103,11 @@ export function MissionHome(props: { s: AppState }) {
             onPress={cycleSupervision}
             class="rounded-[7px] bg-surface text-[12px]"
           />
+          <SwitchView identity={pipeline()} class="flex-1">
           <Text testID="mission-pipeline-guide" class="text-[11.5px] text-muted-foreground ml-1">
             {pipelineGuide(pipeline()).summary}
           </Text>
+          </SwitchView>
         </View>
       </View>
 
@@ -116,17 +126,22 @@ export function MissionHome(props: { s: AppState }) {
           </Card>
         </If>
         <View class="flex-col gap-2">
-          <Each of={list()} key={(m) => m.id}>
-            {(m) => {
+          <Each of={entries().missions} key={(m) => m.id}>
+            {(m, index) => {
               const dot = () =>
                 m().status === "completed"
                   ? "#16a34a"
                   : m().status === "failed" || m().status === "cancelled"
                   ? "#e11d48"
+                  : m().attention === "failure"
+                  ? "#e11d48"
+                  : m().attention === "approval"
+                  ? "#d97706"
                   : m().status === "running"
                   ? "#4f46e5"
                   : "#a1a1aa";
               return (
+                <EntryView enabled={entries().added.has(m().id)} preset={CARD_IN} delay={index() * 30}>
                 <View
                   testID={"mission-open-" + m().id}
                   role="button"
@@ -144,20 +159,23 @@ export function MissionHome(props: { s: AppState }) {
                     </ItemContent>
                     <View class="flex-row items-center gap-2" style={{ flexShrink: 0 }}>
                       <Badge variant="outline" label={pipelineLabel(m().pipeline)} />
+                      <SwitchView identity={missionStatusLabel(m())} testID={"mission-card-phase-" + m().id}>
                       <Badge
                         variant={
                           m().status === "completed"
                             ? "secondary"
-                            : m().status === "failed"
+                            : m().status === "failed" || m().attention === "failure"
                             ? "destructive"
                             : "default"
                         }
-                        label={statusLabel(m().status)}
+                        label={missionStatusLabel(m())}
                       />
+                      </SwitchView>
                       <Text class="text-[11px] text-faint ml-1 whitespace-nowrap">{`${autonomyShortLabel(m().autonomy)} · ${relativeTime(m().updatedAt)}`}</Text>
                     </View>
                   </Item>
                 </View>
+                </EntryView>
               );
             }}
           </Each>

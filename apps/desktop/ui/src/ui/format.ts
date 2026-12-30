@@ -1,6 +1,6 @@
 import { findModel } from "../lib/models";
 import { THINKING_LEVELS } from "../lib/options";
-import type { ModelInfo } from "../types";
+import type { MissionAttention, ModelInfo } from "../types";
 
 export function graphFreshnessLabel(freshness?: string): string {
   switch (freshness) {
@@ -50,6 +50,21 @@ export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+type MissionPhase = { status: string; attention?: MissionAttention | null };
+
+/** Mission wording everywhere: what the user has to do wins over "running". */
+export function missionStatusLabel(m: MissionPhase): string {
+  if (m.attention === "failure") return "需要处理";
+  if (m.attention === "approval") return "等你确认";
+  return statusLabel(m.status);
+}
+
+export function missionStatusTone(m: MissionPhase): ReturnType<typeof statusTone> {
+  if (m.attention === "failure") return "danger";
+  if (m.attention === "approval") return "warning";
+  return statusTone(m.status);
 }
 
 export function statusLabel(status: string): string {

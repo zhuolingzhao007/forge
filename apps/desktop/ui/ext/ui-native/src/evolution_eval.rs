@@ -206,8 +206,7 @@ pub(crate) fn resolve_independent_fixture(
             .map_err(|e| format!("加载 fixture 失败（{}）: {e}", dir.display()));
     }
     // Prefer the repository's canonical concurrent-edits fixture when running inside the repo checkout.
-    let repo_fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../../benchmarks/fixtures/foundation/concurrent-edits");
+    let repo_fixture = crate::crate_root().join("benchmarks/fixtures/foundation/concurrent-edits");
     let chosen = if repo_fixture.join("fixture.toml").is_file() {
         repo_fixture
     } else {
@@ -217,8 +216,7 @@ pub(crate) fn resolve_independent_fixture(
 }
 
 pub(crate) fn default_fixture_display_dir(data_dir: &Path) -> String {
-    let repo_fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../../benchmarks/fixtures/foundation/concurrent-edits");
+    let repo_fixture = crate::crate_root().join("benchmarks/fixtures/foundation/concurrent-edits");
     if repo_fixture.join("fixture.toml").is_file() {
         repo_fixture.to_string_lossy().into_owned()
     } else {

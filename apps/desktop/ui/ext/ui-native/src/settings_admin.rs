@@ -41,11 +41,19 @@ fn selected_project(
     forge: &Forge,
     requested: Option<&str>,
 ) -> Result<Option<forge_domain::Project>, String> {
-    let id = requested.map(str::to_owned).or_else(|| load_ui_settings(data_dir).project_id);
+    let id = requested
+        .map(str::to_owned)
+        .or_else(|| load_ui_settings(data_dir).project_id);
     let id = match id {
         Some(id) => id,
         None => {
-            let Some(first) = forge.projects.list().map_err(|e| e.to_string())?.into_iter().next() else {
+            let Some(first) = forge
+                .projects
+                .list()
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .next()
+            else {
                 return Ok(None);
             };
             first.id.to_string()
@@ -157,11 +165,7 @@ fn spec_parts(spec: &Value) -> Result<(String, Vec<String>, BTreeMap<String, Str
 }
 
 /// Locates a saved server across project then global files when scope is not pinned.
-fn find_saved_server(
-    data_dir: &Path,
-    params: &Value,
-    name: &str,
-) -> Result<Value, String> {
+fn find_saved_server(data_dir: &Path, params: &Value, name: &str) -> Result<Value, String> {
     if params
         .get("scope")
         .and_then(|v| v.as_str())
@@ -373,32 +377,6 @@ fn node_status() -> (bool, String) {
     }
 }
 
-fn find_layerfs_bins() -> (Option<PathBuf>, Option<PathBuf>) {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    let mut explicit_cli: Option<PathBuf> = None;
-    if let Some(bin) = std::env::var_os("FORGE_LAYERFS_BIN").map(PathBuf::from) {
-        if bin.is_dir() {
-            dirs.push(bin);
-        } else {
-            if let Some(parent) = bin.parent() {
-                dirs.push(parent.to_path_buf());
-            }
-            if bin.file_name().and_then(|s| s.to_str()) == Some("layerfs") && bin.is_file() {
-                explicit_cli = Some(bin);
-            }
-        }
-    }
-    if let Some(path_env) = std::env::var_os("PATH") {
-        dirs.extend(std::env::split_paths(&path_env));
-    }
-    let find_in =
-        |name: &str| -> Option<PathBuf> { dirs.iter().map(|d| d.join(name)).find(|p| p.is_file()) };
-    (
-        explicit_cli.or_else(|| find_in("layerfs")),
-        find_in("layerfs-daemon"),
-    )
-}
-
 pub(crate) fn system_info_route(data_dir: &Path, _params: &Value) -> Result<String, String> {
     let mut dir_sizes = serde_json::Map::new();
     for name in [
@@ -424,18 +402,12 @@ pub(crate) fn system_info_route(data_dir: &Path, _params: &Value) -> Result<Stri
     let rt_dir = runtime_dir();
     let rt_entry = rt_dir.join("dist/main.js");
     let (node_ok, node_detail) = node_status();
-    let (layerfs_cli, layerfs_daemon) = find_layerfs_bins();
-    let layerfs_ok = layerfs_daemon.is_some();
-    let show_path = |p: &Option<PathBuf>| {
-        p.as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "未找到".to_string())
+    let layerfs = forge_workspace::find_layerfs();
+    let layerfs_ok = layerfs.is_some();
+    let layerfs_detail = match layerfs {
+        Some(path) => format!("layerfs: {}", path.display()),
+        None => "未找到 layerfs，任务直接写项目目录（无隔离）".to_string(),
     };
-    let layerfs_detail = format!(
-        "layerfs: {} · layerfs-daemon: {}",
-        show_path(&layerfs_cli),
-        show_path(&layerfs_daemon)
-    );
 
     let (models, providers) = load_models(data_dir);
     let model_error = model_config_error(data_dir);

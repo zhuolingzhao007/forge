@@ -1,11 +1,14 @@
-import { computed, effect, signal, Text, View } from "nsh";
+import { computed, effect, reduceMotion, signal, Text, View } from "nsh";
+import type { ViewRef } from "nsh";
+import { SwitchView } from "../../ui/MotionView";
+import { DETAIL_IN, MOTION } from "../../ui/motion";
 import {
   Button,
   InputGroup,
   InputGroupAddon,
   InputGroupInput,
   Separator,
-} from "nsh-shadcn";
+} from "../../ui/shadcn";
 import { Icon, SvgIcon } from "ui-native";
 import { isNewFileDiff } from "../../lib/diff";
 import { iconMarkup, resolveFileIcon, resolveFolderIcon, type FileIconPack } from "../../lib/fileIcons";
@@ -181,9 +184,9 @@ function TreeRow(props: {
         </If>
       </View>
       <View style={{ width: v() * INDENT + ICON_PAD, height: ROW_HEIGHT, flexShrink: 0 }} />
-      <View class="mr-1" style={{ flexShrink: 0 }} testID={"tree-icon-" + props.node().path}>
+      <SwitchView identity={dir() ? props.expanded() : props.selected()} preset={DETAIL_IN} class="mr-1" style={{ flexShrink: 0 }} testID={"tree-icon-" + props.node().path}>
         <TreeIcon pack={props.pack} icon={iconId} fallback={fallbackIcon} size={13} />
-      </View>
+      </SwitchView>
       <Text
         class={
           "flex-1 truncate text-[12px] " +
@@ -206,6 +209,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
   const s = props.s;
   const filter = signal("");
   const iconPack = signal<FileIconPack | null>(null);
+  const treeLayout = signal<ViewRef>();
 
   effect(() => {
     if (iconPack()) return;
@@ -245,6 +249,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
   const isFiltering = () => filter().trim() !== "";
 
   const toggleFolder = (path: string) => {
+    if (!reduceMotion()) treeLayout()?.animateLayout({ type: "easeInEaseOut", duration: MOTION.slow });
     const base = expandedMap();
     s.treeExpanded.update((map) => ({ ...base, ...map, [path]: !(base[path] === true) }));
   };
@@ -289,7 +294,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
           onPress={() => void s.loadProjectTree(true)}
           class="rounded-[6px] text-muted-foreground hover:text-foreground"
         >
-          <View class={s.projectTreeBusy() ? "animate-spin" : ""}>
+          <View class={s.projectTreeBusy() ? "animate-spin motion-reduce:animate-none" : ""}>
             <Icon name="refresh-cw" size={12} />
           </View>
         </Button>
@@ -312,7 +317,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
       <Separator class="mx-3" />
 
       {/* Body */}
-      <View class="flex-col px-2 py-2" style={{ minHeight: 0 }}>
+      <View ref={treeLayout} class="flex-col px-2 py-2" style={{ minHeight: 0 }}>
         <If when={s.projectTreeBusy() && s.projectTree() === null}>
           <View class="flex-col gap-1.5 px-2 py-3">
             <Each of={[0, 1, 2, 3]} key={(i) => "sk" + i}>

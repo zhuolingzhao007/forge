@@ -6,6 +6,8 @@ import type { ReviewItem } from "../../lib/approvalReview";
 import { diffLineClass, parseDiffLines } from "../../lib/diff";
 import { Btn, Chip } from "../../ui/primitives";
 import { TASK_VERIFY_NOTE_SHORT } from "../../lib/teamConcepts";
+import { SwitchView } from "../../ui/MotionView";
+import { DETAIL_IN } from "../../ui/motion";
 
 /** Right-hand side panel showing full details of the selected approval item, alongside Task/Project panels. */
 export function ApprovalDetailPanel(props: { s: AppState; onClose: () => void }) {
@@ -28,11 +30,11 @@ export function ApprovalDetailPanel(props: { s: AppState; onClose: () => void })
         </Btn>
       </View>
       <Scroll class="flex-1" style={{ minHeight: 0 }}>
-        <View class="flex-col p-3.5 gap-3" style={{ minWidth: 0 }}>
+        <SwitchView identity={s.approvalDetailItem()?.key ?? "empty"} preset={DETAIL_IN} class="flex-col p-3.5 gap-3" style={{ minWidth: 0 }}>
           <If when={s.approvalDetailItem() !== null}>
             <ApprovalItemContent item={() => s.approvalDetailItem()!} />
           </If>
-        </View>
+        </SwitchView>
       </Scroll>
     </View>
   );

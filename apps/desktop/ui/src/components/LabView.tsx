@@ -1,3 +1,5 @@
+import { EntryView, SwitchView } from "../ui/MotionView";
+import { CARD_IN, DETAIL_IN } from "../ui/motion";
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { StoreCore } from "../state/core";
@@ -39,7 +41,7 @@ export function LabView(props: { state: LabState & Pick<StoreCore, "notice"> }) 
       description={`${s.labCandidates().length} 个候选 · ${s.labBundles().length} 个运行时包`}
     >
       <InlineNotice message={() => s.notice()} />
-      <View class="flex-col gap-3.5">
+      <View testID="lab-content-motion" class="flex-col gap-3.5">
         <View class="flex-row items-center gap-2 flex-wrap">
           <Btn variant="primary" disabled={s.labBusy()} onPress={() => void s.createLabCandidate()} testID="lab-create">
             <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>从最新快照建候选</Text>
@@ -62,8 +64,8 @@ export function LabView(props: { state: LabState & Pick<StoreCore, "notice"> }) 
             </Text>
           </If>
           <Each of={s.labCandidates()} key={(c) => c.id}>
-            {(candidate) => (
-              <View class="flex-col gap-1 rounded-[10px] border border-border bg-surface px-3.5 py-2.5">
+            {(candidate, index) => (
+              <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-col"><SwitchView identity={candidate().status} preset={DETAIL_IN} class="flex-col gap-1 rounded-[10px] border border-border bg-surface px-3.5 py-2.5">
                 <View class="flex-row items-center gap-2">
                   <Chip label={statusLabel(candidate().status)} tone={statusTone(candidate().status)} />
                   <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>{candidate().id.slice(0, 8)}</Text>
@@ -93,7 +95,7 @@ export function LabView(props: { state: LabState & Pick<StoreCore, "notice"> }) 
                     {candidate().manifest?.build?.sandboxed ? " · 沙箱内" : " · 无沙箱"}
                   </Text>
                 </If>
-              </View>
+              </SwitchView></EntryView>
             )}
           </Each>
         </View>
@@ -106,8 +108,8 @@ export function LabView(props: { state: LabState & Pick<StoreCore, "notice"> }) 
             </Text>
           </If>
           <Each of={s.labBundles()} key={(b) => b.id}>
-            {(bundle) => (
-              <View class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3.5 py-2.5">
+            {(bundle, index) => (
+              <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-col"><SwitchView identity={bundle().status} preset={DETAIL_IN} class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3.5 py-2.5">
                 <View class="flex-row items-center gap-2">
                   <Chip label={statusLabel(bundle().status)} tone={statusTone(bundle().status)} />
                   <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>
@@ -134,7 +136,7 @@ export function LabView(props: { state: LabState & Pick<StoreCore, "notice"> }) 
                   {bundle().manifest_hash.slice(0, 12)}
                   {bundle().candidate_id ? ` · 候选 ${String(bundle().candidate_id).slice(0, 8)}` : ""}
                 </Text>
-              </View>
+              </SwitchView></EntryView>
             )}
           </Each>
         </View>
@@ -145,8 +147,8 @@ export function LabView(props: { state: LabState & Pick<StoreCore, "notice"> }) 
             <Text class="text-[12.5px] text-muted-foreground">还没有激活的运行时包。</Text>
           </If>
           <Each of={s.labActive()} key={(p) => p.target_kind + ":" + p.target_id}>
-            {(ptr) => (
-              <View class="flex-row items-center gap-2 rounded-[10px] border border-accent bg-accent-weak px-3.5 py-2.5">
+            {(ptr, index) => (
+              <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-col"><SwitchView identity={ptr().active_revision} preset={DETAIL_IN} class="flex-row items-center gap-2 rounded-[10px] border border-accent bg-accent-weak px-3.5 py-2.5">
                 <Chip label="激活中" tone="success" />
                 <Text class="text-[12.5px] text-foreground flex-1 truncate">
                   {ptr().target_id} · rev {ptr().active_revision} · 可回滚到{" "}
@@ -160,7 +162,7 @@ export function LabView(props: { state: LabState & Pick<StoreCore, "notice"> }) 
                 >
                   <Text class="text-[12px]">回滚</Text>
                 </Btn>
-              </View>
+              </SwitchView></EntryView>
             )}
           </Each>
         </View>

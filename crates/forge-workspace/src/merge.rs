@@ -1,12 +1,14 @@
-//! A replayable file batch. The slot is only needed while publishing its final bytes.
-use super::{file_version, normalize_rel, open_lock, pool_dir, reject_symlinks, WorkspaceSlot};
-use forge_artifacts::ObjectStore;
-use forge_domain::ForgeError;
-use forge_store::{MergeFile, MergeVersion, MissionMerge, Storage, WorkspaceMerge};
+//! A replayable file batch: the only way a Mission's results reach the user's directory.
+//! The isolated workspace is only needed while its final bytes are pinned.
+
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use forge_artifacts::ObjectStore;
+use forge_domain::{ContentId, ForgeError};
+use forge_store::{MergeFile, MergeVersion, MissionMerge, Storage, WorkspaceMerge};
 
 pub struct MergeWorkspace {
     data_dir: PathBuf,
@@ -21,18 +23,46 @@ impl MergeWorkspace {
         }
     }
 
+    /// Pin what `source` holds for `files` as the change to make in `root`, whose
+    /// contents must still match each file's previous version when applied.
     /// Keep the returned GC guard until the submitted attempt pins its file contents.
     pub fn prepare(
         &self,
-        slot: &WorkspaceSlot,
-        paths: &[String],
+        source: &Path,
+        root: &Path,
+        files: &[(String, Option<MergeVersion>)],
     ) -> Result<(WorkspaceMerge, File), ForgeError> {
         let guard = self.objects.hold_gc()?;
-        Ok((slot.capture(paths, Some(&self.objects))?, guard))
+        let root_identity = root_identity(root)?;
+        let mut batch = Vec::with_capacity(files.len());
+        for (path, before) in files {
+            let rel = normalize_rel(path)?;
+            reject_symlinks(source, &rel)?;
+            let file = source.join(&rel);
+            let after = file_version(&file)?;
+            if let Some(version) = after {
+                if self.objects.put_blob_file(&file)? != version.content {
+                    return Err(ForgeError::Other(format!(
+                        "workspace changed during submission: {path}"
+                    )));
+                }
+            }
+            batch.push(MergeFile {
+                path: path.clone(),
+                before: *before,
+                after,
+            });
+        }
+        let merge = WorkspaceMerge {
+            root: root.to_path_buf(),
+            root_identity,
+            files: batch,
+        };
+        Ok((merge, guard))
     }
 
     /// Keep the project lock through the final acceptance transaction so a concurrent
-    /// slot cannot observe the new files while their intent is still pending.
+    /// attempt cannot observe the new files while their intent is still pending.
     pub fn apply<T>(
         &self,
         merge: &MissionMerge,
@@ -59,9 +89,7 @@ impl MergeWorkspace {
         if project.id.as_str() != merge.project_id {
             return Err(ForgeError::InvalidInput("merge project mismatch".into()));
         }
-        let dir = pool_dir(&self.data_dir.join("slots"), root);
-        fs::create_dir_all(&dir)?;
-        let lock = open_lock(dir.join("merge.lock"))?;
+        let lock = open_lock(merge_lock_path(&self.data_dir, root)?)?;
         lock.lock()?;
         let source = |version: MergeVersion, _: &Path| self.objects.object_path(&version.content);
         install(
@@ -75,40 +103,95 @@ impl MergeWorkspace {
     }
 }
 
-impl WorkspaceSlot {
-    pub(super) fn capture(
-        &self,
-        paths: &[String],
-        objects: Option<&ObjectStore>,
-    ) -> Result<WorkspaceMerge, ForgeError> {
-        let mut files = Vec::with_capacity(paths.len());
-        for path in paths {
-            let rel = normalize_rel(path)?;
-            reject_symlinks(&self.path, &rel)?;
-            let source = self.path.join(&rel);
-            let after = file_version(&source)?;
-            if let (Some(store), Some(version)) = (objects, after) {
-                if store.put_blob_file(&source)? != version.content {
-                    return Err(ForgeError::Other(format!(
-                        "slot changed during submission: {path}"
-                    )));
-                }
-            }
-            files.push(MergeFile {
-                path: path.clone(),
-                before: self.baseline.get(&rel).copied(),
-                after,
-            });
-        }
-        Ok(WorkspaceMerge {
-            root: self.project_root.clone(),
-            root_identity: self.root_identity,
-            files,
-        })
-    }
+/// Serializes write-backs into `root` against other missions snapshotting it.
+pub(crate) fn merge_lock_path(data_dir: &Path, root: &Path) -> std::io::Result<PathBuf> {
+    let dir = data_dir.join("merge");
+    fs::create_dir_all(&dir)?;
+    let hash = blake3::hash(root.to_string_lossy().as_bytes()).to_hex();
+    Ok(dir.join(format!("{}.lock", &hash[..12])))
 }
 
-pub(super) fn root_identity(root: &Path) -> Result<Option<(u64, u64)>, ForgeError> {
+pub(crate) fn open_lock(path: PathBuf) -> std::io::Result<File> {
+    File::options()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(path)
+}
+
+fn normalize_rel(raw: &str) -> Result<PathBuf, ForgeError> {
+    let rel = Path::new(raw);
+    if raw.trim() != raw
+        || (cfg!(unix) && raw.contains('\\'))
+        || rel.file_name().is_none()
+        || rel.components().any(|segment| {
+            !matches!(
+                segment,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        })
+    {
+        return Err(ForgeError::InvalidInput(format!(
+            "invalid relative path: {raw}"
+        )));
+    }
+    Ok(rel
+        .components()
+        .filter(|c| !matches!(c, std::path::Component::CurDir))
+        .collect())
+}
+
+pub(crate) fn reject_symlinks(root: &Path, rel: &Path) -> Result<(), ForgeError> {
+    let mut path = root.to_path_buf();
+    for part in rel.components() {
+        path.push(part);
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_symlink() => {
+                return Err(ForgeError::InvalidInput(format!(
+                    "symlink in workspace path: {}",
+                    path.display()
+                )));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => break,
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(())
+}
+
+/// Content and permission bits of a regular file; `None` when absent.
+pub fn file_version(path: &Path) -> Result<Option<MergeVersion>, ForgeError> {
+    let metadata = match path.symlink_metadata() {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    if !metadata.is_file() {
+        return Err(ForgeError::InvalidInput(format!(
+            "not a regular file: {}",
+            path.display()
+        )));
+    }
+    #[cfg(unix)]
+    let mode = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o777;
+    #[cfg(not(unix))]
+    let mode = if metadata.permissions().readonly() {
+        0o444
+    } else {
+        0o644
+    };
+    let hash = blake3::Hasher::new()
+        .update_reader(File::open(path)?)?
+        .finalize();
+    Ok(Some(MergeVersion {
+        content: ContentId::from_raw(*hash.as_bytes()),
+        mode,
+    }))
+}
+
+fn root_identity(root: &Path) -> Result<Option<(u64, u64)>, ForgeError> {
     if !root.is_dir() || root.canonicalize()? != root {
         return Err(ForgeError::InvalidInput("workspace root moved".into()));
     }
@@ -156,7 +239,7 @@ fn conflict(file: &MergeFile) -> ForgeError {
     ForgeError::Other(format!("workspace changed during task: {}", file.path))
 }
 
-pub(super) fn install(
+fn install(
     merge: &WorkspaceMerge,
     source: impl Fn(MergeVersion, &Path) -> PathBuf,
     check_owner: impl Fn() -> Result<(), ForgeError>,
@@ -272,4 +355,63 @@ pub(super) fn install(
         }
     }
     Ok(pending.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn merge_rechecks_the_destination_after_ownership_validation() {
+        let base = std::env::temp_dir().join(format!("forge-merge-{}", uuid::Uuid::new_v4()));
+        let (project, worker) = (base.join("repo"), base.join("worker"));
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&worker).unwrap();
+        let project = project.canonicalize().unwrap();
+        let file = project.join("source");
+        fs::write(&file, "original").unwrap();
+        let before = file_version(&file).unwrap();
+        fs::write(worker.join("source"), "worker").unwrap();
+        let merge = WorkspaceMerge {
+            root: project.clone(),
+            root_identity: root_identity(&project).unwrap(),
+            files: vec![MergeFile {
+                path: "source".into(),
+                before,
+                after: file_version(&worker.join("source")).unwrap(),
+            }],
+        };
+        let checks = Cell::new(0);
+        let result = install(
+            &merge,
+            |_, rel| worker.join(rel),
+            || {
+                checks.set(checks.get() + 1);
+                if checks.get() == 2 {
+                    let saved = project.join("editor-save");
+                    fs::write(&saved, "modified")?;
+                    fs::rename(saved, &file)?;
+                }
+                Ok(())
+            },
+            false,
+            |_| {},
+        );
+        assert!(result.is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"modified");
+        assert_eq!(fs::read_dir(&project).unwrap().count(), 1);
+        assert!(normalize_rel(" source").is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert!(normalize_rel(r"a\b").is_err());
+            fs::write(&file, "original").unwrap();
+            let mode = fs::metadata(&file).unwrap().permissions().mode() ^ 0o100;
+            fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+            assert!(install(&merge, |_, rel| worker.join(rel), || Ok(()), false, |_| {}).is_err());
+            assert_eq!(fs::metadata(&file).unwrap().permissions().mode(), mode);
+        }
+        fs::remove_dir_all(base).unwrap();
+    }
 }

@@ -1,5 +1,5 @@
 import { Text, View } from "nsh";
-import { Dialog } from "nsh/base";
+import { Dialog } from "../ui/overlays";
 import type { AppState } from "../store";
 import { Btn } from "../ui/primitives";
 
@@ -15,7 +15,6 @@ export function DeleteTaskDialog(props: { state: AppState }) {
   return (
     <Dialog
       open={task() !== null || mtask() !== null}
-      animation="fade"
       role="dialog"
       accessibilityLabel="删除任务"
       style={{ flex: 1 }}

@@ -69,7 +69,7 @@ See [Contributing](CONTRIBUTING.md) for feature branches, pull requests and the 
 | In the app | What you can do |
 | --- | --- |
 | **对话** · Chat | Mention files or symbols with `@`, inspect tool calls and review edits by hunk. |
-| **团队** · Missions | Review a plan, adjust it with feedback and run independent tasks in parallel. The default `slot` mode isolates concurrent writing tasks and checks for conflicts before merging. `shared` works directly in the project. |
+| **团队** · Missions | Review a plan, adjust it with feedback and run independent tasks in parallel. With [LayerFS](https://layerfs.ai) installed, each writing task runs on its own branch and is verified and checked for conflicts before merging. Without it, tasks write the project directory directly, with no isolation. |
 | **工程** · Engineering | Explore callers in **代码图**, run project checks in **验证** and inspect changes in **Git**. |
 | **设置** · Settings | Add skills and stdio MCP servers, inspect project memory, or enable Context Mode under **上下文与索引** to search large tool outputs locally. |
 

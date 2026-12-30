@@ -1,3 +1,5 @@
+import { SwitchView } from "../../ui/MotionView";
+import { DETAIL_IN } from "../../ui/motion";
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { FilesState } from "../../state/files";
@@ -16,7 +18,7 @@ export function ImpactPanel(props: {
   const files = () => report()?.affected_files || [];
   const tests = () => report()?.tests || [];
   return (
-    <View class="flex-col gap-3">
+    <SwitchView identity={s.graphBusy() ? "loading" : report() ? report()!.symbol.path + ":" + report()!.total_files + ":" + files().map((file) => file.path).join("|") : "empty"} preset={DETAIL_IN} testID="graph-impact-motion" class="flex-col gap-3">
       <View class="flex-row items-center gap-2 flex-wrap rounded-[10px] border border-border bg-surface px-3 py-2.5">
         <Text class="text-[12px] text-muted-foreground">传递深度</Text>
         <View style={{ width: 108 }}>
@@ -44,7 +46,7 @@ export function ImpactPanel(props: {
 
       <If when={s.graphBusy() && report() === null}>
         <View class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3">
-          <View class="animate-spin text-accent">
+          <View class="animate-spin text-accent motion-reduce:animate-none">
             <Icon name="loader-circle" size={13} />
           </View>
           <Text class="text-[12px] text-muted-foreground">正在分析「{props.item().symbol.name}」的影响范围…</Text>
@@ -117,6 +119,6 @@ export function ImpactPanel(props: {
           </Each>
         </View>
       </If>
-    </View>
+    </SwitchView>
   );
 }

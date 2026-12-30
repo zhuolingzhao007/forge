@@ -2,12 +2,14 @@ use std::sync::Arc;
 
 use forge_application::Forge;
 use forge_store::Storage;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::api;
 use super::decide::Command;
 use super::service::MissionService;
-use super::state::{reduce, replay, MissionState, STATUS_DRAFT, STATUS_PAUSED, STATUS_RUNNING};
+use super::state::{
+    reduce, replay, Attention, MissionState, STATUS_DRAFT, STATUS_PAUSED, STATUS_RUNNING,
+};
 
 fn test_forge() -> Arc<Forge> {
     Arc::new(Forge::with_storage(Arc::new(
@@ -916,7 +918,11 @@ fn register_test_project(forge: &Forge) {
     let project = forge_domain::Project {
         id: forge_domain::ProjectId::from("proj-1"),
         name: "demo".into(),
-        root: std::env::temp_dir().canonicalize().unwrap().to_string_lossy().into_owned(),
+        root: std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
         created_at: 1,
         updated_at: 1,
     };
@@ -934,20 +940,13 @@ fn api_create_detail_start_events_cancel_archive() {
     )
     .unwrap();
     let id = created["mission"]["id"].as_str().unwrap().to_string();
-    assert_eq!(created["mission"]["status"], "draft");
+    assert_eq!(created["mission"]["status"], "running");
     assert_eq!(created["mission"]["pipeline"], "bugfix");
-
-    let started = api::dispatch(
-        &forge,
-        "/mission/start",
-        &json!({"id": id, "idemKey": "k2"}),
-    )
-    .unwrap();
-    assert_eq!(started["mission"]["status"], "running");
-    assert_eq!(started["mission"]["stages"][0]["status"], "passed");
+    // Gates reconcile in the same commit: the gateless first stage is already done.
+    assert_eq!(created["mission"]["stages"][0]["status"], "passed");
 
     let detail = api::dispatch(&forge, "/mission/detail", &json!({"id": id})).unwrap();
-    assert_eq!(detail["mission"]["activeStageId"], "bugfix:implement");
+    assert_eq!(detail["mission"]["activeStageId"], "bugfix:plan");
 
     let events = api::dispatch(&forge, "/mission/events", &json!({"id": id, "since": 0})).unwrap();
     assert!(events["events"].as_array().unwrap().len() >= 5);
@@ -960,6 +959,22 @@ fn api_create_detail_start_events_cancel_archive() {
     api::dispatch(&forge, "/mission/archive", &json!({"id": id})).unwrap();
     let list = api::dispatch(&forge, "/mission/list", &json!({})).unwrap();
     assert_eq!(list["missions"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn every_pipeline_plans_tasks_before_implementing() {
+    // Only a `plan` stage produces tasks; without one, `implement` waits on `tasks_merged` forever.
+    for name in crate::pipeline::PIPELINES {
+        let kinds: Vec<String> = crate::pipeline::stages(name)
+            .into_iter()
+            .map(|s| s.kind)
+            .collect();
+        let at = |kind: &str| kinds.iter().position(|k| k == kind);
+        assert!(
+            matches!((at("plan"), at("implement")), (Some(plan), Some(implement)) if plan < implement),
+            "{name}: {kinds:?}"
+        );
+    }
 }
 
 #[test]
@@ -1467,7 +1482,6 @@ fn w2_api_add_tasks_and_attempt_flow() {
         &json!({"id": id, "tasks": [task]}),
     )
     .unwrap();
-    api::dispatch(&forge, "/mission/start", &json!({"id": id})).unwrap();
     let pending = api::dispatch(&forge, "/mission/detail", &json!({"id": id})).unwrap();
     let inbox_id = pending["mission"]["inbox"][0]["id"]
         .as_str()
@@ -3448,7 +3462,7 @@ fn follow_up_after_completion_adds_delta_tasks_without_resetting_merged_work() {
             "proj-1".into(),
             "".into(),
             "做一个工具".into(),
-            Some("quick".into()),
+            Some("standard".into()),
             Some(1),
             json!({"confirmMode": "key"}),
             json!({}),
@@ -3584,7 +3598,7 @@ fn key_mode_keeps_replanning_review_until_user_approves_once() {
             "proj-1".into(),
             "".into(),
             "写脚本".into(),
-            Some("quick".into()),
+            Some("standard".into()),
             Some(1),
             json!({"confirmMode": "key"}),
             json!({}),
@@ -3685,7 +3699,7 @@ fn key_mode_keeps_replanning_review_until_user_approves_once() {
         .execute(
             &id,
             Command::Rollback {
-                target_stage_id: "quick:plan".into(),
+                target_stage_id: "standard:plan".into(),
                 reason: Some("again".into()),
             },
             "user",
@@ -4276,4 +4290,99 @@ fn empty_write_scope_task_counts_as_verification_only() {
     }))
     .unwrap();
     assert!(super::guard::is_verification_only(&card));
+}
+
+#[test]
+fn key_mode_quick_mission_runs_without_plan_approval() {
+    let forge = test_forge();
+    let svc = MissionService::new(&forge);
+    for (pipeline, waits) in [("quick", false), ("standard", true)] {
+        let id = svc
+            .create_started(
+                "proj-1".into(), "".into(), "改一个文件".into(), Some(pipeline.into()),
+                Some(1), json!({"confirmMode": "key"}), json!({}), "user", None,
+            )
+            .unwrap()
+            .id;
+        let task = serde_json::from_value(json!({
+            "id": "T1", "objective": "do", "writeScope": ["a.txt"], "risk": "low"
+        }))
+        .unwrap();
+        let state = svc
+            .execute(&id, Command::AddTasks { plan_version: 1, tasks: vec![task] }, "planner", None)
+            .unwrap();
+        assert_eq!(state.status, STATUS_RUNNING);
+        assert_eq!(state.attention(), waits.then_some(Attention::Approval), "{pipeline}");
+        assert_eq!(state.tasks[0].status == "running", !waits, "{pipeline}");
+    }
+}
+
+#[test]
+fn failed_task_asks_for_attention_and_can_be_retried_or_skipped() {
+    let forge = test_forge();
+    register_test_project(&forge);
+    let dispatch = |route: &str, body: Value| api::dispatch(&forge, route, &body);
+    let svc = MissionService::new(&forge);
+
+    let fail_first_task = |tasks: Value| {
+        let id = dispatch(
+            "/mission/create",
+            json!({"projectId": "proj-1", "objective": "x", "pipeline": "quick", "confirmMode": "auto",
+                   "policy": {"confirmMode": "auto", "maxAgents": 1}}),
+        )
+        .unwrap()["mission"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        dispatch("/mission/tasks/add", json!({"id": id, "tasks": tasks})).unwrap();
+        svc.execute(&id, Command::StartAttempt { attempt_id: "T1-a1".into(), run_id: None, snap_start: None }, "worker", None)
+            .unwrap();
+        svc.execute(&id, Command::FailAttempt { attempt_id: "T1-a1".into(), reason: "boom".into() }, "worker", None)
+            .unwrap();
+        id
+    };
+    let detail = |id: &str| dispatch("/mission/detail", json!({"id": id})).unwrap()["mission"].clone();
+    let failure_item = |id: &str| {
+        detail(id)["inbox"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["status"] == "open")
+            .cloned()
+            .expect("open failure item")
+    };
+    let task = |name: &str, deps: Value| json!({"id": name, "objective": "do", "writeScope": [format!("{name}.txt")], "dependsOn": deps});
+
+    // A lone task cannot be skipped; retry puts it back to work.
+    let alone = fail_first_task(json!([task("T1", json!([]))]));
+    assert_eq!(detail(&alone)["attention"], "failure");
+    let listed = dispatch("/mission/list", json!({})).unwrap();
+    assert_eq!(listed["missions"][0]["attention"], "failure");
+    let item = failure_item(&alone);
+    assert_eq!(item["actions"], json!(["retry"]));
+    let answer = |id: &str, item: &Value, decision: &str| {
+        dispatch("/mission/inbox/answer", json!({"id": id, "inboxId": item["id"], "decision": decision}))
+    };
+    assert!(answer(&alone, &item, "skip").unwrap_err().contains("cannot be skipped"));
+    assert!(answer(&alone, &item, "pass").unwrap_err().contains("retry or skip"));
+    // Repeated failures add a second report on the same task; one decision settles both.
+    let replan = Command::OpenInbox { kind: "replan".into(), blocking: true, payload: json!({"taskId": "T1"}) };
+    svc.execute(&alone, replan, "kernel", None).unwrap();
+    answer(&alone, &item, "retry").unwrap();
+    let retried = detail(&alone);
+    assert_eq!(retried["attention"], Value::Null);
+    assert_eq!(retried["tasks"][0]["status"], "running");
+
+    // Skipping needs other work that does not depend on the failed task.
+    let chained = fail_first_task(json!([task("T1", json!([])), task("T2", json!(["T1"]))]));
+    assert_eq!(failure_item(&chained)["actions"], json!(["retry"]));
+
+    let parallel = fail_first_task(json!([task("T1", json!([])), task("T2", json!([]))]));
+    let item = failure_item(&parallel);
+    assert_eq!(item["actions"], json!(["retry", "skip"]));
+    answer(&parallel, &item, "skip").unwrap();
+    let after = detail(&parallel);
+    assert_eq!(after["tasks"][0]["status"], "stale");
+    assert_eq!(after["tasks"][1]["status"], "running");
+    assert_eq!(after["attention"], Value::Null);
 }

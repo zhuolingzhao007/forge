@@ -1,9 +1,11 @@
+import { SwitchView } from "../../ui/MotionView";
+import { DETAIL_IN } from "../../ui/motion";
 import { signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input } from "../../ui/input";
 import type { EvolutionState } from "../../state/evolution";
 import type { EvolutionProposal } from "../../types";
 import { bestComparisonForProposal } from "../../lib/evolutionLevels";
-import { Btn, Chip, inputClass } from "../../ui/primitives";
+import { Btn, Chip } from "../../ui/primitives";
 
 export function ReplayExperimentBox(props: { state: EvolutionState; proposal: () => EvolutionProposal }) {
   const s = props.state;
@@ -28,7 +30,7 @@ export function ReplayExperimentBox(props: { state: EvolutionState; proposal: ()
       </View>
 
       <If when={comparison() !== null}>
-        <View class="flex-row items-center gap-2 flex-wrap">
+        <SwitchView identity={comparison()!.status} preset={DETAIL_IN} class="flex-row items-center gap-2 flex-wrap">
           <Chip label={"样本实验 " + comparison()!.status} tone={comparison()!.status === "evaluated" ? "success" : "accent"} />
           <Text class="text-[11px] text-foreground">
             基线 {comparison()!.baseline.passed}/{comparison()!.baseline.runs} 通过（{comparison()!.baseline.avgDurationMs}ms）
@@ -36,12 +38,12 @@ export function ReplayExperimentBox(props: { state: EvolutionState; proposal: ()
           <Text class="text-[11px] text-foreground">
             候选 {comparison()!.candidate.passed}/{comparison()!.candidate.runs} 通过（{comparison()!.candidate.avgDurationMs}ms）
           </Text>
-        </View>
+        </SwitchView>
       </If>
 
       <View class="flex-row items-center gap-1.5 flex-wrap">
         <Input
-          class={inputClass + " h-[26px] flex-1 min-w-[180px]"}
+          class="h-[26px] flex-1 min-w-[180px]"
           value={fixtureDir()}
           placeholder={s.defaultReplayFixtureDir() ? "fixture 目录（默认 " + s.defaultReplayFixtureDir().split("/").pop() + "）" : "fixture 目录（留空用默认）"}
           testID={"replay-fixture-" + pid()}
@@ -72,12 +74,12 @@ export function ReplayExperimentBox(props: { state: EvolutionState; proposal: ()
       </View>
 
       <If when={runningJob() !== null}>
-        <View class="flex-col gap-0.5 pt-0.5">
+        <SwitchView identity={runningJob()!.stage} preset={DETAIL_IN} class="flex-col gap-0.5 pt-0.5">
           <Text class="text-[10.5px] text-accent">{runningJob()!.stage}</Text>
           <Each of={runningJob()!.progressLog.slice(-2)} key="index">
             {(line) => <Text class="font-mono text-[10px] text-muted-foreground">{line()}</Text>}
           </Each>
-        </View>
+        </SwitchView>
       </If>
     </View>
   );

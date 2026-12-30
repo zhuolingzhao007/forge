@@ -1,9 +1,11 @@
-import { effect, signal, Text, View } from "nsh";
-import { Dialog } from "nsh/base";
+import { effect, reduceMotion, signal, Text, View } from "nsh";
+import { Dialog } from "../ui/overlays";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import { projectPathLabel } from "../ui/format";
 import { Btn, Chip } from "../ui/primitives";
+import { AnimatedIcon, EntryView, SwitchView } from "../ui/MotionView";
+import { CARD_IN, DETAIL_IN, MOTION } from "../ui/motion";
 
 const CAPABILITIES = [
   { icon: "message-square", title: "对话与计划审批", desc: "多步任务先出计划，批准后再执行；工具调用按过程分块展示。" },
@@ -26,7 +28,7 @@ function StepDots(props: { step: () => number }) {
         {(i) => (
           <View
             class={i() === props.step() ? "rounded-full bg-primary" : "rounded-full bg-border"}
-            style={{ width: i() === props.step() ? 18 : 6, height: 6 }}
+            style={{ width: i() === props.step() ? 18 : 6, height: 6, transitionProperty: "width, background-color", transitionDuration: reduceMotion() ? 0 : MOTION.slow }}
           />
         )}
       </Each>
@@ -38,7 +40,7 @@ function CheckRow(props: { ok: () => boolean; label: string; detail: () => strin
   return (
     <View class="flex-row items-center gap-2 rounded-[8px] border border-border bg-surface-2 px-3 py-2">
       <View class={props.ok() ? "text-success" : "text-warning"}>
-        <Icon name={props.ok() ? "circle-check" : "circle-alert"} size={14} />
+        <AnimatedIcon identity={props.ok()} name={props.ok() ? "circle-check" : "circle-alert"} size={14} />
       </View>
       <View class="flex-col flex-1" style={{ minWidth: 0 }}>
         <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{props.label}</Text>
@@ -74,7 +76,6 @@ export function OnboardingDialog(props: { state: AppState }) {
   return (
     <Dialog
       open={s.onboardingOpen()}
-      animation="fade"
       role="dialog"
       accessibilityLabel="新手引导"
       style={{ flex: 1 }}
@@ -110,7 +111,7 @@ export function OnboardingDialog(props: { state: AppState }) {
             </Btn>
           </View>
 
-          <View class="flex-1 flex-col px-5 py-4" style={{ minHeight: 0 }}>
+          <SwitchView identity={step()} preset={DETAIL_IN} class="flex-1 flex-col px-5 py-4" style={{ minHeight: 0 }} testID="onboarding-step-content">
             <If when={step() === 0}>
               <View class="flex-col gap-3">
                 <Text class="text-[20px] text-foreground" style={{ fontWeight: 700, letterSpacing: -0.3 }}>
@@ -121,8 +122,8 @@ export function OnboardingDialog(props: { state: AppState }) {
                 </Text>
                 <View class="grid grid-cols-2 gap-2 pt-1">
                   <Each of={CAPABILITIES} key={(c) => c.title}>
-                    {(cap) => (
-                      <View class="flex-row items-start gap-2 rounded-[10px] border border-border bg-surface-2 px-3 py-2.5">
+                    {(cap, index) => (
+                      <EntryView preset={CARD_IN} delay={index() * 35} class="flex-row items-start gap-2 rounded-[10px] border border-border bg-surface-2 px-3 py-2.5">
                         <View class="text-accent" style={{ marginTop: 1 }}>
                           <Icon name={cap().icon} size={14} />
                         </View>
@@ -130,7 +131,7 @@ export function OnboardingDialog(props: { state: AppState }) {
                           <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{cap().title}</Text>
                           <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{cap().desc}</Text>
                         </View>
-                      </View>
+                      </EntryView>
                     )}
                   </Each>
                 </View>
@@ -216,7 +217,7 @@ export function OnboardingDialog(props: { state: AppState }) {
                 </Text>
               </View>
             </If>
-          </View>
+          </SwitchView>
 
           <View class="flex-row items-center gap-2 border-t border-border px-4 py-3" style={{ flexShrink: 0 }}>
             <Text class="text-[11px] text-faint">第 {step() + 1} / 3 步</Text>

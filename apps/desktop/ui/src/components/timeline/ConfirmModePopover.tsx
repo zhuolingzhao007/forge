@@ -1,9 +1,10 @@
 import { Text, View, signal } from "nsh";
-import { Popover } from "nsh/base";
+import { Popover } from "../../ui/overlays";
 import { Icon } from "ui-native";
 import { confirmModeLabel, type ConfirmMode } from "../../lib/timeline";
 import { CONFIRM_MODE_GUIDE } from "../../lib/teamConcepts";
 import { Btn } from "../../ui/primitives";
+import { CONTROL_MOTION_CLASS } from "../../ui/motion";
 
 const OPTIONS = CONFIRM_MODE_GUIDE.map((o) => ({ value: o.value as ConfirmMode, title: o.title, desc: o.desc, badge: o.badge }));
 
@@ -24,7 +25,7 @@ export function ConfirmModePopover(props: {
       popupStyle={{ boxShadow: "0 8px 24px rgba(16,24,40,0.12), 0 2px 6px rgba(16,24,40,0.06)" }}
       trigger={
         <View
-          class="flex-row items-center gap-1.5 h-[28px] rounded-[8px] px-2 border border-border bg-surface hover:bg-surface-2 transition duration-150"
+          class={"flex-row items-center gap-1.5 h-[28px] rounded-[8px] px-2 border border-border bg-surface hover:bg-surface-2 " + CONTROL_MOTION_CLASS}
           role="button"
           accessibilityLabel={"确认频率：" + confirmModeLabel(props.value())}
           testID={props.testID || "mission-confirm-mode-trigger"}

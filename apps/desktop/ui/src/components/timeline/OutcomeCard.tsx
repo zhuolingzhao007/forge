@@ -1,6 +1,8 @@
-import { Text, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import { Btn, Chip } from "../../ui/primitives";
+import { Disclosure } from "../../ui/Disclosure";
+import { AnimatedIcon, SwitchView } from "../../ui/MotionView";
 
 export function OutcomeCard(props: {
   status: "completed" | "failed" | "cancelled" | "paused";
@@ -12,6 +14,7 @@ export function OutcomeCard(props: {
   extraActionLabel?: string;
   testID?: string;
 }) {
+  const open = signal(true);
   const ok = () => props.status === "completed";
   const danger = () => props.status === "failed";
   const borderClass = () => (ok() ? "border-success bg-surface" : danger() ? "border-danger bg-surface" : "border-border bg-surface");
@@ -19,15 +22,8 @@ export function OutcomeCard(props: {
   const iconTone = () => (ok() ? "text-success" : danger() ? "text-danger" : "text-muted-foreground");
 
   return (
-    <View class={"flex-col rounded-[12px] border px-4 py-3.5 gap-3 " + borderClass()} testID={props.testID}>
-      <View class="flex-row items-center gap-2">
-        <View class={iconTone()}>
-          <Icon name={iconName()} size={15} />
-        </View>
-        <Text class="text-[13.5px] text-foreground" style={{ fontWeight: 650 }}>
-          {props.title()}
-        </Text>
-      </View>
+    <Disclosure open={open()} class={"flex-col rounded-[12px] border px-4 py-3.5 gap-3 " + borderClass()} testID={props.testID} content={
+      <View class="flex-col gap-3">
       <If when={props.summary() !== ""}>
         <Text class="text-[12.5px] text-foreground" style={{ lineHeight: 20 }}>
           {props.summary()}
@@ -57,6 +53,21 @@ export function OutcomeCard(props: {
           <Chip label="可在下方继续提新要求" tone="accent" />
         </View>
       </If>
-    </View>
+      </View>
+    }>
+      <View class="flex-row items-center gap-2">
+        <View class={iconTone()}>
+          <AnimatedIcon name={iconName()} identity={props.status} size={15} />
+        </View>
+        <SwitchView identity={props.status} class="flex-1">
+        <Text class="text-[13.5px] text-foreground" style={{ fontWeight: 650 }}>
+          {props.title()}
+        </Text>
+        </SwitchView>
+        <Btn variant="icon-sm" accessibilityLabel={open() ? "收起交付结果" : "展开交付结果"} testID="outcome-toggle" onPress={() => open.update((value) => !value)}>
+          <AnimatedIcon name={open() ? "chevron-up" : "chevron-down"} identity={open()} size={13} />
+        </Btn>
+      </View>
+    </Disclosure>
   );
 }

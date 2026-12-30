@@ -1,7 +1,10 @@
+import { Disclosure } from "../../ui/Disclosure";
+import { EntryView, SwitchView } from "../../ui/MotionView";
+import { CARD_IN, DETAIL_IN } from "../../ui/motion";
 import { computed, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input, NativeInput } from "../../ui/input";
 import type { EvolutionState } from "../../state/evolution";
-import { Btn, Chip, inputClass } from "../../ui/primitives";
+import { Btn, Chip } from "../../ui/primitives";
 
 function statusChip(status: string): { label: string; tone: "accent" | "success" | "warning" | "default" } {
   if (status === "running") return { label: "执行中", tone: "accent" };
@@ -125,8 +128,8 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
         <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>
           让 AI 修改 Forge 自身源码
         </Text>
-        <Input
-          class={inputClass + " w-full"}
+        <NativeInput
+          class="w-full"
           multiline
           autoCorrect={false}
           autoCapitalize="none"
@@ -150,29 +153,26 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
           </Btn>
         </View>
 
-        <If when={advancedOpen()}>
-          <View class="flex-col gap-1.5 pt-1">
+        <Disclosure open={advancedOpen()} content={<View class="flex-col gap-1.5 pt-1">
             <Input
-              class={inputClass + " h-[30px] w-full"}
+              class="h-[30px] w-full"
               value={repoInput()}
               placeholder={s.defaultForgeRepo() ? "Forge 仓库根：" + s.defaultForgeRepo() : "Forge 仓库根路径（默认自动定位）"}
               testID="code-draft-repo-input"
               onChange={(e) => repoInput.set(e.value)}
             />
             <Input
-              class={inputClass + " h-[30px] w-full"}
+              class="h-[30px] w-full"
               value={pathsInput()}
               placeholder="指定源码文件（可选，逗号分隔，如 apps/desktop/ui/src/components/LabView.tsx；留空由模型挑选）"
               testID="code-draft-paths-input"
               onChange={(e) => pathsInput.set(e.value)}
             />
-          </View>
-        </If>
+          </View>} />
 
-        <If when={manualOpen()}>
-          <View class="flex-col gap-1.5 pt-1">
-            <Input
-              class={inputClass + " w-full"}
+        <Disclosure open={manualOpen()} content={<View class="flex-col gap-1.5 pt-1">
+            <NativeInput
+              class="w-full"
               multiline
               autoCorrect={false}
               autoCapitalize="none"
@@ -187,8 +187,7 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
                 <Text class="text-[11.5px]">校验路径并创建补丁提案</Text>
               </Btn>
             </View>
-          </View>
-        </If>
+          </View>} />
       </View>
 
       {/* Job progress */}
@@ -196,7 +195,7 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
         {(job) => {
           const st = () => statusChip(job().status);
           return (
-            <View class="flex-col gap-1 rounded-[8px] border border-border bg-surface-2 px-2.5 py-2" testID={"code-job-card-" + job().id}>
+            <EntryView preset={CARD_IN} class="flex-col"><SwitchView identity={job().status + ":" + job().stage} preset={DETAIL_IN} class="flex-col gap-1 rounded-[8px] border border-border bg-surface-2 px-2.5 py-2" testID={"code-job-card-" + job().id}>
               <View class="flex-row items-center gap-2">
                 <Chip label={st().label} tone={st().tone} />
                 <Text class="text-[11.5px] text-foreground flex-1 truncate">{job().stage}</Text>
@@ -214,7 +213,7 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
                   {String(job().error || "").slice(0, 1200)}
                 </Text>
               </If>
-            </View>
+            </SwitchView></EntryView>
           );
         }}
       </Each>

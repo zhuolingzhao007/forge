@@ -1,11 +1,14 @@
+import { Disclosure } from "../../ui/Disclosure";
+import { EntryView, SwitchView } from "../../ui/MotionView";
+import { CARD_IN, DETAIL_IN } from "../../ui/motion";
 import { computed, signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input } from "../../ui/input";
 import type { StoreCore } from "../../state/core";
 import type { EvolutionState } from "../../state/evolution";
 import type { EvolutionProposal } from "../../types";
 import { DEFAULT_OVERRIDE_REASON, proposalActionState, promotionImpact } from "../../lib/evolutionPlan";
 import { relativeTime } from "../../ui/format";
-import { Btn, Chip, inputClass } from "../../ui/primitives";
+import { Btn, Chip } from "../../ui/primitives";
 import { statusLabel, statusTone, targetLabel, truncateText } from "./labels";
 import { generatedLabel, proposalBody, proposalTitle } from "./model";
 import { ProposalDetailContent } from "./ProposalDetail";
@@ -61,7 +64,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
   const samplesFor = (experimentId: string) => s.experimentSamples()[experimentId] || [];
 
   return (
-    <View class="flex-col gap-2.5">
+    <SwitchView identity={s.evolutionFilter() + ":" + s.evolutionLevelFilter()} preset={DETAIL_IN} testID="proposal-filter-motion" class="flex-col gap-2.5">
       <View class="flex-row items-center gap-1.5 flex-wrap">
         <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>
           配置与策略提案 ({filtered().length})
@@ -90,18 +93,18 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
       </If>
 
       <Each of={filtered()} key={(p) => p.id}>
-        {(proposal) => {
+        {(proposal, index) => {
           const impact = () => promotionImpact(proposal(), s.project()?.name);
           const action = () => proposalActionState(proposal().status, validatedIds().has(proposal().id));
           return (
-            <View
+            <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25}
               class={
                 "flex-col gap-2.5 rounded-[10px] border bg-surface px-3.5 py-3 " +
                 (s.evolutionSelectedId() === proposal().id ? "border-primary" : "border-border")
               }
               testID={"proposal-card-" + proposal().id}
             >
-              <View class="flex-row items-center gap-1.5 flex-wrap">
+              <SwitchView identity={proposal().status} preset={DETAIL_IN} class="flex-row items-center gap-1.5 flex-wrap">
                 <Chip label={statusLabel(proposal().status)} tone={statusTone(proposal().status)} />
                 <Chip label={levelForProposal(proposal())} tone="default" />
                 <Chip label={targetLabel(proposal().target_kind)} tone="accent" />
@@ -116,7 +119,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                   {proposalTitle(proposal())}
                 </Text>
                 <Text class="text-[11px] text-faint">{relativeTime(proposal().updated_at)}</Text>
-              </View>
+              </SwitchView>
 
               <If when={isCodePatchProposal(proposal())}>
                 <CodePatchSection state={s} proposal={proposal} />
@@ -253,12 +256,12 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
               </View>
 
               <If when={s.evolutionOverrideTarget() === proposal().id}>
-                <View class="flex-col gap-2 rounded-[8px] border border-border bg-surface-2 px-3 py-2.5" testID="evolution-review-box">
+                <EntryView preset={CARD_IN} class="flex-col gap-2 rounded-[8px] border border-border bg-surface-2 px-3 py-2.5" testID="evolution-review-box">
                   <Text class="text-[11.5px] text-foreground" style={{ lineHeight: 17 }}>
                     确认采纳「{proposalTitle(proposal())}」→ 生效于：{impact().where}。采纳后可随时在下方「效果与回滚」或「生效中的版本」回滚。
                   </Text>
                   <Input
-                    class={inputClass + " h-[30px] w-full"}
+                    class="h-[30px] w-full"
                     value={s.evolutionOverrideReason()}
                     placeholder="采纳原因（会记录到审计，可修改）"
                     testID="evolution-override-reason"
@@ -284,7 +287,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                       <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>确认采纳</Text>
                     </Btn>
                   </View>
-                </View>
+                </EntryView>
               </If>
 
               <If when={!isCodePatchProposal(proposal())}>
@@ -304,8 +307,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                 <Text class="text-[10.5px] text-faint flex-1 truncate">手工录入外部 benchmark 样本；不会自动跑测试</Text>
               </View>
 
-              <If when={advancedOpenId() === proposal().id}>
-                <View class="flex-col gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 py-2">
+              <Disclosure open={advancedOpenId() === proposal().id} content={<View class="flex-col gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 py-2">
                   <View class="flex-row items-center gap-2">
                     <Text class="text-[11px] text-foreground" style={{ fontWeight: 600 }}>手工评测样本（外部 benchmark 录入）</Text>
                     <View style={{ flex: 1 }} />
@@ -365,7 +367,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                         >
                           <View class="flex-row items-center gap-1.5 pt-1 flex-wrap">
                             <Input
-                              class={inputClass + " h-[28px] w-[72px]"}
+                              class="h-[28px] w-[72px]"
                               value={s.evolutionSampleDraft()!.fixture}
                               placeholder="fixture"
                               testID="evolution-sample-fixture"
@@ -396,7 +398,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                               <Text class="text-[11.5px]">{s.evolutionSampleDraft()!.passed ? "通过" : "失败"}</Text>
                             </Btn>
                             <Input
-                              class={inputClass + " h-[28px] w-[84px]"}
+                              class="h-[28px] w-[84px]"
                               value={s.evolutionSampleDraft()!.durationMs}
                               placeholder="耗时 ms"
                               testID="evolution-sample-duration"
@@ -418,22 +420,21 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                       </View>
                     )}
                   </Each>
-                </View>
-              </If>
+                </View>} />
 
               <If when={openDetailId() === proposal().id}>
-                <ProposalDetailContent
+                <EntryView preset={DETAIL_IN} class="flex-col"><ProposalDetailContent
                   state={s}
                   onClose={() => {
                     openDetailId.set(null);
                     s.selectEvolutionProposal(null);
                   }}
-                />
+                /></EntryView>
               </If>
-            </View>
+            </EntryView>
           );
         }}
       </Each>
-    </View>
+    </SwitchView>
   );
 }

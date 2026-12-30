@@ -1,12 +1,16 @@
+import { SwitchView } from "../ui/MotionView";
+import { DETAIL_IN } from "../ui/motion";
 import { effect, Scroll, signal, Text, View } from "nsh";
 import type { ScrollRef } from "nsh";
-import { Input } from "nsh/base";
+import { Input } from "../ui/input";
+import { Button } from "../ui/shadcn";
+import { COLOR_MOTION_CLASS } from "../ui/motion";
 import { Icon } from "ui-native";
 import type { StoreCore } from "../state/core";
 import type { CodeSymbol } from "../types";
 import { graphFreshnessLabel } from "../ui/format";
 import { NoticeBar, PageContent, PageHeader, PageView } from "../ui/page";
-import { Btn, Chip, inputClass } from "../ui/primitives";
+import { Btn, Chip } from "../ui/primitives";
 import { SymbolDetail, type GraphPanelState } from "./graph/SymbolDetail";
 
 /** Code Graph page: browse/search project symbols on the left, inspect context and impact on the right. */
@@ -42,7 +46,6 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
               placeholder="搜索符号名（如 GraphView、run_agent）"
               accessibilityLabel="搜索符号"
               testID="graph-search"
-              class={inputClass}
               style={{ height: 34 }}
             />
             <View class="flex-row items-center gap-2">
@@ -74,7 +77,7 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
           </View>
 
           <Scroll class="flex-1" style={{ minHeight: 0 }}>
-            <View class="flex-col gap-[2px] p-1.5">
+            <SwitchView identity={s.graphResults().map((sym) => sym.path + ":" + sym.line + ":" + sym.name).join("|")} preset={DETAIL_IN} testID="graph-results-motion" class="flex-col gap-[2px] p-1.5">
               <If when={s.project() === null}>
                 <Text class="text-[12px] text-muted-foreground p-3" style={{ lineHeight: 18 }}>
                   先在对话页选择项目，再回到这里浏览该项目的符号与影响范围。
@@ -87,10 +90,10 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
               </If>
               <Each of={s.graphResults()} key={(sym) => sym.path + ":" + sym.line + ":" + sym.name}>
                 {(sym) => (
-                  <View
+                  <Button variant="ghost"
                     class={
-                      "flex-col gap-[2px] rounded-[7px] px-2 py-[6px] transition duration-150 " +
-                      (isSelected(sym()) ? "bg-accent-weak" : "hover:bg-surface-2")
+                      "h-auto w-full flex-col items-stretch justify-start gap-[2px] rounded-[7px] px-2 py-[6px] text-left whitespace-normal active:scale-100 " + COLOR_MOTION_CLASS + " " +
+                      (isSelected(sym()) ? "bg-accent-weak hover:bg-accent-weak" : "hover:bg-surface-2")
                     }
                     role="button"
                     accessibilityLabel={"查看符号 " + sym().name + " " + sym().path + ":" + sym().line}
@@ -106,16 +109,16 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
                     <Text class="text-[11px] text-muted-foreground truncate">
                       {sym().path}:{sym().line}
                     </Text>
-                  </View>
+                  </Button>
                 )}
               </Each>
-            </View>
+            </SwitchView>
           </Scroll>
         </View>
 
         <Scroll ref={detailRef} class="flex-1" style={{ minHeight: 0 }}>
           <PageContent maxWidth={860} gap={12}>
-            <SymbolDetail s={s} />
+            <SwitchView identity={selected() ? selected()!.path + ":" + selected()!.line + ":" + selected()!.name : "empty"} preset={DETAIL_IN} class="flex-col" testID="graph-detail-motion"><SymbolDetail s={s} /></SwitchView>
           </PageContent>
         </Scroll>
       </View>

@@ -11,7 +11,6 @@ import {
   formatCostUsd,
   formatVerifyDuration,
   formatTokens,
-  openInboxItems,
   traceToSteps,
   verificationChipLabel,
   verificationChipTone,
@@ -130,17 +129,6 @@ describe("mission timeline presenter", () => {
     expect((users[1] as { text: string }).text).toBe("再加一个 export 命令");
     const rounds = segs.filter((s) => s.kind === "workers");
     expect(rounds.length).toBe(2);
-  });
-
-  test("openInboxItems ignores resolved and non-actionable items", () => {
-    const m = mission({
-      inbox: [
-        { id: "i1", kind: "approval", blocking: true, payload: { gateId: "g1", name: "plan_approval" }, status: "answered", answer: null, createdAt: 1, answeredAt: 2 },
-        { id: "i2", kind: "tool_approval", blocking: true, payload: { tool: "run_command" }, status: "open", answer: null, createdAt: 1, answeredAt: null },
-        { id: "i3", kind: "planner_error", blocking: true, payload: { error: "x" }, status: "open", answer: null, createdAt: 1, answeredAt: null },
-      ],
-    });
-    expect(openInboxItems(m).map((i) => i.id)).toEqual(["i2"]);
   });
 });
 

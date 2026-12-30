@@ -1,5 +1,5 @@
-import { Scroll, Text, View, signal } from "nsh";
-import { Input } from "nsh/base";
+import { effect, Scroll, Text, View, signal } from "nsh";
+import { Input } from "../../ui/input";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import type { MissionDetail, PendingApproval, PendingPlan, PendingQuestion } from "../../types";
@@ -11,6 +11,9 @@ import {
   type ReviewItem,
 } from "../../lib/approvalReview";
 import { Btn } from "../../ui/primitives";
+import { Disclosure } from "../../ui/Disclosure";
+import { AnimatedIcon, SwitchView } from "../../ui/MotionView";
+import { DETAIL_IN } from "../../ui/motion";
 
 /**
  * Bottom bar overlay covering the Composer.
@@ -30,7 +33,8 @@ export function ApprovalReviewPanel(props: {
   const feedback = signal("");
   const answerDraft = signal("");
   const selectedKey = signal("");
-  
+  const submitting = signal<Record<string, boolean>>({});
+  const failure = signal("");
 
   const items = (): ReviewItem[] => {
     if (props.mission) return missionApprovalItems(props.mission());
@@ -65,6 +69,7 @@ export function ApprovalReviewPanel(props: {
   };
 
   const isChat = () => !props.mission;
+  const failureActions = () => activeItem()?.actions;
   const isChatQuestion = () => activeItem()?.kind === "chat_question";
 
   const hasOpenPlanInbox = () => {
@@ -77,6 +82,46 @@ export function ApprovalReviewPanel(props: {
     const pi = m?.inbox.find((i) => i.status === "open" && i.kind === "approval" && (i.payload as Record<string, unknown>)?.name === "plan_approval");
     return pi?.id || "";
   };
+  effect(() => {
+    const list = items();
+    if (!list.some((item) => item.key === selectedKey())) selectedKey.set(list[0]?.key || "");
+  });
+  const interactionKey = () => {
+    if (!props.mission) return (props.s.currentRun() || "chat") + ":" + (props.chatPlan?.()?.id || props.chatApproval?.()?.id || props.chatQuestion?.()?.id || "");
+    const item = activeItem();
+    const id = item?.isPlanApproval ? planInboxId() : item?.inboxId || item?.proposalId || item?.key || "";
+    return props.mission().id + ":" + id;
+  };
+  const busy = () => !!submitting()[interactionKey()];
+  let previousInteraction = interactionKey();
+  effect(() => {
+    const key = interactionKey();
+    if (key === previousInteraction) return;
+    previousInteraction = key;
+    feedback.set("");
+    answerDraft.set("");
+    failure.set("");
+  });
+  const submit = async (action: () => Promise<unknown>) => {
+    if (busy()) return;
+    const key = interactionKey();
+    const previousNotice = props.s.notice();
+    submitting.update((current) => ({ ...current, [key]: true }));
+    failure.set("");
+    try {
+      await action();
+      if (key === interactionKey()) failure.set(props.s.notice() !== previousNotice ? props.s.notice() : "提交未完成，请稍后重试");
+    } catch (error) {
+      if (key === interactionKey()) failure.set(String(error));
+    } finally {
+      submitting.update((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+    }
+  };
+
   const planTaskCount = () => items().filter((i) => i.isPlanApproval).length;
 
   const headerTitle = () => {
@@ -110,7 +155,9 @@ export function ApprovalReviewPanel(props: {
         <View class="text-accent">
           <Icon name="list" size={14} />
         </View>
-        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 650 }}>{headerTitle()}</Text>
+        <SwitchView identity={interactionKey()} preset={DETAIL_IN}>
+          <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 650 }}>{headerTitle()}</Text>
+        </SwitchView>
         <Text class="text-[11px] text-muted-foreground flex-1">
           点击条目，右侧查看完整详情后再决定
         </Text>
@@ -151,7 +198,7 @@ export function ApprovalReviewPanel(props: {
                       {item().shortSub}
                     </Text>
                     <View class={isSelected() ? "text-accent" : "text-faint"} style={{ flexShrink: 0 }}>
-                      <Icon name="chevron-right" size={12} />
+                      <AnimatedIcon name={isSelected() ? "circle-check" : "chevron-right"} identity={isSelected()} size={12} />
                     </View>
                   </View>
                 );
@@ -163,13 +210,22 @@ export function ApprovalReviewPanel(props: {
 
       {/* Action footer: input on its own full-width row, buttons below it (never side-by-side overlapping) */}
       <View class="flex-col gap-2 px-3.5 py-2.5 border-t border-border bg-surface-2" style={{ flexShrink: 0 }}>
+        <Disclosure open={busy() || failure() !== ""} content={
+          <SwitchView identity={busy() ? "submitting" : failure() ? "failed" : "ready"} class="flex-row items-center gap-2" testID="approval-submit-status">
+            <View class={busy() ? "animate-spin motion-reduce:animate-none text-accent" : "text-danger"}>
+              <Icon name={busy() ? "loader-circle" : "circle-alert"} size={13} />
+            </View>
+            <Text class={busy() ? "text-[11.5px] text-accent" : "text-[11.5px] text-danger"}>{busy() ? "正在提交，请稍候…" : failure()}</Text>
+          </SwitchView>
+        } />
         <Input
+          disabled={busy()}
           value={isChatQuestion() ? answerDraft() : feedback()}
           onChange={(e) => {
             if (isChatQuestion()) answerDraft.set(e.value);
             else feedback.set(e.value);
           }}
-          placeholder={isChatQuestion() ? "输入自定义回答…" : isChat() ? "修改意见或拒绝理由（可选）…" : "修改意见（打回计划时作为反馈重新规划）…"}
+          placeholder={failureActions() ? "给重试的补充说明（可选）…" : isChatQuestion() ? "输入自定义回答…" : isChat() ? "修改意见或拒绝理由（可选）…" : "修改意见（打回计划时作为反馈重新规划）…"}
           accessibilityLabel="审批修改意见"
           class="rounded-[8px] border border-border-strong bg-surface px-3 text-[12.5px] text-foreground placeholder:text-faint"
           testID={isChatQuestion() ? "question-input" : "approval-panel-feedback"}
@@ -180,12 +236,11 @@ export function ApprovalReviewPanel(props: {
           <If when={isChatQuestion()}>
             <Btn
               variant="primary"
-              disabled={!answerDraft().trim()}
+              disabled={busy() || !answerDraft().trim()}
               onPress={() => {
                 const q = props.chatQuestion && props.chatQuestion();
                 if (q) {
-                  void props.s.answerQuestion(q.id, answerDraft().trim());
-                  answerDraft.set("");
+                  void submit(() => props.s.answerQuestion(q.id, answerDraft().trim()));
                 }
               }}
               testID="question-answer"
@@ -198,10 +253,11 @@ export function ApprovalReviewPanel(props: {
                 return (
                   <Btn
                     variant="pill"
+                    disabled={busy()}
                     testID={"question-option-" + String.fromCharCode(65 + idx())}
                     onPress={() => {
                       const q = props.chatQuestion && props.chatQuestion();
-                      if (q) void props.s.answerQuestion(q.id, opt());
+                      if (q) void submit(() => props.s.answerQuestion(q.id, opt()));
                     }}
                     style={{ height: 28 }}
                   >
@@ -213,37 +269,50 @@ export function ApprovalReviewPanel(props: {
           </If>
 
           <If when={isChat() && !isChatQuestion()}>
-            <Btn variant="primary" onPress={decideChatApprove} testID={props.chatApproval && props.chatApproval() ? "approve-allow" : "plan-approve"}>
+            <Btn variant="primary" disabled={busy()} onPress={decideChatApprove} testID={props.chatApproval && props.chatApproval() ? "approve-allow" : "plan-approve"}>
               <Icon name="check" size={12} />
               <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>批准并执行</Text>
             </Btn>
-            <Btn onPress={decideChatReject} testID={props.chatApproval && props.chatApproval() ? "approve-deny" : "plan-reject"}>
+            <Btn disabled={busy()} onPress={decideChatReject} testID={props.chatApproval && props.chatApproval() ? "approve-deny" : "plan-reject"}>
               <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>拒绝{feedback().trim() ? "并反馈" : ""}</Text>
             </Btn>
           </If>
 
-          <If when={!isChat()}>
+          <If when={!!failureActions()}>
+            <Btn variant="primary" disabled={busy()} onPress={() => answerFailure("retry")} testID="inbox-retry">
+              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>重试</Text>
+            </Btn>
+            <If when={failureActions()?.includes("skip") === true}>
+              <Btn disabled={busy()} onPress={() => answerFailure("skip")} testID="inbox-skip">
+                <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>跳过此任务</Text>
+              </Btn>
+            </If>
+            <Btn disabled={busy()} onPress={() => void submit(() => props.s.cancelMission())} testID="inbox-stop">
+              <Text class="text-[12px] text-danger" style={{ fontWeight: 550 }}>停止团队任务</Text>
+            </Btn>
+          </If>
+
+          <If when={!isChat() && !failureActions()}>
             <If when={hasOpenPlanInbox()}>
-              <Btn variant="primary" onPress={() => {
+              <Btn variant="primary" disabled={busy()} onPress={() => {
                 const id = planInboxId();
-                if (id) void props.s.answerInbox(id, "pass");
+                if (id) void submit(() => props.s.answerInbox(id, "pass"));
               }} testID="mission-plan-approve">
                 <Icon name="check" size={12} />
                 <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>批准并开始执行</Text>
               </Btn>
             </If>
             <If when={activeItem() && !activeItem()!.isPlanApproval && activeItem()!.inboxId}>
-              <Btn variant="primary" onPress={() => {
+              <Btn variant="primary" disabled={busy()} onPress={() => {
                 const id = activeItem()!.inboxId;
                 if (id) {
-                  void props.s.answerInbox(id, "pass");
-                  feedback.set("");
+                  void submit(() => props.s.answerInbox(id, "pass"));
                 }
               }} testID={"inbox-pass-" + activeItem()!.inboxId}>
                 <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>批准此项</Text>
               </Btn>
             </If>
-            <Btn onPress={rejectSelected} testID={!hasOpenPlanInbox() && activeItem()?.inboxId ? "inbox-fail-" + activeItem()!.inboxId : "mission-plan-reject"}>
+            <Btn disabled={busy()} onPress={rejectSelected} testID={!hasOpenPlanInbox() && activeItem()?.inboxId ? "inbox-fail-" + activeItem()!.inboxId : "mission-plan-reject"}>
               <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>
                 {hasOpenPlanInbox() ? "打回调整计划" : "拒绝"}
               </Text>
@@ -259,37 +328,42 @@ export function ApprovalReviewPanel(props: {
 
   function decideChatApprove() {
     if (props.chatPlan && props.chatPlan()) {
-      void props.s.decidePlan(props.chatPlan()!.id, true, "");
+      const id = props.chatPlan()!.id;
+      void submit(() => props.s.decidePlan(id, true, ""));
     } else if (props.chatApproval && props.chatApproval()) {
-      void props.s.approve(props.chatApproval()!.id, true, false);
+      const id = props.chatApproval()!.id;
+      void submit(() => props.s.approve(id, true, false));
     }
   }
 
   function decideChatReject() {
     const fb = feedback().trim();
     if (props.chatPlan && props.chatPlan()) {
-      void props.s.decidePlan(props.chatPlan()!.id, false, fb);
-      feedback.set("");
+      const id = props.chatPlan()!.id;
+      void submit(() => props.s.decidePlan(id, false, fb));
     } else if (props.chatApproval && props.chatApproval()) {
-      void props.s.approve(props.chatApproval()!.id, false, false);
+      const id = props.chatApproval()!.id;
+      void submit(() => props.s.approve(id, false, false));
     }
+  }
+
+  function answerFailure(decision: "retry" | "skip") {
+    const id = activeItem()?.inboxId;
+    if (id) void submit(() => props.s.answerInbox(id, decision, feedback().trim() || undefined));
   }
 
   function rejectSelected() {
     const fb = feedback().trim();
     if (hasOpenPlanInbox()) {
       const id = planInboxId();
-      if (id) void props.s.answerInbox(id, "fail", fb || undefined);
-      feedback.set("");
+      if (id) void submit(() => props.s.answerInbox(id, "fail", fb || undefined));
       return;
     }
     const it = activeItem();
     if (it?.proposalId) {
-      void props.s.answerPlanChange(it.proposalId, false, fb);
-      feedback.set("");
+      void submit(() => props.s.answerPlanChange(it.proposalId!, false, fb));
     } else if (it?.inboxId) {
-      void props.s.answerInbox(it.inboxId, "fail", fb || undefined);
-      feedback.set("");
+      void submit(() => props.s.answerInbox(it.inboxId!, "fail", fb || undefined));
     }
   }
 }

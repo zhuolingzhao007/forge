@@ -246,7 +246,6 @@ fn real_smoke_key_pipeline_and_ui_verification_records() {
         1,
         policy,
     );
-    api_call(&forge, "/mission/start", &json!({"id": mid}));
 
     let t0 = Instant::now();
     let (st, stats) = drive_to_completion(&forge, &mid, Duration::from_secs(240), true, true);
@@ -308,7 +307,6 @@ fn real_smoke_auto_redteam_end_to_end() {
         3,
         policy,
     );
-    api_call(&forge, "/mission/start", &json!({"id": mid}));
 
     let t0 = Instant::now();
     // auto mode passes plan/acceptance by itself; only answer redteam uncertain cards if they arise.
@@ -431,7 +429,6 @@ fn real_smoke_verification_retry_on_subtle_contract() {
         1,
         policy,
     );
-    api_call(&forge, "/mission/start", &json!({"id": mid}));
 
     let t0 = Instant::now();
     let (st, _stats) = drive_to_completion(&forge, &mid, Duration::from_secs(300), true, true);

@@ -1,5 +1,5 @@
 import { signal, Scroll, Text, token, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input, Textarea } from "../../ui/input";
 import { Icon } from "ui-native";
 import {
   buildDefaultModelSelectItems,
@@ -11,7 +11,7 @@ import {
 } from "../../lib/models";
 import { THINKING_LEVEL_OPTIONS } from "../../lib/options";
 import type { AppState } from "../../store";
-import { Btn, Chip, Field, FormSelect, inputClass, ListRow } from "../../ui/primitives";
+import { Btn, Chip, Field, FormSelect, ListRow } from "../../ui/primitives";
 import { GroupSection, InlineAlert, InlineConfirm, SettingRow, SettingsPage } from "./parts";
 
 const API_OPTIONS = [
@@ -305,7 +305,7 @@ export function ModelsTab(props: { s: AppState }) {
                       placeholder="筛选供应商 / 模型"
                       accessibilityLabel="筛选供应商"
                       testID="provider-filter"
-                      class={inputClass + " text-[11.5px]"}
+                      class="text-[11.5px]"
                       style={{ height: 28 }}
                     />
                   </View>
@@ -379,7 +379,6 @@ export function ModelsTab(props: { s: AppState }) {
                           placeholder="例如 my-provider"
                           accessibilityLabel="Provider ID"
                           testID="provider-id"
-                          class={inputClass}
                           style={{ height: 32 }}
                         />
                       </Field>
@@ -392,7 +391,6 @@ export function ModelsTab(props: { s: AppState }) {
                           placeholder="例如 My Provider"
                           accessibilityLabel="供应商显示名称"
                           testID="provider-name"
-                          class={inputClass}
                           style={{ height: 32 }}
                         />
                       </Field>
@@ -405,7 +403,6 @@ export function ModelsTab(props: { s: AppState }) {
                       placeholder="https://api.example.com/v1"
                       accessibilityLabel="Base URL"
                       testID="provider-base-url"
-                      class={inputClass}
                       style={{ height: 32 }}
                     />
                   </Field>
@@ -420,13 +417,12 @@ export function ModelsTab(props: { s: AppState }) {
                   </Field>
                   <Field label="API Key（存于私有 auth.json；留空保持现有）">
                     <Input
+                      type="password"
                       value={formApiKey()}
                       onChange={(e) => formApiKey.set(e.value)}
-                      masked
                       placeholder={providerInfo()?.configured && !editingExisting() ? "" : editingExisting() && providerInfo()?.configured ? "已配置，留空保持不变" : "sk-...（留空则用环境变量）"}
                       accessibilityLabel="API Key"
                       testID="provider-api-key"
-                      class={inputClass}
                       style={{ height: 32 }}
                     />
                   </Field>
@@ -436,14 +432,12 @@ export function ModelsTab(props: { s: AppState }) {
                     </Btn>
                   </If>
                   <Field label="模型列表（每行一个 ID，可用 id | 名称）">
-                    <Input
+                    <Textarea
                       value={formModels()}
                       onChange={(e) => formModels.set(e.value)}
                       placeholder={"model-a\nmodel-b | Model B"}
                       accessibilityLabel="模型列表"
                       testID="provider-models"
-                      multiline
-                      class={inputClass}
                       style={{ minHeight: 68, maxHeight: 140, paddingVertical: 6 }}
                     />
                   </Field>
@@ -524,7 +518,7 @@ export function ModelsTab(props: { s: AppState }) {
                           placeholder="筛选模型：支持空格分隔多个关键词，如 deepseek v4"
                           accessibilityLabel="筛选当前供应商模型"
                           testID="provider-model-filter"
-                          class={inputClass + " text-[12px]"}
+                          class="text-[12px]"
                           style={{ height: 30 }}
                         />
                         <If when={providerModels().length === 0}>

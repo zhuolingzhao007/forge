@@ -10,6 +10,7 @@ use super::decide::Command;
 use super::events::{RedteamReport, TaskCard, TournamentVariantInput};
 use super::pipeline;
 use super::service::{event_json, mission_summary, MissionService};
+use super::state::{is_failure_inbox, STATUS_RUNNING};
 
 fn str_field(p: &Value, key: &str) -> Result<String, String> {
     p.get(key)
@@ -68,8 +69,17 @@ pub fn list_json(
     project_id: Option<&str>,
     limit: usize,
 ) -> Result<Value, String> {
-    let rows = MissionService::new(forge).list(project_id, limit.clamp(1, 500))?;
-    Ok(Value::Array(rows.iter().map(mission_summary).collect()))
+    let svc = MissionService::new(forge);
+    let rows = svc.list(project_id, limit.clamp(1, 500))?;
+    let missions = rows.iter().map(|row| {
+        let mut summary = mission_summary(row);
+        // Only running missions can be waiting on the user; skip loading the rest.
+        if row.status == STATUS_RUNNING {
+            summary["attention"] = json!(svc.state(&row.id)?.attention());
+        }
+        Ok(summary)
+    });
+    Ok(Value::Array(missions.collect::<Result<_, String>>()?))
 }
 
 pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, String> {
@@ -112,9 +122,10 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             validate_policy_approval(&policy)?;
             let budget = p.get("budget").cloned().unwrap_or_else(|| json!({}));
             let idem = p.get("idemKey").and_then(|v| v.as_str());
-            let state = svc.create(
+            let state = svc.create_started(
                 project_id, title, objective, pipeline, autonomy, policy, budget, "user", idem,
             )?;
+            super::auto_schedule(forge, &state);
             Ok(json!({ "mission": state }))
         }
         "/mission/detail" => {
@@ -656,6 +667,19 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
                 .and_then(|v| v.as_str())
                 .unwrap_or("pass")
                 .to_string();
+            if item["kind"].as_str().is_some_and(is_failure_inbox) {
+                if !matches!(decision.as_str(), "retry" | "skip") {
+                    return Err(format!("a failed task takes retry or skip, not {decision}"));
+                }
+                return run_command(
+                    &svc,
+                    p,
+                    Command::AnswerInbox {
+                        item_id: inbox_id,
+                        answer: json!({"decision": decision, "note": p.get("feedback")}),
+                    },
+                );
+            }
             if let Some(gate_id) = item["payload"].get("gateId").and_then(|v| v.as_str()) {
                 let decided_by = p
                     .get("decidedBy")

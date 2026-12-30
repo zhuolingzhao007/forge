@@ -66,7 +66,7 @@ export function DataTab(props: { s: AppState }) {
       },
       {
         name: "LayerFS 工作区隔离",
-        detail: !si ? "读取中…" : si.layerfsDetail || (si.layerfsOk ? "已找到 layerfs" : "未找到 layerfs / layerfs-daemon"),
+        detail: !si ? "读取中…" : si.layerfsDetail || (si.layerfsOk ? "已找到 layerfs" : "未找到 layerfs"),
         ok: !!si?.layerfsOk,
         warnOnly: true,
         chip: !si ? "读取中" : si.layerfsOk ? "正常" : "未找到",

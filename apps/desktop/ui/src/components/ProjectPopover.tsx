@@ -1,10 +1,12 @@
 import { effect, Text, View } from "nsh";
-import { Popover } from "nsh/base";
+import { Popover } from "../ui/overlays";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import type { Project } from "../types";
 import { shortPath } from "../ui/format";
 import { Btn } from "../ui/primitives";
+import { CONTROL_MOTION_CLASS, DETAIL_IN } from "../ui/motion";
+import { AnimatedIcon, SwitchView } from "../ui/MotionView";
 
 /** Per-conversation project switcher embedded in the composer footer. */
 export function ProjectPopover(props: {
@@ -36,15 +38,13 @@ export function ProjectPopover(props: {
       placement="top"
       align="start"
       offset={6}
-      popupClass="bg-surface border border-border rounded-[10px] p-1.5 transition duration-150"
-      popupStartingClass="opacity-0 translate-y-1"
-      popupEndingClass="opacity-0 translate-y-1"
+      popupClass="bg-surface border border-border rounded-[10px] p-1.5"
       popupStyle={{ boxShadow: "0 8px 24px rgba(16,24,40,0.12), 0 2px 6px rgba(16,24,40,0.06)" }}
       trigger={
         <View
           class={
-            "flex-row items-center gap-1 h-[28px] rounded-[8px] px-[5px] transition duration-150 " +
-            (props.disabled ? "opacity-55 " : "active:scale-[0.98] hover:bg-surface hover:shadow-[0_1px_2px_rgba(16,24,40,0.06)] ") +
+            "flex-row items-center gap-1 h-[28px] rounded-[8px] px-[5px] " + (props.disabled ? "" : CONTROL_MOTION_CLASS + " ") +
+            (props.disabled ? "opacity-55 " : "hover:bg-surface hover:shadow-[0_1px_2px_rgba(16,24,40,0.06)] ") +
             (s.project() ? "text-muted-foreground" : "text-warning")
           }
           role="button"
@@ -55,10 +55,12 @@ export function ProjectPopover(props: {
           <View class={s.project() ? "text-faint" : "text-warning"}>
             <Icon name="folder" size={12} />
           </View>
+          <SwitchView identity={s.project()?.id ?? "none"} preset={DETAIL_IN} style={{ minWidth: 0 }}>
           <Text class="text-[11.5px] truncate" style={{ fontWeight: 600, maxWidth: 110, minWidth: 0 }}>
             {s.project() ? s.project()!.name : "选择项目"}
           </Text>
-          <View class="text-faint">
+          </SwitchView>
+          <View class={"text-faint transition-transform duration-[180ms] motion-reduce:transition-none " + (props.open() ? "rotate-180" : "rotate-0")}>
             <Icon name="chevron-down" size={11} />
           </View>
         </View>
@@ -83,6 +85,9 @@ export function ProjectPopover(props: {
               onPress={() => pick(p())}
               testID={"project-select-" + p().id}
             >
+              <View class={"transition duration-[180ms] motion-reduce:transition-none " + (s.project()?.id === p().id ? "opacity-100 scale-100" : "opacity-0 scale-[0.7]")} style={{ width: 12 }}>
+                <AnimatedIcon identity={s.project()?.id === p().id} name="check" size={12} />
+              </View>
               <Text class="text-[13px] text-foreground flex-1 truncate">{p().name}</Text>
               <Text class="text-[11px] text-muted-foreground truncate" style={{ maxWidth: 170 }}>
                 {shortPath(p().root)}

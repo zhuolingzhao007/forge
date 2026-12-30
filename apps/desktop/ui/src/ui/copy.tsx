@@ -1,11 +1,14 @@
-import { Clipboard, signal, Text } from "nsh";
-import { Icon } from "ui-native";
+import { cleanup, Clipboard, signal, Text } from "nsh";
 import { Btn } from "./primitives";
+import { AnimatedIcon } from "./MotionView";
 
 /** Small explicit copy affordance for a message or block of text. */
 export function CopyButton(props: { text: () => string; label?: string; testID?: string }) {
   const copied = signal(false);
   let timer: number | undefined;
+  cleanup(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
   const copy = async () => {
     const value = props.text();
     if (!value) return;
@@ -26,7 +29,7 @@ export function CopyButton(props: { text: () => string; label?: string; testID?:
       testID={props.testID}
       style={{ height: 24, paddingLeft: 7, paddingRight: 7, gap: 4 }}
     >
-      <Icon name={copied() ? "check" : "copy"} size={11} />
+      <AnimatedIcon name={copied() ? "check" : "copy"} identity={copied()} size={11} />
       <Text class="text-[10.5px] text-muted-foreground">{copied() ? "已复制" : props.label || "复制"}</Text>
     </Btn>
   );

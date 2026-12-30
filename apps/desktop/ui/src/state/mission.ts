@@ -20,6 +20,7 @@ function summaryOf(m: MissionDetail): MissionSummary {
     pipeline: m.pipeline,
     autonomy: m.autonomy,
     status: m.status,
+    attention: m.attention,
     pauseReason: m.pauseReason,
     priority: m.priority,
     createdAt: m.createdAt,
@@ -360,7 +361,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     return after;
   };
 
-  const answerInbox = (inboxId: string, decision: "pass" | "fail", feedback?: string) =>
+  const answerInbox = (inboxId: string, decision: "pass" | "fail" | "retry" | "skip", feedback?: string) =>
     action((id) => api("/mission/inbox/answer", { id, inboxId, decision, ...(feedback ? { feedback } : {}) }));
 
   const answerPlanChange = async (proposalId: string, approved: boolean, feedback?: string) => {

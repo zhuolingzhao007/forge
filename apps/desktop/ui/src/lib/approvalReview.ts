@@ -1,5 +1,5 @@
 import type { MissionDetail, PendingApproval, PendingPlan, PendingQuestion } from "../types";
-import { gateNameLabel } from "../ui/format";
+import { gateNameLabel, inboxKindLabel } from "../ui/format";
 
 export type ReviewItem = {
   key: string;
@@ -10,6 +10,8 @@ export type ReviewItem = {
   inboxKind?: string;
   proposalId?: string;
   isPlanApproval?: boolean;
+  /** Failure items only. */
+  actions?: ("retry" | "skip")[];
   tool?: string;
   path?: string;
   summary?: string;
@@ -123,6 +125,20 @@ export function chatQuestionApprovalItems(q: PendingQuestion | null): ReviewItem
 
 function inboxToItem(i: MissionDetail["inbox"][number]): ReviewItem {
   const p = (i.payload || {}) as Record<string, unknown>;
+  if (i.actions) {
+    const reason = String(p.reason || "未提供原因");
+    return {
+      key: "inbox:" + i.id,
+      kind: "inbox",
+      shortTitle: p.taskId ? `${String(p.taskId)} 失败` : inboxKindLabel(i.kind),
+      shortSub: reason,
+      inboxId: i.id,
+      inboxKind: i.kind,
+      actions: i.actions,
+      summary: reason,
+      detail: JSON.stringify(p, null, 2),
+    };
+  }
   if (i.kind === "tool_approval") {
     return {
       key: "inbox:" + i.id,

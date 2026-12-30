@@ -2,6 +2,7 @@ import { Text, View } from "nsh";
 import type { JSX, ViewStyle } from "nsh";
 import {
   Badge as ShBadge,
+  Button as ShButton,
   Card,
   CardContent,
   CardDescription,
@@ -15,8 +16,30 @@ import {
   EmptyMedia,
   EmptyTitle,
   Separator,
+  SidebarMenuButton as ShSidebarMenuButton,
 } from "nsh-shadcn";
+import type { ButtonProps, SidebarMenuButtonProps } from "nsh-shadcn";
 import { Icon } from "ui-native";
+import { COLOR_MOTION_CLASS, CONTROL_MOTION_CLASS } from "./motion";
+
+/** The shared shadcn action surface; semantic button variants build on this. */
+export function Button(props: ButtonProps) {
+  return <ShButton {...props} class={CONTROL_MOTION_CLASS + " " + (props.class || "")} />;
+}
+
+export function SidebarMenuButton(props: SidebarMenuButtonProps) {
+  return <ShSidebarMenuButton {...props} class={COLOR_MOTION_CLASS + " " + (props.class || "")} />;
+}
+
+// Structural primitives keep shadcn's native behavior and the app's single import boundary.
+export {
+  Badge, Card, Kbd, Item, ItemContent, ItemDescription, ItemMedia, ItemTitle, Separator,
+  Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator,
+  InputGroup, InputGroupAddon, InputGroupInput,
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent,
+  SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuAction, SidebarMenuItem,
+  SidebarSeparator,
+} from "nsh-shadcn";
 
 /**
  * Forge UI design system — Linear/Raycast-inspired desktop workbench built on `nsh-shadcn`.

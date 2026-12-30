@@ -2,14 +2,16 @@ import { Text, View } from "nsh";
 import type { AttachmentMeta, QueuedFollowUp as QueuedFollowUpModel } from "../../types";
 import { AttachmentChip } from "../../ui/attachments";
 import { Chip, IconBtn } from "../../ui/primitives";
+import { EntryView } from "../../ui/MotionView";
+import { CARD_IN } from "../../ui/motion";
 
 /** A follow-up waiting for the active run to finish; removable until it is sent. */
-export function QueuedFollowUp(props: { item: () => QueuedFollowUpModel; onRemove: () => void }) {
+export function QueuedFollowUp(props: { item: () => QueuedFollowUpModel; onRemove: () => void; animateEntry?: boolean; delay?: number }) {
   const it = () => props.item();
   const attachments = (): AttachmentMeta[] =>
     (it().attachments || []).map((a) => ({ name: a.name, kind: a.kind, mimeType: a.mimeType, size: a.size }));
   return (
-    <View class="flex-row gap-[10px]">
+    <EntryView enabled={!!props.animateEntry} preset={CARD_IN} delay={props.delay} class="flex-row gap-[10px]" testID={"followup-card-" + it().id}>
       <View
         class="items-center justify-center rounded-[7px] bg-border"
         style={{ width: 24, height: 24, flexShrink: 0, marginTop: 1 }}
@@ -44,6 +46,6 @@ export function QueuedFollowUp(props: { item: () => QueuedFollowUpModel; onRemov
           </If>
         </View>
       </View>
-    </View>
+    </EntryView>
   );
 }

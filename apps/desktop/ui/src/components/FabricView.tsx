@@ -1,10 +1,12 @@
+import { EntryView, SwitchView } from "../ui/MotionView";
+import { CARD_IN, DETAIL_IN } from "../ui/motion";
 import { signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input, Textarea } from "../ui/input";
 import { Icon } from "ui-native";
 import type { StoreCore } from "../state/core";
 import type { FabricState } from "../state/fabric";
 import { relativeTime } from "../ui/format";
-import { Btn, Chip, inputClass } from "../ui/primitives";
+import { Btn, Chip } from "../ui/primitives";
 import { InlineNotice, SettingsPage } from "./settings/parts";
 
 export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice" | "project"> }) {
@@ -50,8 +52,8 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
             </Text>
           </If>
           <Each of={s.layers()} key={(l) => l.id}>
-            {(layer) => (
-              <View
+            {(layer, index) => (
+              <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-col"><View
                 class={
                   "flex-row items-center gap-3 rounded-[10px] border px-3.5 py-3 transition duration-150 " +
                   (selected() === layer().id ? "border-accent bg-accent-weak" : "border-border bg-surface")
@@ -81,13 +83,13 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
                 >
                   <Text class="text-[12px]">物化</Text>
                 </Btn>
-              </View>
+              </View></EntryView>
             )}
           </Each>
         </View>
 
         <If when={!!diff()}>
-          <View class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3">
+          <EntryView preset={DETAIL_IN} class="flex-col"><SwitchView identity={selected() || "none"} preset={DETAIL_IN} testID="fabric-detail-motion" class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3">
             <View class="flex-row items-center gap-2">
               <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>层差异</Text>
               <Chip label={(diff()!.diff.changes || []).length + " 个变更"} tone="accent" />
@@ -120,7 +122,6 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
                   placeholder="相对路径，例如 src/notes.md"
                   accessibilityLabel="层文件路径"
                   testID="fabric-layer-path"
-                  class={inputClass}
                   style={{ height: 32, flex: 1 }}
                 />
                 <Btn
@@ -135,18 +136,16 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
                   <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>写入层</Text>
                 </Btn>
               </View>
-              <Input
+              <Textarea
                 value={layerContent()}
                 onChange={(e) => layerContent.set(e.value)}
                 placeholder="文件内容…"
                 accessibilityLabel="层文件内容"
                 testID="fabric-layer-content"
-                multiline
-                class={inputClass}
                 style={{ minHeight: 54, maxHeight: 140, paddingVertical: 8 }}
               />
             </View>
-          </View>
+          </SwitchView></EntryView>
         </If>
 
         <View class="flex-col gap-2">
@@ -157,15 +156,15 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
             </Text>
           </If>
           <Each of={s.snapshots()} key={(snap) => snap.id}>
-            {(snap) => (
-              <View class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-2.5">
+            {(snap, index) => (
+              <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-2.5">
                 <Chip label={snap().source} />
                 <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>{snap().id.slice(0, 8)}</Text>
                 <Text class="text-[11.5px] text-muted-foreground flex-1 truncate">
                   tree {snap().root_tree.slice(0, 8)} · {snap().metadata?.file_count ?? "-"} 文件
                 </Text>
                 <Text class="text-[11px] text-faint">{relativeTime(snap().created_at)}</Text>
-              </View>
+              </EntryView>
             )}
           </Each>
         </View>

@@ -14,6 +14,8 @@ nsh run .
 
 Run one NSH command at a time. The development host reloads TSX and rebuilds Rust in place. `scripts/restart-ui.sh` from the repository root triggers a rebuild on the existing host or launches one. Use `--force` only to recover a stuck host.
 
+Business views use the controls in `src/ui/`, based on `nsh-shadcn`. Shared inputs, overlays, disclosures and motion own their styling, lifecycle and reduced-motion behavior there. Native adapters preserve capabilities absent from the current shadcn API, including editor selection/IME/paste, searchable selects and retained height reveals. See [component boundaries and motion acceptance](DESIGN.md) before extending a control.
+
 ## Project initialization
 
 For a manual smoke test, start a fresh host with `FORGE_DATA_DIR="$(mktemp -d)" nsh run .` and choose a disposable project directory. The temporary data directory isolates history, model settings and the built-in index. Confirmed file edits and an external index go into the selected project. [Migration 0036](../../../migrations/0036_project_workspaces.sql) adds directory identity and publication tracking to existing databases.

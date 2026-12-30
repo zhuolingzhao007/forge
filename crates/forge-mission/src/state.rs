@@ -15,6 +15,19 @@ pub const STATUS_COMPLETED: &str = "completed";
 pub const STATUS_FAILED: &str = "failed";
 pub const STATUS_CANCELLED: &str = "cancelled";
 
+/// What a running mission needs from the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Attention {
+    Approval,
+    Failure,
+}
+
+/// Inbox kinds that report failed work; the user retries, skips or stops.
+pub fn is_failure_inbox(kind: &str) -> bool {
+    matches!(kind, "triage" | "env" | "replan" | "planner_error")
+}
+
 pub fn is_terminal(status: &str) -> bool {
     matches!(status, STATUS_COMPLETED | STATUS_FAILED | STATUS_CANCELLED)
 }
@@ -308,6 +321,29 @@ impl MissionState {
             ));
         }
         Ok(())
+    }
+
+    pub fn attention(&self) -> Option<Attention> {
+        if self.status != STATUS_RUNNING {
+            return None;
+        }
+        let mut open = self.inbox.iter().filter(|i| i.blocking && i.status == "open").peekable();
+        open.peek()?;
+        Some(if open.any(|i| is_failure_inbox(&i.kind)) {
+            Attention::Failure
+        } else {
+            Attention::Approval
+        })
+    }
+
+    /// Skipping a failed task must leave other work behind and nothing waiting on it,
+    /// otherwise the stage could never finish.
+    pub fn can_skip(&self, task_id: &str) -> bool {
+        let live = |status: &str| !matches!(status, "stale" | "superseded");
+        let mut others = self.tasks.iter().filter(|t| t.id != task_id && live(&t.status)).peekable();
+        self.tasks.iter().any(|t| t.id == task_id && t.status == "failed")
+            && others.peek().is_some()
+            && others.all(|t| t.status == "merged" || t.card.depends_on.iter().all(|d| d != task_id))
     }
 
     pub fn blocking_inbox(&self) -> usize {

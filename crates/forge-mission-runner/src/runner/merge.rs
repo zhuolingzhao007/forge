@@ -1,28 +1,33 @@
 use super::{Command, Execution, Forge, MissionService, MissionState};
-use forge_workspace::{MergeWorkspace, WorkspaceSlot};
+use forge_workspace::{Integration, MergeWorkspace};
 use std::sync::Arc;
 
 #[cfg(test)]
 #[path = "merge_tests.rs"]
 mod tests;
 
-pub(super) fn submit_slot(
+pub(super) fn submit_integration(
     forge: &Forge,
     service: &MissionService,
-    slot: WorkspaceSlot,
-    submit: Command,
+    mut integration: Integration,
+    mut submit: Command,
 ) -> Result<MissionState, String> {
-    let Command::SubmitAttempt { changed_files, .. } = &submit else {
+    let Command::SubmitAttempt { changed_files, .. } = &mut submit else {
         return Err("expected a submission".into());
     };
     let workspace = MergeWorkspace::new(&forge.data_dir, forge.storage.clone());
     let (prepared, gc_guard) = workspace
-        .prepare(&slot, changed_files)
+        .prepare(&integration.path, &integration.root, &integration.files)
         .map_err(|e| e.to_string())?;
+    *changed_files = prepared.files.iter().map(|f| f.path.clone()).collect();
+    // The object store now holds every byte; unmount before the mission can finish.
+    integration.release_mounts();
     let merge = service.submit_merge(submit, prepared)?;
     drop(gc_guard);
-    drop(slot);
-    finish_merge(forge, service, &merge.mission_id, &merge.attempt_id)
+    // The integration lock stays held until the write-back is in the user's tree.
+    let result = finish_merge(forge, service, &merge.mission_id, &merge.attempt_id);
+    drop(integration);
+    result
 }
 
 fn finish_merge(

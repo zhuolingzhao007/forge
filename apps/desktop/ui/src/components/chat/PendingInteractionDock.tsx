@@ -5,6 +5,7 @@ import { ApprovalReviewPanel } from "../timeline/ApprovalReviewPanel";
 import { Btn } from "../../ui/primitives";
 import { Text } from "nsh";
 import { Icon } from "ui-native";
+import { EntryView } from "../../ui/MotionView";
 
 /**
  * Pending chat interactions (approval / ask_user question / plan approval) docked
@@ -40,7 +41,7 @@ export function PendingInteractionDock(props: { s: AppState }) {
           }}
           testID="chat-pending-overlay"
         >
-          <View style={{ width: "100%", maxWidth: 880, minWidth: 0 }}>
+          <EntryView style={{ width: "100%", maxWidth: 880, minWidth: 0 }}>
             <ApprovalReviewPanel
               s={s}
               chatPlan={() => ((s.live()?.pendingPlan ?? null) as PendingPlan | null)}
@@ -49,7 +50,7 @@ export function PendingInteractionDock(props: { s: AppState }) {
               onClose={() => collapsed.set(true)}
               onSetConfirmMode={() => {}}
             />
-          </View>
+          </EntryView>
         </View>
       </If>
     </If>

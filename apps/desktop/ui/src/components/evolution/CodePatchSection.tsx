@@ -1,9 +1,12 @@
+import { Disclosure } from "../../ui/Disclosure";
+import { EntryView, SwitchView } from "../../ui/MotionView";
+import { CARD_IN, DETAIL_IN } from "../../ui/motion";
 import { signal, Text, View } from "nsh";
-import { Input } from "nsh/base";
+import { Input } from "../../ui/input";
 import type { EvolutionState } from "../../state/evolution";
 import type { EvolutionProposal } from "../../types";
 import { bestComparisonForProposal } from "../../lib/evolutionLevels";
-import { Btn, Chip, inputClass } from "../../ui/primitives";
+import { Btn, Chip } from "../../ui/primitives";
 
 const DEFAULT_CODE_OVERRIDE = "人工审阅源码 diff、沙箱编译日志与对照评测结果后确认激活";
 
@@ -107,11 +110,11 @@ export function CodePatchSection(props: { state: EvolutionState; proposal: () =>
                 </If>
               </View>
               <If when={openDiffPath() === path && d() !== undefined}>
-                <View class="rounded-[6px] bg-surface px-2 py-1.5 border border-border" style={{ maxHeight: 320 }}>
+                <EntryView preset={DETAIL_IN} class="rounded-[6px] bg-surface px-2 py-1.5 border border-border" style={{ maxHeight: 320 }}>
                   <Text class="font-mono text-[10.5px] text-foreground" style={{ lineHeight: 15 }}>
                     {d()!.diff.slice(0, 16_000)}
                   </Text>
-                </View>
+                </EntryView>
               </If>
             </View>
           );
@@ -119,7 +122,7 @@ export function CodePatchSection(props: { state: EvolutionState; proposal: () =>
       </Each>
 
       {/* Build evidence */}
-      <View class="flex-col gap-1 rounded-[6px] border border-border bg-surface-2 px-2 py-1.5" testID={"code-build-box-" + pid()}>
+      <SwitchView identity={String(lastBuild()?.success ?? "none") + ":" + String(uiBuild()?.success ?? "none")} preset={DETAIL_IN} class="flex-col gap-1 rounded-[6px] border border-border bg-surface-2 px-2 py-1.5" testID={"code-build-box-" + pid()}>
         <View class="flex-row items-center gap-2">
           <Text class="text-[11px] text-muted-foreground">沙箱构建</Text>
           <If
@@ -141,11 +144,9 @@ export function CodePatchSection(props: { state: EvolutionState; proposal: () =>
             </Btn>
           </If>
         </View>
-        <If when={lastBuild() !== null && showBuildLog()}>
-          <Text class="font-mono text-[10px] text-muted-foreground" style={{ lineHeight: 14 }}>
-            {String(lastBuild()!.stderr_tail || lastBuild()!.stdout_tail || "(无日志摘要)").slice(0, 4000)}
-          </Text>
-        </If>
+        <Disclosure open={lastBuild() !== null && showBuildLog()} content={<Text class="font-mono text-[10px] text-muted-foreground" style={{ lineHeight: 14 }}>
+            {String(lastBuild()?.stderr_tail || lastBuild()?.stdout_tail || "(无日志摘要)").slice(0, 4000)}
+          </Text>} />
         <View class="flex-row items-center gap-2" testID={"code-ui-build-row-" + pid()}>
           <Text class="text-[11px] text-muted-foreground">桌面 UI</Text>
           <If
@@ -162,7 +163,7 @@ export function CodePatchSection(props: { state: EvolutionState; proposal: () =>
             </Text>
           </If>
         </View>
-      </View>
+      </SwitchView>
 
       {/* Evaluation evidence */}
       <View class="flex-col gap-1 rounded-[6px] border border-border bg-surface-2 px-2 py-1.5" testID={"code-eval-box-" + pid()}>
@@ -267,7 +268,7 @@ export function CodePatchSection(props: { state: EvolutionState; proposal: () =>
             人工审阅后激活（promote_bundle）：必须已通过沙箱构建；若尚未评测或评测有回归，需保留非空跳过理由才会允许强制激活。
           </Text>
           <Input
-            class={inputClass + " h-[28px] w-full"}
+            class="h-[28px] w-full"
             value={overrideReason()}
             placeholder="激活/跳过理由（记录到审计）"
             testID={"code-override-input-" + pid()}
@@ -288,7 +289,7 @@ export function CodePatchSection(props: { state: EvolutionState; proposal: () =>
               </View>
             }
           >
-            <View class="flex-row items-center justify-end gap-2">
+            <EntryView preset={CARD_IN} class="flex-row items-center justify-end gap-2">
               <Btn variant="pill" onPress={() => confirming.set(false)}>
                 <Text class="text-[11px]">取消</Text>
               </Btn>
@@ -305,7 +306,7 @@ export function CodePatchSection(props: { state: EvolutionState; proposal: () =>
                   确认立即激活（切 bundle 指针）
                 </Text>
               </Btn>
-            </View>
+            </EntryView>
           </If>
         </View>
       </If>

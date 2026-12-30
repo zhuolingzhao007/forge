@@ -393,7 +393,6 @@ mod tests {
     async fn mission_context_and_verification_follow_the_slot_lease() {
         use forge_domain::VerificationLevel;
         use forge_tools::{ToolGateway, WritePolicy};
-        use forge_workspace::SlotPool;
 
         let base = std::env::temp_dir().join(format!("forge-mission-{}", forge_domain::LeaseId::new()));
         let root = base.join("workspace");
@@ -454,13 +453,21 @@ test_paths = ["tests/other.test.js"]
                 Some("test"),
             )
             .unwrap();
-        let pool = SlotPool::new(base.join("slots"), 2);
-        let first = pool.acquire(&root).unwrap();
-        let second = pool.acquire(&root).unwrap();
-        fs::write(first.path.join(source), definition(2)).unwrap();
-        fs::write(second.path.join(source), definition(3)).unwrap();
-        let graph = forge.slot_graph(&project, &first.path, "first").unwrap();
-        let other = forge.slot_graph(&project, &second.path, "second").unwrap();
+        // Two copies stand in for the isolated workspaces of two attempts.
+        let isolated = |name: &str, n: u8| {
+            let copy = base.join(name);
+            for dir in ["src", "tests", ".agent"] {
+                fs::create_dir_all(copy.join(dir)).unwrap();
+            }
+            for file in ["tests/receipt.test.js", "tests/other.test.js", ".agent/project.toml"] {
+                fs::copy(root.join(file), copy.join(file)).unwrap();
+            }
+            fs::write(copy.join(source), definition(n)).unwrap();
+            copy
+        };
+        let (first, second) = (isolated("first", 2), isolated("second", 3));
+        let graph = forge.slot_graph(&project, &first, "first").unwrap();
+        let other = forge.slot_graph(&project, &second, "second").unwrap();
         let query = "检查 calculate_total 的实现及关联测试";
         let context = |path: &Path, graph: &dyn CodeGraphProvider| {
             mission_context(
@@ -474,14 +481,14 @@ test_paths = ["tests/other.test.js"]
                 graph,
             )
         };
-        let message = context(&first.path, graph.as_ref());
+        let message = context(&first, graph.as_ref());
         assert!(
             message.contains("return 2;") && message.contains("tests/receipt.test.js:1"),
             "{message}"
         );
         assert!(message.contains("Use integer cents"));
         assert!(!message.contains("Foreign currency"));
-        assert!(context(&second.path, other.as_ref()).contains("return 3;"));
+        assert!(context(&second, other.as_ref()).contains("return 3;"));
         let event = forge
             .storage
             .latest_event_by_type(Some(id), "context.manifest")
@@ -498,7 +505,7 @@ test_paths = ["tests/other.test.js"]
                 .any(|item| item["kind"] == kind));
         }
 
-        let gateway = ToolGateway::new(&first.path, WritePolicy::Deny)
+        let gateway = ToolGateway::new(&first, WritePolicy::Deny)
             .unwrap()
             .with_codegraph(graph.clone());
         let baseline = gateway
@@ -512,33 +519,32 @@ test_paths = ["tests/other.test.js"]
             assert!(baseline.content[0].text.contains(path));
             assert!(message.contains(path));
         }
-        let impacts = review_impacts(&first.path, &[source.into()], graph.as_ref());
+        let impacts = review_impacts(&first, &[source.into()], graph.as_ref());
         assert!(impacts
             .iter()
             .any(|item| item.content.contains("tests/receipt.test.js")));
         let engine = forge.verification.as_ref().clone().with_codegraph(graph.clone());
         let plan = engine
-            .plan(&first.path, VerificationLevel::L2, &[source.into()])
+            .plan(&first, VerificationLevel::L2, &[source.into()])
             .unwrap();
         assert_eq!(plan.checks.len(), 1, "{plan:?}");
         assert_eq!(plan.checks[0].id, "test-target:receipt");
-        let result = engine.execute(&first.path, &plan, Some(id), None).await.unwrap();
+        let result = engine.execute(&first, &plan, Some(id), None).await.unwrap();
         assert_eq!(result.outcome.as_str(), "passed", "{result:?}");
         let second_engine = forge.verification.as_ref().clone().with_codegraph(other);
         let second_plan = second_engine
-            .plan(&second.path, VerificationLevel::L2, &[source.into()])
+            .plan(&second, VerificationLevel::L2, &[source.into()])
             .unwrap();
         let failed = second_engine
-            .execute(&second.path, &second_plan, Some(id), None)
+            .execute(&second, &second_plan, Some(id), None)
             .await
             .unwrap();
         assert_eq!(failed.outcome.as_str(), "failed");
         assert!(!failed.cached);
-        let path = first.path.clone();
-        drop(first);
-        let reused = pool.acquire(&root).unwrap();
-        assert_eq!(path, reused.path);
-        let fresh = forge.slot_graph(&project, &reused.path, "third").unwrap();
+        // The next attempt mounts at the same path, holding the original sources again.
+        let path = first.clone();
+        fs::write(path.join(source), definition(1)).unwrap();
+        let fresh = forge.slot_graph(&project, &path, "third").unwrap();
         assert!(graph.symbols_in_file(&path, source).is_err());
         assert!(context(&path, fresh.as_ref()).contains("return 1;"));
         assert!(engine.execute(&path, &plan, Some(id), None).await.is_err());

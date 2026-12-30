@@ -1,5 +1,9 @@
+import { EntryView, SwitchView } from "../ui/MotionView";
+import { CARD_IN, DETAIL_IN } from "../ui/motion";
 import { signal, Text, View } from "nsh";
 import { Icon } from "ui-native";
+import { Button } from "../ui/shadcn";
+import { COLOR_MOTION_CLASS } from "../ui/motion";
 import type { AppState } from "../store";
 import type { ObservabilityRun } from "../types";
 import { formatCost, formatDuration, formatTokens, relativeTime } from "../ui/format";
@@ -8,13 +12,13 @@ import { InlineNotice, SettingsPage } from "./settings/parts";
 
 function MetricCard(props: { value: () => string; label: string; hint?: () => string }) {
   return (
-    <View class="flex-1 flex-col gap-[1px] rounded-[9px] border border-border bg-surface px-3 py-2.5" style={{ minWidth: 0 }}>
+    <EntryView preset={CARD_IN} class="flex-1 flex-col gap-[1px] rounded-[9px] border border-border bg-surface px-3 py-2.5" style={{ minWidth: 0 }}>
       <Text class="text-[15px] text-foreground" style={{ fontWeight: 650 }}>{props.value()}</Text>
       <Text class="text-[11px] text-muted-foreground">{props.label}</Text>
       <If when={!!props.hint}>
         <Text class="text-[10.5px] text-faint truncate">{props.hint ? props.hint() : ""}</Text>
       </If>
-    </View>
+    </EntryView>
   );
 }
 
@@ -63,12 +67,12 @@ export function CostView(props: { state: AppState }) {
         </View>
 
         <If when={!obs()}>
-          <View class="flex-col items-center gap-2 py-8">
+          <SwitchView identity={s.observabilityBusy() ? "loading" : "empty"} preset={DETAIL_IN} class="flex-col items-center gap-2 py-8">
             <View class="text-faint"><Icon name="cpu" size={28} /></View>
             <Text class="text-[12.5px] text-muted-foreground">
               {s.observabilityBusy() ? "正在汇总运行数据…" : "还没有可观测数据。"}
             </Text>
-          </View>
+          </SwitchView>
         </If>
         <If when={!!obs()}>
           <View class="flex-col gap-2">
@@ -113,12 +117,12 @@ export function CostView(props: { state: AppState }) {
               <Text class="text-[12.5px] text-muted-foreground">还没有运行记录。</Text>
             </If>
             <Each of={runs()} key={(run) => run.runId}>
-              {(run) => (
-                <View class="flex-col gap-2">
-                  <View
+              {(run, index) => (
+                <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-col gap-2">
+                  <Button variant="ghost"
                     class={
-                      "flex-col gap-1 rounded-[9px] border px-3 py-2.5 transition duration-150 " +
-                      (expandedRunId() === run().runId ? "border-primary bg-accent-weak" : "border-border bg-surface hover:bg-surface-2")
+                      "h-auto w-full flex-col items-stretch justify-start gap-1 rounded-[9px] border px-3 py-2.5 text-left whitespace-normal active:scale-100 " + COLOR_MOTION_CLASS + " " +
+                      (expandedRunId() === run().runId ? "border-primary bg-accent-weak hover:bg-accent-weak" : "border-border bg-surface hover:bg-surface-2")
                     }
                     role="button"
                     accessibilityLabel={`查看请求明细 ${run().request}`}
@@ -159,10 +163,10 @@ export function CostView(props: { state: AppState }) {
                     <Text class="text-[11px] text-faint truncate">
                       {run().model || "未知模型"}{run().agentId ? " · " + run().agentId : ""}
                     </Text>
-                  </View>
+                  </Button>
 
                   <If when={expandedRunId() === run().runId}>
-                    <View class="flex-col gap-2.5 rounded-[9px] border border-border bg-surface px-3 py-2.5" testID="cost-inline-detail">
+                    <EntryView preset={DETAIL_IN} class="flex-col"><SwitchView identity={(expandedRunId() || "none") + ":" + (expandedRun() === null ? "loading" : "ready")} preset={DETAIL_IN} class="flex-col gap-2.5 rounded-[9px] border border-border bg-surface px-3 py-2.5" testID="cost-inline-detail">
                       <View class="flex-row items-center gap-2">
                         <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>运行明细</Text>
                         <View class="flex-1" />
@@ -233,9 +237,9 @@ export function CostView(props: { state: AppState }) {
                           </Each>
                         </View>
                       </If>
-                    </View>
+                    </SwitchView></EntryView>
                   </If>
-                </View>
+                </EntryView>
               )}
             </Each>
           </View>

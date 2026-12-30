@@ -1,3 +1,5 @@
+import { EntryView } from "../../ui/MotionView";
+import { CARD_IN, DETAIL_IN } from "../../ui/motion";
 import { Text, View } from "nsh";
 import type { FilesState } from "../../state/files";
 import type { GraphState } from "../../state/graph";
@@ -13,7 +15,7 @@ function RefSection(props: {
 }) {
   const refs = () => props.refs() || [];
   return (
-    <View class="flex-col gap-1 rounded-[10px] border border-border bg-surface px-3 py-3">
+    <EntryView preset={CARD_IN} class="flex-col gap-1 rounded-[10px] border border-border bg-surface px-3 py-3">
       <View class="flex-row items-center gap-1.5 pb-1">
         <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{props.title}</Text>
         <Chip label={`${refs().length}`} />
@@ -41,7 +43,7 @@ function RefSection(props: {
           </View>
         )}
       </Each>
-    </View>
+    </EntryView>
   );
 }
 
@@ -64,7 +66,7 @@ export function ContextPanel(props: {
   };
   const isExcerpt = () => defLines().length > 0 && defLines().length < symbolLines();
   return (
-    <View class="flex-col gap-3">
+    <EntryView preset={DETAIL_IN} class="flex-col gap-3">
       <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
         <View class="flex-row items-center gap-2 border-b border-border bg-surface-2 px-3 py-2">
           <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>定义</Text>
@@ -133,6 +135,6 @@ export function ContextPanel(props: {
       />
       <RefSection s={s} title="相关测试" empty="未发现引用该符号的测试文件。" refs={() => item().tests || []} />
       <RefSection s={s} title="依赖导入" empty="未发现导入该文件的依赖。" refs={() => item().dependencies || []} />
-    </View>
+    </EntryView>
   );
 }

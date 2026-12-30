@@ -304,7 +304,11 @@ export type MissionEventItem = {
   idemKey?: string | null;
 };
 
+/** What a running mission needs from the user; absent while it is just working. */
+export type MissionAttention = "approval" | "failure";
+
 export type MissionSummary = {
+  attention?: MissionAttention | null;
   id: string;
   projectId: string;
   parentId?: string | null;
@@ -350,6 +354,8 @@ export type MissionInboxItem = {
   answer: unknown;
   createdAt: number;
   answeredAt: number | null;
+  /** Set on open failure items: what the user can do besides stopping the mission. */
+  actions?: ("retry" | "skip")[];
 };
 
 export type MissionTaskCard = {
@@ -497,6 +503,7 @@ export type MissionRegressionTest = {
   id: string; attackId?: string | null; taskId?: string | null; kind: string; repro?: string | null; createdAt: number;
 };
 export type MissionDetail = {
+  attention?: MissionAttention | null;
   id: string;
   projectId: string;
   parentId: string | null;
