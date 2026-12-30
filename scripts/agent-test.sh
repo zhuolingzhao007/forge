@@ -2,13 +2,13 @@
 # Agent / team-run 测试入口（由 project-setup 生成）：按提交状态 + 命令哈希复用成功结果，并做全局排队。
 # 用法：
 #   scripts/agent-test.sh [--force] run <scope> [额外参数...]
-#   scripts/agent-test.sh affected [base-ref]     # 按 .claude/agent-test.conf 的 @ 规则给出建议
+#   scripts/agent-test.sh affected [base-ref]     # 按 scripts/agent-test.conf 的 @ 规则给出建议
 #   scripts/agent-test.sh list
-# 配置：.claude/agent-test.conf（每行 `scope|命令`；affected 规则 `@路径glob|scope|附加参数`）。
+# 配置：scripts/agent-test.conf（每行 `scope|命令`；affected 规则 `@路径glob|scope|附加参数`），AGENT_TEST_CONF 可覆盖。
 # --force / --no-cache：忽略成功缓存，亲自重跑（verifier 关键结论、收尾全量使用）。
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-CONF="${AGENT_TEST_CONF:-$ROOT/.claude/agent-test.conf}"
+CONF="${AGENT_TEST_CONF:-$ROOT/scripts/agent-test.conf}"
 NAME=$(basename "$ROOT" | tr -cd 'A-Za-z0-9_.-')
 CACHE_DIR="${AGENT_TEST_CACHE_DIR:-/tmp/${NAME}-agent-test-cache}"
 LOCK="${AGENT_TEST_LOCK:-/tmp/${NAME}-agent-test.lock}"
@@ -17,7 +17,7 @@ FORCE=0
 while [ "${1:-}" = "--force" ] || [ "${1:-}" = "--no-cache" ]; do FORCE=1; shift; done
 [ $# -gt 0 ] || { sed -n '2,10p' "$0"; exit 2; }
 SUBCMD=$1; shift
-[ -f "$CONF" ] || { echo "找不到配置 $CONF；请先运行 project-setup 或按模板创建" >&2; exit 2; }
+[ -f "$CONF" ] || { printf '找不到配置：%s；请恢复 scripts/agent-test.conf，或用 AGENT_TEST_CONF 指定配置文件。\n' "$CONF" >&2; exit 2; }
 conf_lines() { grep -v '^[[:space:]]*#' "$CONF" | grep -v '^[[:space:]]*$' || true; }
 scope_cmd() {
   conf_lines | while IFS='|' read -r k cmd rest; do
@@ -75,7 +75,7 @@ case "$SUBCMD" in
     [ $# -gt 0 ] || { sed -n '2,10p' "$0"; exit 2; }
     scope=$1; shift
     cmd=$(scope_cmd "$scope")
-    [ -n "$cmd" ] || { echo "未配置 scope：$scope（用 scripts/agent-test.sh list 查看）" >&2; exit 2; }
+    [ -n "$cmd" ] || { echo "未配置 scope：${scope}（用 scripts/agent-test.sh list 查看）" >&2; exit 2; }
     cmdline="$cmd"
     for a in "$@"; do cmdline="$cmdline $(printf '%q' "$a")"; done
     mkdir -p "$CACHE_DIR" 2>/dev/null || true
@@ -125,7 +125,7 @@ case "$SUBCMD" in
       done | sort -u
     )
     if [ -n "$hits" ]; then
-      echo "# 受影响测试建议（base=${base}；按 .claude/agent-test.conf 的 @ 规则）："
+      echo "# 受影响测试建议（base=${base}；配置：${CONF}）："
       echo "$hits" | while IFS='|' read -r scope extra; do
         echo "scripts/agent-test.sh run ${scope}${extra:+ $extra}"
       done
