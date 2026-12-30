@@ -1,6 +1,6 @@
 # Forge desktop UI (macOS)
 
-Build the Pi runtime from the repository root using the [setup instructions](../../../README.md#build--test). Run these commands in `apps/desktop/ui`.
+PR validation runs in CI by default; local builds, type checks and tests are not prerequisites for opening a PR. For explicitly requested local diagnosis or app launch, build the Pi runtime from the repository root using the [setup instructions](../../../README.md#build--test), then run the required command in `apps/desktop/ui`.
 
 ```sh
 nsh check

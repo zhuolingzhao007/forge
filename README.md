@@ -62,6 +62,8 @@ nsh test
 
 </details>
 
+See [Contributing](CONTRIBUTING.md) for feature branches, pull requests and the required CI gate before merging.
+
 ## Using Forge
 
 | In the app | What you can do |

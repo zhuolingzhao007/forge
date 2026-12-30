@@ -62,6 +62,8 @@ nsh test
 
 </details>
 
+开发、提交与合并请遵守[贡献流程](CONTRIBUTING.md)：使用功能分支和 PR，等待 CI 门禁通过后合并。
+
 ## 工作台
 
 | 入口 | 可以做什么 |
