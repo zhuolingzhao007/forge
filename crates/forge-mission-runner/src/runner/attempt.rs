@@ -774,7 +774,18 @@ impl Execution {
                             None,
                         )?;
                         if vout.ran_checks && !vout.passed {
-                            return Err(format!("合并并行改动后验证失败：{}", vout.failure_reason));
+                            // Code integration failure, not an environment error: send the task back like pre-merge checks do.
+                            svc.execute(
+                                &mission_id,
+                                Command::FailAttempt {
+                                    attempt_id: attempt_id.clone(),
+                                    reason: vout.failure_reason,
+                                    infra: false,
+                                },
+                                "runner",
+                                None,
+                            )?;
+                            return Ok(());
                         }
                     }
                     let forge = forge.clone();

@@ -202,7 +202,9 @@ pub fn triage_events(
 ) -> Vec<MissionEvent> {
     let mut outcome = classify(reason);
     if infra {
-        outcome.category = "env".to_string();
+        if outcome.category == "impl_bug" {
+            outcome.category = "env".to_string();
+        }
         outcome.auto_retryable = false;
         outcome.repro = Some(reason.chars().take(160).collect());
     }

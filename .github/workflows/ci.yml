@@ -89,6 +89,7 @@ jobs:
       - name: Cache cargo and target
         uses: actions/cache@v4
         with:
+          save-always: true
           path: |
             target
             ~/.cargo/registry/index
