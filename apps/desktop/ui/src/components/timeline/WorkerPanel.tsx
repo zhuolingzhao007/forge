@@ -1,4 +1,4 @@
-import { computed, Text, View, signal } from "nsh";
+import { computed, Text, token, View, signal } from "nsh";
 import { Input } from "../../ui/input";
 import { Icon } from "ui-native";
 import { currentActivity, formatVerifyDuration, taskSummary, verificationChipLabel, verificationChipTone, type WorkerEntry } from "../../lib/timeline";
@@ -102,7 +102,7 @@ export function WorkerPanel(props: {
             <Disclosure
               open={isOpen(e())}
               class="flex-col gap-2 px-4 py-3"
-              style={{ minWidth: 0, borderTopWidth: idx() > 0 ? 1 : 0, borderTopColor: "#f0f0f2" }}
+              style={{ minWidth: 0, borderTopWidth: idx() > 0 ? 1 : 0, borderTopColor: token("border") }}
               content={
                 <View class="pl-[34px] flex-col gap-2.5" style={{ minWidth: 0 }}>
                   <If when={!!e().attempt?.verification}>

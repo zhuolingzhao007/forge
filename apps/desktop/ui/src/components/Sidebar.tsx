@@ -1,4 +1,4 @@
-import { keymap, Scroll, signal, Text, View } from "nsh";
+import { keymap, Scroll, signal, Text, token, View } from "nsh";
 import {
   Badge,
   Button,
@@ -43,11 +43,11 @@ export function Sidebar(props: { state: AppState }) {
   };
   const alertOf = (id: string) => s.taskAlerts()[id];
   const dotColor = (status: string) => {
-    if (status === "completed") return "#16a34a";
-    if (status === "failed") return "#e11d48";
-    if (["executing", "running", "verifying", "exploring"].includes(status)) return "#4f46e5";
-    if (["paused", "recovering", "waiting_approval", "created"].includes(status)) return "#d97706";
-    return "#a1a1aa";
+    if (status === "completed") return token("success");
+    if (status === "failed") return token("danger");
+    if (["executing", "running", "verifying", "exploring"].includes(status)) return token("primary");
+    if (["paused", "recovering", "waiting_approval", "created"].includes(status)) return token("warning");
+    return token("faint");
   };
 
   return (

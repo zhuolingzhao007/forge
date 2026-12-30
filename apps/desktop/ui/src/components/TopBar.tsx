@@ -1,4 +1,4 @@
-import { colorScheme, Text, View } from "nsh";
+import { colorScheme, Text, token, View } from "nsh";
 import { titleBar } from "nsh/desktop";
 import { Button, Separator } from "../ui/shadcn";
 import { Icon } from "ui-native";
@@ -9,16 +9,16 @@ export function TopBar(props: { state: AppState }) {
   const s = props.state;
   const activeTaskCount = () => s.activeRuns().length;
   const statusTone = () => {
-    if (!s.backendOk()) return { bg: "#fef3f2", dot: "#e11d48", fg: "#d92d20", text: "后端未连接" };
+    if (!s.backendOk()) return { bg: token("danger-weak"), dot: token("danger"), fg: token("danger"), text: "后端未连接" };
     if (s.anyBusy()) {
       return {
-        bg: "#eef2ff",
-        dot: "#4f46e5",
-        fg: "#4338ca",
+        bg: token("accent-weak"),
+        dot: token("primary"),
+        fg: token("accent"),
         text: activeTaskCount() > 1 ? `执行中 · ${activeTaskCount()} 个任务` : "执行中",
       };
     }
-    return { bg: "#ecfdf3", dot: "#16a34a", fg: "#067647", text: "Runtime 就绪" };
+    return { bg: token("success-weak"), dot: token("success"), fg: token("success"), text: "Runtime 就绪" };
   };
 
   return (
@@ -31,13 +31,13 @@ export function TopBar(props: { state: AppState }) {
         paddingLeft: Math.max(titleBar().left, 78) + 10,
         paddingRight: 12,
         borderBottomWidth: 1,
-        borderBottomColor: "#e4e4e7",
+        borderBottomColor: token("border"),
       }}
     >
       <View class="flex-row items-center gap-2" style={{ flexShrink: 0 }}>
         <View
           class="items-center justify-center rounded-[7px]"
-          style={{ width: 22, height: 22, backgroundColor: "#18181b" }}
+          style={{ width: 22, height: 22, backgroundColor: token("primary") }}
         >
           <View class="text-primary-foreground"><Icon name="sparkles" size={12} /></View>
         </View>

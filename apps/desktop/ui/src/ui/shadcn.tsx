@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { Text, token, View } from "nsh";
 import type { JSX, ViewStyle } from "nsh";
 import {
   Badge as ShBadge,
@@ -52,13 +52,15 @@ export {
 
 export type Tone = "neutral" | "brand" | "success" | "warning" | "danger";
 
-const TONE_STYLES: Record<Tone, { bg: string; fg: string; border?: string }> = {
-  neutral: { bg: "#f4f4f5", fg: "#52525b", border: "#e4e4e7" },
-  brand: { bg: "#eef2ff", fg: "#4338ca" },
-  success: { bg: "#ecfdf3", fg: "#067647" },
-  warning: { bg: "#fffaeb", fg: "#b54708" },
-  danger: { bg: "#fef3f2", fg: "#d92d20" },
-};
+function toneStyle(tone: Tone): { bg: string; fg: string; border?: string } {
+  switch (tone) {
+    case "brand": return { bg: token("accent-weak"), fg: token("accent") };
+    case "success": return { bg: token("success-weak"), fg: token("success") };
+    case "warning": return { bg: token("warning-weak"), fg: token("warning") };
+    case "danger": return { bg: token("danger-weak"), fg: token("danger") };
+    default: return { bg: token("surface-2"), fg: token("muted-foreground"), border: token("border") };
+  }
+}
 
 /** Semantic status badge with soft tinted surface (shadcn Badge under the hood). */
 export function StatusBadge(props: {
@@ -68,7 +70,7 @@ export function StatusBadge(props: {
   icon?: string;
   testID?: string;
 }) {
-  const t = () => TONE_STYLES[props.tone || "neutral"];
+  const t = () => toneStyle(props.tone || "neutral");
   return (
     <View
       testID={props.testID}
@@ -188,12 +190,12 @@ export function StageStepper(props: { steps: () => StageStepItem[]; testID?: str
         {(s, i) => {
           const tone = () =>
             s().status === "passed"
-              ? { bg: "#ecfdf3", fg: "#067647", border: "transparent" }
+              ? { bg: token("success-weak"), fg: token("success"), border: "transparent" }
               : s().status === "current"
-              ? { bg: "#eef2ff", fg: "#4338ca", border: "transparent" }
+              ? { bg: token("accent-weak"), fg: token("accent"), border: "transparent" }
               : s().status === "failed"
-              ? { bg: "#fef3f2", fg: "#d92d20", border: "transparent" }
-              : { bg: "transparent", fg: "#a1a1aa", border: "transparent" };
+              ? { bg: token("danger-weak"), fg: token("danger"), border: "transparent" }
+              : { bg: "transparent", fg: token("faint"), border: "transparent" };
           return (
             <View class="flex-row items-center" style={{ flexShrink: 0 }}>
               <If when={i() > 0}>
@@ -202,7 +204,7 @@ export function StageStepper(props: { steps: () => StageStepItem[]; testID?: str
                   style={{
                     width: 14,
                     height: 1,
-                    backgroundColor: s().status === "passed" || s().status === "current" ? "#d4d4d8" : "#e4e4e7",
+                    backgroundColor: s().status === "passed" || s().status === "current" ? token("primary") : token("border"),
                   }}
                 />
               </If>

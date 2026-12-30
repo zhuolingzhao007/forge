@@ -1,4 +1,4 @@
-import { computed, Text, View, signal } from "nsh";
+import { computed, Text, token, View, signal } from "nsh";
 import type { InputRef } from "nsh";
 import {
   Badge,
@@ -130,16 +130,16 @@ export function MissionHome(props: { s: AppState }) {
             {(m, index) => {
               const dot = () =>
                 m().status === "completed"
-                  ? "#16a34a"
+                  ? token("success")
                   : m().status === "failed" || m().status === "cancelled"
-                  ? "#e11d48"
+                  ? token("danger")
                   : m().attention === "failure"
-                  ? "#e11d48"
+                  ? token("danger")
                   : m().attention === "approval"
-                  ? "#d97706"
+                  ? token("warning")
                   : m().status === "running"
-                  ? "#4f46e5"
-                  : "#a1a1aa";
+                  ? token("primary")
+                  : token("faint");
               return (
                 <EntryView enabled={entries().added.has(m().id)} preset={CARD_IN} delay={index() * 30}>
                 <View

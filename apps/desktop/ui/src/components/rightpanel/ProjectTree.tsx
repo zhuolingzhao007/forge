@@ -1,4 +1,4 @@
-import { computed, effect, reduceMotion, signal, Text, View } from "nsh";
+import { computed, effect, reduceMotion, signal, Text, token, View } from "nsh";
 import type { ViewRef } from "nsh";
 import { SwitchView } from "../../ui/MotionView";
 import { DETAIL_IN, MOTION } from "../../ui/motion";
@@ -25,8 +25,6 @@ const ICON_PAD = 10;
 const SPINE_X = ICON_PAD + 6;
 const ARM_GAP = 6;
 const ELBOW_RADIUS = 6;
-const GUIDE_LINE_COLOR = "#e4e4e7";
-const GUIDE_ACTIVE_COLOR = "#818cf8";
 
 /** Icon from the resource pack when loaded, else the built-in Lucide fallback. */
 function TreeIcon(props: {
@@ -93,7 +91,7 @@ function TreeRow(props: {
     const active = props.activePath();
     return !!active && active.startsWith(props.node().path + "/");
   };
-  const lineColor = () => (pathActive() ? GUIDE_ACTIVE_COLOR : GUIDE_LINE_COLOR);
+  const lineColor = () => (pathActive() ? token("accent") : token("border"));
   const contActive = (col: number) => {
     const active = props.activePath();
     const ancPath = props.ancestorPaths()[col];
@@ -140,7 +138,7 @@ function TreeRow(props: {
                   top: 0,
                   width: 1,
                   height: ROW_HEIGHT,
-                  backgroundColor: contActive(col()) ? GUIDE_ACTIVE_COLOR : GUIDE_LINE_COLOR,
+                  backgroundColor: contActive(col()) ? token("accent") : token("border"),
                 }}
               />
             </If>
