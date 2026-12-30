@@ -223,17 +223,20 @@ fn overlapping_edits_conflict_and_user_edits_reach_the_next_attempt() {
 fn a_dead_daemon_fails_the_attempt_and_the_next_one_recovers() {
     let Some(fx) = fixture("recover") else { return };
     let mut lost = fx.layer.acquire().unwrap();
-    let pid_list = Command::new("pgrep")
-        .args(["-f", "layerfs-daemon"])
+    // Match the daemon's `--config <root>` argument: open file handles differ between macOS and Linux.
+    let home_arg = fx.base.to_str().unwrap().to_string();
+    let ps = Command::new("ps")
+        .args(["-Ao", "pid=,args="])
         .output()
         .unwrap();
-    for pid in String::from_utf8_lossy(&pid_list.stdout).split_whitespace() {
-        // Only the daemon serving this fixture's private home.
-        let open = Command::new("lsof").args(["-p", pid]).output().unwrap();
-        if String::from_utf8_lossy(&open.stdout)
-            .contains(fx.base.file_name().unwrap().to_str().unwrap())
-        {
-            Command::new("kill").args(["-9", pid]).status().unwrap();
+    for line in String::from_utf8_lossy(&ps.stdout).lines() {
+        if !line.contains("layerfs-daemon") || !line.contains(&home_arg) {
+            continue;
+        }
+        if let Some(pid) = line.split_whitespace().next() {
+            if pid.chars().all(|c| c.is_ascii_digit()) {
+                Command::new("kill").args(["-9", pid]).status().unwrap();
+            }
         }
     }
     std::thread::sleep(Duration::from_millis(500));
