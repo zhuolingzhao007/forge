@@ -2,6 +2,8 @@
 
 PR validation runs in CI by default; local builds, type checks and tests are not prerequisites for opening a PR. For explicitly requested local diagnosis or app launch, build the Pi runtime from the repository root using the [setup instructions](../../../README.md#build--test), then run the required command in `apps/desktop/ui`.
 
+Development and CI use NSH 0.12.0 with the matching native runtime in [ext/ui-native/Cargo.toml](ext/ui-native/Cargo.toml). Update the project manifests and lockfiles together with the CLI and CI version when upgrading.
+
 ```sh
 nsh check
 nsh test
