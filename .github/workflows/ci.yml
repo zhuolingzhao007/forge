@@ -35,14 +35,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y fuse3 libfuse3-3 procps
-          export PATH="$HOME/.local/bin:$PATH"
-          mkdir -p "$HOME/.local/bin" /tmp/layerfs-pkg
-          curl -fsSL -o /tmp/layerfs.tar.gz https://github.com/Ephemeral-AI-Lab/layerfs/releases/download/v2.0.1/layerfs-v2.0.1-linux-x86_64.tar.gz
-          echo "a8858b59cb8df4a885782450fbdfe571eaea0cdf22ce03bd6566bf35d4c15560  /tmp/layerfs.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/layerfs.tar.gz -C /tmp/layerfs-pkg
-          install -m 755 /tmp/layerfs-pkg/bin/layerfs /tmp/layerfs-pkg/bin/layerfs-daemon "$HOME/.local/bin/"
+          curl -fsSL https://raw.githubusercontent.com/Ephemeral-AI-Lab/layerfs/v2.0.1/install.sh -o /tmp/layerfs-install.sh
+          sh /tmp/layerfs-install.sh --version v2.0.1
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          layerfs --version
+          "$HOME/.local/bin/layerfs" --version
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Check
@@ -107,11 +103,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-4-1 fuse3 libfuse3-3 procps
-          mkdir -p "$HOME/.local/bin" /tmp/layerfs-pkg
-          curl -fsSL -o /tmp/layerfs.tar.gz https://github.com/Ephemeral-AI-Lab/layerfs/releases/download/v2.0.1/layerfs-v2.0.1-linux-x86_64.tar.gz
-          echo "a8858b59cb8df4a885782450fbdfe571eaea0cdf22ce03bd6566bf35d4c15560  /tmp/layerfs.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/layerfs.tar.gz -C /tmp/layerfs-pkg
-          install -m 755 /tmp/layerfs-pkg/bin/layerfs /tmp/layerfs-pkg/bin/layerfs-daemon "$HOME/.local/bin/"
+          curl -fsSL https://raw.githubusercontent.com/Ephemeral-AI-Lab/layerfs/v2.0.1/install.sh -o /tmp/layerfs-install.sh
+          sh /tmp/layerfs-install.sh --version v2.0.1
           "$HOME/.local/bin/layerfs" --version
       - name: Check
         working-directory: apps/desktop/ui
