@@ -18,13 +18,15 @@ git fetch origin
 git worktree add -b feat/task-name ../forge-task-name origin/master
 ```
 
-实现和本地验证按 [README](README.md#build--test) 及[桌面测试说明](apps/desktop/ui/README.md#tests)进行。同一时间只运行一个 NSH 运行器。
+默认流程是：本地修改代码和相关测试 → 推送功能分支 → 创建 PR → 由 CI 验证 → 检查通过后合并。本地审阅差异，不默认运行构建、类型检查或测试，也不把本地测试通过作为提 PR 的前置条件。
+
+CI 失败时，先查看失败日志，在当前分支修复并推送，由新的 CI 运行验证。只有用户明确要求本地复现或排障时，才按 [README](README.md#build--test) 及[桌面测试说明](apps/desktop/ui/README.md#tests)运行所需的最小命令；同一时间只运行一个 NSH 运行器。需要提交的生成产物仍须更新，只执行生成所需的命令。
 
 ## 提交与 PR
 
 只暂存本次任务的具体路径或差异块，检查 `git diff --cached` 与 `git diff --cached --check` 后提交，保留无关改动。提交标题沿用 `type(scope): summary`。
 
-推送当前功能分支并创建以 `master` 为目标的 PR，写清行为变化、实际验证和未覆盖项。用户只说“提交”时，表示提交当前功能分支，不表示向 `master` 直推或直接合并。
+推送当前功能分支并创建以 `master` 为目标的 PR，写清行为变化、CI 结果和未覆盖项。本地未运行测试时如实说明，不将尚未完成的 CI 写成通过。用户只说“提交”时，表示提交当前功能分支，不表示向 `master` 直推或直接合并。
 
 ## 通过 CI 后合并
 
