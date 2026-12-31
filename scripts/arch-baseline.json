@@ -1,0 +1,102 @@
+{
+  "default_max_lines": 800,
+  "rust_store_deps": [
+    "forge-application",
+    "forge-artifacts",
+    "forge-evaluation",
+    "forge-host",
+    "forge-knowledge",
+    "forge-mission",
+    "forge-mission-runner",
+    "forge-nsh",
+    "forge-observability",
+    "forge-project",
+    "forge-tools",
+    "forge-verification",
+    "forge-workspace"
+  ],
+  "i18n_bare_cjk": {
+    "components/chat/ChatPanel.tsx": [
+      "{ label: msgKey(\"action.explainCode\"), prompt: \"解释这段代码：\", icon: \"code\", hint: msgKey(\"graph.structureWalkthroughDesc\"), testID: \"suggest-explain\" },",
+      "{ label: msgKey(\"common.refactorModule\"), prompt: \"重构某个模块：\", icon: \"git-branch\", hint: msgKey(\"mission.splitAndTestAction\"), testID: \"suggest-refactor\" },",
+      "{ label: msgKey(\"onboarding.addFeatureOption\"), prompt: \"增加一个功能：\", icon: \"sparkles\", hint: msgKey(\"mission.fullImplDesc\"), testID: \"suggest-feature\" },",
+      "{ label: msgKey(\"onboarding.fixBugOption\"), prompt: \"修复一个 Bug：\", icon: \"circle-alert\", hint: msgKey(\"mission.findRootCauseStep\"), testID: \"suggest-fix\" },"
+    ],
+    "components/evolution/LevelOverview.tsx": [
+      "hypothesis: \"收紧单次 read_file 输出到 8000 字符、默认命令超时 45s 以减少上下文膨胀\",",
+      "hypothesis: \"限制团队并发 worker 上限为 2，降低资源争抢\",",
+      "hypothesis: \"默认模型路由偏好设为已配置模型 \" + raw,",
+      "hypothesis: \"默认采用 quick 流程模板，同时把合并前验证等级提高到 L3（只升不降）\","
+    ],
+    "components/rightpanel/TaskCockpit.tsx": [
+      "return t(\"status.approvalPendingTarget\", { target: it.label.replace(/^等待审批：/, \"\") });",
+      "return t(\"verify.failedAtLevel\", { level: it.label.replace(/^验证未通过（|）$/g, \"\") });"
+    ],
+    "components/rightpanel/presenter.ts": [
+      "label: `${failedTools.length} 个工具调用失败`,",
+      "label: `等待审批：${approval.tool}${approval.path ? \" · \" + approval.path : \"\"}`,",
+      "label: `验证未通过（${lastVerification.level}）`,",
+      "out.push({ kind: \"interrupted\", label: \"上次运行被中断\", detail: \"可以继续完成原任务\" });",
+      "out.push({ kind: \"plan\", label: \"计划等待批准\", detail: live.pendingPlan.plan.objective || undefined });",
+      "out.push({ kind: \"question\", label: \"等待你的回答\", detail: live.pendingQuestion.question || undefined });",
+      "out.push({ kind: \"unverified\", label: `已修改 ${files.length} 个文件，尚未验证` });"
+    ],
+    "components/settings/GeneralTab.tsx": [
+      "options={[{ value: \"zh\", label: \"简体中文\" }, { value: \"en\", label: \"English\" }]}"
+    ],
+    "components/settings/ModelsTab.tsx": [
+      "const showAutoRow = () => matchesModelQuery(\"auto\", \"Auto 自动选择\", modelQuery());",
+      "items={modelItems().map((it) => ({ ...it, title: it.value === \"auto\" ? t(\"settings.autoModelOption\") : it.title, group: it.group === \"自动选择\" ? t(\"common.autoSelect\") : it.group }))}"
+    ],
+    "lib/evolutionPlan.ts": [
+      "export const DEFAULT_OVERRIDE_REASON = \"人工审阅提案内容后采纳（未做对照实验）\";",
+      "export const LOCAL_APPROVER = \"本地用户\";"
+    ],
+    "lib/settings.ts": [
+      "keywords: \"mcp 服务器 插件 工具 stdio mcp.json server 导入 import json\",",
+      "keywords: \"上下文 context mode 索引 压缩 token 预算 ctx context index\",",
+      "keywords: \"主题 外观 浅色 深色 跟随系统 代码主题 语法 高亮 快捷键 提示 新手引导 工作区 项目 theme appearance syntax codeTheme 语言 language english 英文 中文\",",
+      "keywords: \"团队 mission 并发 并行 agent 确认模式 maxAgents team\",",
+      "keywords: \"实验室 lab 实验发布 候选 candidate 构建 build bundle 发布\",",
+      "keywords: \"审批 权限 安全 沙箱 sandbox allow ask readonly 白名单 总是允许 命令\",",
+      "keywords: \"工作区 fabric 虚拟层 工作层 layer 快照 snapshot 物化 materialize 逻辑层\",",
+      "keywords: \"成本 cost 费用 token 用量 usage 缓存 cache 耗时 可观测 observability 浪费\",",
+      "keywords: \"技能 skills skill 提示词 触发 phases manual slash\",",
+      "keywords: \"数据 存储 占用 诊断 日志 版本 快捷键 目录 关于 data doctor\",",
+      "keywords: \"模型 默认模型 思考程度 provider 供应商 api key 凭据 base url model\",",
+      "keywords: \"记忆 知识 knowledge memory playbook 经验 experience 规则 claude.md agents.md\",",
+      "keywords: \"进化 evolution 机会 opportunity 提案 proposal 实验 experiment 晋升 promote 回滚 rollback 上下文预算 context_policy\","
+    ],
+    "lib/timeline.ts": [
+      "if (!startedInTrace.has(t.attemptId) && t.kind === \"status\" && t.text.includes(\"开始执行任务\")) {",
+      "if (t.kind === \"status\" && !t.text.includes(\"开始执行任务\")) return t.text;"
+    ],
+    "state/chat.ts": [
+      ": \"上次任务在执行中被中断。请检查工作区和已有进度并继续完成任务。\";",
+      "? `上次任务在执行中被中断（状态：${meta.status}）。请先检查工作区和已有进度，然后继续完成原任务：${original}`",
+      "const prompt = text || (pendingAtts.length > 0 ? \"请查看并处理我上传的附件\" : \"\");"
+    ]
+  },
+  "file_size": {
+    "apps/desktop/ui/src/components/GitView.tsx": 806,
+    "apps/desktop/ui/src/state/chat.ts": 804,
+    "apps/desktop/ui/src/types.ts": 1294,
+    "crates/forge-application/src/agents.rs": 968,
+    "crates/forge-application/src/evolution.rs": 1093,
+    "crates/forge-application/src/evolution/auto.rs": 825,
+    "crates/forge-application/src/evolution/code_patch.rs": 1132,
+    "crates/forge-application/src/lab.rs": 1194,
+    "crates/forge-application/src/observations.rs": 953,
+    "crates/forge-application/src/recovery.rs": 1020,
+    "crates/forge-application/src/teams.rs": 917,
+    "crates/forge-codegraph/src/lib.rs": 809,
+    "crates/forge-mission-runner/src/runner/attempt.rs": 900,
+    "crates/forge-mission/src/service.rs": 1111,
+    "crates/forge-observability/src/lib.rs": 913,
+    "crates/forge-store/src/resume.rs": 907,
+    "crates/forge-tools/src/lib.rs": 1087,
+    "crates/forge-tools/src/mcp.rs": 1056,
+    "crates/forge-tools/src/tools_read.rs": 828,
+    "crates/forge-verification/src/lib.rs": 922
+  }
+}
