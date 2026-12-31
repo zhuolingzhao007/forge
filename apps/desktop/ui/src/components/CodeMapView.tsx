@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { Text, View, signal } from "nsh";
 import { Icon } from "ui-native";
 import type { CodeMapNode } from "../api/generated";
 import type { NavPage, StoreCore } from "../state/core";
@@ -21,6 +21,7 @@ export type CodeMapViewState = GraphPanelState
 /** Code Map page shell: header, unified search, map board and right-hand inspector. */
 export function CodeMapView(props: { state: CodeMapViewState }) {
   const s = props.state;
+  const focusRequest = signal<{ id: string; seq: number } | null>(null);
 
   const discussNode = (node: CodeMapNode) => {
     const files = node.kind === "file" ? [node.path] : node.top_files.slice(0, 3);
@@ -32,6 +33,7 @@ export function CodeMapView(props: { state: CodeMapViewState }) {
   const onSearchSelectNode = (id: string) => {
     s.selectCodeMapNode(id);
     s.setCodeMapQuery("");
+    focusRequest.set({ id, seq: (focusRequest()?.seq ?? 0) + 1 });
   };
 
   return (
@@ -108,6 +110,7 @@ export function CodeMapView(props: { state: CodeMapViewState }) {
           busy={s.codeMapBusy()}
           hasProject={s.project() !== null}
           selectedId={s.codeMapSelectedId()}
+          focusRequest={focusRequest()}
           summaryFor={(node) => codeMapCardSummary(node, s.aiSummaries(), s.codeMap()?.metadata.graph_revision)}
           onSelect={(id) => s.selectCodeMapNode(id)}
           onDrill={(path) => void s.setCodeMapScope(path)}
