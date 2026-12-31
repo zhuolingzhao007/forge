@@ -126,7 +126,9 @@ pub(super) fn node_commands(
         return Vec::new();
     }
     let node_dir = norm_rel_path(&group.path);
-    let cwd_norm = |c: &ProjectCommand| -> &str { norm_rel_path(&c.cwd) };
+    fn cwd_norm(c: &ProjectCommand) -> &str {
+        norm_rel_path(&c.cwd)
+    }
 
     let mut picked: Vec<usize> = Vec::new();
     for (idx, cmd) in all_commands.iter().enumerate() {

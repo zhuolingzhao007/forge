@@ -124,7 +124,7 @@ function emptyShellRoutes(): MockRoutes {
 function baseRoutes(overrides: MockRoutes = {}): MockRoutes {
   return {
     ...emptyShellRoutes(),
-    "/mentions": { files: [], symbols: [] },
+    "/mentions": { query: "", files: [], symbols: [] },
     "/pick_project": { path: null },
     "/open_project": first,
     "/graph/map": mapResp([]),
