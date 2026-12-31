@@ -24,7 +24,8 @@ fn extract_ts_routes(text: &str) -> BTreeSet<String> {
         let mut idx = 0;
         while idx + 3 <= bytes.len() {
             if &bytes[idx..idx + 3] == b"api" {
-                let prev_ok = idx == 0 || (!is_ident_char(bytes[idx - 1] as char) && bytes[idx - 1] != b'$');
+                let prev_ok =
+                    idx == 0 || (!is_ident_char(bytes[idx - 1] as char) && bytes[idx - 1] != b'$');
                 if prev_ok {
                     let mut cursor = idx + 3;
                     while cursor < bytes.len() && (bytes[cursor] as char).is_ascii_whitespace() {
@@ -32,10 +33,12 @@ fn extract_ts_routes(text: &str) -> BTreeSet<String> {
                     }
                     if cursor < bytes.len() && bytes[cursor] == b'(' {
                         cursor += 1;
-                        while cursor < bytes.len() && (bytes[cursor] as char).is_ascii_whitespace() {
+                        while cursor < bytes.len() && (bytes[cursor] as char).is_ascii_whitespace()
+                        {
                             cursor += 1;
                         }
-                        if cursor < bytes.len() && (bytes[cursor] == b'"' || bytes[cursor] == b'\'') {
+                        if cursor < bytes.len() && (bytes[cursor] == b'"' || bytes[cursor] == b'\'')
+                        {
                             if let Some((_, lit)) =
                                 quoted_literals(&raw_line[cursor..]).into_iter().next()
                             {
@@ -83,7 +86,10 @@ fn literal_matches_route(lit: &str, route: &str) -> bool {
     route == lit || (lit.ends_with('/') && route.starts_with(lit))
 }
 
-fn best_handler_for_route(route: &str, rust_handlers: &[(String, Vec<String>)]) -> Option<&str> {
+fn best_handler_for_route<'a>(
+    route: &str,
+    rust_handlers: &'a [(String, Vec<String>)],
+) -> Option<&'a str> {
     let mut best: Option<(usize, &str)> = None;
     for (rs_path, literals) in rust_handlers {
         let best_len = literals
