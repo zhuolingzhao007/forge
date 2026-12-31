@@ -52,7 +52,10 @@ jobs:
         run: |
           python3 scripts/ci-affected.test.py
           python3 scripts/package-desktop.test.py
+          python3 scripts/check-arch.test.py
           bash scripts/agent-test.test.sh
+      - name: Architecture and modularity gate
+        run: python3 scripts/check-arch.py
 
   rust:
     name: Rust workspace
