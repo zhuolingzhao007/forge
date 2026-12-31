@@ -254,31 +254,37 @@ describe("Project initialization", () => {
     const version = { epoch: "host", project: 0, runs: 0, mission: 0, trace: 0 };
     const metadata = (): QueryMetadata => ({ graph_revision: data.revision, source_snapshot: null,
       providers: [data.activeProvider], freshness: "current", incomplete_reasons: [] });
-    const symbol = () => ({ name: "open", kind: "function", signature: "fn open()", stable_key: "open",
-      path: data.activeProvider + ".rs", line: data.revision, end_line: data.revision });
     const mock = createForgeMock({ bootstrap, routes: {
       "/sync/wait": () => ({ version: { ...version, project: ++version.project }, timedOut: false }),
       "/project/prepare": data,
       "/project/status": () => ({ ...data, updatedAt: ++data.updatedAt, files: ++data.files }),
-      "/graph/search": () => ({ metadata: metadata(), symbols: [symbol()], truncated: false }),
-      "/graph/context": () => ({ context: { metadata: metadata(), symbols_not_found: [], truncated: false,
-        results: [{ symbol: symbol(), signature: "fn open()", freshness: "current" }] } }),
+      "/graph/map": () => ({
+        metadata: metadata(), scope: "", unresolved_imports: 0, truncated: false, edges: [],
+        nodes: [{
+          id: `map-${data.activeProvider}-${data.revision}`, kind: "module" as const,
+          label: `${data.activeProvider}:${data.revision}`, path: "src", summary: null, summary_source: null,
+          layer: 0, file_count: 2, test_file_count: 0, cyclic: false, top_files: [], external_deps: [], commands: [],
+        }],
+      }),
+      "/graph/search": () => ({ metadata: metadata(), symbols: [], truncated: false }),
     } });
     const app = await openForge(mock);
     await app.press("id:nav-graph");
-    await app.waitFor("id:graph-symbol-builtin.rs-open-4");
-    await app.press("id:graph-symbol-builtin.rs-open-4");
-    await app.waitFor("id:graph-tab-impact");
+    await app.waitFor("id:code-map-node-map-builtin-4");
+    await app.press("id:code-map-node-map-builtin-4");
+    await app.waitFor("id:code-map-go-verify");
     const statusReads = mock.count("/project/status");
     await app.waitUntil(() => mock.count("/project/status") >= statusReads + 2);
-    expect(mock.count("/graph/search")).toBe(1);
+    expect(mock.count("/graph/map")).toBe(1);
+    expect(mock.count("/graph/search")).toBe(0);
     data.phase = "ready";
     data.revision = 5;
-    await app.waitFor("id:graph-symbol-builtin.rs-open-5");
-    expect(app.shows("id:graph-tab-impact")).toBe(false);
+    await app.waitFor("id:code-map-node-map-builtin-5");
+    expect(app.shows("id:code-map-node-map-builtin-4")).toBe(false);
     data.activeProvider = "external";
-    await app.waitFor("id:graph-symbol-external.rs-open-5");
-    expect(mock.count("/graph/search")).toBe(3);
+    await app.waitFor("id:code-map-node-map-external-5");
+    expect(mock.count("/graph/map")).toBe(3);
+    expect(mock.count("/graph/search")).toBe(0);
   });
 
   test("definition, impact and mention use the selected path and line for duplicate names", async () => {
@@ -288,6 +294,14 @@ describe("Project initialization", () => {
     }));
     const symbol = symbols[1];
     const mock = createForgeMock({ bootstrap, routes: {
+      "/graph/map": {
+        metadata, scope: "", unresolved_imports: 0, truncated: false, edges: [],
+        nodes: [{
+          id: "mod-one", kind: "module" as const, label: "Module One", path: "src", summary: null,
+          summary_source: null, layer: 0, file_count: 2, test_file_count: 0, cyclic: false,
+          top_files: [], external_deps: [], commands: [],
+        }],
+      },
       "/graph/search": { metadata, symbols, truncated: false },
       "/graph/context": { context: { metadata: { ...metadata, graph_revision: 5 }, symbols_not_found: [], truncated: false,
         results: [{ symbol, signature: symbol.signature, freshness: "current" }] } },
@@ -295,9 +309,11 @@ describe("Project initialization", () => {
     } });
     const app = await openForge(mock);
     await app.press("id:nav-graph");
-    await app.waitFor("id:graph-symbol-two.rs-new-2");
-    await app.press("id:graph-symbol-two.rs-new-2");
-    await app.waitFor("id:graph-tab-impact");
+    await app.waitFor("id:code-map-node-mod-one");
+    await app.type("id:graph-search", "new");
+    await app.waitFor("id:code-map-search-symbol-1");
+    await app.press("id:code-map-search-symbol-1");
+    await app.waitFor("id:graph-tab-context");
     expect(mock.last("/graph/context")?.body.selection).toEqual(symbol);
     expect(mock.last("/graph/context")?.body.project_id).toBe(second.id);
     expect(mock.last("/graph/context")?.body.revision).toBe(4);

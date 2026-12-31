@@ -22,7 +22,7 @@ For a manual smoke test, start a fresh host with `FORGE_DATA_DIR="$(mktemp -d)" 
 
 1. Open an empty folder. In a new chat, choose **描述要创建的项目** and check the draft. Add a source file in your editor and watch the card update. Rename the folder, select its old entry and use **重新定位** to find it. For a replacement repository, **作为新项目打开** asks for confirmation and creates a separate identity.
 2. Click the project name below the composer, then **项目初始化 → 项目结构**. Select a module and inspect **开发环境** for command sources, working directories and available programs. Run checks separately in **验证**.
-3. Under **代码图**, check the active provider, revision and skipped count. Pause and resume indexing. The built-in graph skips symlinks, binary files and source files over 512 KiB. Search for duplicate names and check the chosen path and line in both the graph and `@` mentions.
+3. Under **项目初始化 → 代码图索引**, check the active provider, revision and skipped count. Pause and resume indexing. The built-in graph skips symlinks, binary files and source files over 512 KiB. Open **代码地图** in the sidebar to browse layered module dependencies, drill into modules (`展开` / breadcrumb `项目全景`), inspect module summaries, upstream/downstream links, verification commands and entry files. Use the unified search box to find modules/files locally or symbols via `/graph/search` with 200 ms debounce; selecting a symbol (or a file's symbol row) opens `SymbolDetail` with exact `selection` and current `graph_revision`. Click **查看文件** or reference rows to open the in-app review at that line; **AI 解读职责** only calls the model on explicit click and caches summaries by `graph_revision`.
 4. **项目结构 → AI 解读** sends selected project material to the configured model on click. Edit the draft, then choose **存入项目知识** to reuse it in chat and Missions. For `AGENTS.md` or `.agent/project.toml`, preview the diff and confirm the write. Editing the draft or changing the file requires another preview.
 
 ## Route contracts
@@ -73,7 +73,7 @@ cd apps/desktop/ui
 nsh test tests/ui/project.test.tsx
 ```
 
-The optional external test uses `@colbymchenry/codegraph` CLI 1.6.7 on `PATH`. It creates `.codegraph/` inside a temporary project, checks search and impact, then moves the index to test fallback. In the app, **代码图 → 外部 CodeGraph → 初始化** runs `codegraph init --yes --local-only` in the selected folder. Run the test from the repository root.
+The optional external test uses `@colbymchenry/codegraph` CLI 1.6.7 on `PATH`. It creates `.codegraph/` inside a temporary project, checks search and impact, then moves the index to test fallback. In the app, **项目初始化 → 代码图索引 → 外部 CodeGraph → 初始化** runs `codegraph init --yes --local-only` in the selected folder. Run the test from the repository root.
 
 ```sh
 codegraph --version

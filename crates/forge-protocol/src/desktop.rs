@@ -160,7 +160,10 @@ pub struct SyncWaitResponse {
 mod tests {
     use super::*;
     use crate::graph::{
-        GraphFreshness, GraphSearchRequest, GraphSearchResponse, QueryMetadata, SymbolInfo,
+        CodeMapEdge, CodeMapEdgeKind, CodeMapExternalRef, CodeMapNode, CodeMapNodeKind,
+        CodeMapRequest, CodeMapResponse, CodeMapSummaryItem, CodeMapSummaryRequest,
+        CodeMapSummaryResponse, FileSymbolsRequest, FileSymbolsResponse, GraphFreshness,
+        GraphSearchRequest, GraphSearchResponse, QueryMetadata, SymbolInfo,
     };
     use crate::project::*;
     use std::path::Path;
@@ -235,6 +238,18 @@ mod tests {
             ProjectRuleRequest::decl(&config),
             ProjectRuleApplyRequest::decl(&config),
             ProjectRulePreview::decl(&config),
+            CodeMapNodeKind::decl(&config),
+            CodeMapEdgeKind::decl(&config),
+            CodeMapExternalRef::decl(&config),
+            CodeMapNode::decl(&config),
+            CodeMapEdge::decl(&config),
+            CodeMapResponse::decl(&config),
+            CodeMapRequest::decl(&config),
+            CodeMapSummaryItem::decl(&config),
+            CodeMapSummaryResponse::decl(&config),
+            CodeMapSummaryRequest::decl(&config),
+            FileSymbolsRequest::decl(&config),
+            FileSymbolsResponse::decl(&config),
         ];
         let mut source = String::from("// Generated from forge-protocol. Regenerate with FORGE_UPDATE_BINDINGS=1 cargo test -p forge-protocol desktop_bindings\n");
         for declaration in declarations {

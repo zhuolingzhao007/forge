@@ -12,7 +12,7 @@ export const NAV_GROUPS = [
     items: [
       { id: "git", label: msgKey("nav.git"), icon: "git-branch" },
       { id: "verify", label: msgKey("verify.title"), icon: "circle-check" },
-      { id: "graph", label: msgKey("graph.title"), icon: "search" },
+      { id: "graph", label: msgKey("graph.mapTitle"), icon: "layers" },
     ],
   },
 ] as const;

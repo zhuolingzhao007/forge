@@ -3,7 +3,7 @@ use forge_domain::now_millis;
 use rusqlite::ErrorCode;
 
 // Increment for changes to extraction rules or the disposable cache format.
-const FORMAT: i64 = 1;
+const FORMAT: i64 = 2;
 const BATCH: usize = 64;
 const GRAPH_FILES: [&str; 4] = [
     "graph.db-wal",
@@ -78,7 +78,12 @@ fn writer(cache: &Path) -> rusqlite::Result<Connection> {
             generation INTEGER NOT NULL, path TEXT NOT NULL, name TEXT NOT NULL,
             PRIMARY KEY(generation,path,name),
             FOREIGN KEY(generation,path) REFERENCES files ON DELETE CASCADE) WITHOUT ROWID;
-        CREATE INDEX IF NOT EXISTS by_identifier ON identifiers(generation,name,path);")?;
+        CREATE INDEX IF NOT EXISTS by_identifier ON identifiers(generation,name,path);
+        CREATE TABLE IF NOT EXISTS imports(
+            generation INTEGER NOT NULL, src_path TEXT NOT NULL, line INTEGER NOT NULL, spec TEXT NOT NULL,
+            PRIMARY KEY(generation,src_path,line,spec),
+            FOREIGN KEY(generation,src_path) REFERENCES files ON DELETE CASCADE) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS by_import_src ON imports(generation,src_path);")?;
     let journal: String = db.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
     let foreign_keys: bool = db.query_row("PRAGMA foreign_keys", [], |row| row.get(0))?;
     let synchronous: i64 = db.query_row("PRAGMA synchronous", [], |row| row.get(0))?;
@@ -104,25 +109,31 @@ struct Change {
     hash: String,
     symbols: Vec<SymbolInfo>,
     references: BTreeSet<String>,
+    imports: Vec<crate::FileImport>,
 }
 
 impl Change {
     fn parse(path: String, hash: String, text: Option<String>) -> Self {
         let mut symbols = Vec::new();
         let mut references = BTreeSet::new();
-        if let Some(file) = text.and_then(|text| source::source_file(&path, &text)) {
-            symbols = extract_symbols(&file);
-            provider::visit_references(&file, &symbols, |name| {
-                if !references.contains(name) {
-                    references.insert(name.to_owned());
-                }
-            });
+        let mut imports = Vec::new();
+        if let Some(text) = text {
+            if let Some(file) = source::source_file(&path, &text) {
+                symbols = extract_symbols(&file);
+                provider::visit_references(&file, &symbols, |name| {
+                    if !references.contains(name) {
+                        references.insert(name.to_owned());
+                    }
+                });
+                imports = crate::imports::extract_imports_from_text(&path, &text);
+            }
         }
         Self {
             path,
             hash,
             symbols,
             references,
+            imports,
         }
     }
 }
@@ -133,6 +144,8 @@ fn write_changes(db: &Connection, generation: i64, changes: &[Change]) -> rusqli
     let mut symbol = db.prepare_cached("INSERT INTO symbols(generation,path,line,name,kind,end_line,signature,stable_key,folded) VALUES (?,?,?,?,?,?,?,?,?)")?;
     let mut reference =
         db.prepare_cached("INSERT INTO identifiers(generation,path,name) VALUES (?,?,?)")?;
+    let mut import =
+        db.prepare_cached("INSERT INTO imports(generation,src_path,line,spec) VALUES (?,?,?,?)")?;
     for change in changes {
         file.execute(params![generation, change.path, change.hash])?;
         for s in &change.symbols {
@@ -150,6 +163,9 @@ fn write_changes(db: &Connection, generation: i64, changes: &[Change]) -> rusqli
         }
         for name in &change.references {
             reference.execute(params![generation, change.path, name])?;
+        }
+        for item in &change.imports {
+            import.execute(params![generation, change.path, item.line, item.spec])?;
         }
     }
     Ok(())

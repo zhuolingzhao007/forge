@@ -1,7 +1,7 @@
 import { Dialog } from "../../ui/overlays";
-import { computed, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, View } from "nsh";
 import { DiffView, Editor } from "nsh/base";
-import type { DiffViewRef, EditorDecoration } from "nsh/base";
+import type { DiffViewRef, EditorDecoration, EditorRef } from "nsh/base";
 import { Icon } from "ui-native";
 import { addedLineNumbers, diffHunkCount, isDiffUsable, isNewFileDiff } from "../../lib/diff";
 import { diffStats } from "../../lib/tools";
@@ -48,6 +48,8 @@ export function FileReview(props: { s: AppState }) {
   const viewByPath = signal<Record<string, "diff" | "full">>({});
   const hunkByPath = signal<Record<string, number>>({});
   const diffRef = signal<DiffViewRef | undefined>();
+  let editorInstance: EditorRef | undefined;
+  let appliedTargetKey = "";
   const path = () => s.reviewPath();
   const change = () => (path() ? findChange(s, path() as string) : null);
   const diff = () => change()?.diff || "";
@@ -58,6 +60,7 @@ export function FileReview(props: { s: AppState }) {
   const content = () => s.reviewContent();
   const isPlain = () => change() === null;
   const view = (): "diff" | "full" => {
+    if (s.reviewTarget()) return "full";
     const p = path();
     return (p && viewByPath()[p]) || "diff";
   };
@@ -78,21 +81,57 @@ export function FileReview(props: { s: AppState }) {
   const decorations = computed<EditorDecoration[]>(() => {
     const text = content();
     // Added-line numbers are still meaningful on a truncated diff (the hunks kept so far).
-    if (!text || !diff().includes("@@")) return [];
+    if (!text) return [];
     const lines = text.split("\n");
-    const added = new Set(addedLineNumbers(diff()));
     const out: EditorDecoration[] = [];
-    for (let i = 0; i < lines.length; i += 1) {
-      if (!added.has(i + 1)) continue;
-      const line = lines[i];
-      const end = line.length;
+    if (diff().includes("@@")) {
+      const added = new Set(addedLineNumbers(diff()));
+      for (let i = 0; i < lines.length; i += 1) {
+        if (!added.has(i + 1)) continue;
+        const line = lines[i];
+        const end = line.length;
+        out.push({
+          range: { start: { line: i, column: 0 }, end: { line: i, column: end } },
+          lineClass: "bg-success-weak",
+          gutter: { class: "bg-success" },
+        });
+      }
+    }
+    const target = s.reviewTarget();
+    if (target) {
+      const maxLine = Math.max(1, lines.length);
+      const start = Math.min(Math.max(1, target.line), maxLine) - 1;
+      const end = Math.min(Math.max(target.endLine ?? target.line, start + 1), maxLine) - 1;
       out.push({
-        range: { start: { line: i, column: 0 }, end: { line: i, column: end } },
-        lineClass: "bg-success-weak",
-        gutter: { class: "bg-success" },
+        range: { start: { line: start, column: 0 }, end: { line: end, column: lines[end]?.length ?? 0 } },
+        lineClass: "bg-accent-weak",
       });
     }
     return out;
+  });
+
+  effect(() => {
+    const currentPath = path();
+    const target = s.reviewTarget();
+    const text = content();
+    if (!currentPath || !target || text === null || s.reviewLoading()) {
+      if (!currentPath || !target) appliedTargetKey = "";
+      return;
+    }
+    const key = `${currentPath}:${target.line}:${target.endLine ?? target.line}`;
+    if (appliedTargetKey === key) return;
+    const timer = setTimeout(() => {
+      const ref = editorInstance;
+      if (!ref) return;
+      appliedTargetKey = key;
+      const lines = text.split("\n");
+      const maxLine = Math.max(1, lines.length);
+      const start = Math.min(Math.max(1, target.line), maxLine) - 1;
+      const end = Math.min(Math.max(target.endLine ?? target.line, start + 1), maxLine) - 1;
+      ref.setSelections([{ anchor: { line: start, column: 0 }, head: { line: end, column: lines[end]?.length ?? 0 } }]);
+      ref.revealLineAtTop(start);
+    }, 0);
+    return () => clearTimeout(timer);
   });
   const goHunk = (delta: number) => {
     const n = hunkCount();
@@ -284,6 +323,7 @@ export function FileReview(props: { s: AppState }) {
               </If>
               <If when={!(hasDiff() && view() === "diff" && !isNew())}>
                 <Editor
+                  ref={(r: EditorRef) => { editorInstance = r; }}
                   value={content() ?? ""}
                   readOnly={true}
                   language={languageOf(path() || "")}

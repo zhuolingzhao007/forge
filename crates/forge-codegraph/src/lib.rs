@@ -9,14 +9,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 mod edit;
+mod engineering_service;
+pub mod imports;
 mod indexed;
 mod overlay;
 mod source;
 pub use edit::{replace_symbol_body_text, symbol_body_range};
+pub use engineering_service::EngineeringGraphService;
+pub use imports::FileImport;
 pub use indexed::{GraphProgress, GraphStatus, IndexedCodeGraphProvider};
-pub use overlay::{
-    ApiChange, GraphFileSnapshot, GraphFragment, GraphOverlay, InvalidatedConsumer,
-};
+pub use overlay::{ApiChange, GraphFileSnapshot, GraphFragment, GraphOverlay, InvalidatedConsumer};
 pub use source::{excluded_path, file_symbols, workspace_files};
 
 const MAX_FILE_BYTES: u64 = 512 * 1024;
@@ -24,9 +26,28 @@ const MAX_DEFINITION_LINES: usize = 80;
 const MAX_REFERENCES: usize = 60;
 
 const SKIP_DIRS: &[&str] = &[
-    ".git", "node_modules", "target", "dist", ".nsh", ".forge", ".ref", ".build", ".swiftpm",
-    "DerivedData", "__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".gradle",
-    ".dart_tool", ".next", ".nuxt", "Pods", ".cache", ".codegraph",
+    ".git",
+    "node_modules",
+    "target",
+    "dist",
+    ".nsh",
+    ".forge",
+    ".ref",
+    ".build",
+    ".swiftpm",
+    "DerivedData",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".gradle",
+    ".dart_tool",
+    ".next",
+    ".nuxt",
+    "Pods",
+    ".cache",
+    ".codegraph",
 ];
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GraphDescriptor {
@@ -133,7 +154,11 @@ pub struct ExploreRequest {
 
 impl ExploreRequest {
     pub fn depth_or_default(&self) -> usize {
-        if self.depth == 0 { 2 } else { self.depth }
+        if self.depth == 0 {
+            2
+        } else {
+            self.depth
+        }
     }
 }
 
@@ -205,63 +230,6 @@ pub struct ImpactReport {
     pub freshness: String,
 }
 
-pub trait CodeGraphProvider: Send + Sync {
-    fn descriptor(&self) -> GraphDescriptor;
-    fn capabilities(&self) -> GraphCapabilities;
-    fn metadata(&self) -> QueryMetadata {
-        QueryMetadata {
-            source_snapshot: None,
-            graph_revision: 0,
-            providers: vec![self.descriptor().id],
-            freshness: GraphFreshness::Unknown,
-            incomplete_reasons: vec![],
-        }
-    }
-    fn invalidate(&self, _paths: &[String]) {}
-    fn workspace_files(&self, root: &Path) -> Result<Vec<String>, ForgeError> {
-        workspace_files(root)
-    }
-    fn workspace_generation(&self, _root: &Path) -> Result<Option<u64>, ForgeError> {
-        Ok(None)
-    }
-    fn search(&self, root: &Path, query: &str, limit: usize) -> Result<Vec<SymbolInfo>, ForgeError>;
-    fn context(&self, root: &Path, request: &GraphContextRequest) -> Result<GraphContext, ForgeError>;
-    fn impact(&self, root: &Path, symbol: &str, depth: usize) -> Result<ImpactReport, ForgeError>;
-    fn context_at(
-        &self,
-        root: &Path,
-        request: &GraphContextRequest,
-        location: &SymbolInfo,
-    ) -> Result<GraphContext, ForgeError> {
-        let context = self.context(root, request)?;
-        provider::verify_location(&context.symbol, location)?;
-        Ok(context)
-    }
-    fn impact_at(
-        &self,
-        root: &Path,
-        location: &SymbolInfo,
-        depth: usize,
-    ) -> Result<ImpactReport, ForgeError> {
-        let impact = self.impact(root, &location.name, depth)?;
-        provider::verify_location(&impact.symbol, location)?;
-        Ok(impact)
-    }
-    fn impacts_at(
-        &self,
-        root: &Path,
-        locations: &[SymbolInfo],
-        depth: usize,
-    ) -> Result<Vec<ImpactReport>, ForgeError> {
-        locations.iter().map(|s| self.impact_at(root, s, depth)).collect()
-    }
-    /// Symbols defined in a single file (optional provider capability; default
-    /// returns an empty list so older/external providers remain compatible).
-    fn symbols_in_file(&self, _root: &Path, _path: &str) -> Result<Vec<SymbolInfo>, ForgeError> {
-        Ok(Vec::new())
-    }
-}
-
 #[derive(Debug, Clone)]
 struct SourceFile {
     path: String, // relative, forward slashes
@@ -269,24 +237,31 @@ struct SourceFile {
     lines: Vec<String>,
 }
 
-pub use provider::LocalCodeGraphProvider;
+pub use provider::{CodeGraphProvider, LocalCodeGraphProvider};
 
 fn language_for(path: &Path) -> Option<&'static str> {
-    Some(match path.extension().and_then(|e| e.to_str())?.to_ascii_lowercase().as_str() {
-        "rs" => "rust",
-        "ts" | "tsx" => "typescript",
-        "js" | "jsx" | "mjs" | "cjs" => "javascript",
-        "py" => "python",
-        "go" => "go",
-        "swift" => "swift",
-        "kt" | "kts" => "kotlin",
-        "java" => "java",
-        "c" | "h" | "cc" | "cpp" | "hpp" | "m" | "mm" => "c",
-        "rb" => "ruby",
-        "php" => "php",
-        "sh" | "bash" | "zsh" => "shell",
-        _ => return None,
-    })
+    Some(
+        match path
+            .extension()
+            .and_then(|e| e.to_str())?
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "rs" => "rust",
+            "ts" | "tsx" => "typescript",
+            "js" | "jsx" | "mjs" | "cjs" => "javascript",
+            "py" => "python",
+            "go" => "go",
+            "swift" => "swift",
+            "kt" | "kts" => "kotlin",
+            "java" => "java",
+            "c" | "h" | "cc" | "cpp" | "hpp" | "m" | "mm" => "c",
+            "rb" => "ruby",
+            "php" => "php",
+            "sh" | "bash" | "zsh" => "shell",
+            _ => return None,
+        },
+    )
 }
 
 fn strip_modifiers<'a>(lang: &str, line: &'a str) -> &'a str {
@@ -295,8 +270,16 @@ fn strip_modifiers<'a>(lang: &str, line: &'a str) -> &'a str {
         loop {
             let mut changed = false;
             for prefix in [
-                "pub(crate) ", "pub(super) ", "pub ", "async ", "unsafe ", "extern ", "export ",
-                "default ", "static ", "const ",
+                "pub(crate) ",
+                "pub(super) ",
+                "pub ",
+                "async ",
+                "unsafe ",
+                "extern ",
+                "export ",
+                "default ",
+                "static ",
+                "const ",
             ] {
                 if let Some(r) = rest.strip_prefix(prefix) {
                     rest = r.trim_start();
@@ -310,7 +293,16 @@ fn strip_modifiers<'a>(lang: &str, line: &'a str) -> &'a str {
     } else if matches!(lang, "typescript" | "javascript") {
         loop {
             let mut changed = false;
-            for prefix in ["export ", "default ", "async ", "declare ", "public ", "private ", "protected ", "readonly "] {
+            for prefix in [
+                "export ",
+                "default ",
+                "async ",
+                "declare ",
+                "public ",
+                "private ",
+                "protected ",
+                "readonly ",
+            ] {
                 if let Some(r) = rest.strip_prefix(prefix) {
                     rest = r.trim_start();
                     changed = true;
@@ -328,32 +320,78 @@ fn symbol_from_line(lang: &str, line: &str) -> Option<(String, String)> {
     let rest = strip_modifiers(lang, line);
     let patterns: &[(&str, &str)] = match lang {
         "rust" => &[
-            ("fn ", "function"), ("struct ", "struct"), ("enum ", "enum"), ("trait ", "trait"),
-            ("impl ", "impl"), ("mod ", "module"), ("type ", "type"), ("const ", "const"),
-            ("static ", "static"), ("macro_rules! ", "macro"),
+            ("fn ", "function"),
+            ("struct ", "struct"),
+            ("enum ", "enum"),
+            ("trait ", "trait"),
+            ("impl ", "impl"),
+            ("mod ", "module"),
+            ("type ", "type"),
+            ("const ", "const"),
+            ("static ", "static"),
+            ("macro_rules! ", "macro"),
         ],
         "typescript" | "javascript" => &[
-            ("function ", "function"), ("class ", "class"), ("interface ", "interface"),
-            ("type ", "type"), ("enum ", "enum"), ("const ", "const"), ("let ", "const"),
-            ("namespace ", "module"), ("abstract class ", "class"),
+            ("function ", "function"),
+            ("class ", "class"),
+            ("interface ", "interface"),
+            ("type ", "type"),
+            ("enum ", "enum"),
+            ("const ", "const"),
+            ("let ", "const"),
+            ("namespace ", "module"),
+            ("abstract class ", "class"),
         ],
-        "python" => &[("async def ", "function"), ("def ", "function"), ("class ", "class")],
-        "go" => &[("func ", "function"), ("type ", "type"), ("var ", "const"), ("const ", "const")],
+        "python" => &[
+            ("async def ", "function"),
+            ("def ", "function"),
+            ("class ", "class"),
+        ],
+        "go" => &[
+            ("func ", "function"),
+            ("type ", "type"),
+            ("var ", "const"),
+            ("const ", "const"),
+        ],
         "swift" => &[
-            ("func ", "function"), ("class ", "class"), ("struct ", "struct"), ("enum ", "enum"),
-            ("protocol ", "protocol"), ("actor ", "class"), ("extension ", "extension"),
+            ("func ", "function"),
+            ("class ", "class"),
+            ("struct ", "struct"),
+            ("enum ", "enum"),
+            ("protocol ", "protocol"),
+            ("actor ", "class"),
+            ("extension ", "extension"),
         ],
         "kotlin" | "java" => &[
-            ("fun ", "function"), ("class ", "class"), ("interface ", "interface"),
-            ("object ", "object"), ("enum ", "enum"), ("record ", "class"),
+            ("fun ", "function"),
+            ("class ", "class"),
+            ("interface ", "interface"),
+            ("object ", "object"),
+            ("enum ", "enum"),
+            ("record ", "class"),
         ],
-        "c" => &[("struct ", "struct"), ("enum ", "enum"), ("typedef ", "type")],
-        "ruby" => &[("def ", "function"), ("class ", "class"), ("module ", "module")],
-        "php" => &[("function ", "function"), ("class ", "class"), ("interface ", "interface"), ("trait ", "trait")],
+        "c" => &[
+            ("struct ", "struct"),
+            ("enum ", "enum"),
+            ("typedef ", "type"),
+        ],
+        "ruby" => &[
+            ("def ", "function"),
+            ("class ", "class"),
+            ("module ", "module"),
+        ],
+        "php" => &[
+            ("function ", "function"),
+            ("class ", "class"),
+            ("interface ", "interface"),
+            ("trait ", "trait"),
+        ],
         _ => &[],
     };
     for (prefix, kind) in patterns {
-        let Some(after) = rest.strip_prefix(prefix) else { continue };
+        let Some(after) = rest.strip_prefix(prefix) else {
+            continue;
+        };
         let after = after.trim_start();
         let name: String = if *kind == "impl" {
             // `impl Foo` / `impl Trait for Foo` -> Foo
@@ -367,7 +405,11 @@ fn symbol_from_line(lang: &str, line: &str) -> Option<(String, String)> {
                 .chars()
                 .take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':' || *c == '$')
                 .collect();
-            raw.rsplit("::").next().unwrap_or(&raw).trim_start_matches('&').to_string()
+            raw.rsplit("::")
+                .next()
+                .unwrap_or(&raw)
+                .trim_start_matches('&')
+                .to_string()
         } else {
             after
                 .chars()
@@ -382,7 +424,10 @@ fn symbol_from_line(lang: &str, line: &str) -> Option<(String, String)> {
 }
 
 fn python_block_end(lines: &[String], start: usize) -> usize {
-    let base_indent = lines[start].chars().take_while(|c| *c == ' ' || *c == '\t').count();
+    let base_indent = lines[start]
+        .chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .count();
     let mut last = start;
     for (idx, line) in lines.iter().enumerate().skip(start + 1) {
         let trimmed = line.trim();
@@ -440,7 +485,9 @@ fn extract_symbols(file: &SourceFile) -> Vec<SymbolInfo> {
         {
             continue;
         }
-        let Some((name, kind)) = symbol_from_line(file.lang, line) else { continue };
+        let Some((name, kind)) = symbol_from_line(file.lang, line) else {
+            continue;
+        };
         let end = match file.lang {
             "python" => python_block_end(&file.lines, idx),
             _ => brace_block_end(&file.lines, idx),
@@ -470,9 +517,17 @@ fn extract_symbols(file: &SourceFile) -> Vec<SymbolInfo> {
         if !duplicates.contains(&symbol.stable_key) {
             continue;
         }
-        let parent = symbols[..i].iter().rev().find(|s| s.end_line >= symbol.line);
+        let parent = symbols[..i]
+            .iter()
+            .rev()
+            .find(|s| s.end_line >= symbol.line);
         let scope = parent.map(|s| s.signature.as_str()).unwrap_or_default();
-        let header = symbol.signature.split('{').next().unwrap_or_default().trim();
+        let header = symbol
+            .signature
+            .split('{')
+            .next()
+            .unwrap_or_default()
+            .trim();
         let key = format!("{}::{scope}::{header}", symbol.stable_key);
         symbols[i].stable_key = key;
     }
@@ -484,7 +539,12 @@ fn all_symbols(files: &[SourceFile]) -> Vec<SymbolInfo> {
     for file in files {
         out.extend(extract_symbols(file));
     }
-    out.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)).then(a.name.cmp(&b.name)));
+    out.sort_by(|a, b| {
+        a.path
+            .cmp(&b.path)
+            .then(a.line.cmp(&b.line))
+            .then(a.name.cmp(&b.name))
+    });
     out
 }
 
@@ -556,26 +616,42 @@ fn find_references(
     for file in files {
         for (idx, line) in file.lines.iter().enumerate() {
             let line_no = (idx + 1) as u32;
-            if !contains_identifier(line, symbol) || definition_locations.contains(&(file.path.clone(), line_no)) {
+            if !contains_identifier(line, symbol)
+                || definition_locations.contains(&(file.path.clone(), line_no))
+            {
                 continue;
             }
             total += 1;
             let trimmed = line.trim();
             let snippet: String = trimmed.chars().take(200).collect();
-            let rel = if line.contains(&format!("{symbol}(")) || line.contains(&format!("{symbol} (")) { "call".to_string() } else { relation.to_string() };
+            let rel =
+                if line.contains(&format!("{symbol}(")) || line.contains(&format!("{symbol} (")) {
+                    "call".to_string()
+                } else {
+                    relation.to_string()
+                };
             if is_test_path(&file.path) {
                 if !tests.contains(&file.path) {
                     tests.push(file.path.clone());
                 }
             } else if refs.len() < MAX_REFERENCES {
-                refs.push(ReferenceInfo { path: file.path.clone(), line: line_no, snippet, relation: rel });
+                refs.push(ReferenceInfo {
+                    path: file.path.clone(),
+                    line: line_no,
+                    snippet,
+                    relation: rel,
+                });
             }
         }
     }
     (refs, tests, total)
 }
 
-fn find_dependencies(files: &[SourceFile], target_file: &str, related: &[String]) -> Vec<DependencyInfo> {
+fn find_dependencies(
+    files: &[SourceFile],
+    target_file: &str,
+    related: &[String],
+) -> Vec<DependencyInfo> {
     let stem = Path::new(target_file)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -627,178 +703,6 @@ fn definition_excerpt(file: &SourceFile, symbol: &SymbolInfo) -> String {
 }
 
 mod provider;
-
-/// High-level engineering graph queries built on a `CodeGraphProvider`.
-pub struct EngineeringGraphService {
-    provider: Arc<dyn CodeGraphProvider>,
-}
-
-impl EngineeringGraphService {
-    pub fn new(provider: Arc<dyn CodeGraphProvider>) -> Self {
-        Self { provider }
-    }
-
-    pub fn local() -> Self {
-        Self::new(Arc::new(LocalCodeGraphProvider::new()))
-    }
-
-    pub fn provider(&self) -> &Arc<dyn CodeGraphProvider> {
-        &self.provider
-    }
-
-    pub fn metadata(&self) -> QueryMetadata {
-        self.provider.metadata()
-    }
-
-    /// Assemble bounded context for multiple symbols in one call. Unknown
-    /// symbols are reported in `symbols_not_found` instead of failing the whole
-    /// request.
-    pub fn context(
-        &self,
-        root: &Path,
-        symbols: &[String],
-        depth: usize,
-        max_tokens: Option<usize>,
-    ) -> Result<EngineeringContextResult, ForgeError> {
-        let wanted: Vec<_> = symbols
-            .iter()
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .map(|name| (name.to_string(), None))
-            .collect();
-        self.contexts(root, wanted, depth, max_tokens)
-    }
-
-    fn contexts(
-        &self,
-        root: &Path,
-        wanted: Vec<(String, Option<SymbolInfo>)>,
-        depth: usize,
-        max_tokens: Option<usize>,
-    ) -> Result<EngineeringContextResult, ForgeError> {
-        if wanted.is_empty() {
-            return Err(ForgeError::InvalidInput("engineering.context requires at least one symbol or file".into()));
-        }
-        let per_symbol_budget = max_tokens.map(|tokens| (tokens / wanted.len().max(1)).max(200));
-        let mut results = Vec::new();
-        let mut symbols_not_found = Vec::new();
-        let mut truncated = false;
-        for (symbol, selection) in wanted {
-            let request = GraphContextRequest {
-                symbol,
-                include: Vec::new(),
-                depth: depth.clamp(1, 4),
-                max_tokens: per_symbol_budget,
-            };
-            let result = match selection {
-                Some(location) => self.provider.context_at(root, &request, &location),
-                None => self.provider.context(root, &request),
-            };
-            match result {
-                Ok(ctx) => {
-                    truncated |= ctx.truncated;
-                    results.push(ctx);
-                }
-                Err(err) if err.to_string().contains("symbol not found") => {
-                    symbols_not_found.push(request.symbol);
-                }
-                Err(err) => return Err(err),
-            }
-        }
-        Ok(EngineeringContextResult {
-            metadata: self.metadata(),
-            results,
-            symbols_not_found,
-            truncated,
-        })
-    }
-
-    pub fn explore(&self, root: &Path, request: &ExploreRequest) -> Result<EngineeringContextResult, ForgeError> {
-        let mut symbols = Vec::new();
-        for symbol in &request.symbols {
-            let symbol = symbol.trim();
-            if !symbol.is_empty() && !symbols.iter().any(|(name, _)| name == symbol) {
-                symbols.push((symbol.to_string(), None));
-            }
-        }
-        for file in &request.files {
-            let found = self.provider.symbols_in_file(root, file.trim())?;
-            for symbol in found.into_iter().take(3) {
-                if let Some((_, location)) = symbols.iter_mut().find(|(name, location)| name == &symbol.name && location.is_none()) {
-                    *location = Some(symbol);
-                } else if !symbols.iter().any(|(_, location)| location.as_ref() == Some(&symbol)) {
-                    symbols.push((symbol.name.clone(), Some(symbol)));
-                }
-            }
-        }
-        self.contexts(root, symbols, request.depth_or_default(), request.max_tokens)
-    }
-
-    pub fn query(&self, root: &Path, query: &EngineeringQuery) -> Result<EngineeringQueryResult, ForgeError> {
-        match query {
-            EngineeringQuery::FindSymbol { query, limit } => {
-                let limit = limit.unwrap_or(20).clamp(1, 100);
-                let symbols = self.provider.search(root, query, limit + 1)?;
-                let truncated = symbols.len() > limit;
-                let symbols = symbols.into_iter().take(limit).collect();
-                Ok(EngineeringQueryResult::Symbols { metadata: self.metadata(), symbols, truncated })
-            }
-            EngineeringQuery::Definition { symbol } => {
-                let ctx = self.provider.context(
-                    root,
-                    &GraphContextRequest { symbol: symbol.clone(), include: vec![], depth: 1, max_tokens: None },
-                )?;
-                let truncated = ctx.truncated;
-                Ok(EngineeringQueryResult::Context {
-                    metadata: self.metadata(),
-                    contexts: vec![ctx],
-                    missing: vec![],
-                    truncated,
-                })
-            }
-            EngineeringQuery::References { symbol } => {
-                let ctx = self.provider.context(
-                    root,
-                    &GraphContextRequest { symbol: symbol.clone(), include: vec![], depth: 1, max_tokens: None },
-                )?;
-                let truncated = ctx.truncated;
-                Ok(EngineeringQueryResult::References {
-                    metadata: self.metadata(),
-                    symbol: ctx.symbol,
-                    consumers: ctx.consumers,
-                    truncated,
-                })
-            }
-            EngineeringQuery::RelatedTests { symbol } => {
-                let ctx = self.provider.context(
-                    root,
-                    &GraphContextRequest { symbol: symbol.clone(), include: vec![], depth: 1, max_tokens: None },
-                )?;
-                let truncated = ctx.truncated;
-                Ok(EngineeringQueryResult::Tests {
-                    metadata: self.metadata(),
-                    symbol: ctx.symbol,
-                    tests: ctx.tests,
-                    truncated,
-                })
-            }
-            EngineeringQuery::Impact { symbol, depth } => {
-                let report = self.provider.impact(root, symbol, depth.unwrap_or(2).clamp(1, 4))?;
-                let truncated = report.truncated;
-                Ok(EngineeringQueryResult::Impact { metadata: self.metadata(), report, truncated })
-            }
-            EngineeringQuery::Context { symbols, depth, max_tokens, .. } => {
-                let result = self.context(root, symbols, depth.unwrap_or(2), *max_tokens)?;
-                Ok(EngineeringQueryResult::Context {
-                    metadata: result.metadata,
-                    contexts: result.results,
-                    missing: result.symbols_not_found,
-                    truncated: result.truncated,
-                })
-            }
-        }
-    }
-}
 
 #[cfg(test)]
 #[path = "tests.rs"]

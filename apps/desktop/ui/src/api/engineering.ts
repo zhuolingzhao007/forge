@@ -2,7 +2,10 @@ import type {
   FabricSnapshot, GitAiReview, GitBranches, GitCommitDetail, GitDiff, GitLog, GitStatus, GitSyncOp,
   GitSyncResult, GraphContextResponse, GraphImpactResponse, LayerDiffResponse, WorkspaceLayer,
 } from "../types";
-import type { GraphSearchRequest, GraphSearchResponse, SymbolInfo } from "./generated";
+import type {
+  CodeMapRequest, CodeMapResponse, CodeMapSummaryRequest, CodeMapSummaryResponse,
+  FileSymbolsRequest, FileSymbolsResponse, GraphSearchRequest, GraphSearchResponse, SymbolInfo,
+} from "./generated";
 import type { Query, Route, Success } from "./routes";
 
 type Workspace = { workspace: string };
@@ -42,6 +45,9 @@ export type EngineeringRoutes = {
   "/graph/search": Route<GraphSearchRequest, GraphSearchResponse>;
   "/graph/context": Route<GraphSelection & { symbols: string[]; depth?: number; max_tokens?: number }, GraphContextResponse>;
   "/graph/impact": Route<GraphSelection & { symbol: string; depth?: number }, GraphImpactResponse>;
+  "/graph/map": Route<CodeMapRequest, CodeMapResponse>;
+  "/graph/file-symbols": Route<FileSymbolsRequest, FileSymbolsResponse>;
+  "/graph/map/summarize": Route<CodeMapSummaryRequest, CodeMapSummaryResponse>;
 
   "/fabric/capture": Route<{ project_id: string }, { snapshot: FabricSnapshot }>;
   "/fabric/snapshots": Query<{ snapshots: FabricSnapshot[] }, { project_id?: string; limit?: number }>;

@@ -33,6 +33,20 @@ impl View<'_> {
         self.symbols("path=?2 ORDER BY line", params![self.generation, path])
     }
 
+    fn imports(&self) -> rusqlite::Result<Vec<crate::FileImport>> {
+        let mut stmt = self.db.prepare_cached(
+            "SELECT src_path,line,spec FROM imports WHERE generation=? ORDER BY src_path,line,spec",
+        )?;
+        let rows = stmt.query_map([self.generation], |row| {
+            Ok(crate::FileImport {
+                src_path: row.get(0)?,
+                line: row.get(1)?,
+                spec: row.get(2)?,
+            })
+        })?;
+        rows.collect()
+    }
+
     fn search(&self, q: &str, limit: usize) -> rusqlite::Result<Vec<SymbolInfo>> {
         let q = q.trim();
         let limit = limit.clamp(1, 101);
@@ -354,5 +368,15 @@ impl CodeGraphProvider for IndexedCodeGraphProvider {
     fn symbols_in_file(&self, root: &Path, path: &str) -> Result<Vec<SymbolInfo>, ForgeError> {
         self.check_root(root)?;
         file_symbols(root, path)
+    }
+    fn file_imports(&self, root: &Path) -> Result<Vec<crate::FileImport>, ForgeError> {
+        self.query(
+            root,
+            |view| view.imports().map(Some).map_err(error),
+            |_| {
+                let paths = workspace_files(root)?;
+                crate::imports::compute_file_imports(root, &paths)
+            },
+        )
     }
 }

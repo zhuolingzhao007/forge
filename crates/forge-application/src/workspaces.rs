@@ -1,6 +1,7 @@
 //! One preparation worker per active checkout. Durable records belong to Storage;
 //! the graph can always be rebuilt from the registered directory.
 mod analysis;
+pub mod codemap;
 mod discovery;
 pub use discovery::RULE_PATHS;
 mod external;

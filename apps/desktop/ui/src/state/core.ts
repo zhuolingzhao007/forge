@@ -115,6 +115,8 @@ export function createCore() {
   const projectTreeTruncated = signal(false);
   /** Expanded folder paths in the project tree. */
   const treeExpanded = signal<Record<string, boolean>>({});
+  /** Optional target line range to reveal when opening a file in the review overlay. */
+  const reviewTarget = signal<{ line: number; endLine?: number } | null>(null);
   /** File open in the in-app review overlay (path + optional change info). */
   const reviewPath = signal<string | null>(null);
   /** Full text of the file being reviewed; null while loading or unavailable. */
@@ -189,7 +191,7 @@ export function createCore() {
     settingsOpen, settingsSection, onboardingOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav,
     rightPanelClosed, toggleRightPanel,
     inspectorTab, inspectorTabChosen, approvalDetailOpen, approvalSideDismissed, approvalDetailItem, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
-    reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, taskAlerts, backendOk,
+    reviewPath, reviewTarget, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, taskAlerts, backendOk,
     knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
     pendingDelete, pendingDeleteMission, deleteBusy, deleteError,
     missions, selectedMissionId, missionDetail, missionEvents, missionTrace, missionConfirmMode, missionAttemptTools,

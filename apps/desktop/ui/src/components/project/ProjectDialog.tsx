@@ -13,7 +13,7 @@ import { t, msgKey, type MessageKey } from "../../i18n";
 
 const panels: { id: ProjectPanel; title: MessageKey }[] = [
   { id: "structure", title: msgKey("project.structure") }, { id: "rules", title: msgKey("project.rulesTitle") },
-  { id: "commands", title: msgKey("settings.devEnvironment") }, { id: "graph", title: msgKey("graph.title") },
+  { id: "commands", title: msgKey("settings.devEnvironment") }, { id: "graph", title: msgKey("graph.indexTitle") },
 ];
 
 function ProjectEditor(props: { state: ProjectSetup; target: ProjectRuleTarget }) {
@@ -166,7 +166,7 @@ function GraphSettings(props: { state: ProjectSetup & Pick<AppState, "selectNav"
         <SettingRow divided label={(data()?.activeProvider === "external" ? t("graph.externalCodeGraph") : t("graph.builtInGraph")) + " · " + t("common.revLabel", { rev: data()?.revision ?? 0 })}
           description={graphFreshnessLabel(data()?.freshness) + (data()?.currentPath ? " · " + t("status.analyzingPath", { path: data()?.currentPath }) : "")}>
           <Btn variant="pill" testID="project-search" onPress={() => { s.projectPanel.set(null); s.selectNav("graph"); }}>
-            <Text class="text-[12px] text-foreground">{t("graph.searchSymbols")}</Text>
+            <Text class="text-[12px] text-foreground">{t("graph.mapTitle")}</Text>
           </Btn>
         </SettingRow>
         <If when={!!data()?.recent.length}>

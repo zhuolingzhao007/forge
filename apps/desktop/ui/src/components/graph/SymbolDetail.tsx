@@ -1,5 +1,5 @@
-import { EntryView, SwitchView } from "../../ui/MotionView";
-import { CARD_IN, DETAIL_IN } from "../../ui/motion";
+import { SwitchView } from "../../ui/MotionView";
+import { DETAIL_IN } from "../../ui/motion";
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { FilesState } from "../../state/files";
@@ -13,33 +13,15 @@ import { t } from "../../i18n";
 
 export type GraphPanelState = GraphState & Pick<FilesState, "openFileReview">;
 
-function EmptyGuide() {
-  return (
-    <EntryView preset={CARD_IN} class="flex-col gap-2.5 rounded-[10px] border border-border bg-surface px-4 py-4">
-      <View class="flex-row items-center gap-2">
-        <View class="text-accent">
-          <Icon name="git-branch" size={15} />
-        </View>
-        <Text class="text-[13.5px] text-foreground" style={{ fontWeight: 600 }}>{t("graph.usageGuideTitle")}</Text>
-      </View>
-      <Text class="text-[12.5px] text-muted-foreground" style={{ lineHeight: 21 }}>
-        {t("graph.searchSymbolStep")}{"\n"}
-        {t("graph.symbolClickHint")}{"\n"}
-        {t("graph.openFileStep")}{"\n"}
-        {t("graph.impactGuideStep")}
-      </Text>
-      <Text class="text-[11.5px] text-faint" style={{ lineHeight: 18 }}>
-        {t("graph.researchAfterEditHint")}
-      </Text>
-    </EntryView>
-  );
-}
-
 /** Right-hand pane of the Code Graph page: selected symbol overview with detail / impact tabs. */
 export function SymbolDetail(props: { s: GraphPanelState }) {
   const s = props.s;
   const ctx = () => s.graphContext()?.context || null;
   const item = () => (ctx()?.results || [])[0] || null;
+  const isBuiltinInference = () => {
+    const providers = ctx()?.metadata.providers ?? [];
+    return providers.length === 0 || providers.some((p) => p === "local" || p === "builtin");
+  };
   const tabClass = (tab: "context" | "impact") =>
     "text-[11.5px] " + (s.graphTab() === tab ? "text-primary-foreground" : "text-foreground");
 
@@ -56,7 +38,14 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
               label={graphFreshnessLabel(item()!.freshness)}
               tone={item()!.freshness === "current" ? "success" : "warning"}
             />
-            <Btn variant="pill" onPress={() => void s.openFileReview(item()!.symbol.path)} testID="graph-open-file">
+            <Btn
+              variant="pill"
+              onPress={() => void s.openFileReview(item()!.symbol.path, {
+                line: item()!.symbol.line,
+                endLine: item()!.symbol.end_line,
+              })}
+              testID="graph-open-file"
+            >
               <Icon name="file" size={11} />
               <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>{t("action.viewFile")}</Text>
             </Btn>
@@ -100,11 +89,13 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
           <ImpactPanel s={s} item={() => item() as GraphContextItem} />
         </If>
 
-        <View class="rounded-[10px] border border-border bg-surface-2 px-3 py-2.5">
-          <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 17 }}>
-            {t("graph.referenceInferenceNote")}
-          </Text>
-        </View>
+        <If when={isBuiltinInference()}>
+          <View class="rounded-[10px] border border-border bg-surface-2 px-3 py-2.5">
+            <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 17 }}>
+              {t("graph.referenceInferenceNote")}
+            </Text>
+          </View>
+        </If>
       </If>
 
       <If when={item() === null && s.graphBusy()}>
@@ -126,7 +117,9 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
       </If>
 
       <If when={item() === null && !s.graphBusy() && ctx() === null}>
-        <EmptyGuide />
+        <View class="rounded-[10px] border border-border bg-surface px-3.5 py-3">
+          <Text class="text-[12px] text-muted-foreground">{t("graph.symbolNotFound")}</Text>
+        </View>
       </If>
     </SwitchView>
   );
