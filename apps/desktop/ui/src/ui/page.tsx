@@ -1,9 +1,6 @@
 import { Scroll, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Icon } from "ui-native";
-import { Disclosure } from "./Disclosure";
-import { SwitchView } from "./MotionView";
-import { FADE_IN } from "./motion";
 
 /** Standard page root: fills the workbench column and lets children scroll. */
 export function PageView(props: { children?: JSX.Element }) {
@@ -32,14 +29,14 @@ export function PageHeader(props: { title?: string; sub?: string; children?: JSX
 /** Notice strip shown under a page header while the store holds a message. */
 export function NoticeBar(props: { message: () => string }) {
   return (
-    <Disclosure open={props.message() !== ""}>
-      <SwitchView identity={props.message()} preset={FADE_IN} class="flex-row items-center gap-1.5 border-b border-border bg-surface-2 px-4 py-1.5">
+    <If when={props.message().trim() !== ""}>
+      <View class="flex-row items-center gap-1.5 border-b border-border bg-surface-2 px-4 py-2">
         <View class="text-muted-foreground">
           <Icon name="circle-alert" size={12} />
         </View>
-        <Text class="text-[11.5px] text-muted-foreground">{props.message()}</Text>
-      </SwitchView>
-    </Disclosure>
+        <Text class="text-[11.5px] text-muted-foreground flex-1">{props.message()}</Text>
+      </View>
+    </If>
   );
 }
 

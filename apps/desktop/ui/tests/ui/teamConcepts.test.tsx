@@ -65,7 +65,7 @@ describe("Team concept descriptions and glossary", () => {
 
     await app.press("id:verify-guide-trigger");
     await app.waitFor("id:team-concepts-panel");
-    await waitText(app, "关于任务卡上的「验证要求 L1–L5」（verifyLevel）：");
+    await waitText(app, "关于任务卡上的「验证要求 L1–L5」：");
     await app.press("id:team-concepts-close");
     await app.waitUntil(() => !app.shows("id:team-concepts-panel"));
   });

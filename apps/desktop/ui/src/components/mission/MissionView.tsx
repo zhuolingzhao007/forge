@@ -30,8 +30,8 @@ export function MissionView(props: { state: AppState }) {
         style={{ height: 48, flexShrink: 0 }}
       >
         <If when={detail() !== null}>
-          <Breadcrumb>
-            <BreadcrumbList class="flex-row items-center gap-1.5">
+          <Breadcrumb class="flex-1 min-w-0">
+            <BreadcrumbList class="flex-row items-center gap-1.5 flex-1 min-w-0">
               <BreadcrumbItem>
                 <BreadcrumbLink
                   label="全部团队"
@@ -45,7 +45,7 @@ export function MissionView(props: { state: AppState }) {
               </BreadcrumbItem>
               <BreadcrumbSeparator class="text-faint" />
               <BreadcrumbItem>
-                <BreadcrumbPage label={shortTitle(detail()!)} class="text-[12.5px] text-foreground max-w-[420px]" />
+                <BreadcrumbPage label={(detail()!.title || detail()!.objective || "团队任务").trim()} class="text-[12.5px] text-foreground truncate max-w-[560px]" />
               </BreadcrumbItem>
             </BreadcrumbList>
           </Breadcrumb>
@@ -143,7 +143,3 @@ export function MissionView(props: { state: AppState }) {
   );
 }
 
-function shortTitle(m: MissionDetail): string {
-  const raw = (m.title || m.objective || "团队任务").trim();
-  return raw.length > 42 ? raw.slice(0, 42) + "…" : raw;
-}

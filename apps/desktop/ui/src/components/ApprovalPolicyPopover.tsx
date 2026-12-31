@@ -70,6 +70,7 @@ export function ApprovalPolicyPopover(props: {
           role="button"
           accessibilityLabel={`审批策略：${approvalPolicyLabel(props.value)}，点击切换`}
           testID={props.testID || "approval-policy-trigger"}
+          style={{ flexShrink: 0 }}
         >
           <Icon name="shield-check" size={12} />
           <Text class="text-[10.5px] text-faint">审批</Text>

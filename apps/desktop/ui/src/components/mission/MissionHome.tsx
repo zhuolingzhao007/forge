@@ -1,7 +1,7 @@
 import { computed, Text, token, View, signal } from "nsh";
 import type { InputRef } from "nsh";
 import {
-  Badge,
+  StatusBadge,
   Button,
   Card,
   Item,
@@ -33,6 +33,9 @@ export function MissionHome(props: { s: AppState }) {
   });
 
   const supervisionLabel = () => {
+    if (pipeline() === "quick") {
+      return s.missionConfirmMode() === "strict" ? "每步确认" : "自动执行";
+    }
     switch (s.missionConfirmMode()) {
       case "key":
         return "先审计划";
@@ -78,10 +81,10 @@ export function MissionHome(props: { s: AppState }) {
               团队工作台
             </Text>
             <Text class="text-[12px] text-muted-foreground mt-0.5">
-              多成员并行拆分与隔离执行；明确的小任务自动走单任务快路径，无需等待计划审批。
+              多成员并行拆分，在隔离工作区执行，验证通过后再合并回项目。
             </Text>
           </View>
-          <SwitchView identity={list().length}><Badge variant="secondary" label={`${list().length} 个任务`} class="rounded-[6px]" /></SwitchView>
+          <SwitchView identity={list().length}><StatusBadge tone="neutral" label={`${list().length} 个任务`} /></SwitchView>
         </View>
 
         <View class="flex-row items-center gap-2">
@@ -158,15 +161,19 @@ export function MissionHome(props: { s: AppState }) {
                       <ItemDescription description={m().objective} class="text-[12px] text-muted-foreground truncate" />
                     </ItemContent>
                     <View class="flex-row items-center gap-2" style={{ flexShrink: 0 }}>
-                      <Badge variant="outline" label={pipelineLabel(m().pipeline)} />
+                      <Text class="text-[11px] text-faint">{pipelineLabel(m().pipeline)}</Text>
                       <SwitchView identity={missionStatusLabel(m())} testID={"mission-card-phase-" + m().id}>
-                      <Badge
-                        variant={
+                      <StatusBadge
+                        tone={
                           m().status === "completed"
-                            ? "secondary"
+                            ? "success"
                             : m().status === "failed" || m().attention === "failure"
-                            ? "destructive"
-                            : "default"
+                            ? "danger"
+                            : m().attention === "approval"
+                            ? "warning"
+                            : m().status === "running"
+                            ? "brand"
+                            : "neutral"
                         }
                         label={missionStatusLabel(m())}
                       />

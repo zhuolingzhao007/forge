@@ -3,12 +3,6 @@ import type { JSX, ViewStyle } from "nsh";
 import {
   Badge as ShBadge,
   Button as ShButton,
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
   Empty,
   EmptyContent,
   EmptyDescription,
@@ -115,39 +109,38 @@ export function SurfaceCard(props: {
   style?: ViewStyle;
 }) {
   return (
-    <Card
+    <View
       testID={props.testID}
       style={props.style}
-      class={
-        (props.class || "rounded-[10px] border border-border bg-surface overflow-hidden shadow-none")
-      }
+      class={props.class || "flex-col rounded-[10px] border border-border bg-surface overflow-hidden"}
     >
       <If when={!!props.title || !!props.action}>
-        <CardHeader class={props.compact ? "px-3.5 py-2.5 flex-row items-center justify-between" : "px-4 py-3"} action={props.action}>
-          <View class="flex-col gap-0.5" style={{ minWidth: 0 }}>
+        <View class={"flex-row items-center justify-between " + (props.compact ? "px-3.5 py-2.5" : "px-4 py-3")} style={{ gap: 12 }}>
+          <View class="flex-col gap-1 flex-1" style={{ minWidth: 0 }}>
             <View class="flex-row items-center gap-2" style={{ minWidth: 0 }}>
               {props.icon ? (
                 <View class="text-accent" style={{ flexShrink: 0 }}>
                   <Icon name={props.icon} size={14} />
                 </View>
               ) : null}
-              <CardTitle title={props.title || ""} class="text-[12.5px] text-foreground font-semibold" />
+              <Text class="text-[12.5px] text-foreground truncate" style={{ fontWeight: 600 }}>{props.title || ""}</Text>
             </View>
             {props.subtitle ? (
-              <CardDescription description={props.subtitle} class="text-[11.5px] text-muted-foreground" />
+              <Text class="text-[11.5px] text-muted-foreground truncate" style={{ paddingLeft: props.icon ? 22 : 0 }}>{props.subtitle}</Text>
             ) : null}
           </View>
-        </CardHeader>
+          {props.action}
+        </View>
         <Separator />
       </If>
-      <CardContent class={props.flush ? "p-0" : props.compact ? "p-3.5" : "p-4"}>{props.children}</CardContent>
+      <View class={props.flush ? "flex-col" : props.compact ? "flex-col p-3.5" : "flex-col p-4"}>{props.children}</View>
       {props.footer ? (
-        <>
+        <View class="flex-col">
           <Separator />
-          <CardFooter class="px-4 py-2.5">{props.footer}</CardFooter>
-        </>
+          <View class="px-4 py-2.5">{props.footer}</View>
+        </View>
       ) : null}
-    </Card>
+    </View>
   );
 }
 

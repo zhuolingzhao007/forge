@@ -58,15 +58,16 @@ export function AgentPopover(props: {
           role="button"
           accessibilityLabel={`选择 Agent 预设：${label()}`}
           testID="composer-agent-trigger"
+          style={{ flexShrink: 0 }}
         >
-          <View class="text-faint">
+          <View class="text-faint shrink-0">
             <Icon name="sparkles" size={12} />
           </View>
-          <Text class="text-[10.5px] text-faint">Agent</Text>
-          <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 600 }}>
+          <Text class="text-[10.5px] text-faint whitespace-nowrap">Agent</Text>
+          <Text class="text-[11.5px] text-foreground whitespace-nowrap" style={{ fontWeight: 600 }}>
             {label()}
           </Text>
-          <View class="text-faint">
+          <View class="text-faint shrink-0">
             <Icon name="chevron-down" size={11} />
           </View>
         </View>

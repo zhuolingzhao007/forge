@@ -2,7 +2,6 @@ import { keymap, Scroll, signal, Text, token, View } from "nsh";
 import {
   Badge,
   Button,
-  Kbd,
   Sidebar as ShSidebar,
   SidebarContent,
   SidebarFooter,
@@ -23,14 +22,6 @@ import type { AppState } from "../store";
 import { missionStatusLabel, pipelineLabel, relativeTime, statusLabel } from "../ui/format";
 import { COLOR_MOTION_CLASS, DETAIL_IN } from "../ui/motion";
 import { SwitchView } from "../ui/MotionView";
-
-function settingsShortcutLabel(): string {
-  try {
-    return keymap.label("mod+,") || "⌘,";
-  } catch {
-    return "⌘,";
-  }
-}
 
 export function Sidebar(props: { state: AppState }) {
   const s = props.state;
@@ -209,7 +200,7 @@ export function Sidebar(props: { state: AppState }) {
       </SidebarContent>
 
       <SidebarFooter class="px-3 py-2 border-t border-border">
-        <View class="flex-row items-center gap-1.5">
+        <View class="flex-row items-center gap-2">
           <Button
             variant="ghost"
             size="sm"
@@ -219,8 +210,7 @@ export function Sidebar(props: { state: AppState }) {
             class="flex-1 justify-start rounded-[7px] px-2 text-muted-foreground hover:text-foreground"
           >
             <Icon name="settings" size={14} />
-            <Text class="text-[12.5px] text-foreground ml-2 flex-1 text-left">设置</Text>
-            <Kbd key={settingsShortcutLabel()} />
+            <Text class="text-[12.5px] text-muted-foreground ml-2 flex-1 text-left">设置</Text>
           </Button>
           <Button
             variant="ghost"
@@ -228,10 +218,10 @@ export function Sidebar(props: { state: AppState }) {
             onPress={() => s.openSettings("mcp")}
             testID="sidebar-mcp"
             accessibilityLabel="MCP 服务器配置"
-            class="rounded-[7px] px-2"
+            class="rounded-[7px] px-2 text-muted-foreground hover:text-foreground"
           >
             <Icon name="terminal" size={13} />
-            <Text class="text-[12px] text-muted-foreground ml-1">MCP</Text>
+            <Text class="text-[12px] text-muted-foreground ml-1.5">MCP</Text>
           </Button>
         </View>
       </SidebarFooter>

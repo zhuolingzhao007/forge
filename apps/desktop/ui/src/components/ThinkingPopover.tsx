@@ -49,15 +49,16 @@ export function ThinkingPopover(props: {
           role="button"
           accessibilityLabel={`选择思考程度：${thinkingLevelLabel(props.value())}`}
           testID="composer-thinking-trigger"
+          style={{ flexShrink: 0 }}
         >
-          <View class="text-faint">
+          <View class="text-faint shrink-0">
             <Icon name="sliders-horizontal" size={12} />
           </View>
-          <Text class="text-[10.5px] text-faint">思考</Text>
-          <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 600 }}>
+          <Text class="text-[10.5px] text-faint whitespace-nowrap">思考</Text>
+          <Text class="text-[11.5px] text-foreground whitespace-nowrap" style={{ fontWeight: 600 }}>
             {thinkingLevelLabel(props.value())}
           </Text>
-          <View class="text-faint">
+          <View class="text-faint shrink-0">
             <Icon name="chevron-down" size={11} />
           </View>
         </View>
