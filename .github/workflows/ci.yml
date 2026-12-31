@@ -8,12 +8,15 @@ on:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
+  schedule:
+    # Weekly full regression: Monday 02:00 Asia/Shanghai (Sunday 18:00 UTC).
+    - cron: "0 18 * * 0"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -26,72 +29,35 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
-      code: ${{ steps.classify.outputs.code }}
+      rust: ${{ steps.select.outputs.rust }}
+      runtime: ${{ steps.select.outputs.runtime }}
+      ui: ${{ steps.select.outputs.ui }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - id: classify
-        name: Detect docs-only diff
+      - id: select
+        name: Select affected test jobs
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-          REF_NAME: ${{ github.ref }}
+        run: python3 scripts/ci-affected.py
+      - name: Test affected-job selection and agent-test runner
         run: |
-          python3 - <<'PY'
-          import os
-          import subprocess
-
-          def output_flag(value):
-              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-                  fh.write(f"code={value}\n")
-
-          event = os.environ["EVENT_NAME"]
-          files = None
-          pair = None
-          sep = ".."
-          if event == "pull_request":
-              # Merge-base diff matches the PR diff and ignores base-branch commits
-              # that landed after this branch diverged.
-              pair = [os.environ["BASE_SHA"], os.environ["HEAD_SHA"]]
-              sep = "..."
-          elif event == "push" and not os.environ["REF_NAME"].startswith("refs/tags/"):
-              before = os.environ.get("BEFORE_SHA", "")
-              if before and set(before) != {"0"}:
-                  pair = [before, "HEAD"]
-
-          if pair is not None:
-              try:
-                  diff = subprocess.run(
-                      ["git", "diff", "--name-only", f"{pair[0]}{sep}{pair[1]}"],
-                      check=True, capture_output=True, text=True,
-                  )
-                  files = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
-              except subprocess.CalledProcessError:
-                  files = None
-
-          docs_only = bool(files) and all(
-              f.lower().endswith((".md", ".markdown")) and not f.startswith(".github/")
-              for f in files
-          )
-          print(f"changed files: {files}\ndocs_only: {docs_only}")
-          output_flag("false" if docs_only else "true")
-          PY
+          python3 scripts/ci-affected.test.py
+          bash scripts/agent-test.test.sh
 
   rust:
     name: Rust workspace
     needs: changes
-    if: ${{ needs.changes.outputs.code == 'true' }}
+    if: ${{ needs.changes.outputs.rust == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       FORGE_REQUIRE_LAYERFS: "1"
     steps:
       - uses: actions/checkout@v4
-      - name: Test agent test runner
-        run: bash scripts/agent-test.test.sh
       - name: Cache LayerFS
         uses: actions/cache@v4
         with:
@@ -115,7 +81,7 @@ jobs:
   runtime:
     name: Pi runtime
     needs: changes
-    if: ${{ needs.changes.outputs.code == 'true' }}
+    if: ${{ needs.changes.outputs.runtime == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -140,7 +106,7 @@ jobs:
   ui:
     name: Desktop UI
     needs: changes
-    if: ${{ needs.changes.outputs.code == 'true' }}
+    if: ${{ needs.changes.outputs.ui == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -195,18 +161,31 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Evaluate checks (docs-only skips test jobs)
+      - name: Verify all selected test jobs succeeded
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
-          CODE_CHANGED: ${{ needs.changes.outputs.code }}
+          WANT_RUST: ${{ needs.changes.outputs.rust }}
+          WANT_RUNTIME: ${{ needs.changes.outputs.runtime }}
+          WANT_UI: ${{ needs.changes.outputs.ui }}
           RUST_RESULT: ${{ needs.rust.result }}
           RUNTIME_RESULT: ${{ needs.runtime.result }}
           UI_RESULT: ${{ needs.ui.result }}
         run: |
-          printf 'Changes: %s (code=%s)\nRust: %s\nPi runtime: %s\nDesktop UI: %s\n' "$CHANGES_RESULT" "$CODE_CHANGED" "$RUST_RESULT" "$RUNTIME_RESULT" "$UI_RESULT"
-          [[ "$CHANGES_RESULT" == success ]] || exit 1
-          if [[ "$CODE_CHANGED" == "false" ]]; then
-            echo "Docs-only change: test jobs skipped; manual review applies."
-            exit 0
-          fi
-          [[ "$RUST_RESULT" == success && "$RUNTIME_RESULT" == success && "$UI_RESULT" == success ]]
+          set -euo pipefail
+          printf 'Changes: %s\nExpected (rust/runtime/ui): %s/%s/%s\nActual (rust/runtime/ui): %s/%s/%s\n' \
+            "$CHANGES_RESULT" "$WANT_RUST" "$WANT_RUNTIME" "$WANT_UI" "$RUST_RESULT" "$RUNTIME_RESULT" "$UI_RESULT"
+          [[ "$CHANGES_RESULT" == "success" ]] || exit 1
+          check_job() {
+            local want="$1" actual="$2" name="$3"
+            if [[ "$want" == "true" ]]; then
+              [[ "$actual" == "success" ]] || { echo "$name was selected to run but result is $actual"; exit 1; }
+            elif [[ "$want" == "false" ]]; then
+              [[ "$actual" == "skipped" ]] || { echo "$name was not selected but result is $actual"; exit 1; }
+            else
+              echo "Invalid selection flag '$want' for $name"; exit 1
+            fi
+          }
+          check_job "$WANT_RUST" "$RUST_RESULT" "Rust workspace"
+          check_job "$WANT_RUNTIME" "$RUNTIME_RESULT" "Pi runtime"
+          check_job "$WANT_UI" "$UI_RESULT" "Desktop UI"
+          echo "All selected jobs succeeded; unselected jobs were intentionally skipped."
