@@ -683,3 +683,38 @@ describe("Code Map acceptance scenarios", () => {
     expect(textIncludes(app, NOTE)).toBe(false);
   });
 });
+
+describe("Code Map zoom interactions", () => {
+  test("zoom controls update indicator and keep scaled card hit testing and reset accurate", async () => {
+    const { app } = await openCodeMap({
+      "/graph/map": mapResp(
+        [
+          mapNode("mod-a", { label: "Module A", summary: "Summary of module A", layer: 0 }),
+          mapNode("mod-b", { label: "Module B", summary: "Summary of module B", layer: 1 }),
+          mapNode("mod-c", { label: "Module C", summary: "Summary of module C", layer: 2 }),
+        ],
+        { edges: [mapEdge("mod-a", "mod-b"), mapEdge("mod-b", "mod-c")] },
+      ),
+    });
+    await app.waitFor("id:code-map-node-mod-b");
+    await app.press("id:code-map-zoom-in");
+    await app.press("id:code-map-zoom-in");
+    expect(app.texts("id:code-map-zoom-reset").join(" ")).toContain("156%");
+
+    await app.press("id:code-map-node-mod-b");
+    await app.waitUntil(() => app.texts("id:code-map-inspector").join(" ").includes("Summary of module B"));
+
+    await app.press("id:code-map-zoom-out");
+    await app.press("id:code-map-fit-width");
+    expect(app.texts("id:code-map-zoom-reset").join(" ")).toContain("100%");
+
+    await app.press("id:code-map-node-mod-c");
+    await app.waitUntil(() => app.texts("id:code-map-inspector").join(" ").includes("Summary of module C"));
+
+    await app.press("id:code-map-zoom-in");
+    await app.press("id:code-map-pan-reset");
+    expect(app.texts("id:code-map-zoom-reset").join(" ")).toContain("100%");
+    await app.press("id:code-map-drill-mod-b");
+    await app.waitUntil(() => app.shows("id:code-map-breadcrumb-root"));
+  });
+});

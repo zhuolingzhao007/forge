@@ -2,7 +2,6 @@ import type { CodeMapEdge, CodeMapNode } from "../api/generated";
 import { t } from "../i18n";
 
 export const OTHER_MAP_NODE_ID = "__other__";
-export const CARD_SUMMARY_PREVIEW_LEN = 34;
 
 export type AiSummaryCache = Record<string, { summary: string; revision: number }>;
 
@@ -27,16 +26,13 @@ export function codeMapFullSummary(
   return freshAiSummaryFor(node, cache, revision) ?? node.summary ?? t("graph.mapNoSummary");
 }
 
+/** Card preview summary (card's fixed 2-line overflow window handles wrapping cleanly). */
 export function codeMapCardSummary(
   node: CodeMapNode,
   cache: AiSummaryCache,
   revision: number | undefined,
 ): string {
-  const raw = freshAiSummaryFor(node, cache, revision) ?? node.summary ?? "";
-  if (!raw) return "";
-  return raw.length > CARD_SUMMARY_PREVIEW_LEN
-    ? raw.slice(0, CARD_SUMMARY_PREVIEW_LEN) + "…"
-    : raw;
+  return freshAiSummaryFor(node, cache, revision) ?? node.summary ?? "";
 }
 
 export function codeMapSourceLabel(
