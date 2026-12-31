@@ -184,7 +184,7 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
     }
     crate::ui_sync::runs_changed();
     let response = serde_json::to_string(&RunResponse {
-        run_id,
+        run_id: run_id.clone(),
         thread_id: thread_id.clone(),
         session_id: session_id.clone(),
     })
