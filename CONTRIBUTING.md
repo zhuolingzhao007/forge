@@ -81,6 +81,16 @@ PR 的 CI 由 `Classify changes`（`scripts/ci-affected.py`）按 `merge-base...
 
 `Classify changes` 每次运行都会先执行 `python3 scripts/ci-affected.test.py` 与 `bash scripts/agent-test.test.sh`（对应 `scripts/agent-test.sh run scripts`），确保分流脚本与测试入口本身在每次 CI 中都被验证。GitHub 运行摘要页（Summary）会列出本次选中的任务及原因。
 
+### Tag 发版与 macOS 打包
+
+Tag 发版集成在 [CI](.github/workflows/ci.yml) 中（无独立 `package.yml`）：
+
+- 先更新 `Cargo.toml` 的 `[workspace.package] version` 并合并到 `master`，再推送同版本 Tag（如 `v0.1.0`）。`package` 任务在编译前执行 `scripts/package-desktop.py check-version --tag ...` 校验两者一致。
+- 推送 `v*` 标签会强制跑全量测试矩阵，同时并行运行 `package` 任务（macOS arm64、`nsh package` + 内置 Pi 生产运行时与 `resources/`、无证书 ad-hoc 签名、`codesign --verify --deep --strict`、解压启动冒烟测试）。
+- `release` 任务 `needs: [gate, package]`，且 `permissions.contents: write` 只授予该任务；测试或打包冒烟任一失败都不会发布 Release。重复运行同一 Tag 的 `release` 任务时只覆盖上传产物，不会误删重建 Release。
+- 手动验证打包：在 Actions 中手动运行 CI，勾选 `package_macos`，只会构建并上传 `forge-desktop-macos` artifact（14 天保留），不创建 Release。
+- 打包 staging、符号链接清理（剔除 `pnpm deploy` 遗留的指向构建机路径的自引用链接，否则 `codesign` 报 ENOENT）、签名与冒烟逻辑集中在 `scripts/package-desktop.py`，单测 `scripts/package-desktop.test.py` 在 `changes` 任务和本地 `scripts/agent-test.sh run scripts` 中运行。
+
 新增提交后重新等待检查。分支落后于 `master` 时，先同步最新 `origin/master`、处理冲突，再等待新的 CI 结果，不能使用旧提交的绿灯。
 
 用户要求合并时，沿 PR 完成上述检查后再合并。遇到失败应修复后重验，不得用 `--admin` 或临时放宽保护绕过门禁。此流程不额外要求审批人数，也不默认开启自动合并。

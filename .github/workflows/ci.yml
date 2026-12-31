@@ -8,6 +8,11 @@ on:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
+    inputs:
+      package_macos:
+        description: "Build and verify the macOS package artifact without publishing a release"
+        type: boolean
+        default: false
   schedule:
     # Weekly full regression: Monday 02:00 Asia/Shanghai (Sunday 18:00 UTC).
     - cron: "0 18 * * 0"
@@ -46,6 +51,7 @@ jobs:
       - name: Test affected-job selection and agent-test runner
         run: |
           python3 scripts/ci-affected.test.py
+          python3 scripts/package-desktop.test.py
           bash scripts/agent-test.test.sh
 
   rust:
@@ -189,3 +195,106 @@ jobs:
           check_job "$WANT_RUNTIME" "$RUNTIME_RESULT" "Pi runtime"
           check_job "$WANT_UI" "$UI_RESULT" "Desktop UI"
           echo "All selected jobs succeeded; unselected jobs were intentionally skipped."
+
+  package:
+    name: Package macOS app
+    # Tags run the full test matrix (ci-affected.py); release still waits on CI gate.
+    # Manual dispatch with package_macos=true is an explicit packaging build.
+    if: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.package_macos) }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify tag matches Cargo.toml version
+        if: ${{ github.event_name == 'push' }}
+        run: python3 scripts/package-desktop.py check-version --tag "$GITHUB_REF_NAME"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - name: Cache NSH release runner build
+        uses: actions/cache@v4
+        with:
+          save-always: true
+          path: |
+            apps/desktop/ui/.nsh/rust-describe/target
+            apps/desktop/ui/.nsh/rust-describe/Cargo.lock
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: macos-nsh-package-${{ runner.arch }}-v1-${{ hashFiles('Cargo.lock', 'apps/desktop/ui/ext/ui-native/Cargo.lock', 'apps/desktop/ui/nsh.json') }}
+          restore-keys: |
+            macos-nsh-package-${{ runner.arch }}-v1-
+      - name: Install NSH
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+      - name: Build Pi runtime
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:runtime
+          test -f runtime/pi/dist/main.js
+      - name: Package desktop app (ad-hoc signed, no certificate required)
+        working-directory: apps/desktop/ui
+        run: |
+          VERSION=$(python3 "$GITHUB_WORKSPACE/scripts/package-desktop.py" check-version)
+          nsh package --target macos --sign - --name Forge --id dev.forge.desktop \
+            --app-version "$VERSION" --arch arm64 --out "$RUNNER_TEMP/desktop-pkg"
+      - name: Stage self-contained app, verify signature and create ZIP
+        run: |
+          VERSION=$(python3 scripts/package-desktop.py check-version)
+          python3 scripts/package-desktop.py stage \
+            --package-dir "$RUNNER_TEMP/desktop-pkg" \
+            --out-dir dist \
+            --version "$VERSION" \
+            --arch arm64
+      - name: Smoke test packaged app startup
+        run: python3 scripts/package-desktop.py smoke --out-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forge-desktop-macos
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: GitHub Release
+    # Publishes only after both the CI test gate and the package build/smoke test pass.
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [gate, package]
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: forge-desktop-macos
+          path: dist
+      - name: Verify checksums and build release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c *.zip.sha256)
+          python3 scripts/package-desktop.py release-notes --tag "$GITHUB_REF_NAME" --output RELEASE_NOTES.md
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.zip dist/*.sha256 --clobber
+          else
+            gh release create "$TAG" dist/*.zip dist/*.sha256 --title "$TAG" --notes-file RELEASE_NOTES.md
+          fi

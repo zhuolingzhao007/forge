@@ -116,7 +116,23 @@ To try Forge with temporary app data, run `FORGE_DATA_DIR="$(mktemp -d)" nsh run
 
 ### Running a packaged build
 
-Keep `Forge.app`, `runtime/pi` and `resources` together when extracting the desktop ZIP. Node.js must be available on `PATH`. To move either directory, set `FORGE_RUNTIME_DIR` or `FORGE_RESOURCES_DIR`. The [packaging workflow](.github/workflows/package.yml) builds the ZIP on manual runs and publishes it to GitHub Releases for `v*` tags.
+Download `forge-desktop-<version>-macos-arm64.zip` from [GitHub Releases](https://github.com/zhuolingzhao007/forge/releases). It contains a single self-contained `Forge.app` (with the production Pi runtime and `resources/` inside `Contents/Resources/`), so you can move `Forge.app` to `/Applications` by itself after unzipping.
+
+Requirements and first launch:
+
+- macOS 14+ on Apple Silicon (arm64) and Node.js in a standard location (`/opt/homebrew/bin/node`, `/usr/local/bin/node`, mise/volta/asdf, or `PATH`; Node 24 recommended).
+- CI packages are ad-hoc signed with no Apple certificate and are not notarized. On first launch right-click `Forge.app` → **Open**, or run `xattr -dr com.apple.quarantine Forge.app`.
+- Verify integrity next to the download with `shasum -a 256 -c forge-desktop-<version>-macos-arm64.zip.sha256`.
+- LayerFS is optional: without `layerfs` available, write attempts run directly in the project directory without slot isolation.
+
+To publish a release from GitHub Actions (`.github/workflows/ci.yml`), bump `[workspace.package] version` in `Cargo.toml`, merge to `master`, then push the matching tag:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Tag pushes `v*` run the full test matrix (`CI gate`) and build the macOS package in parallel (ad-hoc signed, signature-verified, and smoke-tested to confirm the app starts its bundled Pi runtime). The `release` job publishes the GitHub Release only after both succeed; a tag that does not match `Cargo.toml` fails the version check immediately. To test packaging without creating a release, run **Actions → CI → Run workflow** on `master` with **package_macos** checked and download the `forge-desktop-macos` artifact.
 
 ## Architecture
 
