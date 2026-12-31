@@ -95,15 +95,15 @@ export function ModelPopover(props: {
           role="button"
           accessibilityLabel={`选择模型：${label()}`}
           testID="composer-model-trigger"
-          style={{ flexShrink: 1, minWidth: 0 }}
+          style={{ flexShrink: 1, minWidth: 0, overflow: "hidden" }}
         >
-          <View class="text-faint">
+          <View class="text-faint shrink-0">
             <Icon name="cpu" size={12} />
           </View>
-          <Text class="text-[11.5px] text-foreground truncate" style={{ fontWeight: 600, maxWidth: 170, minWidth: 0, flexShrink: 1 }}>
+          <Text class="text-[11.5px] text-foreground truncate" style={{ fontWeight: 600, maxWidth: 140, minWidth: 0, flexShrink: 1, overflow: "hidden" }}>
             {compactLabel()}
           </Text>
-          <View class="text-faint">
+          <View class="text-faint shrink-0">
             <Icon name="chevron-down" size={11} />
           </View>
         </View>

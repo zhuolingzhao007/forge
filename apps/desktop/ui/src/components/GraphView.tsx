@@ -37,17 +37,28 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
       <PageHeader title="代码图" sub="符号搜索 · 定义 / 引用 / 测试 / 影响范围" />
       <NoticeBar message={() => s.notice()} />
       <View class="flex-1 flex-row" style={{ minHeight: 0 }}>
-        <View class="flex-col border-r border-border bg-surface" style={{ width: 300, flexShrink: 0, minHeight: 0 }}>
+        <View class="flex-col border-r border-border bg-surface" style={{ width: 320, flexShrink: 0, minHeight: 0 }}>
           <View class="flex-col gap-2 border-b border-border px-3 py-2.5">
-            <Input
-              value={s.graphQuery()}
-              onChange={(e) => s.setGraphQuery(e.value)}
-              onSubmit={() => void s.searchGraphSymbols()}
-              placeholder="搜索符号名（如 GraphView、run_agent）"
-              accessibilityLabel="搜索符号"
-              testID="graph-search"
-              style={{ height: 34 }}
-            />
+            <View class="flex-row items-center gap-2">
+              <Input
+                value={s.graphQuery()}
+                onChange={(e) => s.setGraphQuery(e.value)}
+                onSubmit={() => void s.searchGraphSymbols()}
+                placeholder="搜索符号名（如 GraphView、run_agent）"
+                accessibilityLabel="搜索符号"
+                testID="graph-search"
+                style={{ height: 32, flex: 1, minWidth: 0 }}
+              />
+              <Btn
+                variant="primary"
+                disabled={s.graphListBusy() || s.project() === null}
+                onPress={() => void s.searchGraphSymbols()}
+                testID="graph-search-button"
+                style={{ height: 32, flexShrink: 0 }}
+              >
+                <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>搜索</Text>
+              </Btn>
+            </View>
             <View class="flex-row items-center gap-2">
               <Text class="text-[11px] text-faint flex-1 truncate">
                 {s.graphListBusy()
@@ -56,22 +67,17 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
                     ? "未选择项目"
                     : `共 ${s.graphResults().length}${s.graphResultsTruncated() ? "+" : ""} 个符号`}
               </Text>
-              <Btn
-                variant="pill"
-                disabled={s.graphListBusy() || s.project() === null}
-                onPress={() => void s.searchGraphSymbols()}
-                testID="graph-search-button"
-              >
-                <Icon name="search" size={11} />
-                <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>搜索</Text>
-              </Btn>
+              {s.graphMetadata() ? (
+                <Text class="text-[11px] text-faint truncate">
+                  {`版本 ${s.graphMetadata()!.graph_revision} · ${graphFreshnessLabel(s.graphMetadata()!.freshness)}`}
+                </Text>
+              ) : null}
             </View>
             <If when={!!s.graphMetadata()}>
-              <Text class="text-[11px] text-muted-foreground truncate">
-                {s.graphMetadata()?.providers.join(" · ")} · 版本 {s.graphMetadata()?.graph_revision} · {graphFreshnessLabel(s.graphMetadata()?.freshness)}
-              </Text>
               <If when={!!s.graphMetadata()?.incomplete_reasons.length}>
-                <Text class="text-[11px] text-warning">{s.graphMetadata()?.incomplete_reasons.join("，")}</Text>
+                <View class="rounded-[6px] bg-warning-weak px-2 py-1.5" style={{ minWidth: 0 }}>
+                  <Text class="text-[10.5px] text-warning" style={{ lineHeight: 15, minWidth: 0 }}>{s.graphMetadata()?.incomplete_reasons.join("，")}</Text>
+                </View>
               </If>
             </If>
           </View>

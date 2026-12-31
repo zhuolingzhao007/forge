@@ -50,17 +50,17 @@ export function ProjectPopover(props: {
           role="button"
           accessibilityLabel="切换项目"
           testID="composer-project-trigger"
-          style={{ flexShrink: 1, minWidth: 0 }}
+          style={{ flexShrink: 0, minWidth: 0, overflow: "hidden" }}
         >
-          <View class={s.project() ? "text-faint" : "text-warning"}>
+          <View class={"shrink-0 " + (s.project() ? "text-faint" : "text-warning")}>
             <Icon name="folder" size={12} />
           </View>
-          <SwitchView identity={s.project()?.id ?? "none"} preset={DETAIL_IN} style={{ minWidth: 0 }}>
-          <Text class="text-[11.5px] truncate" style={{ fontWeight: 600, maxWidth: 110, minWidth: 0 }}>
+          <SwitchView identity={s.project()?.id ?? "none"} preset={DETAIL_IN} style={{ flexShrink: 0 }}>
+          <Text class="text-[11.5px] truncate" style={{ fontWeight: 600, maxWidth: 110, minWidth: 0, overflow: "hidden" }}>
             {s.project() ? s.project()!.name : "选择项目"}
           </Text>
           </SwitchView>
-          <View class={"text-faint transition-transform duration-[180ms] motion-reduce:transition-none " + (props.open() ? "rotate-180" : "rotate-0")}>
+          <View class={"shrink-0 text-faint transition-transform duration-[180ms] motion-reduce:transition-none " + (props.open() ? "rotate-180" : "rotate-0")}>
             <Icon name="chevron-down" size={11} />
           </View>
         </View>

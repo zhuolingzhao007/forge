@@ -159,10 +159,11 @@ export function VerifyView(props: { state: Pick<AppState, "project" | "runVerify
                       onPress={() => level.set(l().value)}
                       accessibilityLabel={"选择验证级别 " + l().value}
                       testID={"verify-level-row-" + l().value}
+                      class="h-auto items-start justify-start gap-2.5 rounded-[8px] px-2.5 py-2"
                     >
                       <View
-                        class="items-center justify-center rounded-[6px] bg-surface-2"
-                        style={{ width: 32, height: 24, flexShrink: 0 }}
+                        class={"items-center justify-center rounded-[6px] " + (level() === l().value ? "bg-surface" : "bg-surface-2")}
+                        style={{ width: 32, height: 24, flexShrink: 0, marginTop: 1 }}
                       >
                         <Text class={"text-[12px] " + (level() === l().value ? "text-accent" : "text-foreground")} style={{ fontWeight: 650 }}>{l().value}</Text>
                       </View>
@@ -176,7 +177,7 @@ export function VerifyView(props: { state: Pick<AppState, "project" | "runVerify
                     </Btn>
                   )}
                 </Each>
-                <Text class="text-[10.5px] text-faint pt-1" style={{ lineHeight: 16 }}>{VERIFY_RULES_NOTE}</Text>
+                <Text class="text-[11px] text-muted-foreground px-2.5 pt-2" style={{ lineHeight: 17 }}>{VERIFY_RULES_NOTE}</Text>
               </SwitchView>
             </View>
 

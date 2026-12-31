@@ -100,7 +100,7 @@ export function GeneralTab(props: { s: AppState }) {
             )}
           </Each>
         </View>
-        <View class="border-t border-border px-3.5 py-3">
+        <View class="border-t border-border px-3.5 pt-3 pb-5">
           <Text class="text-[11px] text-muted-foreground pb-2">实时预览</Text>
           <MarkdownText text={() => CODE_PREVIEW_MARKDOWN} />
         </View>

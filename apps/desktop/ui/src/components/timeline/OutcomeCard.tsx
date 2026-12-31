@@ -17,7 +17,7 @@ export function OutcomeCard(props: {
   const open = signal(true);
   const ok = () => props.status === "completed";
   const danger = () => props.status === "failed";
-  const borderClass = () => (ok() ? "border-success bg-surface" : danger() ? "border-danger bg-surface" : "border-border bg-surface");
+  const borderClass = () => "border-border bg-surface";
   const iconName = () => (ok() ? "circle-check" : danger() ? "circle-alert" : "circle");
   const iconTone = () => (ok() ? "text-success" : danger() ? "text-danger" : "text-muted-foreground");
 
@@ -50,7 +50,7 @@ export function OutcomeCard(props: {
       </If>
       <If when={!!props.extraAction && props.status === "completed"}>
         <View class="flex-row items-center gap-2">
-          <Chip label="可在下方继续提新要求" tone="accent" />
+          <Text class="text-[11.5px] text-muted-foreground">可在下方输入框继续提新要求</Text>
         </View>
       </If>
       </View>

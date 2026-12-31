@@ -148,7 +148,7 @@ export function TeamConceptsPopover(props: {
               <If when={tab() === "verify"}>
                 <View class="flex-col gap-1.5">
                   <View class="rounded-[8px] bg-surface-2 px-3 py-2.5 flex-col gap-2 border border-border">
-                    <Text class="text-[11px] text-foreground" style={{ fontWeight: 600, lineHeight: 16 }}>关于任务卡上的「验证要求 L1–L5」（verifyLevel）：</Text>
+                    <Text class="text-[11px] text-foreground" style={{ fontWeight: 600, lineHeight: 16 }}>关于任务卡上的「验证要求 L1–L5」：</Text>
                     <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{TASK_VERIFY_NOTE_SHORT}</Text>
                     <If when={!!props.onGoVerify}>
                       <Btn

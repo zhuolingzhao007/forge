@@ -92,11 +92,12 @@ export function SettingsDialog(props: { state: AppState }) {
             boxShadow: "0 8px 24px rgba(16,24,40,0.16), 0 2px 6px rgba(16,24,40,0.08)",
           }}
         >
-          <View class="flex-row items-center justify-between border-b border-border px-4" style={{ height: 52, flexShrink: 0 }}>
+          <View class="flex-row items-center border-b border-border px-4 gap-2.5" style={{ height: 52, flexShrink: 0 }}>
             <Text class="text-[14px] text-foreground" style={{ fontWeight: 650 }}>设置</Text>
             <SwitchView identity={s.settingsSaving() ? "saving" : s.settingsSaveError() ? "error" : "saved"} preset={DETAIL_IN} testID="settings-save-status">
-              <Text class={s.settingsSaveError() ? "text-[11px] text-danger" : "text-[11px] text-faint"}>{s.settingsSaving() ? "正在保存…" : s.settingsSaveError() ? "保存失败" : "自动保存"}</Text>
+              <Text class={s.settingsSaveError() ? "text-[11px] text-danger" : "text-[11px] text-faint"}>{s.settingsSaving() ? "正在保存…" : s.settingsSaveError() ? "保存失败" : "更改自动保存"}</Text>
             </SwitchView>
+            <View class="flex-1" />
             <IconBtn name="x" label="关闭设置" size={15} onPress={closeSettings} testID="settings-close" />
           </View>
 
@@ -151,8 +152,8 @@ export function SettingsDialog(props: { state: AppState }) {
                 </SelectionTabs>
               </Scroll>
 
-              <View class="px-2 pt-2.5 mt-1.5 border-t border-border">
-                <Text class="font-mono text-[10.5px] text-faint truncate" style={{ minWidth: 0 }}>
+              <View class="px-2.5 pt-2 pb-2 mt-1 border-t border-border">
+                <Text class="font-mono text-[10.5px] text-faint truncate" style={{ minWidth: 0, lineHeight: 16 }}>
                   {(s.dataDir() || "~/.forge") + "/ui-settings.json"}
                 </Text>
               </View>
