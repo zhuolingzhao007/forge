@@ -105,6 +105,7 @@ export function ExecutionChoice(props: { s: Pick<AppState, "executionMode" | "te
             </Each>
           </ChoicePopover>
         </If>
+      </View>
     </View>
   );
 }
