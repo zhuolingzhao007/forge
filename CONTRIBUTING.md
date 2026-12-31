@@ -59,9 +59,27 @@ CI 失败时，先查看失败日志，在当前分支修复并推送，由新�
 
 ## 通过 CI 后合并
 
-[PR CI](.github/workflows/ci.yml) 自动验证功能分支与 `master` 合并后的代码。只有最新提交的 `CI gate` 通过，且其依赖的 Rust、Pi runtime、Desktop UI 检查全部为 `success`，才可合并；失败、取消或跳过均不算通过。
+[PR CI](.github/workflows/ci.yml) 自动验证功能分支与 `master` 合并后的代码。合并前要求最新提交的 `CI gate` 为 `success`，且失败、取消、超时均不允许合并（未被本次分流选中的任务除外，见下）。
 
-**纯文档改动例外**：当 PR 相对 `master` 的全部变更文件仅为非 `.github/` 目录下的 Markdown（`.md` / `.markdown`）文件时，CI 的 `Classify changes` 判定为纯文档改动，跳过 Rust、Pi runtime 与 Desktop UI 测试任务，`CI gate` 汇总后直接通过。这类 PR 走人工审阅文档差异后合并即可，不要求测试任务绿灯，也不因此放宽代码门禁。混合改动（文档 + 任意代码、工作流或脚本文件）、标签推送、merge queue 与手动触发一律仍要求全部测试通过。
+### PR 按受影响范围跑测试 + 全量兜底
+
+PR 的 CI 由 `Classify changes`（`scripts/ci-affected.py`）按 `merge-base...head` 变更文件选择要跑的测试任务，`CI gate` 始终运行：被选中运行的任务结果必须是 `success`；明确未被选中的任务结果必须是 `skipped`；如果该跑的任务被跳过、失败或取消，`CI gate` 直接判失败。分支保护要求的 `CI gate` 名称不变，因此无需管理员修改分支保护规则。
+
+当前路径到任务的映射（规则与依赖说明见 `scripts/ci-affected.py` 顶部注释，改规则必须同步 `scripts/ci-affected.test.py`）：
+
+| PR 改动路径 | `Rust workspace` | `Pi runtime` | `Desktop UI` |
+| --- | --- | --- | --- |
+| 仅文档（`.github/` 外的 `.md` / `.markdown`）或文档图片（`docs/`、`.github/assets/` 下的图片） | 跳过 | 跳过 | 跳过（人工审阅合并） |
+| 仅 `apps/desktop/ui/**`（前端 TSX、独立 Cargo 的 `ext/ui-native` 原生桥） | 跳过 | 跳过 | 运行 |
+| `crates/**`（根 Cargo 工作区库；`ext/ui-native` path 依赖它们，必须同步编译测试桥） | 运行 | 跳过 | 运行 |
+| `crates/forge-protocol/`、`forge-runtime/`、`forge-tools/` | 运行 | 运行 | 运行 |
+| `runtime/pi/**` | 运行 | 运行 | 跳过 |
+| `migrations/**`、`resources/**`、`Cargo.toml`、`Cargo.lock` | 运行 | 跳过 | 运行 |
+| CI 工作流、`scripts/**`、根 `package.json` / `pnpm-lock.yaml` 或无法识别的路径 | 运行（保守全跑） | 运行 | 运行 |
+
+**始终跑全量的场景**：push 到 `master` / `main`、标签推送、`merge_group`（合并队列）、手动触发（`workflow_dispatch`），以及每周定时全量回归（`.github/workflows/ci.yml` 的 `schedule`，cron 为 `0 18 * * 0`，即北京时间每周一 02:00）。GitHub 定时任务在默认分支最新提交上运行，高负载时可能延迟几分钟启动；定时任务失败时 GitHub 会自动向仓库维护者发送失败通知。这样即使 PR 路径映射漏了跨模块影响，合并到主干和每周全量也会捕获。
+
+`Classify changes` 每次运行都会先执行 `python3 scripts/ci-affected.test.py` 与 `bash scripts/agent-test.test.sh`（对应 `scripts/agent-test.sh run scripts`），确保分流脚本与测试入口本身在每次 CI 中都被验证。GitHub 运行摘要页（Summary）会列出本次选中的任务及原因。
 
 新增提交后重新等待检查。分支落后于 `master` 时，先同步最新 `origin/master`、处理冲突，再等待新的 CI 结果，不能使用旧提交的绿灯。
 
