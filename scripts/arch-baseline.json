@@ -89,7 +89,6 @@
     "crates/forge-application/src/observations.rs": 953,
     "crates/forge-application/src/recovery.rs": 1020,
     "crates/forge-application/src/teams.rs": 917,
-    "crates/forge-codegraph/src/lib.rs": 809,
     "crates/forge-mission-runner/src/runner/attempt.rs": 900,
     "crates/forge-mission/src/service.rs": 1111,
     "crates/forge-observability/src/lib.rs": 913,
