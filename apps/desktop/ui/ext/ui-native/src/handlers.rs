@@ -1,5 +1,5 @@
 use super::*;
-use forge_protocol::desktop::{RunRequest, RunResponse};
+use forge_protocol::desktop::{ExecutionMode, RunRequest, RunResponse};
 
 pub(crate) use crate::instructions::{
     extract_relevant_paths, nested_instruction_index, project_instruction_items_for,
@@ -110,6 +110,22 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
         .iter().any(|(run, _)| run.project_id != project.id) {
         return Err("该对话属于另一个项目".into());
     }
+    let mode = delegation::validate(
+        &forge,
+        request.execution_mode.unwrap_or(ExecutionMode::Auto),
+        project.id.as_str(),
+        &thread_id,
+        request.plan_source.as_ref(),
+        agent.as_ref(),
+    )?;
+    let mut options = json!({
+        "projectId": project.id,
+        "pipeline": request.pipeline,
+        "confirmMode": request.confirm_mode,
+    });
+    if mode != ExecutionMode::Single {
+        delegation::configure(&forge, &settings, &mut options)?;
+    }
     let approval_policy = if let Some(policy) = requested_policy {
         save_thread_policy(data_dir, &thread_id, &policy)?;
         policy
@@ -168,11 +184,53 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
     }
     crate::ui_sync::runs_changed();
     let response = serde_json::to_string(&RunResponse {
-        run_id,
+        run_id: run_id.clone(),
         thread_id: thread_id.clone(),
         session_id: session_id.clone(),
-    }).map_err(|e| e.to_string())?;
+    })
+    .map_err(|e| e.to_string())?;
+    let mut policy = options["policy"].take();
+    if mode != ExecutionMode::Single {
+        policy["model"] = json!(model.as_ref().map(|(p, id)| format!("{p}::{id}")));
+        policy["thinkingLevel"] = json!(thinking_level);
+        policy["approvalPolicy"] = json!(approval_policy);
+        policy["agent"] = json!(agent_id_value);
+        policy["skills"] = json!(selected_skills);
+        policy["attachmentRunId"] = json!(run_id);
+        policy["attachments"] = Value::Array(
+            incoming
+                .iter()
+                .zip(staged.meta.iter())
+                .map(|(file, meta)| {
+                    let mut preview = meta.clone();
+                    if file.kind == "file" {
+                        if let Ok(text) = std::str::from_utf8(&file.bytes) {
+                            preview["text"] = json!(truncate_chars(text, 4000));
+                        }
+                    }
+                    preview
+                })
+                .collect(),
+        );
+        if !context_prefix.is_empty() {
+            policy["forkContext"] = json!(context_prefix);
+        }
+        if let Some(revision) = &agent {
+            let tools = forge_application::resolve_agent_tools(revision, forge_tools::TOOL_NAMES);
+            policy["agentTools"] = json!(tools.tools);
+        }
+    }
+    let handoff = forge_mission::delegation::DelegationRequest {
+        project: project.id.to_string(),
+        thread: thread_id.clone(),
+        objective: prompt.clone(),
+        mode,
+        pipeline: options["pipeline"].as_str().map(str::to_owned),
+        policy,
+    };
     let input = crate::chat_run::ChatInput {
+        handoff,
+        plan_source: request.plan_source,
         project_id: project.id.to_string(),
         thread_id,
         session_id,
@@ -341,10 +399,20 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
         })
         .collect();
 
-    let plan = plan_raw.map(|(rev, json_text)| {
+    let mission_id = forge
+        .storage
+        .mission_for_run(run_id)
+        .map_err(|e| e.to_string())?;
+    let plan = if let Some((revision, json_text)) = plan_raw {
         let parsed: Value = serde_json::from_str(&json_text).unwrap_or(Value::Null);
-        json!({"revision": rev, "plan": parsed})
-    });
+        let delegated = forge
+            .storage
+            .delegated_plan(run_id, revision)
+            .map_err(|e| e.to_string())?;
+        Some(json!({"revision": revision, "plan": parsed, "delegated": delegated}))
+    } else {
+        None
+    };
 
     let run_json = match run {
         Some(r) => json!({
@@ -356,6 +424,7 @@ pub(crate) fn events_json(forge: &Forge, run_id: &str) -> Result<String, String>
             "usage": usage,
             "model": model,
             "threadId": thread_id.clone(),
+            "missionId": mission_id,
         }),
         None => Value::Null,
     };

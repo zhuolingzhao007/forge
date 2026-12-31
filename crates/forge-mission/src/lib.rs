@@ -10,6 +10,7 @@ use state::MissionState;
 pub mod api;
 pub mod blackboard;
 pub mod decide;
+pub mod delegation;
 pub mod events;
 pub mod gates;
 pub mod guard;

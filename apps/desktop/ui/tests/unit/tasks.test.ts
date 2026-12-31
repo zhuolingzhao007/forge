@@ -66,6 +66,29 @@ describe("groupTasks", () => {
 
 
 describe("mergeUnifiedTasks", () => {
+  test("a recovered delegation stays on its thread and an earlier run cannot shadow a follow-up", () => {
+    const parent = run({ id: "r1", threadId: "t1", request: "Original goal", status: "interrupted" });
+    const child: MissionSummary = {
+      id: "team1", threadId: "t1", runId: "r1", projectId: "p1", title: "Implementation",
+      objective: "Subtasks", pipeline: "quick", autonomy: 1, status: "running", attention: "approval",
+      priority: 0, createdAt: 100, updatedAt: 500, pauseReason: null, finishedAt: null,
+    };
+    const active = mergeUnifiedTasks(groupTasks([parent]), [child]);
+    expect(active.length).toBe(1);
+    expect(active[0].id).toBe("t1");
+    expect(active[0].title).toBe("Original goal");
+    expect(active[0].status).toBe("running");
+    expect(active[0].mission?.attention).toBe("approval");
+    expect(active[0].updatedAt).toBe(500);
+    const reply = run({ id: "r2", threadId: "t1", createdAt: 300, updatedAt: 400 });
+    const later = mergeUnifiedTasks(groupTasks([parent, reply]), [child]);
+    expect(later.length).toBe(1);
+    expect(later[0].status).toBe("completed");
+    expect(later[0].mission).toBeUndefined();
+    expect(later[0].updatedAt).toBe(400);
+    expect(mergeUnifiedTasks(groupTasks([parent]), [{ ...child, projectId: "other" }])[0].mission).toBeUndefined();
+  });
+
   test("merges chat tasks and missions ordered by updatedAt", () => {
     const chat = groupTasks([run({ id: "r1", threadId: "t1", request: "chat task", updatedAt: 200 })]);
     const missions: MissionSummary[] = [

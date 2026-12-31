@@ -27,6 +27,10 @@ pub(super) fn runs_changed() {
     CHANGES.send_modify(|version| version.runs += 1);
 }
 
+pub(super) fn subscribe() -> watch::Receiver<SyncVersion> {
+    CHANGES.subscribe()
+}
+
 pub(super) fn mission_changed(change: MissionChange) {
     CHANGES.send_modify(|version| match change {
         MissionChange::State => version.mission += 1,
@@ -71,7 +75,7 @@ async fn wait(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     #[tokio::test]
     async fn sync_wait_route_returns_a_baseline_and_rejects_malformed_requests() {

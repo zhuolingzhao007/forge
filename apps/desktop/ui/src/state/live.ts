@@ -18,7 +18,9 @@ const inputMessages = {
 
 export function createLiveRuns(
   core: StoreCore,
-  chat: Pick<ReturnType<typeof createChat>, "finishRun" | "finishSaveFailure" | "viewVersion">,
+  chat: Pick<ReturnType<typeof createChat>, "finishRun" | "finishSaveFailure" | "viewVersion"> & {
+    openDelegation?: (id: string, runId: string) => Promise<void>;
+  },
   files: Pick<FilesState, "selectInspectorTab">,
   api = desktopApi,
 ) {
@@ -84,7 +86,10 @@ export function createLiveRuns(
         if (run) {
           const newlyPending = hasPendingInput(run) && !hasPendingInput(core.live());
           core.live.set(run);
-          if (core.nav() === "chat") syncChatApprovalSidePanel(run, newlyPending);
+          if (run.missionId && run.missionId !== core.selectedMissionId()) {
+            void chat.openDelegation?.(run.missionId, selected);
+          }
+          if (core.nav() === "chat" && !run.missionId) syncChatApprovalSidePanel(run, newlyPending);
         }
         if (!run?.running) await finish(selected, run);
       }

@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use forge_domain::{ExecutionStrategy, ForgeError, Project, RiskLevel, Run, RunStatus};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::{Forge, RecoveryService, RunLeaseGuard, RunService};
 
@@ -76,6 +76,14 @@ pub struct RunExecution {
 }
 
 impl RunExecution {
+    pub fn fence(&self) -> forge_domain::RunFence {
+        forge_domain::RunFence {
+            run_id: self.run_id().to_owned(),
+            owner: self.lease.owner().to_owned(),
+            generation: self.lease.generation(),
+        }
+    }
+
     pub fn run_id(&self) -> &str {
         self.lease.run_id()
     }

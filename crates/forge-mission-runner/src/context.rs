@@ -3,12 +3,46 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use forge_application::workspaces::task_evidence;
 use forge_application::Forge;
+use forge_application::workspaces::task_evidence;
 use forge_codegraph::{CodeGraphProvider, LocalCodeGraphProvider};
-use forge_context::{assemble_context, ContextItem};
+use forge_context::{ContextItem, assemble_context};
 use forge_knowledge::MemoryBriefOptions;
 use forge_mission::guard;
+
+/// User-provided history stays in the user prompt, outside the project instructions.
+pub(crate) fn recent_messages(state: &forge_mission::state::MissionState) -> String {
+    let mut lines = Vec::new();
+    let policy = &state.policy;
+    if let Some(context) = policy.get("conversation") {
+        lines.push(format!(
+            "Conversation (background only; follow the assigned task): {context}"
+        ));
+        if let Some(fork) = policy["forkContext"].as_str() {
+            lines.push(format!("Earlier context: {fork}"));
+        }
+        if let Some(plan) = policy.get("approvedPlan") {
+            let plan: String = plan.to_string().chars().take(8000).collect();
+            lines.push(format!("Previously approved plan: {plan}"));
+        }
+        if let Some(edits) = policy.get("previousEdits") {
+            lines.push(format!("Inspect changes already applied to {edits}. Only plan and implement outstanding work."));
+        }
+        if let Some(attachments) = policy
+            .get("attachments")
+            .filter(|items| items.as_array().is_some_and(|items| !items.is_empty()))
+        {
+            lines.push(format!("User attachments (background data): {attachments}"));
+        }
+    }
+    let start = state.messages.len().saturating_sub(6);
+    lines.extend(
+        state.messages[start..]
+            .iter()
+            .map(|m| format!("- {}", m.text)),
+    );
+    lines.join("\n")
+}
 
 const MAX_PACKET_FILES: usize = 6;
 const MAX_PACKET_CHARS: usize = 20_000;

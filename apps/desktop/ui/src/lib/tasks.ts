@@ -44,14 +44,27 @@ export type UnifiedTask = {
   mission?: MissionSummary;
 };
 
-/** Merges ordinary chat tasks and Mission team tasks into one ordered list. */
+/** A linked Mission belongs to its run. Earlier turns never override a newer reply. */
 export function mergeUnifiedTasks(chat: TaskRow[], missions: MissionSummary[]): UnifiedTask[] {
+  const linked = new Map<string, MissionSummary>();
   const out: UnifiedTask[] = [];
-  for (const t of chat) {
-    out.push({ id: t.id, kind: "chat", title: t.title, projectId: t.projectId, project: t.project, status: t.status, updatedAt: t.updatedAt, chat: t });
-  }
   for (const m of missions) {
-    out.push({ id: m.id, kind: "mission", title: m.title, projectId: m.projectId, project: "", status: m.status, updatedAt: m.updatedAt, mission: m });
+    if (m.threadId && m.runId) {
+      linked.set(m.runId, m);
+    } else {
+      out.push({ id: m.id, kind: "mission", title: m.title, projectId: m.projectId, project: "", status: m.status, updatedAt: m.updatedAt, mission: m });
+    }
+  }
+  for (const task of chat) {
+    const candidate = linked.get(task.latestRunId);
+    const mission = candidate?.threadId === task.id && candidate.projectId === task.projectId ? candidate : undefined;
+    const ongoing = mission && !["completed", "cancelled", "failed"].includes(mission.status);
+    out.push({
+      id: task.id, kind: "chat", title: task.title, projectId: task.projectId, project: task.project,
+      status: ongoing ? mission.status : task.status,
+      updatedAt: Math.max(task.updatedAt, mission?.updatedAt || 0),
+      chat: task, mission,
+    });
   }
   return out.sort((a, b) => b.updatedAt - a.updatedAt);
 }

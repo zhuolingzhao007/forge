@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::events::StageSeed;
 
@@ -40,6 +40,10 @@ pub fn stages(pipeline: &str) -> Vec<StageSeed> {
         .collect()
 }
 
+pub(crate) fn default_budget() -> Value {
+    json!({ "costUsd": 10.0, "wallSecs": 3600, "attemptsPerTask": 3 })
+}
+
 /// Deterministic intake advisor; model-assisted recommendations come later.
 pub fn advise(objective: &str) -> Value {
     let text = objective.trim();
@@ -69,10 +73,19 @@ pub fn advise(objective: &str) -> Value {
     json!({
         "pipeline": pipeline,
         "autonomy": 1,
-        "budget": { "costUsd": 10.0, "wallSecs": 3600, "attemptsPerTask": 3 },
+        "budget": default_budget(),
         "reasons": [reason],
         "advisoryOnly": true
     })
+}
+
+pub fn confirmation_autonomy(mode: &str) -> Result<u8, String> {
+    match mode {
+        "auto" => Ok(3),
+        "key" => Ok(1),
+        "strict" => Ok(0),
+        _ => Err(format!("invalid confirm mode: {mode}")),
+    }
 }
 
 /// Confirmation policy for human gates:

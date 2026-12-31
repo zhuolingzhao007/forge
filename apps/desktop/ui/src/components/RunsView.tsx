@@ -1,6 +1,6 @@
 import { EntryView } from "../ui/MotionView";
 import { CARD_IN } from "../ui/motion";
-import { Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
 import { Button } from "../ui/shadcn";
 import { COLOR_MOTION_CLASS } from "../ui/motion";
 import type { AppState } from "../store";
@@ -11,19 +11,25 @@ import { t } from "../i18n";
 
 export function RunsView(props: { state: AppState }) {
   const s = props.state;
+  const items = computed(s.unifiedTasks);
   return (
     <PageView>
-      <PageHeader title={t("mission.runHistoryTitle")} sub={t("mission.taskCountTitle", { n: s.filteredTasks().length })} />
+      <PageHeader title={t("mission.runHistoryTitle")} sub={t("mission.taskCountTitle", { n: items().length })} />
       <NoticeBar message={() => s.notice()} />
       <PageScroll gap={10}>
-        <If when={s.filteredTasks().length === 0 && s.missions().length === 0}>
+        <If when={items().length === 0}>
           <EntryView preset={CARD_IN} class="items-center pt-16">
             <Text class="text-[15px] text-foreground" style={{ fontWeight: 600 }}>{t("mission.noTaskHistory")}</Text>
             <Text class="text-[13px] text-muted-foreground pt-1.5">{t("mission.emptyRecordsHint")}</Text>
           </EntryView>
         </If>
-        <Each of={s.missions()} key={(m) => m.id}>
-          {(m, index) => (
+        <Each of={items()} key={(item) => item.kind + ":" + item.id}>
+          {(item, index) => {
+            const m = () => item().mission!;
+            const task = () => item().chat!;
+            return (
+            <View class="flex-col">
+            <If when={item().kind === "mission"}>
             <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-col" testID={"runs-card-" + m().id}><Button variant="ghost"
               class={"h-auto w-full flex-row items-center justify-start gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3 text-left whitespace-normal active:scale-100 hover:border-border-strong hover:bg-surface-2 " + COLOR_MOTION_CLASS}
               role="button"
@@ -39,30 +45,29 @@ export function RunsView(props: { state: AppState }) {
               <Chip label={missionStatusLabel(m())} tone={missionStatusTone(m())} />
               <Text class="text-[11.5px] text-muted-foreground">{relativeTime(m().updatedAt)}</Text>
             </Button></EntryView>
-          )}
-        </Each>
-        <Each of={s.filteredTasks()} key={(t) => t.id}>
-          {(task, index) => (
+            </If>
+            <If when={item().kind === "chat"}>
             <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} testID={"runs-card-" + task().id} class="flex-row items-start rounded-[10px] border border-border bg-surface transition duration-150 hover:border-border-strong hover:bg-surface-2">
               <Button variant="ghost"
                 class={"h-auto flex-1 flex-col items-stretch justify-start gap-2 rounded-none bg-transparent px-3.5 py-3 text-left whitespace-normal active:scale-100 hover:bg-transparent " + COLOR_MOTION_CLASS}
                 style={{ minWidth: 0 }}
                 role="button"
                 accessibilityLabel={task().title}
+                testID={"runs-task-" + task().id}
                 onPress={() => void s.loadRun(task().id)}
               >
                 <View class="flex-row items-center gap-2">
-                  <StatusDot status={task().status} />
+                  <StatusDot status={item().status} />
                   <Text class="flex-1 text-[13px] text-foreground truncate" style={{ fontWeight: 550 }}>
                     {task().title}
                   </Text>
-                  <Chip label={strategyLabel(task().strategy)} tone="accent" />
-                  <Chip label={statusLabel(task().status)} tone={statusTone(task().status)} />
+                  <Chip label={item().mission ? t("common.team") : strategyLabel(task().strategy)} tone="accent" />
+                  <Chip label={item().mission?.attention ? missionStatusLabel(m()) : statusLabel(item().status)} tone={item().mission?.attention ? missionStatusTone(m()) : statusTone(item().status)} />
                 </View>
                 <View class="flex-row items-center gap-2">
                   <Text class="text-[11.5px] text-muted-foreground">{task().project}</Text>
                   <Text class="text-[11.5px] text-faint">·</Text>
-                  <Text class="text-[11.5px] text-muted-foreground">{relativeTime(task().updatedAt)}</Text>
+                  <Text class="text-[11.5px] text-muted-foreground">{relativeTime(item().updatedAt)}</Text>
                   <If when={task().runCount > 1}>
                     <Text class="text-[11.5px] text-faint">·</Text>
                     <Text class="text-[11.5px] text-muted-foreground">{t("chat.dialogTurnCount", { n: task().runCount })}</Text>
@@ -82,7 +87,10 @@ export function RunsView(props: { state: AppState }) {
                 />
               </View>
             </EntryView>
-          )}
+            </If>
+            </View>
+            );
+          }}
         </Each>
       </PageScroll>
     </PageView>

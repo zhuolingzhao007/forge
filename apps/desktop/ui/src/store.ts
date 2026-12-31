@@ -48,17 +48,16 @@ export function createAppState() {
     activateProjectOverview: (project, reopen) => void activateProjectOverview(project, reopen),
   });
   const projectSelection = { selectProject: settings.selectProject, refreshRunLists };
-  const { resetMission, syncMissionId, ...mission } = createMission(core, projectSelection);
+  const { resetMission, syncMissionId, forgetDelegations, openMission, ...mission } = createMission(core, projectSelection);
   const { activateProjectOverview, syncProject, watchProject, ...projectSetup } = createProjectSetup(core, projectSelection);
-  const { resetChat, newTask, finishRun, finishSaveFailure, viewVersion, ...chat } = createChat(core, {
-    clearAttachments,
+  const { resetChat, newTask, finishRun, finishSaveFailure, viewVersion, dispatchFollowUps, ...chat } = createChat(core, {
+    clearAttachments, resetMission, forgetDelegations, openDelegation: mission.openDelegation,
     ...projectSelection,
   });
-  const { pollLive, ...liveActions } = createLiveRuns(core, { finishRun, finishSaveFailure, viewVersion }, files);
+  const { pollLive, ...liveActions } = createLiveRuns(core, { finishRun, finishSaveFailure, viewVersion, openDelegation: mission.openDelegation }, files);
 
   function resetProjectState() {
     resetChat();
-    resetMission();
     resetKnowledge();
     resetFabric();
     resetProjectTree();
@@ -70,10 +69,9 @@ export function createAppState() {
 
   const selectNav = (id: NavPage) => {
     core.nav.set(id);
-    if (id === "team") {
+    if (id === "chat" && core.selectedMissionId()) {
       mission.syncSideApprovalPanel();
-      void mission.refreshMissions();
-      if (core.selectedMissionId()) void mission.refreshActiveMission();
+      void mission.refreshActiveMission();
     } else {
       core.approvalDetailOpen.set(false);
       core.approvalDetailItem.set(null);
@@ -109,6 +107,17 @@ export function createAppState() {
     return () => clearInterval(timer);
   });
 
+  // A recovered worker can finish after its original Pi session was interrupted.
+  // Dispatch the queued reply only for the still-visible owner and settled run.
+  effect(() => {
+    const detail = core.missionDetail();
+    if (!detail?.runId || core.activeDelegation() || core.busy() || detail.runId !== core.currentRun()) return;
+    const view = viewVersion();
+    void Promise.resolve().then(() => {
+      if (view === viewVersion() && core.currentRun() === detail.runId) dispatchFollowUps();
+    });
+  });
+
   const watchedMission = computed(syncMissionId);
   const watchedProject = computed(watchProject);
   effect(() => {
@@ -125,14 +134,6 @@ export function createAppState() {
       pollMission: mission.refreshActiveMission,
     });
   });
-
-  const newTaskOrMission = () => {
-    if (core.nav() === "team") {
-      mission.newMission();
-      return;
-    }
-    newTask();
-  };
 
   return {
     ...core,
@@ -161,7 +162,11 @@ export function createAppState() {
     openOnboarding,
     selectNav,
     openCostRun,
-    newTask: newTaskOrMission,
+    newTask,
+    openMission: (id: string) => {
+      resetChat();
+      return openMission(id);
+    },
   };
 }
 

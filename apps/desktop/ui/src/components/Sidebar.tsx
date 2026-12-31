@@ -136,7 +136,7 @@ export function Sidebar(props: { state: AppState }) {
                     else void s.loadRun(u().id);
                   };
                   const subtitle = () =>
-                    isMission()
+                    u().mission && (isMission() || u().status === "running" || u().status === "paused")
                       ? `${u().mission ? pipelineLabel(u().mission!.pipeline) : t("common.team")} · ${missionStatusLabel(u().mission ?? u())} · ${relativeTime(u().updatedAt)}`
                       : `${u().project} · ${statusLabel(u().status)}${(u().chat?.runCount || 1) > 1 ? t("mission.turnsCount", { n: u().chat!.runCount }) : ""} · ${relativeTime(u().updatedAt)}`;
                   const onDelete = () => {

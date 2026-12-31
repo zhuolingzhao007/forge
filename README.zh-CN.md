@@ -31,7 +31,7 @@
 curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.12.0 sh
 ```
 
-复用同一数据目录前请先退出旧版 Forge。启动时会自动升级数据库。[迁移 0034](migrations/0034_mission_leases.sql) 把正在运行的团队任务标记为待恢复，[0035](migrations/0035_mission_merges.sql) 记录待合并变更，[0036](migrations/0036_project_workspaces.sql) 增加目录身份和索引发布标记。旧项目首次成功校验目录时会补录身份信息。
+复用同一数据目录前请先退出旧版 Forge。启动时会自动升级数据库。[迁移 0034](migrations/0034_mission_leases.sql) 把正在运行的团队任务标记为待恢复，[0035](migrations/0035_mission_merges.sql) 记录待合并变更，[0036](migrations/0036_project_workspaces.sql) 增加目录身份和索引发布标记，[0037](migrations/0037_run_missions.sql) 将协作执行关联到原对话轮次。旧项目首次成功校验目录时会补录身份信息。
 
 ```sh
 git clone https://github.com/zhuolingzhao007/forge.git
@@ -53,6 +53,12 @@ nsh run .
 可以跟着回答核对三个位置，从前端的 [`startTurn`](apps/desktop/ui/src/state/chat.ts) 到原生桥的 [`start_run`](apps/desktop/ui/ext/ui-native/src/handlers.rs)，再到应用层的 [`PreparedTurn::start`](crates/forge-application/src/execution.rs)。
 
 **审批策略。** 初始配置会自动允许项目内写入和命令执行。希望逐次确认时，在当前对话选择「每次写入前询问」。新对话的默认策略可以在「设置 → 权限与安全」中修改。
+
+### 在同一个任务里协作
+
+在输入框上方选择「自动」「单 Agent」或「多 Agent」。自动模式会在计划审批后检查任务依赖、写入范围和并发限制，满足条件时委派独立任务。单 Agent 由主会话执行，多 Agent 使用所选流程执行后将结果交回主会话。
+
+原对话中可查看协作进度、处理审批、向正在工作的成员发送纠偏指令，也可排队追加问题。后续追问沿用原线程并读取上次协作结果。已有独立团队任务可以从最近任务和任务历史继续打开。
 
 <details>
 <summary>运行测试</summary>

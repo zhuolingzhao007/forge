@@ -1,6 +1,14 @@
 import type { chatZh } from "../zh/chat";
 
 export const chatEn: Record<keyof typeof chatZh, string> = {
+  "chat.executionMode": "Execution mode",
+  "chat.executionAuto": "Auto",
+  "chat.executionSingle": "Single agent",
+  "chat.executionTeam": "Multi-agent",
+  "chat.approveDelegation": "Approve and delegate",
+  "chat.showTeamActivity": "Show team activity",
+  "chat.hideTeamActivity": "Hide team activity",
+  "chat.steerTeam": "Send to team now",
   "chat.adjustmentPlaceholder": "Send adjustments, or click 'Resume' above to continue execution...",
   "chat.aiWaitingReply": "AI is waiting for your reply",
   "chat.alwaysAllowHint": "Click \"Always allow\" on an approval card to remember a command prefix or write action; matching actions in this chat will then be auto-approved.",

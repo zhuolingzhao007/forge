@@ -7,14 +7,12 @@ use forge_mission::decide::Command;
 use forge_mission::events::TaskCard;
 use forge_mission::state::{MissionState, STATUS_RUNNING};
 use forge_tools::{ToolGateway, WritePolicy};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use super::attempt::recent_messages;
 use super::{Execution, WorkerGuard};
+use crate::context::recent_messages;
 use crate::review::readonly_tools;
-use crate::runtime::{
-    record_usage_span, run_prompt_turn_with_failover, LoopControl, SessionSpec,
-};
+use crate::runtime::{LoopControl, SessionSpec, record_usage_span, run_prompt_turn_with_failover};
 use crate::{event_field, summarize_tool_detail};
 
 impl Execution {
@@ -297,7 +295,7 @@ impl Execution {
                 &profile.fallback_models,
                 &invocation_id,
                 &user_prompt,
-                Vec::new(),
+                self.hooks.prompt_images(&forge, &state)?,
                 Duration::from_secs(180),
                 false,
                 |method, params, _state| {

@@ -2,15 +2,15 @@ use std::sync::Arc;
 
 use forge_application::Forge;
 use forge_protocol::desktop::{
-    decode, MissionDetailRequest, MissionEventsRequest, MissionListRequest, MissionTraceRequest,
+    MissionDetailRequest, MissionEventsRequest, MissionListRequest, MissionTraceRequest, decode,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::decide::Command;
 use super::events::{RedteamReport, TaskCard, TournamentVariantInput};
 use super::pipeline;
-use super::service::{event_json, mission_summary, MissionService};
-use super::state::{is_failure_inbox, STATUS_RUNNING};
+use super::service::{MissionService, event_json, mission_summary};
+use super::state::{STATUS_RUNNING, is_failure_inbox};
 
 fn str_field(p: &Value, key: &str) -> Result<String, String> {
     p.get(key)
@@ -71,8 +71,14 @@ pub fn list_json(
 ) -> Result<Value, String> {
     let svc = MissionService::new(forge);
     let rows = svc.list(project_id, limit.clamp(1, 500))?;
+    let ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
+    let links = svc.thread_links(&ids)?;
     let missions = rows.iter().map(|row| {
         let mut summary = mission_summary(row);
+        if let Some((run, thread)) = links.get(&row.id) {
+            summary["runId"] = json!(run);
+            summary["threadId"] = json!(thread);
+        }
         // Only running missions can be waiting on the user; skip loading the rest.
         if row.status == STATUS_RUNNING {
             summary["attention"] = json!(svc.state(&row.id)?.attention());

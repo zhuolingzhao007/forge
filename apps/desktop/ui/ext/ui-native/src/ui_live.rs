@@ -171,6 +171,7 @@ pub(crate) struct LiveRun {
     pub(crate) pending_approval: Option<PendingApproval>,
     pub(crate) pending_question: Option<PendingQuestion>,
     pub(crate) pending_plan: Option<PendingPlan>,
+    pub(crate) mission_id: Option<String>,
 }
 
 impl LiveRun {
@@ -194,6 +195,7 @@ impl LiveRun {
             pending_approval: None,
             pending_question: None,
             pending_plan: None,
+            mission_id: None,
         }
     }
 
@@ -286,6 +288,7 @@ impl LiveRun {
             "model": self.model,
             "sessionId": self.session_id,
             "threadId": self.thread_id,
+            "missionId": self.mission_id,
             "startedAt": self.started_at,
             "finishedAt": self.finished_at,
             "elapsedMs": elapsed.max(0),

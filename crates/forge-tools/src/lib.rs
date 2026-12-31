@@ -1,13 +1,13 @@
 use async_trait::async_trait;
-use forge_domain::{now_millis, RunId};
+use forge_domain::{RunId, now_millis};
 use forge_environment::{
-    shared_cache_violation, validate_command, ProcessError, ProcessSpec, ProcessSupervisor,
-    ProjectConfig, ReferenceRegistry, ResourceCoordinator,
+    ProcessError, ProcessSpec, ProcessSupervisor, ProjectConfig, ReferenceRegistry,
+    ResourceCoordinator, shared_cache_violation, validate_command,
 };
 use forge_protocol::tools::{ToolExecuteParams, ToolExecuteResult, ToolHandler};
 use forge_store::{Storage, ToolCallRecord};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -16,6 +16,8 @@ use std::time::Instant;
 
 mod helpers;
 mod mcp;
+mod router;
+pub use router::SessionToolRouter;
 mod tools_codegraph;
 mod tools_context;
 mod tools_memory;
@@ -31,8 +33,8 @@ pub use mcp::{
     probe_mcp_server, set_mcp_server_enabled, upsert_mcp_server,
 };
 pub use tools_context::{
-    extend_context_tools, CONTEXT_EXEC_TOOL_NAMES, CONTEXT_MODE_INSTRUCTIONS,
-    CONTEXT_READ_TOOL_NAMES, CONTEXT_TOOL_NAMES,
+    CONTEXT_EXEC_TOOL_NAMES, CONTEXT_MODE_INSTRUCTIONS, CONTEXT_READ_TOOL_NAMES,
+    CONTEXT_TOOL_NAMES, extend_context_tools,
 };
 
 /// Tool names exposed to a Pi session; Context Mode appends its ctx_* toolset.
@@ -404,6 +406,19 @@ pub struct PlanDecision {
 #[async_trait]
 pub trait PlanApprovalGate: Send + Sync {
     async fn review(&self, plan: &Value, run_id: Option<&str>) -> PlanDecision;
+
+    /// The revision is durable before a host can hand off its execution.
+    async fn after_approval(
+        &self,
+        _plan: &forge_domain::planning::ProposedPlan,
+        _revision: i64,
+    ) -> Result<Option<Value>, String> {
+        Ok(None)
+    }
+
+    fn tools_closed(&self) -> bool {
+        false
+    }
 }
 
 pub struct ToolGateway {
@@ -437,6 +452,7 @@ pub struct ToolGateway {
     action_allowlist: Vec<String>,
     sandbox_tier: SandboxTier,
     plan_gate: Option<Arc<dyn PlanApprovalGate>>,
+    plan_barrier: tokio::sync::RwLock<()>,
     write_guard: Option<Arc<dyn WriteGuard>>,
     /// Team channel recipient id (`team:<run_id>`) for team_publish/team_inbox.
     team_channel: Option<String>,
@@ -657,6 +673,7 @@ impl ToolGateway {
             action_allowlist: Vec::new(),
             sandbox_tier: SandboxTier::Off,
             plan_gate: None,
+            plan_barrier: tokio::sync::RwLock::new(()),
             write_guard: None,
             team_channel: None,
             team_sender: None,
@@ -853,6 +870,23 @@ impl ToolGateway {
     }
 
     async fn execute_inner(&self, name: &str, args: Value, session_id: &str) -> ToolExecuteResult {
+        // Pi may dispatch several tools together. A plan must see all previous edits and
+        // finish handing off before any concurrent tool can touch the same workspace.
+        let _review;
+        let _ordinary;
+        if let Some(gate) = &self.plan_gate {
+            if name == "submit_plan" {
+                _review = self.plan_barrier.write().await;
+            } else {
+                _ordinary = self.plan_barrier.read().await;
+            }
+            if gate.tools_closed() {
+                return ToolExecuteResult::failure(
+                    "TURN_DELEGATED",
+                    "Report the delegated result. Do not repeat the work.",
+                );
+            }
+        }
         if name.starts_with("ctx_") && !self.context_mode {
             return ToolFailure::new(
                 "CONTEXT_MODE_DISABLED",
@@ -971,88 +1005,6 @@ impl ToolHandler for ToolGateway {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
-
-/// Routes `tool.execute` calls to per-session gateways so several sessions can share
-/// one Pi Runtime while each has its own policy/scope/run binding.
-pub struct SessionToolRouter {
-    gateways: Mutex<HashMap<String, Arc<ToolGateway>>>,
-}
-
-impl Default for SessionToolRouter {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl SessionToolRouter {
-    pub fn new() -> Self {
-        Self {
-            gateways: Mutex::new(HashMap::new()),
-        }
-    }
-
-    /// Register a session gateway without replacing an existing owner. A
-    /// duplicate registration means another run still owns that session.
-    pub fn register(&self, session_id: &str, gateway: Arc<ToolGateway>) -> Result<(), String> {
-        let mut gateways = self.gateways.lock().unwrap();
-        if gateways.contains_key(session_id) {
-            return Err(format!(
-                "session {session_id} already has a registered tool gateway"
-            ));
-        }
-        gateways.insert(session_id.to_string(), gateway);
-        Ok(())
-    }
-
-    /// Atomically replace the gateway bound to an idle reusable Pi session (e.g. across
-    /// warm verification retries or isolated workspace slots).
-    pub fn rebind(&self, session_id: &str, gateway: Arc<ToolGateway>) {
-        self.gateways
-            .lock()
-            .unwrap()
-            .insert(session_id.to_string(), gateway);
-    }
-
-    pub fn unregister(&self, session_id: &str) {
-        self.gateways.lock().unwrap().remove(session_id);
-    }
-
-    /// Remove only if the registered gateway is still this exact instance.
-    /// Stale cleanup from an older run must not remove a new owner's route.
-    pub fn unregister_if(&self, session_id: &str, gateway: &Arc<ToolGateway>) -> bool {
-        let mut gateways = self.gateways.lock().unwrap();
-        let owned = gateways
-            .get(session_id)
-            .map(|current| Arc::ptr_eq(current, gateway))
-            .unwrap_or(false);
-        if owned {
-            gateways.remove(session_id);
-        }
-        owned
-    }
-}
-
-#[async_trait]
-impl ToolHandler for SessionToolRouter {
-    async fn execute(&self, params: ToolExecuteParams) -> ToolExecuteResult {
-        let gateway = self
-            .gateways
-            .lock()
-            .unwrap()
-            .get(&params.session_id)
-            .cloned();
-        match gateway {
-            Some(gateway) => gateway.execute(params).await,
-            None => ToolExecuteResult::failure(
-                "SESSION_NOT_FOUND",
-                format!(
-                    "no tool gateway registered for session {}",
-                    params.session_id
-                ),
-            ),
-        }
-    }
-}
 
 #[cfg(test)]
 #[path = "router_tests.rs"]

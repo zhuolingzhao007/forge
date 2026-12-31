@@ -3,7 +3,7 @@
 
 use forge_protocol::desktop::RunAttachment;
 use forge_protocol::runtime::PromptImage;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::Path;
 
 pub(crate) const MAX_ATTACHMENTS: usize = 5;
@@ -210,7 +210,30 @@ pub(crate) fn stage_attachments(
         suffix.push_str("\n\n");
         suffix.push_str(&blocks.join("\n\n"));
     }
-    Ok(StagedAttachments { suffix, images, meta })
+    if !images.is_empty() {
+        let encoded = serde_json::to_vec(&images).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("images.json"), encoded).map_err(|e| e.to_string())?;
+    }
+    Ok(StagedAttachments {
+        suffix,
+        images,
+        meta,
+    })
+}
+
+pub(crate) fn load_prompt_images(
+    data_dir: &Path,
+    run_id: &str,
+) -> Result<Vec<PromptImage>, String> {
+    let path = data_dir
+        .join("attachments")
+        .join(sanitize_name(run_id))
+        .join("images.json");
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -260,6 +283,11 @@ mod tests {
         assert_eq!(staged.meta.len(), 2);
         assert!(dir.join("attachments/run-1/01-设计 notes.md").exists());
         assert!(dir.join("attachments/run-1/02-shot.png").exists());
+        let restored = load_prompt_images(&dir, "run-1").unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].data, "AQID");
+        assert_eq!(restored[0].mime_type, "image/png");
+        assert!(load_prompt_images(&dir, "older-run").unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

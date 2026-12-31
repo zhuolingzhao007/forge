@@ -7,16 +7,18 @@ use forge_store::{
     AttemptRow, GateRow, InboxRow, MissionLease, MissionMerge, MissionProjections, MissionRow,
     NewMissionEvent, StageRow, Storage, StorageError, StoredMissionEvent, TaskRow,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use super::decide::{decide, Command};
+use super::decide::{Command, decide};
 use super::events::MissionEvent;
 use super::gates;
 use super::scheduler;
 use super::state::{
-    is_failure_inbox, is_terminal, reduce, replay, MissionState, STATUS_CANCELLED, STATUS_RUNNING,
+    MissionState, STATUS_CANCELLED, STATUS_RUNNING, is_failure_inbox, is_terminal, reduce, replay,
 };
 use crate::now_ms;
+
+mod creation;
 
 pub const MISSION_LEASE_TTL_MS: i64 = 30_000;
 const SNAPSHOT_INTERVAL: i64 = 200;
@@ -354,7 +356,21 @@ impl MissionService {
 
     pub fn detail(&self, id: &str) -> Result<Value, String> {
         let state = self.load_state(id)?;
-        detail_value(&state)
+        let mut detail = detail_value(&state)?;
+        if let Some((run, thread)) = self.thread_links(&[id])?.get(id) {
+            detail["runId"] = json!(run);
+            detail["threadId"] = json!(thread);
+        }
+        Ok(detail)
+    }
+
+    pub(crate) fn thread_links(
+        &self,
+        ids: &[&str],
+    ) -> Result<HashMap<String, (String, String)>, String> {
+        self.storage()
+            .mission_threads(ids)
+            .map_err(|e| e.to_string())
     }
 
     /// Unchanged polls only read the indexed cursor, even after cache eviction.
@@ -376,129 +392,6 @@ impl MissionService {
         self.storage()
             .mission_load_events(id, since)
             .map_err(|e| e.to_string())
-    }
-
-    pub fn create(
-        &self,
-        project_id: String,
-        title: String,
-        objective: String,
-        pipeline: Option<String>,
-        autonomy: Option<u8>,
-        policy: Value,
-        budget: Value,
-        actor: &str,
-        idem_key: Option<&str>,
-    ) -> Result<MissionState, String> {
-        self.create_inner(project_id, title, objective, pipeline, autonomy, policy, budget, actor, idem_key, false)
-    }
-
-    /// Create a mission that is already running, in one commit: no draft can be left behind.
-    pub fn create_started(
-        &self,
-        project_id: String,
-        title: String,
-        objective: String,
-        pipeline: Option<String>,
-        autonomy: Option<u8>,
-        policy: Value,
-        budget: Value,
-        actor: &str,
-        idem_key: Option<&str>,
-    ) -> Result<MissionState, String> {
-        self.create_inner(project_id, title, objective, pipeline, autonomy, policy, budget, actor, idem_key, true)
-    }
-
-    fn create_inner(
-        &self,
-        project_id: String,
-        title: String,
-        objective: String,
-        pipeline: Option<String>,
-        autonomy: Option<u8>,
-        policy: Value,
-        budget: Value,
-        actor: &str,
-        idem_key: Option<&str>,
-        start: bool,
-    ) -> Result<MissionState, String> {
-        if let Some(key) = idem_key {
-            if let Some(existing) = self
-                .storage()
-                .mission_event_by_idem(key)
-                .map_err(|e| e.to_string())?
-            {
-                if existing.event_type != "mission.created" {
-                    return Err(format!(
-                        "idempotency key already used by {}",
-                        existing.event_type
-                    ));
-                }
-                return self.load_state(&existing.mission_id);
-            }
-        }
-        let command = Command::Create {
-            project_id,
-            title,
-            objective,
-            pipeline,
-            autonomy,
-            policy,
-            budget,
-        };
-        let mut events = decide(None, &command)?;
-        let id = new_mission_id();
-        let lock = lock_for(&id);
-        let _guard = lock.lock().unwrap();
-        let ts = crate::now_ms();
-        let mut state = MissionState {
-            id: id.clone(),
-            ..MissionState::default()
-        };
-        let mut next_seq = 1;
-        for event in &events {
-            reduce(&mut state, event, next_seq, ts);
-            next_seq += 1;
-        }
-        if start {
-            let started = decide(Some(&state), &Command::Start)?;
-            for event in &started {
-                reduce(&mut state, event, next_seq, ts);
-                next_seq += 1;
-            }
-            events.extend(started);
-            reconcile(&mut state, &mut events, &mut next_seq, ts);
-        }
-        let new_events: Vec<NewMissionEvent> = events
-            .iter()
-            .enumerate()
-            .map(|(i, event)| NewMissionEvent {
-                ts,
-                actor: actor.to_string(),
-                event_type: event.event_type().to_string(),
-                payload: serde_json::to_value(event).unwrap_or(Value::Null),
-                causation: None,
-                correlation: idem_key.map(str::to_string),
-                idem_key: if i == 0 {
-                    idem_key.map(str::to_string)
-                } else {
-                    None
-                },
-            })
-            .collect();
-        let stored = self
-            .storage()
-            .mission_commit(
-                &row_from_state(&state, None),
-                &new_events,
-                &MissionProjections::default(),
-            )
-            .map_err(|e| e.to_string())?;
-        if let Some(last) = stored.last() {
-            state.last_seq = last.seq;
-        }
-        self.cache_put(&state);
-        Ok(state)
     }
 
     pub fn execute(
@@ -537,6 +430,11 @@ impl MissionService {
                 }
             }
             let state = self.load_state(id)?;
+            // A follow-up after delivery belongs to a new conversation turn. A
+            // late steering event must not reopen a terminal child in parallel.
+            if is_terminal(&state.status) && !self.thread_links(&[id])?.is_empty() {
+                return Err("continue a delegated task through its conversation".into());
+            }
             let mut events = decide(Some(&state), &command)?;
             let mut intent = None;
             let mut rejection = None;

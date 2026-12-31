@@ -125,8 +125,8 @@ function detail(overrides: Partial<MissionDetail> = {}): MissionDetail {
 async function openMissionDetail(mock: ForgeMock) {
   const app = await openForge(mock, { platform: "macos" });
   await waitText(app, "今天想让 Forge 做什么？");
-  await app.press("id:nav-team");
-  await app.press("id:mission-open-m1");
+  await app.press("id:runs-open-all");
+  await app.press("id:runs-mission-m1");
   return app;
 }
 

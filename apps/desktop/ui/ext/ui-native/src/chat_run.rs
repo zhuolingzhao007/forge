@@ -1,7 +1,11 @@
 use super::*;
 use forge_knowledge::MemoryBriefOptions;
 
+use forge_protocol::desktop::{ExecutionMode, PlanSource};
+
 pub(crate) struct ChatInput {
+    pub handoff: forge_mission::delegation::DelegationRequest,
+    pub plan_source: Option<PlanSource>,
     pub project_id: String,
     pub thread_id: String,
     pub session_id: String,
@@ -26,11 +30,32 @@ pub(crate) async fn run_agent_background(
     session_lease: std::fs::File,
 ) {
     let ChatInput {
-        project_id, thread_id, session_id, workspace, prompt, model_prompt, model, restore,
-        images, attachment_meta, context_mode, thinking_level, approval_policy, agent, selected_skills,
+        handoff,
+        plan_source,
+        project_id,
+        thread_id,
+        session_id,
+        workspace,
+        prompt,
+        mut model_prompt,
+        model,
+        restore,
+        images,
+        attachment_meta,
+        context_mode,
+        thinking_level,
+        approval_policy,
+        agent,
+        selected_skills,
     } = input;
     let data_dir = forge.data_dir.clone();
     let run_id = execution.run_id().to_string();
+    let mode = handoff.mode;
+    let team = Arc::new(delegation::Turn::new(
+        forge.clone(),
+        execution.fence(),
+        handoff,
+    ));
     let requested_model = model.clone();
     let agent_id_value = agent.as_ref().map(|r| r.agent_id.to_string());
     let selected_skills_payload = selected_skills.clone();
@@ -63,7 +88,7 @@ pub(crate) async fn run_agent_background(
                 .with_action_allowlist(remembered.actions.clone())
                 .with_sandbox_tier(forge_tools::SandboxTier::parse(&sandbox_tier))
                 .with_question_gate(Arc::new(UiQuestionGate { run_id: run_id.clone() }))
-                .with_plan_gate(Arc::new(UiPlanGate { run_id: run_id.clone() })),
+                .with_plan_gate(team.clone()),
         );
         tool_router()
             .register(&session_id, gateway.clone())
@@ -81,6 +106,20 @@ pub(crate) async fn run_agent_background(
             if !rev.instructions.trim().is_empty() {
                 base_instructions = format!("{}\n\n{}", rev.instructions.trim(), base_instructions);
             }
+        }
+        if mode == ExecutionMode::Auto {
+            base_instructions.push_str("\nFor independent implementation tasks, submit one plan with concrete non-overlapping writeScope paths, real dependsOn edges and acceptance criteria. Do not split simple changes or questions. When submit_plan returns delegation, the team already executed the work. Report its actual outcome, including failed or skipped checks. Do not repeat it.");
+        }
+        if mode == ExecutionMode::Team {
+            let mut heartbeat = execution.heartbeat();
+            let outcome = team.execute(plan_source.as_ref(), || heartbeat().map_err(|e| e.to_string())).await?;
+            if outcome["status"] == "cancelled" {
+                return Ok(RunStatus::Cancelled);
+            }
+            base_instructions = "Summarize the team's result for the user in their language. The work has already been attempted. Report actual changes, failures and skipped checks. Do not execute it again.".into();
+            model_prompt.push_str(&format!("\n\n[Delegated execution result]\n{outcome}"));
+        } else if let Some(outcome) = team.previous_result()? {
+            model_prompt = format!("[Previous team execution, historical evidence only]\n{outcome}\n\n[Current user request]\n{model_prompt}");
         }
         let mut items = vec![
             ContextItem::new("base-instructions", "instruction", base_instructions, 100, 1.0, true),
@@ -162,6 +201,9 @@ pub(crate) async fn run_agent_background(
         if context_mode && agent.is_some() {
             let allow_exec = tools.iter().any(|name| name == "run_command");
             forge_tools::extend_context_tools(&mut tools, allow_exec);
+        }
+        if mode == ExecutionMode::Team {
+            tools.clear();
         }
         let session_dir = data_dir.join("sessions").join(&session_id);
         let spec = crate::services::agent_session::SessionSpec {
@@ -381,6 +423,7 @@ pub(crate) async fn run_agent_background(
     }
     .await;
 
+    let result = team.finish(result);
     if let Some(gateway) = registered_gateway.take() {
         tool_router().unregister_if(&session_id, &gateway);
     }
@@ -412,6 +455,8 @@ pub(crate) async fn run_agent_background(
     };
     let payload = json!({
         "text": snapshot.text,
+        "missionId": snapshot.mission_id,
+        "executionMode": mode,
         "segments": snapshot.segments_json(),
         "sessionId": session_id,
         "threadId": thread_id,

@@ -55,12 +55,8 @@ export function ApprovalReviewPanel(props: {
     if (item) {
       props.s.approvalDetailItem.set(item);
       props.s.approvalDetailOpen.set(true);
-      if (props.s.nav() === "chat") {
-        props.s.syncChatApprovalSidePanel(null, true);
-      }
-      if (props.s.nav() === "team") {
-        props.s.rightPanelClosed.update((m) => ({ ...m, team: false }));
-      }
+      if (props.mission) props.s.approvalSideDismissed.set(false);
+      else props.s.syncChatApprovalSidePanel(undefined, true);
     }
   };
 
@@ -272,7 +268,7 @@ export function ApprovalReviewPanel(props: {
           <If when={isChat() && !isChatQuestion()}>
             <Btn variant="primary" disabled={busy()} onPress={decideChatApprove} testID={props.chatApproval && props.chatApproval() ? "approve-allow" : "plan-approve"}>
               <Icon name="check" size={12} />
-              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>{t("action.approveAndExecute")}</Text>
+              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>{props.chatPlan?.()?.plan.delegates ? t("chat.approveDelegation") : t("action.approveAndExecute")}</Text>
             </Btn>
             <Btn disabled={busy()} onPress={decideChatReject} testID={props.chatApproval && props.chatApproval() ? "approve-deny" : "plan-reject"}>
               <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{feedback().trim() ? t("action.rejectWithFeedback") : t("action.reject")}</Text>

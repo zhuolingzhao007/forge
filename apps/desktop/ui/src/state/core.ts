@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import type { ExecutionMode } from "../api/generated";
 import { parseModelValue } from "../lib/models";
 import type { NavPage } from "../lib/navigation";
 import { groupTasks, mergeUnifiedTasks } from "../lib/tasks";
@@ -65,6 +66,8 @@ export function createCore() {
   const thinkingLevel = signal("medium");
   /** Active agent preset id for the current conversation (not global). */
   const agent = signal("auto");
+  const executionMode = signal<ExecutionMode>("auto");
+  const teamPipeline = signal("quick");
   const draft = signal("");
   const busy = signal(false);
   const currentRun = signal<string | null>(null);
@@ -142,6 +145,7 @@ export function createCore() {
   // Mission Control state (Mission 2.0)
   const missions = signal<MissionSummary[]>([]);
   const selectedMissionId = signal<string | null>(null);
+  const standaloneMission = () => !!selectedMissionId() && !threadId();
   const missionDetail = signal<MissionDetail | null>(null);
   const missionEvents = signal<MissionEventItem[]>([]);
   const missionTrace = signal<MissionTraceItem[]>([]);
@@ -159,7 +163,12 @@ export function createCore() {
     }
   };
 
-  const anyBusy = () => busy() || activeRuns().length > 0;
+  const activeDelegation = () => {
+    const detail = missionDetail();
+    return detail?.threadId && detail.threadId === threadId() && detail.runId === currentRun()
+      && !["completed", "cancelled", "failed"].includes(detail.status) ? detail : null;
+  };
+  const anyBusy = () => busy() || activeRuns().length > 0 || !!activeDelegation();
 
   const modelSpec = (): { provider: string; id: string } | null => parseModelValue(model());
 
@@ -196,6 +205,7 @@ export function createCore() {
     pendingDelete, pendingDeleteMission, deleteBusy, deleteError,
     missions, selectedMissionId, missionDetail, missionEvents, missionTrace, missionConfirmMode, missionAttemptTools,
     setNotice, anyBusy, modelSpec, filteredTasks, unifiedTasks,
+    executionMode, teamPipeline, standaloneMission, activeDelegation,
   };
 }
 

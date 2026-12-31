@@ -193,6 +193,7 @@ export function turnFromDetail(detail: RunDetail, promptFallback: string): ChatT
     id: "run-" + (run?.id || Date.now()),
     prompt: run?.request || promptFallback,
     runId: run?.id || null,
+    missionId: run?.missionId,
     live: false,
     text: detail.transcript || "",
     tools,
@@ -210,5 +211,17 @@ export function turnFromDetail(detail: RunDetail, promptFallback: string): ChatT
     plan: detail.plan || null,
     pendingApproval: null,
     attachments: detail.attachments || [],
+  };
+}
+
+export function unsavedTurn(turn: ChatTurn, run: LiveRun): ChatTurn {
+  return {
+    ...turn,
+    live: false,
+    running: false,
+    status: t("status.saveFailedRecovery"),
+    error: run.error || t("error.saveResultFailed"),
+    text: run.text || "",
+    blocks: liveBlocks(run),
   };
 }

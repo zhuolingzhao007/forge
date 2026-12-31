@@ -22,6 +22,24 @@ pub struct RunAttachment {
     pub data_base64: String,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum ExecutionMode {
+    Auto,
+    Single,
+    Team,
+}
+
+/// A plan is always reloaded from the originating thread, never supplied by the client.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PlanSource {
+    pub run_id: String,
+    pub revision: i64,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(test, derive(ts_rs::TS), ts(optional_fields))]
@@ -39,6 +57,10 @@ pub struct RunRequest {
     pub skills: Option<Vec<String>>,
     pub context_prefix: Option<String>,
     pub attachments: Option<Vec<RunAttachment>>,
+    pub execution_mode: Option<ExecutionMode>,
+    pub pipeline: Option<String>,
+    pub confirm_mode: Option<String>,
+    pub plan_source: Option<PlanSource>,
 }
 
 #[derive(Serialize)]
@@ -203,6 +225,8 @@ mod tests {
         let declarations = [
             ModelRef::decl(&config),
             RunAttachment::decl(&config),
+            ExecutionMode::decl(&config),
+            PlanSource::decl(&config),
             RunRequest::decl(&config),
             RunResponse::decl(&config),
             RunIdRequest::decl(&config),

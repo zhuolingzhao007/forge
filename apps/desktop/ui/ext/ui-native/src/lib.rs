@@ -28,6 +28,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 mod agents;
 mod approvals;
 mod attachments;
+mod delegation;
 mod compact;
 mod engineering;
 mod evolution_ai;
@@ -811,6 +812,14 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
             release_approvals_for_run(&run_id);
             release_questions_for_run(&run_id);
             release_plans_for_run(&run_id);
+            let forge = forge_for(&data_dir)?;
+            if let Some(id) = forge
+                .storage
+                .mission_for_run(&run_id)
+                .map_err(|e| e.to_string())?
+            {
+                delegation::stop(&mission::service::MissionService::new(&forge), &id)?;
+            }
             Ok(json!({"ok": true}).to_string())
         }
         "/plan/decide" => {
@@ -883,52 +892,7 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
             let forge = forge_for(&data_dir)?;
             let mut params = params;
             if route == "/mission/create" {
-                let mode = params
-                    .get("confirmMode")
-                    .and_then(|v| v.as_str())
-                    .filter(|m| matches!(*m, "auto" | "key" | "strict"))
-                    .map(str::to_string)
-                    .or_else(|| load_ui_settings(&data_dir).mission_confirm_mode)
-                    .unwrap_or_else(|| "key".into());
-                if !params.get("policy").map(|p| p.is_object()).unwrap_or(false) {
-                    params["policy"] = json!({});
-                }
-                params["policy"]["confirmMode"] = json!(mode);
-                if params.get("autonomy").is_none() {
-                    params["autonomy"] = json!(match mode.as_str() {
-                        "auto" => 3,
-                        "strict" => 0,
-                        _ => 1,
-                    });
-                }
-                let requested_pipe = params
-                    .get("pipeline")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty());
-                if requested_pipe.is_none() {
-                    let project_id = params
-                        .get("projectId")
-                        .and_then(|v| v.as_str())
-                        .map(str::to_string);
-                    let wf = forge
-                        .evolution()
-                        .workflow_policy_for_project(project_id.as_deref());
-                    if let Some(pipe) = wf.pipeline {
-                        params["pipeline"] = json!(pipe);
-                    }
-                }
-                if let Some(cap) = forge.evolution().max_concurrency_cap() {
-                    if !params.get("policy").map(|p| p.is_object()).unwrap_or(false) {
-                        params["policy"] = json!({});
-                    }
-                    let current_max = params["policy"]
-                        .get("maxAgents")
-                        .and_then(|v| v.as_u64())
-                        .unwrap_or(3)
-                        .clamp(1, 16) as usize;
-                    params["policy"]["maxAgents"] = json!(current_max.min(cap));
-                }
+                delegation::configure(&forge, &load_ui_settings(&data_dir), &mut params)?;
             }
             let result = mission::api::dispatch(&forge, route, &params);
             if result.is_ok() {

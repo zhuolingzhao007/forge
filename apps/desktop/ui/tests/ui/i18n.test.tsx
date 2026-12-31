@@ -80,7 +80,10 @@ describe("Interface language switching and English coverage", () => {
 
       const report: Record<string, string[]> = {};
       report["chat"] = englishIssues(app);
-      for (const id of ["team", "git", "verify", "graph", "chat"]) {
+      await app.press("id:execution-team");
+      await app.waitFor("id:mission-pipeline-guide");
+      report["execution-team"] = englishIssues(app);
+      for (const id of ["git", "verify", "graph", "chat"]) {
         await app.press("id:nav-" + id);
         await delay(app, 350);
         report["nav-" + id] = englishIssues(app);
