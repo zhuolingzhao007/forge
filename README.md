@@ -73,6 +73,8 @@ See [Contributing](CONTRIBUTING.md) for feature branches, pull requests and the 
 | **工程** · Engineering | Explore callers in **代码图**, run project checks in **验证** and inspect changes in **Git**. |
 | **设置** · Settings | Add skills and stdio MCP servers, inspect project memory, or enable Context Mode under **上下文与索引** to search large tool outputs locally. |
 
+In the English interface, **设置** is **Settings**, **对话** is **Chat**, **团队** is **Team**, **代码图** is **Code Graph** and **验证** is **Verify**.
+
 ### Interface language
 
 Forge defaults to Chinese and also ships an English interface. Open **设置** from the bottom of the left sidebar, the gear icon in the top-right bar, or **Cmd + ,**. Under **通用** (General), find **输入与界面 → 界面语言** and choose **English** or **简体中文**.
