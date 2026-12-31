@@ -116,11 +116,11 @@ describe("App shell and navigation", () => {
     expect(textIncludes(app, "工作台")).toBe(true);
     expect(textIncludes(app, "今天想让 Forge 做什么？")).toBe(true);
     expect(textIncludes(app, "还没有对话任务，发送一个任务开始使用。")).toBe(true);
-    for (const label of ["新任务", "对话", "团队", "工程", "Git", "验证", "代码地图", "最近任务", "设置", "MCP"]) {
+    for (const label of ["新任务", "对话", "自动", "单 Agent", "多 Agent", "工程", "Git", "验证", "代码地图", "最近任务", "设置", "MCP"]) {
       expect(textIncludes(app, label)).toBe(true);
     }
     // Config, memory, metrics and governance destinations moved into Settings.
-    for (const removed of ["runs", "knowledge", "skills", "cost", "fabric", "evolution", "lab"]) {
+    for (const removed of ["team", "runs", "knowledge", "skills", "cost", "fabric", "evolution", "lab"]) {
       expect(app.shows("id:nav-" + removed)).toBe(false);
     }
     expect(textIncludes(app, "后端未连接")).toBe(false);
@@ -145,7 +145,6 @@ describe("App shell and navigation", () => {
   test("every remaining workbench page and migrated Settings section renders its empty state", async () => {
     const { app } = await openShell();
     const steps: [string, string][] = [
-      ["team", "还没有团队任务"],
       ["verify", "在顶部选择项目后即可运行验证"],
       ["git", "先在对话页选择项目，再查看该项目的 Git 状态"],
       ["graph", "代码地图"],

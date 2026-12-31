@@ -2,7 +2,7 @@ import { api as forgeApi } from "../api";
 import { t } from "../i18n";
 import { batch, signal } from "nsh";
 import type { MissionDetail, MissionSummary, UiTool } from "../types";
-import { autonomyForMode, type ConfirmMode } from "../lib/timeline";
+import type { ConfirmMode } from "../lib/timeline";
 import type { StoreCore } from "./core";
 import type { ProjectSelection } from "./settings";
 import { missionApprovalItems } from "../lib/approvalReview";
@@ -14,6 +14,8 @@ function terminal(m: MissionDetail) {
 function summaryOf(m: MissionDetail): MissionSummary {
   return {
     id: m.id,
+    runId: m.runId,
+    threadId: m.threadId,
     projectId: m.projectId,
     parentId: m.parentId,
     title: m.title,
@@ -43,8 +45,6 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     model,
     thinkingLevel,
     approvalPolicy,
-    agent,
-    attachments,
     missionConfirmMode,
     missionAttemptTools,
     pendingDeleteMission,
@@ -53,11 +53,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     approvalDetailOpen,
     approvalDetailItem,
     approvalSideDismissed,
-    rightPanelClosed,
-    inspectorTab,
-    inspectorTabChosen,
     taskAlerts,
-    settings,
   } = core;
 
   let requestSeq = 0;
@@ -151,8 +147,12 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     // Keep the existing wait through one more trace wake or bounded reconciliation.
     if (!terminal(m)) finalTracePending.set(false);
     else if (current && !terminal(current)) finalTracePending.set(true);
+    if (current?.runId && !m.runId) {
+      m = { ...m, runId: current.runId, threadId: current.threadId };
+    }
+    if (m.threadId && (m.threadId !== core.threadId() || m.projectId !== project()?.id)) return false;
     missionDetail.set(m);
-    if (nav() === "team") syncSideApprovalPanel();
+    if (nav() === "chat") syncSideApprovalPanel();
     listSeq += 1;
     missions.update((list) => [summaryOf(m), ...list.filter((x) => x.id !== m.id)]);
     return true;
@@ -169,20 +169,16 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
   const syncSideApprovalPanel = (dismissed = false) => {
     if (dismissed) approvalSideDismissed.set(true);
     const m = missionDetail();
-    const shouldShow = nav() === "team" && m !== null && m.status === "running" && hasActionableApproval(m) && !approvalSideDismissed();
+    const shouldShow = nav() === "chat" && m !== null && m.status === "running" && hasActionableApproval(m) && !approvalSideDismissed();
     if (!shouldShow) {
       approvalDetailOpen.set(false);
       approvalDetailItem.set(null);
-      if (nav() === "team" && m !== null && (m.status !== "running" || !hasActionableApproval(m))) {
-        rightPanelClosed.update((map) => (map.team === true ? map : { ...map, team: true }));
-      }
       return;
     }
     const list = importItems(m);
     const cur = list.find((i) => i.key === approvalDetailItem()?.key) || list[0];
     approvalDetailItem.set(cur);
     approvalDetailOpen.set(true);
-    rightPanelClosed.update((map) => (map.team === false ? map : { ...map, team: false }));
   };
 
   const refreshMissions = async () => {
@@ -195,74 +191,43 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     }
   };
 
-  const createMission = async (objective: string, pipeline?: string, autonomy?: number, confirmMode?: ConfirmMode) => {
-    const p = project();
-    if (!p) {
-      setNotice(t("project.selectFirstHint"));
-      return;
-    }
-    if (!objective.trim()) {
-      setNotice(t("mission.goalPlaceholder"));
-      return;
-    }
-    const selection = selectedAt;
-    const origin = nav();
-    const pending = attachments();
+  // The run, thread and project must still be visible when the first detail arrives.
+  const openDelegation = async (id: string, runId: string) => {
+    const thread = core.threadId();
+    const owner = project()?.id;
+    if (!thread || !owner || (core.busy() && runId !== core.currentRun())) return;
+    if (selectedMissionId() === id && missionDetail()?.id === id) return;
+    const request = selectMission(id);
     try {
-      const mode = confirmMode || missionConfirmMode() || "auto";
-      const policy = {
-        model: model(),
-        thinkingLevel: thinkingLevel(),
-        approvalPolicy: approvalPolicy(),
-        agent: agent(),
-        confirmMode: mode,
-        maxAgents: settings().defaultMaxAgents || 6,
-        attachments: pending.map((a) => ({
-          name: a.name,
-          kind: a.kind,
-          mimeType: a.mimeType,
-          size: a.size,
-          text: a.previewText || "",
-        })),
-      };
-      const res = await api("/mission/create", {
-        projectId: p.id,
-        objective: objective.trim(),
-        pipeline: pipeline || undefined,
-        autonomy: autonomy !== undefined ? autonomy : autonomyForMode(mode),
-        confirmMode: mode,
-        policy,
-      });
-      if (selection !== selectedAt || project()?.id !== p.id || nav() !== origin) {
-        void refreshMissions();
-        return;
+      const res = await api("/mission/detail", { id });
+      if (selectedAt !== request || thread !== core.threadId() || owner !== project()?.id) return;
+      if (res.changed === false || res.mission.id !== id || res.mission.runId !== runId ||
+          res.mission.threadId !== thread || res.mission.projectId !== owner) {
+        throw new Error(t("mission.taskMismatch"));
       }
-      if (pending.length && attachments() === pending) attachments.set([]);
-      const m = res.mission;
-      nav.set("team");
-      showMission(m);
-      setNotice("");
-      void saveConfirmMode(mode);
-      return m;
+      if (applyDetail(res.mission, request)) await loadFeeds(res.mission);
     } catch (err) {
-      if (selection === selectedAt && project()?.id === p.id && nav() === origin) setNotice(t("error.createTeamTaskFailed") + String(err));
+      if (request !== selectedAt) return;
+      selectMission(null);
+      setNotice(t("error.loadTeamTasksFailed") + String(err));
     }
   };
 
   const openMission = async (id: string) => {
     const request = selectMission(id);
-    nav.set("team");
+    nav.set("chat");
     try {
       const res = await api("/mission/detail", { id });
       if (request !== selectedAt) return;
       if (res.changed === false || res.mission?.id !== id) throw new Error(t("mission.taskMismatch"));
       const mission = res.mission;
+      if (mission.threadId) throw new Error(t("mission.taskMismatch"));
       const findProject = () => core.projects().find((p) => p.id === mission.projectId);
       if (!findProject()) await deps.refreshRunLists();
       if (request !== selectedAt) return;
       const owner = findProject();
       if (!owner) throw new Error(t("mission.projectNotFound"));
-      if (nav() !== "team") {
+      if (nav() !== "chat") {
         selectMission(null);
         return;
       }
@@ -282,7 +247,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
   const syncMissionId = () => {
     const current = missionDetail();
     if (!current || current.id !== selectedMissionId()) return null;
-    if (current.status === "running" || (!terminal(current) && nav() === "team")) return current.id;
+    if (current.status === "running" || (!terminal(current) && nav() === "chat")) return current.id;
     // A terminal state can precede either of its final pages on the bridge.
     return finalTracePending() || retryEvents() || retryTrace() ? current.id : null;
   };
@@ -292,7 +257,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     if (!current || current.id !== selectedMissionId()) return;
     const id = current.id;
     const selection = selectedAt;
-    if (terminal(current) || (nav() !== "team" && current.status !== "running")) {
+    if (terminal(current) || (nav() !== "chat" && current.status !== "running")) {
       const drain = readTrace && finalTracePending();
       await loadFeeds(current, drain || retryTrace());
       if (drain && selectedAt === selection && missionDetail()?.lastSeq === current.lastSeq) {
@@ -377,7 +342,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
   const setConfirmMode = async (mode: ConfirmMode) => {
     missionConfirmMode.set(mode);
     void saveConfirmMode(mode);
-    if (missionDetail()) {
+    if (missionDetail() && !terminal(missionDetail()!)) {
       const m = await action((id) => api("/mission/confirm-mode", { id, mode }));
       if (m) setNotice(t("settings.confirmationFrequencySwitched") + (mode === "auto" ? t("settings.fullAuto") : mode === "strict" ? t("common.stepByStep") : t("mission.keyCheckpoints")));
     }
@@ -464,13 +429,18 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     }
   };
 
-  const newMission = () => {
-    selectMission(null);
-    nav.set("team");
+  const steerDelegation = async () => {
+    const text = core.draft();
+    if (!core.activeDelegation() || !text.trim()) return;
+    const selection = selectedAt;
+    const sent = await sendMessage(text);
+    if (sent && selection === selectedAt && core.draft() === text) core.draft.set("");
   };
 
-  const createMissionFromPlan = (objective: string) => {
-    void createMission(objective || t("mission.teamTaskFromChat"));
+  const forgetDelegations = (thread: string) => {
+    listSeq += 1;
+    missions.update((list) => list.filter((item) => item.threadId !== thread));
+    if (missionDetail()?.threadId === thread) selectMission(null);
   };
 
   const askDeleteMission = (m: { id: string; title?: string; objective?: string; status?: string }) => {
@@ -515,7 +485,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
         return next;
       });
       if (selectedMissionId() === target.id || missionDetail()?.id === target.id) {
-        newMission();
+        selectMission(null);
       }
       pendingDeleteMission.set(null);
       setNotice(t("mission.teamTaskDeleted"));
@@ -530,8 +500,9 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     resetMission: () => selectMission(null),
     syncMissionId,
     refreshMissions,
-    createMission,
-    createMissionFromPlan,
+    openDelegation,
+    forgetDelegations,
+    steerDelegation,
     openMission,
     refreshActiveMission,
     startMission,
@@ -550,7 +521,6 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     archiveMission,
     forkMission,
     adoptFork,
-    newMission,
     syncSideApprovalPanel,
     askDeleteMission,
     cancelDeleteMission,

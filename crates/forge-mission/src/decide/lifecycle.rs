@@ -1,11 +1,11 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::Command;
 use crate::events::MissionEvent;
 use crate::pipeline;
 use crate::state::{
-    is_failure_inbox, MissionState, STATUS_CANCELLED, STATUS_COMPLETED, STATUS_DRAFT,
-    STATUS_FAILED, STATUS_PAUSED, STATUS_RUNNING,
+    MissionState, STATUS_CANCELLED, STATUS_COMPLETED, STATUS_DRAFT, STATUS_FAILED, STATUS_PAUSED,
+    STATUS_RUNNING, is_failure_inbox,
 };
 
 pub(super) fn handle(
@@ -17,9 +17,7 @@ pub(super) fn handle(
             reason: reason.clone(),
         }]),
         Command::SetConfirmMode { mode } => {
-            if !matches!(mode.as_str(), "auto" | "key" | "strict") {
-                return Err(format!("invalid confirm mode: {mode}"));
-            }
+            pipeline::confirmation_autonomy(mode)?;
             let s = state.ok_or_else(|| "mission not found".to_string())?;
             let mut policy = s.policy.clone();
             if let Some(obj) = policy.as_object_mut() {

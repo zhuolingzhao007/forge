@@ -1,4 +1,12 @@
 export const chatZh = {
+  "chat.executionMode": "执行方式",
+  "chat.executionAuto": "自动",
+  "chat.executionSingle": "单 Agent",
+  "chat.executionTeam": "多 Agent",
+  "chat.approveDelegation": "批准并交给团队执行",
+  "chat.showTeamActivity": "查看协作记录",
+  "chat.hideTeamActivity": "收起协作记录",
+  "chat.steerTeam": "立即发给团队",
   "chat.adjustmentPlaceholder": "输入调整要求发送，或点上方「继续」恢复执行…",
   "chat.aiWaitingReply": "AI 在等你回答",
   "chat.alwaysAllowHint": "在审批卡片点「总是允许」可记住命令前缀或写入动作，本次对话后续同类操作自动通过。",

@@ -24,7 +24,7 @@ use forge_tools::{SandboxTier, SessionToolRouter, WritePolicy};
 use serde_json::Value;
 
 pub use isolation::IsolationMode;
-pub use runner::{active_worker_count, evict_warm_sessions_for_mission, MissionRunner};
+pub use runner::{MissionRunner, active_worker_count, evict_warm_sessions_for_mission};
 pub use runtime::{LoopControl, SessionRunState, SessionSpec, TokenUsage};
 
 /// Execution profile resolved per planner / worker / review invocation.
@@ -77,6 +77,14 @@ pub trait RunnerHooks: Send + Sync {
 
     fn workspace_context(&self, _workspace: &Path, _state: &MissionState) -> String {
         String::new()
+    }
+
+    fn prompt_images(
+        &self,
+        _forge: &Arc<Forge>,
+        _state: &MissionState,
+    ) -> Result<Vec<forge_protocol::runtime::PromptImage>, String> {
+        Ok(Vec::new())
     }
 
     fn write_policy(

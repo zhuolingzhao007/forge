@@ -31,7 +31,7 @@ On macOS, install [stable Rust](https://rustup.rs/), [Node.js 24](https://nodejs
 curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.12.0 sh
 ```
 
-Close older instances before reopening the same data directory. Forge upgrades the database on startup. [0034](migrations/0034_mission_leases.sql) marks running Missions for recovery, [0035](migrations/0035_mission_merges.sql) journals pending merges and [0036](migrations/0036_project_workspaces.sql) adds workspace identity and index publication tracking. Forge records the identity of an existing project on its first successful directory check.
+Close older instances before reopening the same data directory. Forge upgrades the database on startup. [0034](migrations/0034_mission_leases.sql) marks running Missions for recovery, [0035](migrations/0035_mission_merges.sql) journals pending merges, [0036](migrations/0036_project_workspaces.sql) adds workspace identity and index publication tracking, and [0037](migrations/0037_run_missions.sql) links delegated executions to their conversation turns. Forge records the identity of an existing project on its first successful directory check.
 
 ```sh
 git clone https://github.com/zhuolingzhao007/forge.git
@@ -53,6 +53,12 @@ nsh run .
 Follow the answer from [`startTurn`](apps/desktop/ui/src/state/chat.ts) through [`start_run`](apps/desktop/ui/ext/ui-native/src/handlers.rs) to [`PreparedTurn::start`](crates/forge-application/src/execution.rs).
 
 **Permissions.** The initial policy allows project writes and command execution automatically. Select **Ask before each write** for approval prompts in the current chat. Set the default for new chats in **Settings → Permissions & Security**.
+
+### Work with a team in the same task
+
+Choose **Auto**, **Single agent**, or **Multi-agent** above the message box. Auto delegates an approved plan when it contains independent implementation tasks with bounded, non-overlapping write scopes and the concurrency limit allows parallel work. Single agent keeps execution in the primary session. Multi-agent runs the selected workflow and returns its result to that session.
+
+The conversation shows collaboration progress and approvals in place. Send immediate corrections to the active workers or queue a follow-up for the primary agent. Subsequent questions use the original thread and the previous execution result. Existing standalone team tasks remain accessible from recent tasks and task history.
 
 <details>
 <summary>Run the test suites</summary>

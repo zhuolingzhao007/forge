@@ -15,6 +15,7 @@ import { DiffCard, VerificationCard } from "../../ui/cards";
 import { CopyButton } from "../../ui/copy";
 import { Btn, Chip } from "../../ui/primitives";
 import { PlanCard } from "./PlanCard";
+import { MissionStatus, MissionTimeline } from "../mission/MissionDetailView";
 import { FlowBlocks } from "../timeline/FlowBlocks";
 import { AnimatedIcon, EntryView, SwitchView } from "../../ui/MotionView";
 import { CARD_IN, DETAIL_IN, FADE_IN } from "../../ui/motion";
@@ -26,6 +27,17 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
   const s = props.s;
   const turn = () => props.turn();
   const isLive = () => turn().live;
+  const missionId = () => (isLive() ? s.live()?.missionId : null) || turn().missionId;
+  const hasTeam = () => !!missionId() && s.missionDetail()?.id === missionId() && s.missionDetail()?.runId === turn().runId;
+  const collapsed = signal(false);
+  const toggleTeam = () => {
+    if (hasTeam()) {
+      collapsed.update((v) => !v);
+    } else if (turn().runId && missionId()) {
+      collapsed.set(false);
+      void s.openDelegation(missionId()!, turn().runId!);
+    }
+  };
   const activeAtMount = !!turn().live;
   const freshTurn = !!props.animateEntry;
   const prompt = () => turn().prompt;
@@ -179,7 +191,21 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
             </EntryView>
           </If>
 
-          <If when={blocks().length === 0 && running()}>
+          <If when={!!missionId()}>
+            <View class="flex-col gap-2 py-2" testID={"team-activity-" + turn().runId}>
+              <Btn variant="pill" onPress={toggleTeam} testID={"toggle-team-" + turn().runId}
+                disabled={!hasTeam() && (s.busy() || !!s.activeDelegation()) && turn().runId !== s.currentRun()}>
+                <Icon name={hasTeam() && !collapsed() ? "chevron-up" : "chevron-down"} size={12} />
+                <Text class="text-[12px] text-accent">{hasTeam() && !collapsed() ? t("chat.hideTeamActivity") : t("chat.showTeamActivity")}</Text>
+              </Btn>
+              <If when={hasTeam()}>
+                <MissionStatus s={s} mission={s.missionDetail()!} />
+                <If when={!collapsed()}><MissionTimeline s={s} mission={s.missionDetail()!} /></If>
+              </If>
+            </View>
+          </If>
+
+          <If when={blocks().length === 0 && running() && !s.activeDelegation()}>
             <EntryView enabled={freshTurn} preset={FADE_IN} class="flex-row items-center gap-1.5">
               <Text class="text-[13px] text-muted-foreground" style={{ lineHeight: 21.5 }}>{statusText()}</Text>
               <ActivityDots />
@@ -201,7 +227,8 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
             <EntryView enabled={activeAtMount} preset={CARD_IN}>
             <PlanCard
               plan={() => turn().plan as RunPlan}
-              onRunTeam={() => s.createMissionFromPlan((turn().plan as RunPlan)?.plan?.objective || turn().prompt || "")}
+              disabled={s.busy() || !!s.activeDelegation()}
+              onRunTeam={() => void s.delegatePlan(turn())}
             />
             </EntryView>
           </If>

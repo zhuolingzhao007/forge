@@ -77,7 +77,7 @@ export const actionEn: Record<keyof typeof actionZh, string> = {
   "action.create": "Create",
   "action.createCandidateFromSnapshot": "Create candidate from latest snapshot",
   "action.createProposal": "Create pending proposal",
-  "action.createTeamTask": "Create team task",
+  "action.createTeamTask": "Delegate this plan",
   "action.curateMemory": "Curate Memory",
   "action.customizeOverride": "Customize Override",
   "action.delete": "Delete",

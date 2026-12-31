@@ -21,9 +21,10 @@ export function RightPanelHost(props: { state: AppState }) {
     s.runMeta() !== null;
   const panel = computed(() => {
     const page = s.nav();
+    if (page === "chat" && s.selectedMissionId() && s.approvalDetailOpen() && s.approvalDetailItem()) return "mission";
+    if (page === "chat" && s.standaloneMission()) return null;
     if (!isOpen(page)) return null;
     if (page === "chat" && (hasTask() || s.project() !== null || s.approvalDetailOpen())) return "chat";
-    if (page === "team" && s.approvalDetailOpen() && s.approvalDetailItem() !== null) return "team";
     if (page === "git" && s.project() !== null) return "git";
     return null;
   });
@@ -51,13 +52,12 @@ export function RightPanelHost(props: { state: AppState }) {
         {(kind) => (
           <EntryView preset={PANEL_IN} class="flex-1 flex-row" style={{ minHeight: 0 }}>
             <If when={kind() === "chat"}><TaskCockpit state={s} /></If>
-            <If when={kind() === "team"}>
+            <If when={kind() === "mission"}>
               <ApprovalDetailPanel
                 s={s}
                 onClose={() => {
                   s.approvalSideDismissed.set(true);
                   s.approvalDetailOpen.set(false);
-                  s.rightPanelClosed.update((m) => ({ ...m, team: true }));
                 }}
               />
             </If>

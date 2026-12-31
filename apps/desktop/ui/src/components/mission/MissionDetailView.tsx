@@ -14,7 +14,6 @@ import {
   mergedTasks,
   progressText,
   traceToSteps,
-  type ConfirmMode,
   type TeamSegment,
 } from "../../lib/timeline";
 import { gateNameLabel, missionStatusLabel, pipelineLabel, relativeTime, stageKindLabel, statusLabel } from "../../ui/format";
@@ -39,10 +38,6 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
   const status = () => m().status;
   const messageDraft = signal("");
   const messageInputRef = signal<InputRef | undefined>(undefined);
-  const approvalCollapsed = signal(false);
-  const expanded = signal<Record<string, boolean>>({});
-  const drawerOpen = () => props.diagnosticsOpen === true;
-  const diagnosticsTab = signal<"events" | "gates">("events");
   const scrollRef = signal<ScrollRef | undefined>(undefined);
   const autoScroll = signal(true);
   let scrollMission = m().id;
@@ -65,9 +60,6 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
     }, 20);
   });
 
-  const getExpanded = (key: string) => expanded()[key];
-  const setExpanded = (key: string, value: boolean) => expanded.update((map) => ({ ...map, [key]: value }));
-
   const sendMessage = () => {
     const text = messageDraft().trim();
     if (!text) return;
@@ -76,9 +68,76 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
     void s.sendMissionMessage(text);
   };
 
-  const answerInbox = (inboxId: string, pass: boolean, feedback?: string) =>
-    void s.answerInbox(inboxId, pass ? "pass" : "fail", feedback);
+  const composerPlaceholder = () => {
+    if (status() === "running") {
+      if (m().stages.some((st) => st.kind === "plan" && st.status === "gating")) {
+        return t("chat.revisePlanPlaceholder");
+      }
+      return t("mission.followUpPlaceholder");
+    }
+    if (status() === "completed" || status() === "failed" || status() === "cancelled") {
+      return t("chat.incrementalRequestPlaceholder");
+    }
+    if (status() === "paused") return t("chat.adjustmentPlaceholder");
+    return t("mission.teamGoalPlaceholder");
+  };
 
+  return (
+    <View class="flex-col flex-1 bg-background" style={{ minHeight: 0, minWidth: 0, position: "relative" }}>
+      <MissionStatus s={s} mission={m()} />
+
+      {/* Scrollable conversation stream */}
+      <View class="flex-1 flex-col" style={{ minHeight: 0 }}>
+        <Scroll ref={scrollRef} onScrollDragStart={() => autoScroll.set(false)} testID="mission-conversation-scroll" class="flex-1" style={{ minHeight: 0 }}>
+          <View class="flex-col gap-5" style={{ width: "100%", maxWidth: 840, alignSelf: "center", paddingLeft: 20, paddingRight: 20, paddingTop: 20, paddingBottom: 24 }}>
+            <MissionTimeline s={s} mission={m()} />
+          </View>
+        </Scroll>
+      </View>
+
+      {/* Bottom zone: Composer always mounted, approval overlay covers it at bottom */}
+      <View class="relative" style={{ flexShrink: 0, overflow: "visible", zIndex: 20 }}>
+        <Composer
+          s={s}
+          draft={messageDraft}
+          inputRef={messageInputRef}
+          placeholder={composerPlaceholder()}
+          submitLabel={t("action.send")}
+          submitIcon="send"
+          busy={() => false}
+          onSend={sendMessage}
+          model={s.model}
+          onModelChange={s.setModel}
+          agent={s.agent}
+          onAgentChange={s.setAgent}
+          thinking={s.thinkingLevel}
+          onThinkingChange={s.setThinkingLevel}
+          policy={s.approvalPolicy}
+          onPolicyChange={(v) => void s.setApprovalPolicy(v)}
+          locked={() => false}
+          attachments={{
+            list: s.attachments,
+            remove: s.removeAttachment,
+            pickFiles: s.pickFiles,
+            pickImages: s.pickImages,
+            pasteClipboard: s.pasteClipboard,
+            handlePaste: s.handlePaste,
+          }}
+          idPrefix="mission-msg-"
+        />
+        <MissionApprovalDock s={s} mission={m()} />
+      </View>
+
+      <MissionDiagnostics s={s} mission={m()} diagnosticsOpen={props.diagnosticsOpen} onCloseDiagnostics={props.onCloseDiagnostics} />
+    </View>
+  );
+}
+
+type MissionProps = { s: AppState; mission: MissionDetail };
+
+export function MissionStatus(props: MissionProps) {
+  const m = () => props.mission;
+  const status = () => m().status;
   const stagesView = () => {
     // Only stages for the current flow (not stale)
     return m().stages.filter((st) => st.status !== "stale");
@@ -109,26 +168,62 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
     return m().attempts.reduce((sum, a) => sum + (a.cost || 0), 0);
   };
 
-  const composerPlaceholder = () => {
-    if (status() === "running") {
-      if (m().stages.some((st) => st.kind === "plan" && st.status === "gating")) {
-        return t("chat.revisePlanPlaceholder");
-      }
-      return t("mission.followUpPlaceholder");
-    }
-    if (status() === "completed" || status() === "failed" || status() === "cancelled") {
-      return t("chat.incrementalRequestPlaceholder");
-    }
-    if (status() === "paused") return t("chat.adjustmentPlaceholder");
-    return t("mission.teamGoalPlaceholder");
-  };
+  return (
+    <View class="flex-row items-center gap-3 px-4 border-b border-border bg-surface" style={{ height: 38, flexShrink: 0 }}>
+      <SwitchView identity={missionStatusLabel(m())} testID="mission-status-motion">
+      <StatusBadge
+        label={missionStatusLabel(m())}
+        tone={m().attention === "failure" || status() === "failed" ? "danger" : m().attention === "approval" ? "warning" : status() === "completed" ? "success" : status() === "running" ? "brand" : "neutral"}
+        dot={status() === "running"}
+      />
+      </SwitchView>
+      <StageStepper
+        steps={() =>
+          stagesView().map((st) => {
+            const base = stageKindLabel(st.kind);
+            const label =
+              st.kind === "implement" && totalTasks() > 0 && st.status !== "passed"
+                ? `${base} ${mergedCount()}/${totalTasks()}`
+                : base;
+            const stepStatus =
+              st.status === "passed"
+                ? "passed"
+                : st.status === "running" || st.status === "gating"
+                ? "current"
+                : st.status === "failed"
+                ? "failed"
+                : "pending";
+            return { id: st.id, label, status: stepStatus };
+          })
+        }
+      />
+      <View class="flex-1" />
+      <SwitchView identity={status() + ":" + mergedCount() + ":" + totalTasks()} testID="mission-stats-motion">
+      <Text class="text-[11px] text-muted-foreground whitespace-nowrap" style={{ flexShrink: 0 }}>
+        {status() === "completed" ? t("time.elapsedValue", { time: elapsedText() }) : elapsedText()}
+        {spentTokens() > 0 ? " · " + formatTokens(spentTokens()) : ""}
+        {spentCost() > 0 ? " · " + formatCostUsd(spentCost()) : ""}
+      </Text>
+      </SwitchView>
+    </View>
+  );
+}
 
-  const hasPendingApprovals = () => status() === "running" && missionApprovalItems(m()).length > 0;
-  const pendingCount = () => m().inbox.filter((i) => i.status === "open").length;
+export function MissionTimeline(props: MissionProps) {
+  const s = props.s;
+  const m = () => props.mission;
+  const status = () => m().status;
+  const expanded = signal<Record<string, boolean>>({});
+  const getExpanded = (key: string) => expanded()[key];
+  const setExpanded = (key: string, value: boolean) => expanded.update((map) => ({ ...map, [key]: value }));
 
-  const trackSegments = createEntryTracker(m().id, buildTeamSegments(m(), s.missionTrace(), s.missionAttemptTools()).map((segment) => segment.key), true);
-  const segmentEntries = computed(() => {
+  const segments = () => {
     const list = buildTeamSegments(m(), s.missionTrace(), s.missionAttemptTools());
+    return m().runId ? list.filter((segment) => segment.key !== "objective") : list;
+  };
+  const trackSegments = createEntryTracker(m().id, segments().map((segment) => segment.key), true);
+  const segmentEntries = computed(() => {
+    const list = segments();
     return { list, added: trackSegments(m().id, list.map((segment) => segment.key)) };
   });
   let outcomeMission = m().id;
@@ -166,191 +261,134 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
   };
 
   return (
-    <View class="flex-col flex-1 bg-background" style={{ minHeight: 0, minWidth: 0, position: "relative" }}>
-      {/* Top status strip — single compact row, never wrapping */}
-      <View class="flex-row items-center gap-3 px-4 border-b border-border bg-surface" style={{ height: 38, flexShrink: 0 }}>
-        <SwitchView identity={missionStatusLabel(m())} testID="mission-status-motion">
-        <StatusBadge
-          label={missionStatusLabel(m())}
-          tone={m().attention === "failure" || status() === "failed" ? "danger" : m().attention === "approval" ? "warning" : status() === "completed" ? "success" : status() === "running" ? "brand" : "neutral"}
-          dot={status() === "running"}
+    <View class="flex-col gap-5" style={{ minWidth: 0 }}>
+      <If when={!!m().forkVariant && !!m().parentId}>
+        <View class="flex-row items-center gap-2 flex-wrap">
+          <Chip label={t("lab.forkVariant", { variant: m().forkVariant || "" })} tone="accent" />
+          <Btn variant="pill" onPress={() => void s.adoptFork(m().id)} testID="mission-adopt-fork">
+            <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>{t("mission.adoptToParent")}</Text>
+          </Btn>
+        </View>
+      </If>
+
+      <Each of={segmentEntries().list} key={(seg) => seg.key}>
+        {(seg, index) => <EntryView enabled={segmentEntries().added.has(seg().key)} preset={CARD_IN} delay={index() * 30}><TeamSegmentView seg={seg()} m={m} s={s} getExpanded={getExpanded} setExpanded={setExpanded} /></EntryView>}
+      </Each>
+
+      {/* Status banners for cancelled / paused / failed */}
+      <If when={status() === "cancelled" || status() === "paused"}>
+        <EntryView enabled={newlyFinished()} preset={CARD_IN}>
+        <OutcomeCard
+          status={status() === "cancelled" ? "cancelled" : "paused"}
+          title={() => (status() === "cancelled" ? t("status.cancelled") : t("status.paused"))}
+          summary={outcomeSummary}
+          files={() => []}
         />
-        </SwitchView>
-        <StageStepper
-          steps={() =>
-            stagesView().map((st) => {
-              const base = stageKindLabel(st.kind);
-              const label =
-                st.kind === "implement" && totalTasks() > 0 && st.status !== "passed"
-                  ? `${base} ${mergedCount()}/${totalTasks()}`
-                  : base;
-              const stepStatus =
-                st.status === "passed"
-                  ? "passed"
-                  : st.status === "running" || st.status === "gating"
-                  ? "current"
-                  : st.status === "failed"
-                  ? "failed"
-                  : "pending";
-              return { id: st.id, label, status: stepStatus };
-            })
-          }
+        </EntryView>
+      </If>
+
+      <If when={status() === "failed"}>
+        <EntryView enabled={newlyFinished()} preset={CARD_IN}>
+        <OutcomeCard
+          status="failed"
+          title={() => t("status.taskNotCompleted")}
+          summary={outcomeSummary}
+          files={() => []}
         />
-        <View class="flex-1" />
-        <SwitchView identity={status() + ":" + mergedCount() + ":" + totalTasks()} testID="mission-stats-motion">
-        <Text class="text-[11px] text-muted-foreground whitespace-nowrap" style={{ flexShrink: 0 }}>
-          {status() === "completed" ? t("time.elapsedValue", { time: elapsedText() }) : elapsedText()}
-          {spentTokens() > 0 ? " · " + formatTokens(spentTokens()) : ""}
-          {spentCost() > 0 ? " · " + formatCostUsd(spentCost()) : ""}
-        </Text>
-        </SwitchView>
-      </View>
+        </EntryView>
+      </If>
 
-      {/* Scrollable conversation stream */}
-      <View class="flex-1 flex-col" style={{ minHeight: 0 }}>
-        <Scroll ref={scrollRef} onScrollDragStart={() => autoScroll.set(false)} testID="mission-conversation-scroll" class="flex-1" style={{ minHeight: 0 }}>
-          <View class="flex-col gap-5" style={{ width: "100%", maxWidth: 840, alignSelf: "center", paddingLeft: 20, paddingRight: 20, paddingTop: 20, paddingBottom: 24 }}>
-            <If when={!!m().forkVariant && !!m().parentId}>
-              <View class="flex-row items-center gap-2 flex-wrap">
-                <Chip label={t("lab.forkVariant", { variant: m().forkVariant || "" })} tone="accent" />
-                <Btn variant="pill" onPress={() => void s.adoptFork(m().id)} testID="mission-adopt-fork">
-                  <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>{t("mission.adoptToParent")}</Text>
-                </Btn>
-              </View>
-            </If>
-
-            <Each of={segmentEntries().list} key={(seg) => seg.key}>
-              {(seg, index) => <EntryView enabled={segmentEntries().added.has(seg().key)} preset={CARD_IN} delay={index() * 30}><TeamSegmentView seg={seg()} m={m} s={s} getExpanded={getExpanded} setExpanded={setExpanded} /></EntryView>}
-            </Each>
-
-            {/* Status banners for cancelled / paused / failed */}
-            <If when={status() === "cancelled" || status() === "paused"}>
-              <EntryView enabled={newlyFinished()} preset={CARD_IN}>
-              <OutcomeCard
-                status={status() === "cancelled" ? "cancelled" : "paused"}
-                title={() => (status() === "cancelled" ? t("status.cancelled") : t("status.paused"))}
-                summary={outcomeSummary}
-                files={() => []}
-              />
-              </EntryView>
-            </If>
-
-            <If when={status() === "failed"}>
-              <EntryView enabled={newlyFinished()} preset={CARD_IN}>
-              <OutcomeCard
-                status="failed"
-                title={() => t("status.taskNotCompleted")}
-                summary={outcomeSummary}
-                files={() => []}
-              />
-              </EntryView>
-            </If>
-
-            <If when={status() === "completed"}>
-              <EntryView enabled={newlyFinished()} preset={CARD_IN}>
-              <OutcomeCard
-                status="completed"
-                title={() => t("status.delivered")}
-                summary={outcomeSummary}
-                files={() => changedFilesOf(m().attempts, activeTasks(m()))}
-                onOpenFile={(path) => void s.openFileReview(path)}
-                extraAction={() => {}}
-                extraActionLabel={t("action.sendMoreRequests")}
-                testID="mission-outcome"
-              />
-              </EntryView>
-            </If>
-          </View>
-        </Scroll>
-      </View>
-
-      {/* Bottom zone: Composer always mounted, approval overlay covers it at bottom */}
-      <View class="relative" style={{ flexShrink: 0, overflow: "visible", zIndex: 20 }}>
-        <Composer
-          s={s}
-          draft={messageDraft}
-          inputRef={messageInputRef}
-          placeholder={composerPlaceholder()}
-          submitLabel={t("action.send")}
-          submitIcon="send"
-          busy={() => false}
-          onSend={sendMessage}
-          model={s.model}
-          onModelChange={s.setModel}
-          agent={s.agent}
-          onAgentChange={s.setAgent}
-          thinking={s.thinkingLevel}
-          onThinkingChange={s.setThinkingLevel}
-          policy={s.approvalPolicy}
-          onPolicyChange={(v) => void s.setApprovalPolicy(v)}
-          locked={() => false}
-          attachments={{
-            list: s.attachments,
-            remove: s.removeAttachment,
-            pickFiles: s.pickFiles,
-            pickImages: s.pickImages,
-            pasteClipboard: s.pasteClipboard,
-            handlePaste: s.handlePaste,
-          }}
-          idPrefix="mission-msg-"
+      <If when={status() === "completed"}>
+        <EntryView enabled={newlyFinished()} preset={CARD_IN}>
+        <OutcomeCard
+          status="completed"
+          title={() => t("status.delivered")}
+          summary={outcomeSummary}
+          files={() => changedFilesOf(m().attempts, activeTasks(m()))}
+          onOpenFile={(path) => void s.openFileReview(path)}
+          testID="mission-outcome"
         />
+        </EntryView>
+      </If>
+    </View>
+  );
+}
 
-        <If when={hasPendingApprovals() && approvalCollapsed()}>
-          <View class="absolute left-0 right-0 items-center" style={{ bottom: 16, pointerEvents: "box-none" }}>
-            <View style={{ pointerEvents: "auto" }}>
-              <Btn variant="primary" onPress={() => approvalCollapsed.set(false)} testID="mission-approval-reopen">
-                <Icon name="shield-check" size={13} />
-                <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>
-                  {t("common.expandItemsHint", { count: pendingCount(), label: m().attention === "failure" ? t("status.needsAttention") : t("status.awaitingConfirmationTitle") })}
-                </Text>
-              </Btn>
-            </View>
-          </View>
-        </If>
+export function MissionApprovalDock(props: MissionProps) {
+  const s = props.s;
+  const m = () => props.mission;
+  const status = () => m().status;
+  const approvalCollapsed = signal(false);
+  const hasPendingApprovals = () => status() === "running" && missionApprovalItems(m()).length > 0;
+  const pendingCount = () => m().inbox.filter((i) => i.status === "open").length;
 
-        <If when={hasPendingApprovals() && !approvalCollapsed()}>
-          <View
-            class="absolute left-0 right-0 bottom-0 items-center"
-            style={{
-              paddingLeft: 12,
-              paddingRight: 12,
-              paddingBottom: 8,
-              zIndex: 30,
-              pointerEvents: "auto",
-            }}
-          >
-            <EntryView preset={CARD_IN} style={{ width: "100%", maxWidth: 880, minWidth: 0 }}>
-              <ApprovalReviewPanel
-                s={s}
-                mission={m}
-                onClose={() => approvalCollapsed.set(true)}
-                onSetConfirmMode={(mode) => void s.setMissionConfirmMode(mode)}
-              />
-            </EntryView>
-          </View>
-        </If>
-      </View>
-
-      {/* Diagnostics / secondary actions drawer */}
-      <If when={drawerOpen()}>
-        <EntryView preset={PANEL_IN}
-          class="flex-col bg-surface border-l border-border"
-          style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: 360, zIndex: 30 }}
-        >
-          <View class="flex-row items-center justify-between px-4 py-3 border-b border-border" style={{ flexShrink: 0 }}>
-            <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>{t("common.detailsDiagnostics")}</Text>
-            <Btn variant="icon-sm" onPress={() => props.onCloseDiagnostics && props.onCloseDiagnostics()} accessibilityLabel={t("action.closeDetails")}>
-              <Icon name="x" size={14} />
+  return (
+    <View class="absolute left-0 right-0 top-0 bottom-0" style={{ pointerEvents: "box-none", zIndex: 30 }}>
+      <If when={hasPendingApprovals() && approvalCollapsed()}>
+        <View class="absolute left-0 right-0 items-center" style={{ bottom: 16, pointerEvents: "box-none" }}>
+          <View style={{ pointerEvents: "auto" }}>
+            <Btn variant="primary" onPress={() => approvalCollapsed.set(false)} testID="mission-approval-reopen">
+              <Icon name="shield-check" size={13} />
+              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>
+                {t("common.expandItemsHint", { count: pendingCount(), label: m().attention === "failure" ? t("status.needsAttention") : t("status.awaitingConfirmationTitle") })}
+              </Text>
             </Btn>
           </View>
-          <Scroll class="flex-1" style={{ minHeight: 0 }}>
-            <View class="flex-col gap-4 p-4">
-              <View class="flex-col gap-2">
-                <Text class="text-[11.5px] text-faint" style={{ fontWeight: 600 }}>{t("common.commonActions")}</Text>
-                <View class="flex-row flex-wrap gap-2">
-                  <Btn variant="pill" onPress={() => void s.refreshActiveMission()} testID="mission-refresh">
-                    <Text class="text-[11.5px] text-foreground">{t("action.refresh")}</Text>
-                  </Btn>
+        </View>
+      </If>
+
+      <If when={hasPendingApprovals() && !approvalCollapsed()}>
+        <View
+          class="absolute left-0 right-0 bottom-0 items-center"
+          style={{
+            paddingLeft: 12,
+            paddingRight: 12,
+            paddingBottom: 8,
+            zIndex: 30,
+            pointerEvents: "auto",
+          }}
+        >
+          <EntryView preset={CARD_IN} style={{ width: "100%", maxWidth: 880, minWidth: 0 }}>
+            <ApprovalReviewPanel
+              s={s}
+              mission={m}
+              onClose={() => approvalCollapsed.set(true)}
+              onSetConfirmMode={(mode) => void s.setMissionConfirmMode(mode)}
+            />
+          </EntryView>
+        </View>
+      </If>
+    </View>
+  );
+}
+
+export function MissionDiagnostics(props: MissionProps & { onCloseDiagnostics?: () => void; diagnosticsOpen?: boolean }) {
+  const s = props.s;
+  const m = () => props.mission;
+  const status = () => m().status;
+  const drawerOpen = () => props.diagnosticsOpen === true;
+  const diagnosticsTab = signal<"events" | "gates">("events");
+  return (
+    <If when={drawerOpen()}>
+      <EntryView preset={PANEL_IN}
+        class="flex-col bg-surface border-l border-border"
+        style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: 360, zIndex: 30 }}
+      >
+        <View class="flex-row items-center justify-between px-4 py-3 border-b border-border" style={{ flexShrink: 0 }}>
+          <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>{t("common.detailsDiagnostics")}</Text>
+          <Btn variant="icon-sm" onPress={() => props.onCloseDiagnostics?.()} accessibilityLabel={t("action.closeDetails")}>
+            <Icon name="x" size={14} />
+          </Btn>
+        </View>
+        <Scroll class="flex-1" style={{ minHeight: 0 }}>
+          <View class="flex-col gap-4 p-4">
+            <View class="flex-col gap-2">
+              <Text class="text-[11.5px] text-faint" style={{ fontWeight: 600 }}>{t("common.commonActions")}</Text>
+              <View class="flex-row flex-wrap gap-2">
+                <Btn variant="pill" onPress={() => void s.refreshActiveMission()} testID="mission-refresh">
+                  <Text class="text-[11.5px] text-foreground">{t("action.refresh")}</Text>
+                </Btn>
+                <If when={!m().runId}>
                   <Btn variant="pill" onPress={() => void s.forkMission()} testID="mission-fork">
                     <Text class="text-[11.5px] text-foreground">{t("mission.forkCompare")}</Text>
                   </Btn>
@@ -362,87 +400,87 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
                       <Text class="text-[11.5px] text-foreground">{t("action.archiveTask")}</Text>
                     </Btn>
                   </If>
-                </View>
+                </If>
               </View>
+            </View>
 
-              <View class="flex-col gap-2">
-                <Text class="text-[11.5px] text-faint" style={{ fontWeight: 600 }}>{t("mission.stagesRollbackTitle")}</Text>
-                <Each of={m().stages} key={(st) => st.id}>
-                  {(st) => (
-                    <View class="flex-row items-center gap-2 py-1">
-                      <Text class="text-[12px] text-foreground flex-1">{stageKindLabel(st().kind)}</Text>
-                      <Chip label={statusLabel(st().status)} />
-                      <If when={st().status === "passed"}>
-                        <Btn variant="pill" onPress={() => void s.rollbackMission(st().id)} testID={"mission-rollback-" + st().id} style={{ height: 26 }}>
-                          <Text class="text-[11px] text-muted-foreground">{t("action.rollbackToHere")}</Text>
-                        </Btn>
-                      </If>
+            <View class="flex-col gap-2">
+              <Text class="text-[11.5px] text-faint" style={{ fontWeight: 600 }}>{t("mission.stagesRollbackTitle")}</Text>
+              <Each of={m().stages} key={(st) => st.id}>
+                {(st) => (
+                  <View class="flex-row items-center gap-2 py-1">
+                    <Text class="text-[12px] text-foreground flex-1">{stageKindLabel(st().kind)}</Text>
+                    <Chip label={statusLabel(st().status)} />
+                    <If when={st().status === "passed" && (!m().runId || status() === "paused")}>
+                      <Btn variant="pill" onPress={() => void s.rollbackMission(st().id)} testID={"mission-rollback-" + st().id} style={{ height: 26 }}>
+                        <Text class="text-[11px] text-muted-foreground">{t("action.rollbackToHere")}</Text>
+                      </Btn>
+                    </If>
+                  </View>
+                )}
+              </Each>
+            </View>
+
+            <If when={(m().blackboard || []).length > 0}>
+              <View class="flex-col gap-1.5">
+                <Text class="text-[11.5px] text-faint" style={{ fontWeight: 600 }}>{t("mission.sharedConventions")}</Text>
+                <Each of={(m().blackboard || []).slice(-6)} key={(b) => b.id}>
+                  {(b) => (
+                    <View class="rounded-[8px] border border-border bg-surface-2 px-2.5 py-2">
+                      <Text class="font-mono text-[11px] text-accent">{b().key}</Text>
+                      <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>
+                        {blackboardSummary(b().value)}
+                      </Text>
                     </View>
                   )}
                 </Each>
               </View>
+            </If>
 
-              <If when={(m().blackboard || []).length > 0}>
-                <View class="flex-col gap-1.5">
-                  <Text class="text-[11.5px] text-faint" style={{ fontWeight: 600 }}>{t("mission.sharedConventions")}</Text>
-                  <Each of={(m().blackboard || []).slice(-6)} key={(b) => b.id}>
-                    {(b) => (
-                      <View class="rounded-[8px] border border-border bg-surface-2 px-2.5 py-2">
-                        <Text class="font-mono text-[11px] text-accent">{b().key}</Text>
-                        <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>
-                          {blackboardSummary(b().value)}
-                        </Text>
-                      </View>
-                    )}
-                  </Each>
-                </View>
-              </If>
-
-              <View class="flex-row items-center gap-2">
-                <Btn variant="pill" active={diagnosticsTab() === "events"} onPress={() => diagnosticsTab.set("events")}>
-                  <Text class="text-[11.5px] text-foreground">{t("chat.rawEvents", { count: s.missionEvents().length })}</Text>
-                </Btn>
-                <Btn variant="pill" active={diagnosticsTab() === "gates"} onPress={() => diagnosticsTab.set("gates")}>
-                  <Text class="text-[11.5px] text-foreground">{t("verify.gateHistory")}</Text>
-                </Btn>
-              </View>
-
-              <SwitchView identity={diagnosticsTab()} class="flex-col" testID="mission-diagnostics-content">
-              <If when={diagnosticsTab() === "events"}>
-                <View class="flex-col gap-1.5">
-                  <Each of={s.missionEvents().slice(-50)} key={(e) => String(e.seq)}>
-                    {(e) => (
-                      <View class="border-b border-border pb-1.5">
-                        <Text class="font-mono text-[10.5px] text-foreground">#{e().seq} {e().type}</Text>
-                        <Text class="text-[10px] text-faint">{e().actor} · {relativeTime(e().ts)}</Text>
-                      </View>
-                    )}
-                  </Each>
-                </View>
-              </If>
-              <If when={diagnosticsTab() === "gates"}>
-                <View class="flex-col gap-1.5">
-                  <Each of={m().gates} key={(g) => g.id}>
-                    {(g) => (
-                      <View class="flex-row items-center gap-2 py-1">
-                        <Text class="text-[11.5px] text-foreground flex-1">{gateNameLabel(g().name)}</Text>
-                        <Chip label={statusLabel(g().status)} />
-                      </View>
-                    )}
-                  </Each>
-                </View>
-              </If>
-
-              </SwitchView>
-
-              <Text class="text-[10.5px] text-faint" style={{ lineHeight: 16 }}>
-                {t("mission.taskMetaSummary", { id: m().id, version: m().planVersion || 0, pipeline: pipelineLabel(m().pipeline), mode: confirmModeLabel(confirmModeOf(m(), s.missionConfirmMode())) })}
-              </Text>
+            <View class="flex-row items-center gap-2">
+              <Btn variant="pill" active={diagnosticsTab() === "events"} onPress={() => diagnosticsTab.set("events")}>
+                <Text class="text-[11.5px] text-foreground">{t("chat.rawEvents", { count: s.missionEvents().length })}</Text>
+              </Btn>
+              <Btn variant="pill" active={diagnosticsTab() === "gates"} onPress={() => diagnosticsTab.set("gates")}>
+                <Text class="text-[11.5px] text-foreground">{t("verify.gateHistory")}</Text>
+              </Btn>
             </View>
-          </Scroll>
-        </EntryView>
-      </If>
-    </View>
+
+            <SwitchView identity={diagnosticsTab()} class="flex-col" testID="mission-diagnostics-content">
+            <If when={diagnosticsTab() === "events"}>
+              <View class="flex-col gap-1.5">
+                <Each of={s.missionEvents().slice(-50)} key={(e) => String(e.seq)}>
+                  {(e) => (
+                    <View class="border-b border-border pb-1.5">
+                      <Text class="font-mono text-[10.5px] text-foreground">#{e().seq} {e().type}</Text>
+                      <Text class="text-[10px] text-faint">{e().actor} · {relativeTime(e().ts)}</Text>
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
+            <If when={diagnosticsTab() === "gates"}>
+              <View class="flex-col gap-1.5">
+                <Each of={m().gates} key={(g) => g.id}>
+                  {(g) => (
+                    <View class="flex-row items-center gap-2 py-1">
+                      <Text class="text-[11.5px] text-foreground flex-1">{gateNameLabel(g().name)}</Text>
+                      <Chip label={statusLabel(g().status)} />
+                    </View>
+                  )}
+                </Each>
+              </View>
+            </If>
+
+            </SwitchView>
+
+            <Text class="text-[10.5px] text-faint" style={{ lineHeight: 16 }}>
+              {t("mission.taskMetaSummary", { id: m().id, version: m().planVersion || 0, pipeline: pipelineLabel(m().pipeline), mode: confirmModeLabel(confirmModeOf(m(), s.missionConfirmMode())) })}
+            </Text>
+          </View>
+        </Scroll>
+      </EntryView>
+    </If>
   );
 }
 

@@ -27,9 +27,13 @@ function App() {
     return JSON.stringify([project.id, project.root, overview?.activeProvider ?? "builtin", overview?.revision ?? 0]);
   });
   const pages: Record<NavPage, Page> = {
-    chat: { render: () => <ChatPanel state={state} /> },
+    chat: { render: () => (
+      <View class="flex-1 flex-col" style={{ minHeight: 0, minWidth: 0 }}>
+        <If when={state.standaloneMission()}><MissionView state={state} /></If>
+        <If when={!state.standaloneMission()}><ChatPanel state={state} /></If>
+      </View>
+    ) },
     runs: { render: () => <RunsView state={state} /> },
-    team: { render: () => <MissionView state={state} /> },
     verify: { render: () => <VerifyView state={state} /> },
     git: { render: () => <GitView state={state} />, load: state.loadGitStatus, reloadOn: state.project },
     graph: {

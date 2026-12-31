@@ -414,10 +414,17 @@ impl ToolGateway {
                 Err(err) => return Ok(ToolExecuteResult::failure("STORE_ERROR", err.to_string())),
             }
         }
-        Ok(ToolExecuteResult::text(
-            json!({"accepted": true, "approved": true, "revision": revision}).to_string(),
-            json!({"accepted": true, "approved": true, "revision": revision}),
-        ))
+        let mut response = json!({"accepted": true, "approved": true, "revision": revision});
+        if let (Some(gate), Some(rev)) = (&self.plan_gate, revision) {
+            if let Some(outcome) = gate
+                .after_approval(&plan, rev)
+                .await
+                .map_err(|reason| ToolFailure::new("DELEGATION_FAILED", reason))?
+            {
+                response["delegation"] = outcome;
+            }
+        }
+        Ok(ToolExecuteResult::text(response.to_string(), response))
     }
 
     pub(crate) fn submit_result(&self, args: Value) -> ToolExecuteResult {

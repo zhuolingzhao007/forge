@@ -1,7 +1,9 @@
 // Generated from forge-protocol. Regenerate with FORGE_UPDATE_BINDINGS=1 cargo test -p forge-protocol desktop_bindings
 export type ModelRef = { provider: string, id: string, };
 export type RunAttachment = { name: string, kind: "file" | "image", mimeType: string, size: number, dataBase64: string, };
-export type RunRequest = { projectId?: string, workspace: string, prompt: string, model?: ModelRef | null, threadId?: string, approvalPolicy?: string, thinkingLevel?: string, agent?: string, skills?: Array<string>, contextPrefix?: string, attachments?: Array<RunAttachment>, };
+export type ExecutionMode = "auto" | "single" | "team";
+export type PlanSource = { runId: string, revision: number, };
+export type RunRequest = { projectId?: string, workspace: string, prompt: string, model?: ModelRef | null, threadId?: string, approvalPolicy?: string, thinkingLevel?: string, agent?: string, skills?: Array<string>, contextPrefix?: string, attachments?: Array<RunAttachment>, executionMode?: ExecutionMode, pipeline?: string, confirmMode?: string, planSource?: PlanSource, };
 export type RunResponse = { runId: string, threadId: string, sessionId: string, };
 export type RunIdRequest = { run_id: string, };
 export type ApproveRequest = { id: string, allow: boolean, remember?: boolean, };

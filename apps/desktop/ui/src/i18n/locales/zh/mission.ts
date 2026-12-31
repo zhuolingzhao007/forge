@@ -33,7 +33,7 @@ export const missionZh = {
   "mission.delivery": "交付",
   "mission.dependsOnLabel": "需在 {deps} 完成后执行",
   "mission.draftStatusDesc": "草稿：确认目标后即可启动，规划成员会拆分任务",
-  "mission.emptyRecordsHint": "回到对话页或团队任务页创建第一个任务，记录会出现在这里。",
+  "mission.emptyRecordsHint": "在对话页创建任务后，可在这里查看执行记录。",
   "mission.engineeringContext": "工程上下文",
   "mission.executionPlan": "执行计划",
   "mission.executionStage": "执行阶段",

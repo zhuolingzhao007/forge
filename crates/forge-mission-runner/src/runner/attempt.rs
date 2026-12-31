@@ -9,11 +9,11 @@ use forge_mission::service::MissionService;
 use forge_mission::state::{MissionState, STATUS_RUNNING};
 use forge_tools::{ToolGateway, WriteGuard};
 
-use super::warm::{park_warm_session, pop_warm_session};
 use super::Execution;
+use super::warm::{park_warm_session, pop_warm_session};
 use crate::context::{build_worker_system_prompt, mission_context, task_context_items};
 use crate::isolation::TaskWorkspace;
-use crate::runtime::{record_usage_span, run_prompt_turn_with_failover, LoopControl, SessionSpec};
+use crate::runtime::{LoopControl, SessionSpec, record_usage_span, run_prompt_turn_with_failover};
 use crate::verification;
 use crate::{event_field, summarize_tool_detail};
 
@@ -265,7 +265,7 @@ impl Execution {
             let verify_lvl = verification::clamp_level(task.card.verify_level);
             let prior_failures =
                 verification::prior_failure_prompt(&state, &task.id, &attempt_id);
-            let convo = recent_messages(&state);
+            let convo = crate::context::recent_messages(&state);
             let convo_block = if convo.is_empty() {
                 String::new()
             } else {
@@ -359,7 +359,7 @@ impl Execution {
                 &profile.fallback_models,
                 &invocation_id,
                 &user_prompt,
-                Vec::new(),
+                self.hooks.prompt_images(&forge, &state)?,
                 Duration::from_secs(300),
                 keep_open_for_verify,
                 |method, params, _state| {
@@ -854,18 +854,6 @@ fn writes_to_the_same_path_have_one_merge_entry() {
         record_changed_path(&mut changed, raw);
     }
     assert_eq!(changed, ["src/a", "src/b", "src/../a"]);
-}
-
-pub(super) fn recent_messages(state: &MissionState) -> String {
-    if state.messages.is_empty() {
-        return String::new();
-    }
-    let start = state.messages.len().saturating_sub(6);
-    state.messages[start..]
-        .iter()
-        .map(|m| format!("- {}", m.text))
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 pub(super) fn upstream_handoffs(state: &MissionState, depends_on: &[String]) -> String {

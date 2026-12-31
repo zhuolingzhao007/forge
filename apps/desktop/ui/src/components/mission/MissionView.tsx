@@ -14,7 +14,6 @@ import type { AppState } from "../../store";
 import type { MissionDetail } from "../../types";
 import { pipelineLabel } from "../../ui/format";
 import { MissionDetailView } from "./MissionDetailView";
-import { MissionHome } from "./MissionHome";
 import { SwitchView } from "../../ui/MotionView";
 import { NAV_IN } from "../../ui/motion";
 import { t } from "../../i18n";
@@ -35,10 +34,10 @@ export function MissionView(props: { state: AppState }) {
             <BreadcrumbList class="flex-row items-center gap-1.5 flex-1 min-w-0">
               <BreadcrumbItem>
                 <BreadcrumbLink
-                  label={t("mission.allTeams")}
+                  label={t("mission.runHistoryTitle")}
                   onPress={() => {
                     diagOpen.set(false);
-                    s.newMission();
+                    s.selectNav("runs");
                   }}
                   testID="mission-back"
                   class="text-[12px] text-muted-foreground hover:text-foreground"
@@ -53,50 +52,7 @@ export function MissionView(props: { state: AppState }) {
           <Badge variant="outline" label={pipelineLabel((detail() as MissionDetail).pipeline)} class="rounded-[5px]" />
           <View class="flex-1" />
 
-          <If when={detail()!.status === "running"}>
-            <Button
-              variant="outline"
-              size="sm"
-              onPress={() => void s.pauseMission()}
-              testID="mission-pause"
-              class="rounded-[7px]"
-            >
-              <Text class="text-[12px] text-foreground">{t("action.pause")}</Text>
-            </Button>
-          </If>
-          <If when={detail()!.status === "paused" || detail()!.status === "cancelled"}>
-            <Button
-              variant="default"
-              size="sm"
-              onPress={() => void s.resumeMission()}
-              testID="mission-resume"
-              class="rounded-[7px]"
-            >
-              <Text class="text-[12px] text-primary-foreground">{t("action.continue")}</Text>
-            </Button>
-          </If>
-          <If when={detail()!.status === "draft"}>
-            <Button
-              variant="default"
-              size="sm"
-              onPress={() => void s.startMission()}
-              testID="mission-start"
-              class="rounded-[7px]"
-            >
-              <Text class="text-[12px] text-primary-foreground">{t("action.startExecution")}</Text>
-            </Button>
-          </If>
-          <If when={detail()!.status === "running" || detail()!.status === "paused"}>
-            <Button
-              variant="ghost"
-              size="sm"
-              onPress={() => void s.cancelMission()}
-              testID="mission-cancel"
-              class="rounded-[7px] text-danger hover:bg-danger-weak"
-            >
-              <Text class="text-[12px] text-danger">{t("action.stop")}</Text>
-            </Button>
-          </If>
+          <MissionControls s={s} mission={detail()!} />
           <Button
             variant="ghost"
             size="sm"
@@ -124,7 +80,7 @@ export function MissionView(props: { state: AppState }) {
         </If>
       </View>
 
-      <SwitchView identity={detail()?.id || (s.selectedMissionId() ? "loading" : "home")} preset={NAV_IN} class="flex-1 flex-col" style={{ minHeight: 0 }} testID="mission-page-motion">
+      <SwitchView identity={detail()?.id || "loading"} preset={NAV_IN} class="flex-1 flex-col" style={{ minHeight: 0 }} testID="mission-page-motion">
       <If when={detail() !== null}>
         <MissionDetailView
           s={s}
@@ -136,11 +92,59 @@ export function MissionView(props: { state: AppState }) {
       <If when={detail() === null && s.selectedMissionId() !== null}>
         <Text class="text-[12px] text-muted-foreground p-3">{t("mission.loadingTeamTask")}</Text>
       </If>
-      <If when={s.selectedMissionId() === null}>
-        <MissionHome s={s} />
-      </If>
       </SwitchView>
     </View>
   );
 }
 
+export function MissionControls(props: { s: Pick<AppState, "pauseMission" | "resumeMission" | "startMission" | "cancelMission">; mission: MissionDetail }) {
+  const s = props.s;
+  return (
+    <View class="flex-row items-center gap-2">
+      <If when={props.mission.status === "running"}>
+        <Button
+          variant="outline"
+          size="sm"
+          onPress={() => void s.pauseMission()}
+          testID="mission-pause"
+          class="rounded-[7px]"
+        >
+          <Text class="text-[12px] text-foreground">{t("action.pause")}</Text>
+        </Button>
+      </If>
+      <If when={props.mission.status === "paused" || (!props.mission.runId && props.mission.status === "cancelled")}>
+        <Button
+          variant="default"
+          size="sm"
+          onPress={() => void s.resumeMission()}
+          testID="mission-resume"
+          class="rounded-[7px]"
+        >
+          <Text class="text-[12px] text-primary-foreground">{t("action.continue")}</Text>
+        </Button>
+      </If>
+      <If when={props.mission.status === "draft"}>
+        <Button
+          variant="default"
+          size="sm"
+          onPress={() => void s.startMission()}
+          testID="mission-start"
+          class="rounded-[7px]"
+        >
+          <Text class="text-[12px] text-primary-foreground">{t("action.startExecution")}</Text>
+        </Button>
+      </If>
+      <If when={props.mission.status === "running" || props.mission.status === "paused"}>
+        <Button
+          variant="ghost"
+          size="sm"
+          onPress={() => void s.cancelMission()}
+          testID="mission-cancel"
+          class="rounded-[7px] text-danger hover:bg-danger-weak"
+        >
+          <Text class="text-[12px] text-danger">{t("action.stop")}</Text>
+        </Button>
+      </If>
+    </View>
+  );
+}

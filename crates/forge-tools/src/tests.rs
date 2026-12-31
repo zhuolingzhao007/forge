@@ -930,3 +930,68 @@ fn workspace_files_skips_build_dirs_and_returns_sorted_relative_paths() {
     assert_eq!(workspace_files(&root, 1), vec!["README.md"]);
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[tokio::test]
+async fn approved_delegation_reports_the_committed_revision_and_fences_late_tools() {
+    use std::sync::atomic::AtomicBool;
+
+    struct Delegate {
+        storage: Arc<Storage>,
+        dispatched: AtomicBool,
+    }
+
+    #[async_trait]
+    impl PlanApprovalGate for Delegate {
+        async fn review(&self, _: &Value, _: Option<&str>) -> PlanDecision {
+            PlanDecision {
+                approved: true,
+                feedback: String::new(),
+            }
+        }
+
+        async fn after_approval(
+            &self,
+            plan: &forge_domain::planning::ProposedPlan,
+            revision: i64,
+        ) -> Result<Option<Value>, String> {
+            let (saved, raw) = self
+                .storage
+                .latest_plan_revision("parent")
+                .unwrap()
+                .unwrap();
+            assert_eq!(saved, revision);
+            assert_eq!(serde_json::from_str::<Value>(&raw).unwrap(), json!(plan));
+            assert!(!self.dispatched.swap(true, Ordering::SeqCst));
+            Ok(Some(json!({"status":"completed", "missionId":"child"})))
+        }
+
+        fn tools_closed(&self) -> bool {
+            self.dispatched.load(Ordering::SeqCst)
+        }
+    }
+
+    let root = temp_root("delegation");
+    let storage = Arc::new(Storage::open_in_memory().unwrap());
+    let gateway = ToolGateway::new(&root, WritePolicy::Allow)
+        .unwrap()
+        .with_storage(storage.clone(), Some(forge_domain::RunId::from("parent")))
+        .with_plan_gate(Arc::new(Delegate {
+            storage,
+            dispatched: AtomicBool::new(false),
+        }));
+    let plan = json!({"objective":"Build", "acceptanceCriteria":[],
+        "tasks":[{"localId":"A", "objective":"Build A", "writeScope":["a.rs"]}]});
+    let done = gateway.execute(params("submit_plan", plan.clone())).await;
+    assert_eq!(done.metadata["delegation"]["missionId"], "child");
+    let duplicate = gateway.execute(params("submit_plan", plan)).await;
+    assert_eq!(duplicate.error.unwrap().code, "TURN_DELEGATED");
+    let late = gateway
+        .execute(params(
+            "write_file",
+            json!({"path":"a.rs", "content":"repeat"}),
+        ))
+        .await;
+    assert_eq!(late.error.unwrap().code, "TURN_DELEGATED");
+    assert!(!root.join("a.rs").exists());
+    let _ = std::fs::remove_dir_all(root);
+}

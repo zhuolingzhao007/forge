@@ -7,6 +7,9 @@ import { statusLabel, statusTone, strategyLabel } from "../../ui/format";
 import { NoticeBar, PageContent, PageHeader, PageView } from "../../ui/page";
 import { Btn, Chip, IconBtn } from "../../ui/primitives";
 import { Composer } from "../Composer";
+import { MissionApprovalDock, MissionDiagnostics } from "../mission/MissionDetailView";
+import { MissionControls } from "../mission/MissionView";
+import { ExecutionChoice } from "./ExecutionChoice";
 import { ProjectCard } from "../project/ProjectCard";
 import { ChatTurn } from "./ChatTurn";
 import { PendingInteractionDock } from "./PendingInteractionDock";
@@ -26,6 +29,8 @@ const SUGGESTION_ROWS = [SUGGESTION_CARDS.slice(0, 2), SUGGESTION_CARDS.slice(2,
 export function ChatPanel(props: { state: AppState }) {
   const s = props.state;
   const inputRef = signal<InputRef>();
+  const diagnostics = signal<string | null>(null);
+  const working = () => s.busy() || !!s.activeDelegation();
   const scrollRef = signal<ScrollRef>();
   const autoScroll = signal(true);
   const viewKey = () => (s.settings().projectId || "") + ":" + (s.threadId() || s.selectedRun() || "draft");
@@ -53,6 +58,10 @@ export function ChatPanel(props: { state: AppState }) {
       shouldAutoScroll = true;
     }
     s.followUps().length;
+    if (s.activeDelegation()) {
+      s.missionDetail()?.lastSeq;
+      s.missionTrace().length;
+    }
     const expanded = s.expandedTools();
     if (expanded !== lastExpanded) {
       // Reveal newly expanded detail in the latest turn; leave history browsing alone.
@@ -114,7 +123,8 @@ export function ChatPanel(props: { state: AppState }) {
     }
     if (command === "/stop") {
       s.draft.set("");
-      void s.cancel();
+      if (s.busy()) void s.cancel();
+      else if (s.activeDelegation()) void s.cancelMission();
       return;
     }
     const { ids: skillIds, rest } = parseLeadingSkills(command);
@@ -163,6 +173,7 @@ export function ChatPanel(props: { state: AppState }) {
   };
 
   const headerStatus = () => {
+    if (s.activeDelegation()) return s.activeDelegation()!.status;
     if (s.live() && s.live()!.pendingApproval) return "waiting_approval";
     if (s.busy()) return "executing";
     if (s.selectedRun()) return s.runMeta()?.status || "completed";
@@ -188,7 +199,9 @@ export function ChatPanel(props: { state: AppState }) {
   };
   const INTERRUPTED = ["executing", "verifying", "recovering", "paused", "created"];
   const interrupted = () => {
-    if (s.busy()) return null;
+    if (working()) return null;
+    // The child may have finished independently after a host restart.
+    if (s.runMeta()?.missionId && s.missionDetail()?.id === s.runMeta()?.missionId) return null;
     const meta = s.runMeta();
     if (!meta || !meta.id || !INTERRUPTED.includes(meta.status)) return null;
     return meta;
@@ -203,7 +216,7 @@ export function ChatPanel(props: { state: AppState }) {
         <If when={contextLabel() !== ""}>
           <Btn
             variant="pill"
-            disabled={s.busy()}
+            disabled={working()}
             onPress={() => void s.compactContext()}
             accessibilityLabel={t("chat.contextUsageCompactHint")}
             testID="context-compact"
@@ -212,7 +225,12 @@ export function ChatPanel(props: { state: AppState }) {
             <Text class={"text-[11px] " + contextTone()} style={{ fontWeight: 550 }}>{contextLabel()}</Text>
           </Btn>
         </If>
-        <Chip label={strategy()} tone="accent" />
+        <If when={!!s.missionDetail()?.runId}>
+          <MissionControls s={s} mission={s.missionDetail()!} />
+          <IconBtn name="sliders-horizontal" label={t("common.detailsDiagnostics")} size={14}
+            testID="mission-diagnostics" onPress={() => diagnostics.set(s.selectedMissionId())} />
+        </If>
+        <Chip label={s.activeDelegation() ? t("common.team") : strategy()} tone="accent" />
         <Chip label={headerStatusLabel()} tone={statusTone(headerStatus())} />
         <If when={!!(s.threadId() || s.selectedRun())}>
           <IconBtn
@@ -337,18 +355,25 @@ export function ChatPanel(props: { state: AppState }) {
       </Scroll>
 
       <View class="relative" style={{ flexShrink: 0, overflow: "visible", zIndex: 15 }}>
+        <If when={!working()}><ExecutionChoice s={s} /></If>
         <Composer
           s={s}
           draft={s.draft}
           inputRef={inputRef}
-          placeholder={s.busy()
-            ? t("chat.followUpPlaceholder")
-            : t("composer.taskPlaceholder")}
-          busy={s.busy}
+          placeholder={working() ? t("chat.followUpPlaceholder") : s.executionMode() === "team"
+            ? t("composer.teamGoalPlaceholder") : t("composer.taskPlaceholder")}
+          busy={working}
           canStop={true}
           onSend={() => doSend()}
           onQueue={() => queueDraft()}
-          onStop={() => void s.cancel()}
+          onStop={() => s.busy() ? void s.cancel() : void s.cancelMission()}
+          extraFooterActions={() => (
+            <If when={!!s.activeDelegation() && !!s.draft().trim() && !s.attachments().length}>
+              <Btn variant="pill" onPress={() => void s.steerDelegation()} testID="steer-team">
+                <Text class="text-[12px] text-foreground">{t("chat.steerTeam")}</Text>
+              </Btn>
+            </If>
+          )}
           model={s.model}
           onModelChange={s.setModel}
           agent={s.agent}
@@ -368,7 +393,13 @@ export function ChatPanel(props: { state: AppState }) {
           }}
         />
         <PendingInteractionDock s={s} />
+        <If when={!!s.activeDelegation()}>
+          <MissionApprovalDock s={s} mission={s.activeDelegation()!} />
+        </If>
       </View>
+      <If when={!!s.missionDetail()?.runId && diagnostics() === s.selectedMissionId()}>
+        <MissionDiagnostics s={s} mission={s.missionDetail()!} diagnosticsOpen={true} onCloseDiagnostics={() => diagnostics.set(null)} />
+      </If>
     </PageView>
   );
 }

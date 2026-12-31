@@ -141,7 +141,20 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
     if !current.iter().map(|(run, _)| run.id.as_str()).eq(ids.iter().map(String::as_str)) {
         return Err("任务已更新，请刷新后重新删除".into());
     }
+    let delegated = forge
+        .storage
+        .thread_missions(task_id)
+        .map_err(|e| e.to_string())?;
+    let service = mission::service::MissionService::new(&forge);
+    for id in &delegated {
+        delegation::stop(&service, id)?;
+        wait_for_workers(id)?;
+    }
     let deleted = forge.storage.delete_runs(&ids).map_err(|e| e.to_string())?;
+    for id in &delegated {
+        service.invalidate_cache(id);
+        remove_mission_sessions(data_dir, id);
+    }
     if let Ok(mut map) = live_map().lock() {
         for id in &ids {
             map.remove(id);
@@ -187,6 +200,14 @@ pub(crate) fn delete_mission_route(data_dir: &Path, params: &Value) -> Result<St
         .ok_or_else(|| "id is required".to_string())?;
     let forge = forge_for(data_dir)?;
     let svc = mission::service::MissionService::new(&forge);
+    if !forge
+        .storage
+        .mission_threads(&[id])
+        .map_err(|e| e.to_string())?
+        .is_empty()
+    {
+        return Err("manage this execution through its conversation".into());
+    }
     // Mark cancelled first so in-flight workers/planners/reviewers abort on their next tick.
     if let Ok(st) = svc.load_state(id) {
         if !matches!(st.status.as_str(), "completed" | "failed" | "cancelled") {
@@ -200,14 +221,7 @@ pub(crate) fn delete_mission_route(data_dir: &Path, params: &Value) -> Result<St
             );
         }
     }
-    mission::approval::release_for_mission(id);
-    if mission::runner::active_worker_count(id) > 0 {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while std::time::Instant::now() < deadline && mission::runner::active_worker_count(id) > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-    }
-    mission::approval::release_for_mission(id);
+    wait_for_workers(id)?;
     let deleted = forge
         .storage
         .mission_delete(id)
@@ -215,6 +229,25 @@ pub(crate) fn delete_mission_route(data_dir: &Path, params: &Value) -> Result<St
     if !deleted {
         return Err("团队任务不存在或已删除".into());
     }
+    svc.invalidate_cache(id);
+    remove_mission_sessions(data_dir, id);
+    Ok(json!({ "ok": true, "deleted": deleted }).to_string())
+}
+
+fn wait_for_workers(id: &str) -> Result<(), String> {
+    mission::approval::release_for_mission(id);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while mission::runner::active_worker_count(id) > 0 {
+        if std::time::Instant::now() >= deadline {
+            return Err("workers are still stopping; retry deletion".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    mission::approval::release_for_mission(id);
+    Ok(())
+}
+
+fn remove_mission_sessions(data_dir: &Path, id: &str) {
     let session_prefix = format!("mission-{id}-");
     let sessions_dir = data_dir.join("sessions");
     if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
@@ -225,7 +258,6 @@ pub(crate) fn delete_mission_route(data_dir: &Path, params: &Value) -> Result<St
             }
         }
     }
-    Ok(json!({ "ok": true, "deleted": deleted }).to_string())
 }
 
 /// Resolves the project root and checkpoint directory for a finished run.
@@ -367,7 +399,7 @@ pub(crate) fn undo_run_route(data_dir: &Path, params: &Value) -> Result<String, 
 mod tests;
 
 /// Unified task view across ordinary chat runs and Mission team tasks.
-/// Chat runs are grouped by conversation thread; missions are one task each.
+/// Group linked work under the owning thread. Keep standalone history addressable.
 pub(crate) fn unified_tasks_json(
     forge: &std::sync::Arc<Forge>,
     project_id: Option<&str>,
@@ -412,6 +444,23 @@ pub(crate) fn unified_tasks_json(
     let missions = crate::mission::api::list_json(forge, project_id, 200)?;
     if let Some(arr) = missions.as_array() {
         for m in arr {
+            if let Some(thread) = m["threadId"].as_str() {
+                if let Some(parent) = out.iter_mut().find(|row| {
+                    row["id"] == thread
+                        && row["projectId"] == m["projectId"]
+                        && row["latestRunId"] == m["runId"]
+                }) {
+                    parent["missionId"] = m["id"].clone();
+                    if !mission::state::is_terminal(m["status"].as_str().unwrap_or_default()) {
+                        parent["status"] = m["status"].clone();
+                        parent["attention"] = m["attention"].clone();
+                    }
+                    if m["updatedAt"].as_i64() > parent["updatedAt"].as_i64() {
+                        parent["updatedAt"] = m["updatedAt"].clone();
+                    }
+                }
+                continue;
+            }
             out.push(json!({
                 "id": m.get("id").cloned().unwrap_or(Value::Null),
                 "kind": "mission",

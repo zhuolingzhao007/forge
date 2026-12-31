@@ -75,7 +75,7 @@ export const actionZh = {
   "action.create": "创建",
   "action.createCandidateFromSnapshot": "从最新快照建候选",
   "action.createProposal": "生成待审提案",
-  "action.createTeamTask": "创建团队任务",
+  "action.createTeamTask": "按此计划协作",
   "action.curateMemory": "整理记忆",
   "action.customizeOverride": "自定义覆盖",
   "action.delete": "删除",

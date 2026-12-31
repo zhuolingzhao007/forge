@@ -1,5 +1,5 @@
 use forge_domain::*;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use thiserror::Error;
@@ -29,6 +29,7 @@ mod projects;
 pub use mission_learning_store::{CalibrationRow, PlaybookRecord, TriggerRecord};
 mod resume;
 pub use resume::{RunPauseOutcome, RunPauseResult};
+mod run_missions;
 mod runs_store;
 mod teams;
 pub use mission_store::*;
@@ -184,6 +185,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0036_project_workspaces",
         include_str!("../../../migrations/0036_project_workspaces.sql"),
+    ),
+    (
+        "0037_run_missions",
+        include_str!("../../../migrations/0037_run_missions.sql"),
     ),
 ];
 

@@ -1,15 +1,20 @@
 import { api } from "../api";
 import { t } from "../i18n";
 import { attachmentMetaOf, attachmentPayloadOf } from "../lib/attachments";
-import { emptyTurn, liveBlocks, turnFromDetail } from "../lib/turns";
-import type { ChatAttachment, ChatTurn, LiveRun, Project, QueuedFollowUp, RunDetail, TaskRow } from "../types";
+import { emptyTurn, turnFromDetail, unsavedTurn } from "../lib/turns";
+import type { ChatAttachment, ChatTurn, LiveRun, Project, QueuedFollowUp, RunDetail } from "../types";
 import { approvalPolicyLabel } from "../ui/format";
 import type { StoreCore } from "./core";
 import type { ProjectSelection } from "./settings";
+import type { PlanSource } from "../api/generated";
+import { createTaskDeletion } from "./taskDeletion";
 import { verifyRun } from "./verification";
 
 type ChatDeps = ProjectSelection & {
   clearAttachments: () => void;
+  resetMission: () => void;
+  forgetDelegations: (thread: string) => void;
+  openDelegation: (id: string, runId: string) => Promise<void>;
 };
 
 type ThreadConfig = {
@@ -26,24 +31,12 @@ function isTerminal(status: string) {
   return status === "completed" || status === "failed" || status === "cancelled";
 }
 
-function unsavedTurn(turn: ChatTurn, run: LiveRun): ChatTurn {
-  return {
-    ...turn,
-    live: false,
-    running: false,
-    status: t("status.saveFailedRecovery"),
-    error: run.error || t("error.saveResultFailed"),
-    text: run.text || "",
-    blocks: liveBlocks(run),
-  };
-}
-
 /** Single-run chat lifecycle: sending, finishing, cancelling, loading history, parallel tasks. */
 export function createChat(core: StoreCore, deps: ChatDeps) {
   const {
     runs, projects, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, followUps, live,
     activeRuns, liveRuns, attachments, nav, setNotice, taskAlerts, modelSpec,
-    pendingDelete, deleteBusy, deleteError, approvalPolicy,
+    approvalPolicy, executionMode, teamPipeline, missionConfirmMode,
     model, thinkingLevel, agent, settings, files, toolCalls, runMeta,
   } = core;
 
@@ -86,6 +79,9 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   };
 
   const resetChat = () => {
+    deps.resetMission();
+    executionMode.set("auto");
+    teamPipeline.set("quick");
     stashFollowUps();
     viewSeq += 1;
     selectedRun.set(null);
@@ -164,6 +160,9 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       syncFailures.delete(rid);
       removeActiveRun(rid);
       const isCurrent = view === viewSeq && currentRun() === rid && busy();
+      if (isCurrent && detail.run?.missionId && core.selectedMissionId() !== detail.run.missionId) {
+        void deps.openDelegation(detail.run.missionId, rid);
+      }
       if (!isCurrent) {
         await deps.refreshRunLists();
         const thread = detail.threadId || threadOfRun(rid);
@@ -233,7 +232,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         const changed = (detail.files || []).length > 0;
         const alreadyVerified = (detail.verification || []).length > 0;
         const workspace = detail.run?.projectId ? projects().find((p) => p.id === detail.run?.projectId) : project();
-        if (changed && !alreadyVerified && workspace) void autoVerifyRun(rid, workspace, activeTurnId);
+        if (changed && !detail.run?.missionId && !alreadyVerified && workspace) void autoVerifyRun(rid, workspace, activeTurnId);
       } else {
         dispatchBackgroundFollowUps(rid, finishedThread);
       }
@@ -277,6 +276,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         workspace: cfg.workspace,
         projectId: cfg.projectId,
         prompt: item.text,
+        executionMode: item.executionMode,
         model: cfg.model,
         threadId: thread,
         approvalPolicy: cfg.approvalPolicy,
@@ -324,6 +324,9 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   const loadRun = async (taskId: string) => {
     stashFollowUps();
     const view = ++viewSeq;
+    deps.resetMission();
+    executionMode.set("auto");
+    teamPipeline.set("quick");
     live.set(null);
     try {
       const group = runs()
@@ -362,6 +365,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
             entry.detail.attachments || [],
           );
           liveTurn.runId = entry.id;
+          liveTurn.missionId = entry.snapshot?.missionId || entry.detail.run?.missionId;
           liveTurn.status = liveMap[entry.id]?.status || t("status.executing");
           return liveTurn;
         }
@@ -423,6 +427,8 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         live.set(null);
       }
       setNotice("");
+      const linked = loadedTurns.at(-1)?.missionId;
+      if (linked) await deps.openDelegation(linked, latestId);
     } catch (err) {
       if (view === viewSeq) setNotice(t("error.runLoadFailed") + String(err));
     }
@@ -435,7 +441,9 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     restoreText?: string,
     contextPrefix?: string,
     skillIds?: string[],
+    options: { planSource?: PlanSource; queued?: QueuedFollowUp } = {},
   ): Promise<boolean> {
+    if (busy() || core.activeDelegation()) return false;
     const p = project();
     if (!p) {
       setNotice(t("composer.selectProjectFirst"));
@@ -446,6 +454,8 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     const runPolicy = approvalPolicy();
     const runThinking = thinkingLevel();
     const runAgent = agent();
+    const mode = options.planSource ? "team" : options.queued?.executionMode || executionMode();
+    deps.resetMission();
     const view = viewSeq;
     const turnId = "turn-" + Date.now() + "-" + (++turnSeq);
     currentPrompt.set(prompt);
@@ -461,6 +471,10 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         projectId: p.id,
         prompt,
         model: runModel,
+        executionMode: mode,
+        planSource: options.planSource,
+        confirmMode: mode === "single" ? undefined : missionConfirmMode(),
+        pipeline: mode === "team" ? teamPipeline() : undefined,
         threadId: tid || undefined,
         approvalPolicy: runPolicy,
         thinkingLevel: runThinking,
@@ -495,6 +509,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         ...list,
       ]);
       if (view !== viewSeq) return true;
+      if (mode === "team") executionMode.set("auto");
       currentRun.set(res.runId);
       selectedRun.set(res.runId);
       threadId.set(runThread);
@@ -516,7 +531,12 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
           t.id === turnId ? { ...t, live: false, running: false, status: "failed", error: failMsg } : t
         )
       );
-      dispatchFollowUps();
+      if (options.queued && tid) {
+        followUps.update((list) => [options.queued!, ...list]);
+        saveQueueFor(tid, followUps());
+      } else {
+        dispatchFollowUps();
+      }
       return false;
     }
   }
@@ -583,7 +603,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     const meta = runMeta();
     const tid = threadId();
     const p = project();
-    if (!meta || !tid || !p || busy()) return;
+    if (!meta || !tid || !p || busy() || core.activeDelegation()) return;
     const original = meta.request || currentPrompt() || turns().slice(-1)[0]?.prompt || "";
     const prompt = original
       ? `上次任务在执行中被中断（状态：${meta.status}）。请先检查工作区和已有进度，然后继续完成原任务：${original}`
@@ -609,19 +629,19 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
 
   /** Sends the next queued follow-up in the same thread once the active run has finished. */
   function dispatchFollowUps() {
-    if (busy()) return;
+    if (busy() || core.activeDelegation() || queueThread !== threadId()) return;
     const next = followUps()[0];
     if (!next) return;
     followUps.update((list) => list.slice(1));
     if (queueThread !== null) saveQueueFor(queueThread, followUps());
-    void startTurn(next.text, next.attachments, undefined, undefined, next.skills);
+    void startTurn(next.text, next.attachments, undefined, undefined, next.skills, { queued: next });
   }
 
   async function send(override?: string, skillIds?: string[]) {
     const text = (override ?? draft()).trim();
     const pendingAtts = attachments();
     const prompt = text || (pendingAtts.length > 0 ? "请查看并处理我上传的附件" : "");
-    if (!prompt || busy()) return;
+    if (!prompt || busy() || core.activeDelegation()) return;
     if (!project()) {
       setNotice(t("composer.selectProjectFirst"));
       return;
@@ -633,7 +653,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
 
   /** Queues a follow-up typed while the viewed task is running; an idle composer sends normally. */
   const queueFollowUp = (skillIds?: string[]) => {
-    if (!busy()) {
+    if (!busy() && !core.activeDelegation()) {
       void send(undefined, skillIds);
       return;
     }
@@ -644,6 +664,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     const item: QueuedFollowUp = {
       id: "fu-" + Date.now() + "-" + (++followUpSeq),
       text: prompt,
+      executionMode: executionMode() === "single" ? "single" : "auto",
       attachments: pendingAtts.map((att) => ({ ...att })),
       skills: skillIds && skillIds.length > 0 ? [...skillIds] : undefined,
     };
@@ -657,6 +678,17 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   const removeFollowUp = (id: string) => {
     followUps.update((list) => list.filter((item) => item.id !== id));
     if (queueThread !== null) saveQueueFor(queueThread, followUps());
+  };
+
+  const delegatePlan = async (turn: ChatTurn) => {
+    if (busy() || core.activeDelegation() || !turn.runId || !turn.plan?.plan || turn.plan.delegated) return;
+    const planSource = { runId: turn.runId, revision: turn.plan.revision };
+    const view = viewSeq;
+    const prompt = turn.plan.plan.objective || turn.prompt;
+    const ok = await startTurn(prompt, [], undefined, undefined, turn.skills, { planSource });
+    if (!ok || view !== viewSeq) return;
+    turns.update((items) => items.map((item) => item.runId === turn.runId && item.plan
+      ? { ...item, plan: { ...item.plan, delegated: true } } : item));
   };
 
   const retry = (prompt: string) => {
@@ -681,63 +713,6 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     setNotice(t("chat.taskInputHint"));
   };
 
-  const askDeleteTask = (task: TaskRow) => {
-    deleteError.set("");
-    pendingDelete.set(task);
-  };
-
-  const cancelDeleteTask = () => {
-    if (deleteBusy()) return;
-    pendingDelete.set(null);
-    deleteError.set("");
-  };
-
-  const confirmDeleteTask = async () => {
-    const task = pendingDelete();
-    if (!task || deleteBusy()) return;
-    deleteBusy.set(true);
-    deleteError.set("");
-    try {
-      await api("/task/delete", { taskId: task.id });
-      const ids = new Set([
-        ...(task.runIds || []),
-        ...runs().filter((r) => (r.threadId || r.id) === task.id).map((r) => r.id),
-      ]);
-      const sel = selectedRun();
-      const wasSelected = (sel !== null && ids.has(sel)) || threadId() === task.id;
-      runs.update((list) => list.filter((r) => !ids.has(r.id)));
-      for (const id of ids) {
-        removeActiveRun(id);
-        finishingRuns.delete(id);
-      }
-      liveRuns.update((prev) => {
-        const next = { ...prev };
-        for (const id of ids) delete next[id];
-        return next;
-      });
-      taskAlerts.update((map) => {
-        if (!(task.id in map)) return map;
-        const next = { ...map };
-        delete next[task.id];
-        return next;
-      });
-      followUpQueues.delete(task.id);
-      threadConfigs.delete(task.id);
-      if (wasSelected) {
-        resetChat();
-        draft.set("");
-        nav.set("chat");
-      }
-      await deps.refreshRunLists();
-      pendingDelete.set(null);
-      setNotice(t("mission.taskDeleted"));
-    } catch (err) {
-      deleteError.set(String(err));
-    } finally {
-      deleteBusy.set(false);
-    }
-  };
-
   /** Manually compacts the viewed task's persisted session and refreshes its turn with the marker. */
   const compactContext = async () => {
     const tid = threadId();
@@ -745,7 +720,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       setNotice(t("mission.openTaskFirst"));
       return;
     }
-    if (busy()) {
+    if (busy() || core.activeDelegation()) {
       setNotice(t("chat.compactWaitHint"));
       return;
     }
@@ -792,13 +767,23 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     }
   };
 
+  const forgetThread = (thread: string, ids: Set<string>) => {
+    deps.forgetDelegations(thread);
+    followUpQueues.delete(thread);
+    threadConfigs.delete(thread);
+    for (const id of ids) {
+      finishingRuns.delete(id);
+      syncFailures.delete(id);
+    }
+  };
+
   const viewVersion = () => viewSeq;
 
   return {
     loadRun, finishRun, send, retry, cancel, newTask, setApprovalPolicy, compactContext, resumeInterrupted,
-    forkFromTurn,
+    forkFromTurn, delegatePlan,
     queueFollowUp, removeFollowUp, resetChat,
-    askDeleteTask, cancelDeleteTask, confirmDeleteTask,
-    viewVersion, finishSaveFailure,
+    ...createTaskDeletion(core, forgetThread, resetChat, deps.refreshRunLists),
+    viewVersion, finishSaveFailure, dispatchFollowUps,
   };
 }

@@ -37,7 +37,7 @@ describe("Team concept descriptions and glossary", () => {
     });
     const app = await openForge(mock, { platform: "macos" });
     await waitText(app, "今天想让 Forge 做什么？");
-    await app.press("id:nav-team");
+    await app.press("id:execution-team");
     await app.waitFor("id:mission-pipeline-guide");
 
     expect(textIncludes(app, "监管：自动执行")).toBe(true);

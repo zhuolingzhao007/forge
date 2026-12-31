@@ -1,5 +1,5 @@
-use forge_domain::{now_millis, LeaseId};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use forge_domain::{LeaseId, now_millis};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -37,6 +37,7 @@ fn last_seq(conn: &Connection, id: &str) -> Result<i64, StorageError> {
 }
 
 fn archive_mission(conn: &Connection, id: &str, now: i64) -> Result<bool, StorageError> {
+    crate::run_missions::require_standalone(conn, id)?;
     let pending: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM mission_merges WHERE mission_id=?1)",
         params![id],
@@ -240,6 +241,11 @@ pub struct MissionProjections {
     pub inbox: Vec<InboxRow>,
 }
 
+pub(super) struct Delegation<'a> {
+    pub fence: &'a forge_domain::RunFence,
+    pub source: Option<(&'a str, i64)>,
+}
+
 impl Storage {
     pub fn mission_recovery_ids(&self, startup: bool) -> Result<Vec<String>, StorageError> {
         let conn = self.conn.lock().unwrap();
@@ -338,7 +344,7 @@ impl Storage {
         events: &[NewMissionEvent],
         projections: &MissionProjections,
     ) -> Result<Vec<StoredMissionEvent>, StorageError> {
-        self.mission_commit_inner(mission, events, projections, true, None, None)
+        self.mission_commit_inner(mission, events, projections, true, None, None, None)
     }
 
     /// Commits to an existing mission only; fails without writing if the mission was deleted.
@@ -348,7 +354,7 @@ impl Storage {
         events: &[NewMissionEvent],
         projections: &MissionProjections,
     ) -> Result<Vec<StoredMissionEvent>, StorageError> {
-        self.mission_commit_inner(mission, events, projections, false, None, None)
+        self.mission_commit_inner(mission, events, projections, false, None, None, None)
     }
 
     pub fn mission_commit_owned(
@@ -374,10 +380,11 @@ impl Storage {
             false,
             Some(lease),
             merge,
+            None,
         )
     }
 
-    fn mission_commit_inner(
+    pub(super) fn mission_commit_inner(
         &self,
         mission: &MissionRow,
         events: &[NewMissionEvent],
@@ -385,6 +392,7 @@ impl Storage {
         insert_if_missing: bool,
         lease: Option<&MissionLease>,
         merge: Option<&MissionMerge>,
+        delegation: Option<Delegation<'_>>,
     ) -> Result<Vec<StoredMissionEvent>, StorageError> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -401,6 +409,9 @@ impl Storage {
                     mission.created_at, mission.updated_at, mission.finished_at, mission.archived_at,
                 ],
             )?;
+            if let Some(link) = delegation {
+                crate::run_missions::bind(&tx, mission, link.fence, link.source)?;
+            }
         } else {
             if let Some(expected) = events.first().and_then(|event| event.causation) {
                 if last_seq(&tx, &mission.id)? != expected {
@@ -664,28 +675,14 @@ impl Storage {
     pub fn mission_delete(&self, mission_id: &str) -> Result<bool, StorageError> {
         let conn = self.conn.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
-        for table in [
-            "mission_events",
-            "mission_snapshots",
-            "mission_attempt_trace",
-            "p_stages",
-            "p_tasks",
-            "p_attempts",
-            "p_gates",
-            "p_inbox",
-        ] {
-            tx.execute(
-                &format!("DELETE FROM {table} WHERE mission_id=?1"),
-                params![mission_id],
-            )?;
-        }
-        let changed = tx.execute("DELETE FROM missions WHERE id=?1", params![mission_id])?;
+        crate::run_missions::require_standalone(&tx, mission_id)?;
+        let changed = delete_mission_tx(&tx, mission_id)?;
         tx.commit()?;
         drop(conn);
-        if changed > 0 {
+        if changed {
             self.notify_mission_change(MissionChange::State);
         }
-        Ok(changed > 0)
+        Ok(changed)
     }
 
     pub fn mission_fork_adopted(
@@ -774,4 +771,26 @@ impl Storage {
         }
         Ok(out)
     }
+}
+
+pub(super) fn delete_mission_tx(
+    tx: &rusqlite::Transaction<'_>,
+    mission_id: &str,
+) -> Result<bool, StorageError> {
+    for table in [
+        "mission_events",
+        "mission_snapshots",
+        "mission_attempt_trace",
+        "p_stages",
+        "p_tasks",
+        "p_attempts",
+        "p_gates",
+        "p_inbox",
+    ] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE mission_id=?1"),
+            params![mission_id],
+        )?;
+    }
+    Ok(tx.execute("DELETE FROM missions WHERE id=?1", params![mission_id])? > 0)
 }

@@ -1,5 +1,5 @@
 use super::*;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 
 fn map_resume_state(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunResumeState> {
     Ok(RunResumeState {
@@ -140,7 +140,7 @@ fn insert_checkpoint_tx(
     })
 }
 
-fn verify_run_fence_tx(
+pub(super) fn verify_run_fence_tx(
     tx: &rusqlite::Transaction<'_>,
     run_id: &str,
     owner: &str,
@@ -190,7 +190,7 @@ impl Storage {
             params![now, session_id],
             |row| row.get(0),
         )?;
-        if occupied {
+        if occupied || crate::run_missions::unfinished(&tx, thread_id)? {
             return Err(StorageError::InvalidValue(
                 "会话正在执行中，请等待完成后再发送".into(),
             ));

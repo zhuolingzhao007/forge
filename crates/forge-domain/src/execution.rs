@@ -132,6 +132,14 @@ pub struct RunCheckpoint {
     pub created_at: i64,
 }
 
+/// Identifies one execution owner. A delegated write must recheck it at commit time.
+#[derive(Debug, Clone)]
+pub struct RunFence {
+    pub run_id: String,
+    pub owner: String,
+    pub generation: u64,
+}
+
 /// Cross-process execution lease with generation fencing.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RunLease {

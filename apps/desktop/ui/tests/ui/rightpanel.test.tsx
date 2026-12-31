@@ -184,12 +184,14 @@ describe("page-scoped right panels", () => {
     // Empty chat without a project has no right panel at all.
     expect(app.shows("id:right-panel-task")).toBe(false);
     expect(app.shows("id:right-panel-close")).toBe(false);
-    for (const nav of ["verify", "graph", "team"]) {
+    await app.press("id:execution-team");
+    await app.waitFor("id:mission-pipeline-guide");
+    expect(app.shows("id:right-panel-close")).toBe(false);
+    for (const nav of ["verify", "graph"]) {
       await app.press("id:nav-" + nav);
       await app.wait(60);
       expect(app.shows("id:right-panel-close")).toBe(false);
     }
-    // Note: team with no approval detail has no right panel.
     await app.press("id:runs-open-all");
     await app.wait(60);
     expect(app.shows("id:right-panel-close")).toBe(false);

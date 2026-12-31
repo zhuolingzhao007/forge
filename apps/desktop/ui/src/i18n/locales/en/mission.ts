@@ -35,7 +35,7 @@ export const missionEn: Record<keyof typeof missionZh, string> = {
   "mission.delivery": "Delivery",
   "mission.dependsOnLabel": "Runs after {deps} complete",
   "mission.draftStatusDesc": "Draft: start once the objective is confirmed, and the planner will break down tasks",
-  "mission.emptyRecordsHint": "Create your first task on the Chat or Team page and it will appear here.",
+  "mission.emptyRecordsHint": "Start a task in Chat to see it here.",
   "mission.engineeringContext": "Engineering context",
   "mission.executionPlan": "Execution plan",
   "mission.executionStage": "Execution Stage",

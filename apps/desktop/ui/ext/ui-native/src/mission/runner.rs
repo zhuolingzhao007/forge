@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use forge_application::Forge;
-use forge_mission::service::{MissionService, MISSION_LEASE_TTL_MS};
+use forge_mission::service::{MISSION_LEASE_TTL_MS, MissionService};
 use forge_mission::state::{MissionState, TaskState};
 use forge_mission_runner::{ExecutionProfile, IsolationMode, MissionRunner, RunnerHooks};
 use forge_runtime::PiRuntime;
@@ -39,7 +39,7 @@ impl RunnerHooks for DesktopRunnerHooks {
         &self,
         forge: &Arc<Forge>,
         state: &MissionState,
-        _task: Option<&TaskState>,
+        task: Option<&TaskState>,
     ) -> ExecutionProfile {
         let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
         let mut profile = resolve_execution(&settings, Some(&state.policy), None, None);
@@ -79,9 +79,7 @@ impl RunnerHooks for DesktopRunnerHooks {
                     })
                 })
                 .collect();
-            let tier = if _task.map(|t| t.risk.as_str()) == Some("high") {
-                forge_intelligence::ModelTier::Strong
-            } else if _task.is_none() {
+            let tier = if task.is_none_or(|t| t.risk == "high") {
                 forge_intelligence::ModelTier::Strong
             } else {
                 forge_intelligence::ModelTier::Fast
@@ -94,9 +92,18 @@ impl RunnerHooks for DesktopRunnerHooks {
             &forge.data_dir,
             chosen_model.as_ref(),
         );
-        let skills = if _task.is_some() {
-            crate::skills::load_registry(&forge.data_dir)
-                .map(|reg| reg.task_skill_ids("implement", &[]))
+        let skills = if let Some(task) = task {
+            let requested = [&state.policy["skills"], &task.card.contracts["skills"]];
+            let requested: Vec<String> = requested
+                .into_iter()
+                .filter_map(Value::as_array)
+                .flatten()
+                .filter_map(Value::as_str)
+                .take(8)
+                .map(str::to_owned)
+                .collect();
+            crate::skills::load_registry_for_project(&forge.data_dir, Some(&state.project_id))
+                .map(|reg| reg.task_skill_ids("implement", &requested))
                 .unwrap_or_default()
         } else {
             Vec::new()
@@ -109,13 +116,36 @@ impl RunnerHooks for DesktopRunnerHooks {
             sandbox_tier: SandboxTier::parse(&profile.sandbox_tier),
             isolation,
             extra_instructions: None,
-            tools_override: None,
+            tools_override: state.policy["agentTools"].as_array().map(|allowed| {
+                forge_tools::worker_tool_names(true, false)
+                    .into_iter()
+                    .filter(|tool| allowed.iter().any(|v| v.as_str() == Some(tool.as_str())))
+                    .collect()
+            }),
             skills,
         }
     }
 
     fn workspace_context(&self, workspace: &Path, state: &MissionState) -> String {
         mission_workspace_context(workspace, state)
+    }
+
+    fn prompt_images(
+        &self,
+        forge: &Arc<Forge>,
+        state: &MissionState,
+    ) -> Result<Vec<forge_protocol::runtime::PromptImage>, String> {
+        let Some(run_id) = state.policy["attachmentRunId"].as_str() else {
+            return Ok(Vec::new());
+        };
+        let owner = forge
+            .storage
+            .mission_for_run(run_id)
+            .map_err(|e| e.to_string())?;
+        if owner.as_deref() != Some(state.id.as_str()) {
+            return Err("attachments belong to another execution".into());
+        }
+        crate::attachments::load_prompt_images(&forge.data_dir, run_id)
     }
 
     fn write_policy(

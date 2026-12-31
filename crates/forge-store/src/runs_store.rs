@@ -1,5 +1,5 @@
 use super::*;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{OptionalExtension, params};
 
 impl Storage {
     pub fn insert_run(&self, run: &Run) -> Result<(), StorageError> {
@@ -248,6 +248,11 @@ impl Storage {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
         let mut deleted = 0;
+        // A later run may consume an earlier turn's plan. Remove all links before any plans.
+        let mut deleted_missions = false;
+        for id in ids {
+            deleted_missions |= crate::run_missions::delete_owned(&tx, id)?;
+        }
         for id in ids {
             tx.execute(
                 "DELETE FROM task_dependencies WHERE task_id IN (SELECT id FROM tasks WHERE run_id=?1) OR dependency_id IN (SELECT id FROM tasks WHERE run_id=?1)",
@@ -281,6 +286,10 @@ impl Storage {
             deleted += tx.execute("DELETE FROM runs WHERE id=?1", params![id])?;
         }
         tx.commit()?;
+        drop(conn);
+        if deleted_missions {
+            self.notify_mission_change(MissionChange::State);
+        }
         Ok(deleted)
     }
 

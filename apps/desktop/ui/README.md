@@ -25,6 +25,28 @@ For a manual smoke test, start a fresh host with `FORGE_DATA_DIR="$(mktemp -d)" 
 3. Under **项目初始化 → 代码图索引**, check the active provider, revision and skipped count. Pause and resume indexing. The built-in graph skips symlinks, binary files and source files over 512 KiB. Open **代码地图** in the sidebar to browse layered module dependencies, drill into modules (`展开` / breadcrumb `项目全景`), inspect module summaries, upstream/downstream links, verification commands and entry files. Use the unified search box to find modules/files locally or symbols via `/graph/search` with 200 ms debounce; selecting a symbol (or a file's symbol row) opens `SymbolDetail` with exact `selection` and current `graph_revision`. Click **查看文件** or reference rows to open the in-app review at that line; **AI 解读职责** only calls the model on explicit click and caches summaries by `graph_revision`.
 4. **项目结构 → AI 解读** sends selected project material to the configured model on click. Edit the draft, then choose **存入项目知识** to reuse it in chat and Missions. For `AGENTS.md` or `.agent/project.toml`, preview the diff and confirm the write. Editing the draft or changing the file requires another preview.
 
+## Conversation and delegated execution
+
+`threadId` identifies the top-level conversation. `/run` accepts optional `executionMode` (`auto`, `single`, `team`), `pipeline`, `confirmMode`, and `planSource` (`runId`, `revision`). Omitted execution mode defaults to `auto`. The native bridge checks project ownership and the selected agent capability before starting a leased turn.
+
+An approved, schedulable plan can pass through `PlanApprovalGate::after_approval` to `MissionService::delegate`. Mission state and the `run_missions` ownership record commit in one SQLite transaction, fenced by the parent run lease. A plan revision can be delegated once. The existing Mission runner owns scheduling, worker isolation, verification and recovery. The primary Pi session receives the terminal outcome and produces the answer in the same thread.
+
+```mermaid
+flowchart LR
+    Composer --> ChatState[chat state]
+    ChatState --> Run[/run]
+    Run --> Turn[leased conversation turn]
+    Turn --> Primary[primary Pi session]
+    Primary --> Plan[approved plan]
+    Plan --> Mission[Mission service and runner]
+    Mission --> Result[terminal outcome]
+    Result --> Primary
+    Primary --> Timeline[conversation timeline]
+    Mission --> Timeline
+```
+
+Live runs and persisted details expose `missionId`. Mission summaries expose their parent `runId` and `threadId` for history merging. Client state verifies those identities before selecting a collaboration or applying late responses. An unfinished collaboration keeps the thread busy after host recovery, so queued replies wait for it to settle. Standalone Missions created by earlier versions use the same recent-task list and retain their existing controls.
+
 ## Route contracts
 
 Register each request and response in [src/api.ts](src/api.ts) or its [domain modules](src/api). The client and [ForgeMock](tests/support/forgeMock.ts) derive route names, arguments and results from `Routes`. Use `Route` for required payloads and `Query` for optional ones. Keep flexible data confined to the specific JSON field that needs it. The native handler validates incoming values, including requests from older clients.
