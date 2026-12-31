@@ -26,6 +26,9 @@ describe("Page motion", () => {
       bootstrap: { projects: [project], settings: { projectId: project.id } },
     }), { clock: {} });
     await waitText(app, "今天想让 Forge 做什么？");
+    expect(app.shows("id:right-panel-task")).toBe(false);
+    await app.press("id:toggle-inspector");
+    await app.clock!.runFor(300);
     await app.waitFor("id:right-panel-task");
     const openPageWidth = app.layout("id:page-outlet-chat")!.width;
     await app.clock!.pause();

@@ -8,9 +8,18 @@
 
 Open a repository, ask a question about the code, or give Forge a change to implement. Follow each tool call, review the diff, and see which checks ran in the same desktop window. For larger changes, split the work into a **Mission** with parallel tasks and a review step.
 
-![Forge showing a search race fix, two modified files, acceptance criteria and a passing test run in a sample project](.github/assets/forge-workbench.png)
+<table>
+  <tr>
+    <th width="50%">Chinese interface (default)</th>
+    <th width="50%">English interface</th>
+  </tr>
+  <tr>
+    <td><img src=".github/assets/forge-workbench-zh.png" alt="Forge workbench in the default Chinese interface with sample data"></td>
+    <td><img src=".github/assets/forge-workbench-en.png" alt="Forge workbench in the English interface with the same sample data"></td>
+  </tr>
+</table>
 
-*The NSH desktop app with sample data. The interface supports Chinese (default) and English; the steps below use the Chinese labels shown in the app. See [Interface language](#interface-language).*
+*Sample data. Both screenshots show the same sample project with the unified Burgundy Wine brand color (`#8C2B56`); only the interface language differs. To switch, see [Interface language](#interface-language).*
 
 ## Build & test
 
@@ -35,15 +44,15 @@ nsh run .
 
 ### Try a read-only task
 
-1. **Open the Forge repository.** Choose **打开项目** during setup, or **选择项目 → 选择文件夹…** under the message box. Select the cloned `forge` folder.
-2. **Connect a model.** Go to **设置 → 模型 → 新增供应商**. Enter the provider ID, base URL, API type, API key and one model ID per line. Choose **保存供应商**, then select a default model. Use **从 Pi 导入** to import an existing Pi configuration.
-3. **Set the current chat to read-only.** Select **审批 → 只读模式** under the message box. This blocks file writes and commands. Try this prompt in **对话**.
+1. **Open the Forge repository.** Choose **Open project** during setup, or **Select project → Choose folder…** under the message box. Select the cloned `forge` folder.
+2. **Connect a model.** Go to **Settings → Model → Add provider**. Enter the provider ID, base URL, API type, API key and one model ID per line. Choose **Save provider**, then select a default model. Use **Import from Pi** to import an existing Pi configuration.
+3. **Set the current chat to read-only.** Select **Approval → Read-only** under the message box. This blocks file writes and commands. Try this prompt in **Chat**.
 
    > Use only file reads and search. Trace a chat message from the Send button through `/run` to the Rust service that starts the run. List the files and functions in order.
 
 Follow the answer from [`startTurn`](apps/desktop/ui/src/state/chat.ts) through [`start_run`](apps/desktop/ui/ext/ui-native/src/handlers.rs) to [`PreparedTurn::start`](crates/forge-application/src/execution.rs).
 
-**Permissions.** The initial policy allows project writes and command execution automatically. Select **每次写入前询问** for approval prompts in the current chat. Set the default for new chats in **设置 → 权限与安全**.
+**Permissions.** The initial policy allows project writes and command execution automatically. Select **Ask before each write** for approval prompts in the current chat. Set the default for new chats in **Settings → Permissions & Security**.
 
 <details>
 <summary>Run the test suites</summary>
@@ -68,38 +77,36 @@ See [Contributing](CONTRIBUTING.md) for feature branches, pull requests and the 
 
 | In the app | What you can do |
 | --- | --- |
-| **对话** · Chat | Mention files or symbols with `@`, inspect tool calls and review edits by hunk. |
-| **团队** · Missions | Review a plan, adjust it with feedback and run independent tasks in parallel. With [LayerFS](https://layerfs.ai) installed, each writing task runs on its own branch and is verified and checked for conflicts before merging. Without it, tasks write the project directory directly, with no isolation. |
-| **工程** · Engineering | Explore callers in **代码图**, run project checks in **验证** and inspect changes in **Git**. |
-| **设置** · Settings | Add skills and stdio MCP servers, inspect project memory, or enable Context Mode under **上下文与索引** to search large tool outputs locally. |
-
-In the English interface, **设置** is **Settings**, **对话** is **Chat**, **团队** is **Team**, **代码图** is **Code Graph** and **验证** is **Verify**.
+| **Chat** | Mention files or symbols with `@`, inspect tool calls and review edits by hunk. |
+| **Team** | Review a plan, adjust it with feedback and run independent tasks in parallel. With [LayerFS](https://layerfs.ai) installed, each writing task runs on its own branch and is verified and checked for conflicts before merging. Without it, tasks write the project directory directly, with no isolation. |
+| **Engineering** | Explore callers in **Code Graph**, run project checks in **Verify** and inspect changes in **Git**. |
+| **Settings** | Add skills and stdio MCP servers, inspect project memory, or enable Context Mode under **Context & Index** to search large tool outputs locally. |
 
 ### Interface language
 
-Forge defaults to Chinese and also ships an English interface. Open **设置** from the bottom of the left sidebar, the gear icon in the top-right bar, or **Cmd + ,**. Under **通用** (General), find **输入与界面 → 界面语言** and choose **English** or **简体中文**.
+Forge defaults to Chinese and also includes an English interface. Open **Settings** from the bottom of the left sidebar, the gear icon in the top-right bar, or **Cmd + ,**. Under **General**, find **Input & Interface → Interface language** and choose **English** or **简体中文**.
 
-The change applies immediately and is saved as `"language": "en"` or `"zh"` in `~/.forge/ui-settings.json`, so it survives restarts. Buttons, labels, dialogs and status notices switch language; model responses, code and backend log text stay in their original language.
+The change applies immediately and is saved as `"language": "en"` or `"zh"` in `~/.forge/ui-settings.json`, so it survives restarts. Buttons, labels, dialogs and status notices switch language; model responses, code and backend log text stay in their original language. Switching back to **简体中文** restores the Chinese labels shown in the screenshot above.
 
 ### Project initialization
 
-Open a folder, select a recent project or return to an earlier chat. Forge checks the workspace, reads project rules and starts indexing locally. You can send the first message while it works. Click the project name below the message box and choose **项目初始化**, or use the card in a new chat. For an empty folder, **描述要创建的项目** starts a draft.
+Open a folder, select a recent project or return to an earlier chat. Forge checks the workspace, reads project rules and starts indexing locally. You can send the first message while it works. Click the project name below the message box and choose **Project Setup**, or use the card in a new chat. For an empty folder, **Describe the project to create** starts a draft. On the home view the right-side details panel starts collapsed; click the panel toggle in the top-right bar to open Project Directory when you need it.
 
 | Goal | In the app |
 | --- | --- |
-| Recover a moved project | Choose **重新定位** and select the original directory. If another repository occupies the old path, confirm **作为新项目打开** to give it separate history and knowledge. |
-| Check a module | Select a directory in **项目结构**. **开发环境** shows commands, sources, working directories and missing tools. **可执行** means the program is available. Run checks in **验证** to see results. |
-| Find a definition | **代码图** shows coverage, skipped files and the published revision. Pause, resume or rebuild there. Choose a definition by path and line in search or with `@`. The built-in graph updates changed files and infers references from source text. |
-| Inspect task context | **设置 → 项目记忆 → 最近一次上下文注入** lists items included or dropped under the context budget. Mission workers query and verify their own workspace. Incomplete change mappings expand verification to all declared test targets. |
-| Use an external graph | Put `@colbymchenry/codegraph` CLI 1.6.7 on `PATH` and choose **代码图 → 外部 CodeGraph**. Choose **初始化** to create `.codegraph/` in this folder. Forge syncs an existing local index and falls back to the built-in graph when unavailable. |
+| Recover a moved project | Choose **Relocate** and select the original directory. If another repository occupies the old path, confirm **Open as New Project** to give it separate history and knowledge. |
+| Check a module | Select a directory in **Project Structure**. **Dev Environment** shows commands, sources, working directories and missing tools. **Available** means the program is available. Run checks in **Verify** to see results. |
+| Find a definition | **Code Graph** shows coverage, skipped files and the published revision. Pause, resume or rebuild there. Choose a definition by path and line in search or with `@`. The built-in graph updates changed files and infers references from source text. |
+| Inspect task context | **Settings → Project Memory → Last Context Injection** lists items included or dropped under the context budget. Mission workers query and verify their own workspace. Incomplete change mappings expand verification to all declared test targets. |
+| Use an external graph | Put `@colbymchenry/codegraph` CLI 1.6.7 on `PATH` and choose **Code Graph → External CodeGraph**. Choose **Initialize** to create `.codegraph/` in this folder. Forge syncs an existing local index and falls back to the built-in graph when unavailable. |
 
-Choose **项目结构 → AI 解读** to request an architecture review. This sends the overview, rule previews, README excerpts and symbol locations to your selected model. Edit the draft, then choose **存入项目知识** for later tasks or preview an append to `AGENTS.md`. Edit `.agent/project.toml` in **开发环境**. Both file edits require a diff preview and **确认写入**. If the file changes, preview it again.
+Choose **Project Structure → AI Analysis** to request an architecture review. This sends the overview, rule previews, README excerpts and symbol locations to your selected model. Edit the draft, then choose **Save to Project Knowledge** for later tasks or preview an append to `AGENTS.md`. Edit `.agent/project.toml` in **Dev Environment**. Both file edits require a diff preview and **Confirm Write to …**. If the file changes, preview it again.
 
 ### Resuming an interrupted merge
 
-Before copying changes from a slot, Forge saves the verified files and records their original and target versions. After an interruption, L0 and L1 Missions wait for **继续**. L2 and higher resume automatically when the journal is available. Forge skips files that already match the target and applies only the remaining changes.
+Before copying changes from a slot, Forge saves the verified files and records their original and target versions. After an interruption, L0 and L1 Missions wait for **Continue**. L2 and higher resume automatically when the journal is available. Forge skips files that already match the target and applies only the remaining changes.
 
-If a file matches neither version, the Mission pauses. Save your edits elsewhere, restore the file to its original or target version, then choose **继续**. Choose **停止** to discard the pending merge and keep the files already written. An interrupted submission from an older version can also pause for manual inspection.
+If a file matches neither version, the Mission pauses. Save your edits elsewhere, restore the file to its original or target version, then choose **Continue**. Choose **Stop** to discard the pending merge and keep the files already written. An interrupted submission from an older version can also pause for manual inspection.
 
 ### Data and model access
 

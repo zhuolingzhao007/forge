@@ -40,7 +40,7 @@ export {
  * Forge UI design system — Linear/Raycast-inspired desktop workbench built on `nsh-shadcn`.
  *
  * Style principles:
- * - Neutral graphite surfaces with hairline borders; Indigo accent reserved for active/running states.
+ * - Neutral graphite surfaces with hairline borders; Brand accent reserved for active/running states.
  * - Consistent 8–12px radii, compact 12px/12.5px metadata, 13px titles, and zero heavy drop shadows.
  * - All components are thin, typed wrappers over `nsh-shadcn` native primitives.
  */

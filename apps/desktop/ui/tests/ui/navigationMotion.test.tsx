@@ -11,6 +11,8 @@ describe("Navigation content motion", () => {
         routes: { "/project/tree": { files: ["README.md", "src/app.ts", "src/lib.rs"], truncated: false } },
       });
       const app = await openForge(mock, { reducedMotion });
+      await app.press("id:toggle-inspector");
+      await app.waitFor("id:right-panel-task");
       await waitText(app, "README.md");
       await app.press("label:文件夹 src");
       await app.waitUntil(() => !app.shows("id:tree-icon-src/app.ts"));
