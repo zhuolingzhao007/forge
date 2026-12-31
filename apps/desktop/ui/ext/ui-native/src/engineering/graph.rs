@@ -165,6 +165,7 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             let map = forge
                 .code_map_for(project.as_ref(), root, graph.as_ref(), scope)
                 .map_err(|e| e.to_string())?;
+            check_revision()?;
             serde_json::to_string(&map).map_err(|e| e.to_string())
         }
         "/graph/file-symbols" => {
@@ -194,10 +195,10 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty() && *s != ".");
-            let before_revision = graph.metadata().graph_revision;
             let map = forge
                 .code_map_for(project.as_ref(), root, graph.as_ref(), scope)
                 .map_err(|e| e.to_string())?;
+            let snapshot_revision = map.metadata.graph_revision;
             let allowed_ids: std::collections::HashSet<String> = map
                 .nodes
                 .iter()
@@ -225,14 +226,14 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                     120,
                 )?;
                 let after_revision = graph.metadata().graph_revision;
-                if after_revision != before_revision {
+                if after_revision != snapshot_revision {
                     return Err("代码图已变化，请重新生成职责摘要".into());
                 }
                 parse_summary_items(&raw, &allowed_ids)?
             };
             check_revision()?;
             serde_json::to_string(&CodeMapSummaryResponse {
-                graph_revision: graph.metadata().graph_revision,
+                graph_revision: snapshot_revision,
                 summaries,
             })
             .map_err(|e| e.to_string())
