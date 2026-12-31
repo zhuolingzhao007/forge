@@ -99,8 +99,8 @@ export function createCore() {
   const attachments = signal<ChatAttachment[]>([]);
   // Reselecting the current page refreshes its data without remounting it.
   const nav = signal<NavPage>("chat", { equals: false });
-  /** Right panels closed by the person, per page (absent = open). */
-  const rightPanelClosed = signal<Record<string, boolean>>({});
+  /** Right panels closed per page; chat starts closed until opened from the toggle. */
+  const rightPanelClosed = signal<Record<string, boolean>>({ chat: true });
   /** Right panel tab on chat/team: task cockpit or project file tree. */
   const inspectorTab = signal<"overview" | "tree" | "approval">("overview");
   /** Whether the person picked a tab explicitly (otherwise the default follows the state). */

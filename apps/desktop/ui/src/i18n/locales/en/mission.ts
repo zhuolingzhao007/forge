@@ -140,7 +140,7 @@ export const missionEn: Record<keyof typeof missionZh, string> = {
   "mission.sharedConventions": "Shared team agreements",
   "mission.smallTaskDesc": "Small changes with a clear one-sentence goal where fast turnaround matters.",
   "mission.specConfirmation": "Spec confirmation",
-  "mission.splitAndTestAction": "Split by responsibility and run the full test suite",
+  "mission.splitAndTestAction": "Split by responsibility and test",
   "mission.stageGateDesc": "Plan stage: plan check (task format, scope, and dependencies) → architecture review (triggered by medium/high-risk tasks, read-only review of task list and change scope) → plan approval. Code tasks pass their individual pre-merge checks before entering the Verify stage. Verify stage gates in order: task completion check (all tasks passed checks and merged) → red-team review (conditional) → acceptance (auto-passed in Key checkpoints and Full auto modes).",
   "mission.stagesRollbackTitle": "Stages & rollback (current round only)",
   "mission.startGoalHint": "Type a goal below and send, or click 'New task' on the left to start.",

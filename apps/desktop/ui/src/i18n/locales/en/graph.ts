@@ -56,7 +56,7 @@ export const graphEn: Record<keyof typeof graphZh, string> = {
   "graph.searchingSymbols": "Searching project symbols…",
   "graph.selectDefinitionPrompt": "Select a definition by path and line number",
   "graph.selectProjectHint": "Select a project on the chat page first, then come back to browse its symbols and impact.",
-  "graph.structureWalkthroughDesc": "Walk through structure, data flow and call chain",
+  "graph.structureWalkthroughDesc": "Trace structure, data flow and calls",
   "graph.symbolChangedHint": "The symbol has changed; search again and select its definition",
   "graph.symbolClickHint": "2. Click a symbol to view its definition, signature, consumers (references), related tests, and imports.",
   "graph.symbolCount": "{n} symbols",

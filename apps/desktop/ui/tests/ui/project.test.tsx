@@ -159,6 +159,8 @@ describe("Project initialization", () => {
     } });
     const app = await openForge(mock);
     await app.waitFor("id:project-relocate");
+    await app.press("id:toggle-inspector");
+    await app.waitFor("id:right-panel-task");
     await app.press("id:composer-project-trigger");
     await app.waitFor("id:project-setup");
     await app.press("id:project-setup");

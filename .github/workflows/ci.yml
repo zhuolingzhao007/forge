@@ -50,21 +50,22 @@ jobs:
 
           event = os.environ["EVENT_NAME"]
           files = None
+          pair = None
+          sep = ".."
           if event == "pull_request":
+              # Merge-base diff matches the PR diff and ignores base-branch commits
+              # that landed after this branch diverged.
               pair = [os.environ["BASE_SHA"], os.environ["HEAD_SHA"]]
+              sep = "..."
           elif event == "push" and not os.environ["REF_NAME"].startswith("refs/tags/"):
               before = os.environ.get("BEFORE_SHA", "")
               if before and set(before) != {"0"}:
                   pair = [before, "HEAD"]
-              else:
-                  pair = None
-          else:
-              pair = None
 
           if pair is not None:
               try:
                   diff = subprocess.run(
-                      ["git", "diff", "--name-only", f"{pair[0]}..{pair[1]}"],
+                      ["git", "diff", "--name-only", f"{pair[0]}{sep}{pair[1]}"],
                       check=True, capture_output=True, text=True,
                   )
                   files = [line.strip() for line in diff.stdout.splitlines() if line.strip()]

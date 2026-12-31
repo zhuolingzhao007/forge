@@ -1,5 +1,5 @@
 import type { RunDetail, SkillInfo } from "../../src/types";
-import { describe, expect, test } from "nsh/test";
+import { describe, expect, test, type App } from "nsh/test";
 import {
   createForgeMock,
   evolutionRoutes,
@@ -164,6 +164,11 @@ const COST_RUN = {
   outputBreakdown: { toolCallTokens: 100, codeTokens: 150, explanationTokens: 40, otherTokens: 10 },
 };
 
+async function openChatPanel(app: App): Promise<void> {
+  if (!app.shows("id:right-panel-task")) await app.press("id:toggle-inspector");
+  await app.waitFor("id:right-panel-task");
+}
+
 describe("page-scoped right panels", () => {
   test("pages without a dedicated panel render full width", async () => {
     const mock = createForgeMock({
@@ -190,7 +195,7 @@ describe("page-scoped right panels", () => {
     expect(app.shows("id:right-panel-close")).toBe(false);
   });
 
-  test("chat with a project defaults to the project tree and can switch tabs and close/reopen", async () => {
+  test("chat with a project starts collapsed and opens to project tree with tab switching and close/reopen", async () => {
     const mock = createForgeMock({
       bootstrap: { projects: [PROJECT], settings: { projectId: "proj-1" } },
       routes: {
@@ -199,6 +204,9 @@ describe("page-scoped right panels", () => {
     });
     const app = await openForge(mock);
     await waitText(app, "今天想让 Forge 做什么？");
+    expect(app.shows("id:right-panel-task")).toBe(false);
+    await app.press("id:toggle-inspector");
+    await app.waitFor("id:right-panel-task");
     await waitText(app, "README.md");
     expect(app.shows("id:right-panel-task")).toBe(true);
     expect(mock.last("/project/tree")!.body).toEqual({ projectId: PROJECT.id, workspace: "/tmp/forge-project" });
@@ -229,6 +237,7 @@ describe("page-scoped right panels", () => {
       },
     });
     const app = await openForge(mock);
+    await openChatPanel(app);
     await waitText(app, "README.md");
     await app.waitUntil(() => mock.count("/file-icons") === 1);
     expect(app.shows("id:tree-icon-README.md")).toBe(true);
@@ -266,6 +275,7 @@ describe("page-scoped right panels", () => {
       },
     });
     const app = await openForge(mock);
+    await openChatPanel(app);
     await waitText(app, "README.md");
     await app.waitUntil(() => mock.count("/file-icons") === 1);
     expect(app.shows("id:tree-icon-README.md")).toBe(true);
@@ -295,6 +305,7 @@ describe("page-scoped right panels", () => {
       },
     });
     const app = await openForge(mock);
+    await openChatPanel(app);
     await waitText(app, "修复登录页");
     await app.press("id:task-open-thread-1");
     await waitText(app, "计划与验收");
@@ -355,6 +366,7 @@ describe("page-scoped right panels", () => {
       },
     });
     const app = await openForge(mock);
+    await openChatPanel(app);
     await waitText(app, "修复登录页");
     await app.press("id:task-open-thread-1");
     await waitText(app, "需要处理");
