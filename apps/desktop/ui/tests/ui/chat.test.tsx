@@ -227,3 +227,31 @@ describe("Chat composer interaction dock", () => {
     await app.waitUntil(() => !textIncludes(app, "你喜欢哪种方案？"));
   });
 });
+
+describe("Sidebar single-agent task deletion", () => {
+  test("delete button asks confirmation without opening the task, then deletes via /task/delete", async () => {
+    const completedRow = { ...RUN_ROW, status: "completed" };
+    const runList = [completedRow];
+    const mock = createForgeMock({
+      bootstrap: { projects: [PROJECT], runs: runList, settings: { projectId: PROJECT.id } },
+      routes: {
+        "/task/delete": (body) => {
+          const idx = runList.findIndex((r) => r.threadId === body.taskId || r.id === body.taskId);
+          if (idx >= 0) runList.splice(idx, 1);
+          return { ok: true, taskId: body.taskId, deleted: 1 };
+        },
+        "/events": RUN_DETAIL,
+      },
+    });
+    const app = await openForge(mock);
+    await app.waitFor("id:task-delete-thread-1");
+    const eventsBefore = mock.count("/events");
+    await app.press("id:task-delete-thread-1");
+    await app.waitUntil(() => app.shows("id:delete-confirm"));
+    expect(mock.count("/events")).toBe(eventsBefore);
+    await app.press("id:delete-confirm");
+    await app.waitUntil(() => mock.count("/task/delete") >= 1);
+    expect(mock.last("/task/delete")?.body).toEqual({ taskId: "thread-1" });
+    await app.waitUntil(() => !app.shows("id:task-delete-thread-1"));
+  });
+});

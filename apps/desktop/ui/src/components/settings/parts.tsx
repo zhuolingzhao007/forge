@@ -80,16 +80,15 @@ export function SettingRow(props: {
 }) {
   return (
     <View
-      class={"flex-row items-center justify-between gap-5 px-3.5 py-2.5" + (props.divided ? " border-t border-border" : "")}
-      style={{ minHeight: 52 }}
+      class={"flex-row items-center justify-between gap-4 px-4 py-3 min-w-0" + (props.divided ? " border-t border-border" : "")}
     >
-      <View class="flex-1 flex-col gap-[2px]" style={{ minWidth: 0 }}>
-        <Text class="text-[13px] text-foreground" style={{ fontWeight: 550 }}>{props.label}</Text>
+      <View class="flex-1 flex-col gap-0.5 min-w-0">
+        <Text class="text-sm text-foreground font-medium" style={{ width: "100%" }}>{props.label}</Text>
         <If when={!!props.description && props.description !== ""}>
-          <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 17 }}>{props.description || ""}</Text>
+          <Text class="text-xs text-muted-foreground leading-4" style={{ width: "100%" }}>{props.description || ""}</Text>
         </If>
       </View>
-      <View class="flex-row items-center justify-end gap-2" style={{ flexShrink: 0 }}>
+      <View class="flex-row flex-wrap items-center justify-end gap-2" style={{ maxWidth: "48%", flexShrink: 1, minWidth: 0 }}>
         {props.children}
       </View>
     </View>
@@ -151,13 +150,13 @@ export function InlineConfirm(props: {
   testIDPrefix?: string;
 }) {
   return (
-    <View class="flex-row items-center gap-2 rounded-[8px] bg-danger-weak px-2.5 py-1.5">
-      <Text class="text-[11.5px] text-danger">{props.prompt}</Text>
-      <Btn style={{ height: 26 }} onPress={props.onCancel} disabled={props.busy} testID={props.testIDPrefix ? props.testIDPrefix + "-cancel" : undefined}>
-        <Text class="text-[12px] text-foreground">{t("action.cancel")}</Text>
+    <View class="flex-row items-center flex-wrap gap-2 rounded-lg bg-danger-weak px-3 py-2 min-w-0">
+      <Text class="text-xs text-danger flex-1 min-w-0" style={{ width: "100%" }}>{props.prompt}</Text>
+      <Btn onPress={props.onCancel} disabled={props.busy} testID={props.testIDPrefix ? props.testIDPrefix + "-cancel" : undefined}>
+        <Text class="text-xs text-foreground">{t("action.cancel")}</Text>
       </Btn>
-      <Btn variant="danger" style={{ height: 26 }} onPress={props.onConfirm} disabled={props.busy} testID={props.testIDPrefix ? props.testIDPrefix + "-confirm" : undefined}>
-        <Text class="text-[12px] text-primary-foreground">{props.busy ? t("status.workingLabel") : props.confirmLabel || t("action.confirm")}</Text>
+      <Btn variant="danger" onPress={props.onConfirm} disabled={props.busy} testID={props.testIDPrefix ? props.testIDPrefix + "-confirm" : undefined}>
+        <Text class="text-xs text-primary-foreground">{props.busy ? t("status.workingLabel") : props.confirmLabel || t("action.confirm")}</Text>
       </Btn>
     </View>
   );
@@ -183,7 +182,7 @@ export function PathRow(props: {
         </If>
       </View>
       <If when={!!props.onOpen}>
-        <Btn variant="pill" style={{ height: 28 }} onPress={() => props.onOpen && props.onOpen()} testID={props.openTestID}>
+        <Btn variant="pill" onPress={() => props.onOpen && props.onOpen()} testID={props.openTestID}>
           <Icon name="folder-open" size={12} />
           <Text class="text-[11.5px] text-foreground">{props.openLabel || t("action.revealInFinder")}</Text>
         </Btn>

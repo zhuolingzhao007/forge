@@ -27,7 +27,6 @@ export const skillsEn: Record<keyof typeof skillsZh, string> = {
   "skills.loading": "Loading skills...",
   "skills.manifestBudgetHint": "Reference budget from manifest (assembled within overall context budget; body is not truncated)",
   "skills.manifestToolsHint": "Tools declared in manifest (metadata only)",
-  "skills.manualOnlyTrigger": "Manual only · /{id}",
   "skills.manualTriggerLabel": "Manual only (trigger with / or picker)",
   "skills.manualTriggerOnly": "Manual trigger only",
   "skills.modelDraftingOn": "Model drafting: on",

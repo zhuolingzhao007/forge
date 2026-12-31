@@ -57,7 +57,7 @@ export function TeamConceptsPopover(props: {
         </View>
       }
     >
-      <View class="flex-col" style={{ width: 620 }} testID="team-concepts-panel">
+      <View class="flex-col" style={{ width: 560 }} testID="team-concepts-panel">
         <View class="flex-row items-center justify-between px-4 pt-3 pb-2.5 border-b border-border">
           <View class="flex-col gap-[1px]">
             <Text class="text-[13px] text-foreground" style={{ fontWeight: 650 }}>{t("mission.teamModeTitle")}</Text>
@@ -192,7 +192,7 @@ export function TeamConceptsPopover(props: {
 
 function TabButton(props: { active: boolean; label: string; onPress: () => void; testID: string }) {
   return (
-    <Btn variant="pill" active={props.active} onPress={props.onPress} testID={props.testID} style={{ height: 26 }}>
+    <Btn variant="pill" active={props.active} onPress={props.onPress} testID={props.testID}>
       <Text class={"text-[11.5px] " + (props.active ? "text-accent" : "text-foreground")}>{props.label}</Text>
     </Btn>
   );

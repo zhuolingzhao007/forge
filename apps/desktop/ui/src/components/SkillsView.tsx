@@ -14,7 +14,8 @@ import {
 } from "../lib/skills";
 import type { AppState } from "../store";
 import type { SkillInfo } from "../types";
-import { Btn, Chip, Field, FormSelect } from "../ui/primitives";
+import { Btn, Chip, Field, FormSelect, SegmentedChoice } from "../ui/primitives";
+import { OptionRow } from "../ui/choice";
 import { GroupSection, InlineAlert, InlineConfirm, InlineNotice, SettingRow } from "./settings/parts";
 import { t } from "../i18n";
 
@@ -47,7 +48,7 @@ function SkillDetailPane(props: {
             <Chip label={t("skills.overridesBuiltIn")} tone="warning" />
           </If>
           <Chip
-            label={props.skill().manual ? t("skills.manualOnlyTrigger", { id: props.skill().id }) : t("common.auto")}
+            label={props.skill().manual ? t("common.manual") : t("common.auto")}
             tone={props.skill().manual ? "warning" : "default"}
           />
         </View>
@@ -114,11 +115,11 @@ function SkillDetailPane(props: {
         }
       >
         <SettingRow
-          label={t("mission.phasesLabel") + (props.skill().phases.length > 0 ? props.skill().phases.join(", ") : t("mission.allPhasesLabel"))}
+          label={t("mission.phasesLabel")}
           description={t("skills.phasesHint")}
         >
-          <View class="flex-row items-center gap-1 flex-wrap">
-            <If when={props.skill().phases.length > 0} else={<Chip label={t("common.all")} />}>
+          <View class="flex-row items-center gap-1 flex-wrap" testID="skill-detail-phase-values">
+            <If when={props.skill().phases.length > 0} else={<Chip label={t("mission.allPhasesLabel")} />}>
               <Each of={props.skill().phases} key={(p) => p}>
                 {(p) => <Chip label={p() + " · " + phaseLabel(p())} />}
               </Each>
@@ -126,10 +127,18 @@ function SkillDetailPane(props: {
           </View>
         </SettingRow>
         <SettingRow
-          label={t("skills.requiredToolsShort") + (props.skill().requiresTools.length > 0 ? props.skill().requiresTools.join(", ") : t("common.none"))}
+          label={t("skills.requiredToolsShort")}
           description={t("skills.manifestToolsHint")}
           divided
-        />
+        >
+          <View class="flex-row items-center justify-end gap-1 flex-wrap">
+            <If when={props.skill().requiresTools.length > 0} else={<Text testID="skill-tools-none" class="text-xs text-muted-foreground">{t("common.none")}</Text>}>
+              <Each of={props.skill().requiresTools} key={(tool) => tool}>
+                {(tool) => <Chip label={tool()} />}
+              </Each>
+            </If>
+          </View>
+        </SettingRow>
         <SettingRow
           label={t("chat.contextLimitLabel", { n: props.skill().maxContextTokens })}
           description={t("skills.manifestBudgetHint")}
@@ -322,8 +331,8 @@ export function SkillsView(props: { state: AppState }) {
       </View>
 
       <View class="flex-1 flex-row" style={{ minHeight: 0, minWidth: 0 }}>
-        <View class="flex-col border-r border-border bg-surface-2" style={{ width: 224, flexShrink: 0 }}>
-          <View class="flex-col gap-2 border-b border-border px-2.5 pt-2.5 pb-2" style={{ flexShrink: 0 }}>
+        <View class="flex-col border-r border-border bg-surface-2 shrink-0" style={{ width: "34%", minWidth: 212, maxWidth: 280 }}>
+          <View class="flex-col gap-2 border-b border-border px-2.5 pt-2.5 pb-2 shrink-0">
             <Input
               value={query()}
               onChange={(e) => query.set(e.value)}
@@ -331,40 +340,20 @@ export function SkillsView(props: { state: AppState }) {
               accessibilityLabel={t("skills.searchPlaceholderSkills")}
               testID="skill-search"
               class="text-[12px]"
-              style={{ height: 30 }}
             />
-            <View class="flex-row items-center gap-1">
-              <Btn
-                variant="pill"
-                active={sourceFilter() === "all"}
-                class="flex-1"
-                style={{ height: 26 }}
-                onPress={() => sourceFilter.set("all")}
-                testID="skill-filter-all"
-              >
-                <Text class="text-[11px]">{t("common.all")}</Text>
-              </Btn>
-              <Btn
-                variant="pill"
-                active={sourceFilter() === "builtin"}
-                class="flex-1"
-                style={{ height: 26 }}
-                onPress={() => sourceFilter.set("builtin")}
-                testID="skill-filter-builtin"
-              >
-                <Text class="text-[11px]">{t("common.builtIn")}</Text>
-              </Btn>
-              <Btn
-                variant="pill"
-                active={sourceFilter() === "overlay"}
-                class="flex-1"
-                style={{ height: 26 }}
-                onPress={() => sourceFilter.set("overlay")}
-                testID="skill-filter-overlay"
-              >
-                <Text class="text-[11px]">{t("common.custom")}</Text>
-              </Btn>
-            </View>
+            <SegmentedChoice
+              options={[
+                { value: "all", label: t("common.all") },
+                { value: "builtin", label: t("common.builtIn") },
+                { value: "overlay", label: t("common.custom") },
+              ]}
+              value={sourceFilter()}
+              label={t("skills.skillSourceSummary", { n: s.skills().length })}
+              testIDPrefix="skill-filter"
+              onChange={(v) => {
+                if (v === "all" || v === "builtin" || v === "overlay") sourceFilter.set(v);
+              }}
+            />
             <If when={query().trim() !== "" || sourceFilter() !== "all"}>
               <Text class="text-[10.5px] text-faint px-0.5">
                 {t("skills.showingCount", { visible: visibleSkills().length, total: s.skills().length })}
@@ -372,8 +361,8 @@ export function SkillsView(props: { state: AppState }) {
             </If>
           </View>
 
-          <Scroll class="flex-1" style={{ minHeight: 0 }}>
-            <SwitchView identity={sourceFilter() + ":" + visibleSkills().map((skill) => skill.id).join("|")} preset={DETAIL_IN} testID="skill-results-motion" class="flex-col gap-[2px] p-1.5">
+          <Scroll class="flex-1 w-full" style={{ minHeight: 0 }} contentStyle={{ width: "100%" }}>
+            <SwitchView identity={sourceFilter() + ":" + visibleSkills().map((skill) => skill.id).join("|")} preset={DETAIL_IN} testID="skill-results-motion" class="w-full flex-col gap-0.5 p-1.5">
               <If when={visibleSkills().length === 0}>
                 <Text class="px-2 py-3 text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
                   {s.skills().length === 0
@@ -385,35 +374,21 @@ export function SkillsView(props: { state: AppState }) {
               </If>
               <Each of={visibleSkills()} key={(skill) => skill.id}>
                 {(skill) => (
-                  <Btn
-                    variant="item"
-                    active={editingId() !== null ? editingId() === skill().id : !showForm() && s.skillsSelectedId() === skill().id}
-                    class="w-full items-start"
-                    onPress={() => selectRow(skill().id)}
-                    testID={"skill-select-" + skill().id}
-                  >
-                    <View class="flex-col gap-[3px] flex-1" style={{ minWidth: 0 }}>
-                      <View class="flex-row items-center gap-1.5">
-                        <Text
-                          class="font-mono text-[12px] flex-1 truncate text-foreground"
-                          style={{ fontWeight: 500 }}
-                        >
-                          {skill().id}
-                        </Text>
-                        <If when={skill().manual}>
-                          <Chip label={t("common.manual")} tone="warning" />
-                        </If>
-                        <If when={skill().source === "overlay" && skill().builtin}>
-                          <Chip label={t("common.override")} tone="accent" />
-                        </If>
+                  <OptionRow
+                    showCheck={false}
+                    title={skill().id}
+                    description={(skill().source === "builtin" ? t("common.builtIn") : t("settings.dataDirectory")) + " · " + (skill().phases.length > 0 ? skill().phases.join(", ") : t("mission.allPhasesLabel"))}
+                    truncateDescription
+                    selected={editingId() !== null ? editingId() === skill().id : !showForm() && s.skillsSelectedId() === skill().id}
+                    titleTrailing={
+                      <View class="flex-row items-center gap-1 shrink-0">
+                        <If when={skill().manual}><Chip label={t("common.manual")} tone="warning" /></If>
+                        <If when={skill().source === "overlay" && skill().builtin}><Chip label={t("common.override")} tone="accent" /></If>
                       </View>
-                      <Text class="text-[11px] text-muted-foreground truncate">
-                        {(skill().source === "builtin" ? t("common.builtIn") : t("settings.dataDirectory")) +
-                          " · " +
-                          (skill().phases.length > 0 ? skill().phases.join(", ") : t("mission.allPhasesLabel"))}
-                      </Text>
-                    </View>
-                  </Btn>
+                    }
+                    testID={"skill-select-" + skill().id}
+                    onPress={() => selectRow(skill().id)}
+                  />
                 )}
               </Each>
             </SwitchView>

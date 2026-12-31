@@ -1,9 +1,7 @@
 import { keymap, Scroll, signal, Text, token, View } from "nsh";
 import {
-  Badge,
   Button,
   Sidebar as ShSidebar,
-  SidebarContent,
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
@@ -58,7 +56,8 @@ export function Sidebar(props: { state: AppState }) {
         </Button>
       </SidebarHeader>
 
-      <SidebarContent class="gap-0 px-0" style={{ minHeight: 0 }}>
+      <View class="flex-1 flex-col" style={{ minHeight: 0, overflow: "hidden" }}>
+        <View class="shrink-0 flex-col">
         <Each of={NAV_GROUPS} key={(g) => g.label}>
           {(group) => (
             <SidebarGroup class="py-1 px-2">
@@ -87,8 +86,9 @@ export function Sidebar(props: { state: AppState }) {
         </Each>
 
         <SidebarSeparator class="mx-3 my-2" />
+        </View>
 
-        <SidebarGroup class="py-0 px-2 flex-1" style={{ minHeight: 0 }}>
+        <View class="flex-1 flex-col px-2 min-h-0">
           <View class="flex-row items-center justify-between px-2 pb-1.5">
             <View class="flex-row items-center gap-1.5">
               <Text class="text-[11px] text-faint" style={{ fontWeight: 550 }}>{t("mission.recentTasks")}</Text>
@@ -118,7 +118,7 @@ export function Sidebar(props: { state: AppState }) {
           </View>
 
           <Scroll class="flex-1" style={{ minHeight: 0 }}>
-            <View class="flex-col gap-[2px]">
+            <View class="flex-col gap-0.5 pb-2">
               <If when={visibleTasks().length === 0}>
                 <Text class="text-[12px] text-muted-foreground p-2">
                   {query().trim() !== "" ? t("mission.noMatchingTasks") : t("chat.emptyTasks")}
@@ -155,31 +155,37 @@ export function Sidebar(props: { state: AppState }) {
                   return (
                     <View
                       class={
-                        "flex-row items-center rounded-[8px] border px-2 py-2 " + COLOR_MOTION_CLASS + " " +
-                        (active() ? "bg-surface-2 border-border" : "border-transparent hover:bg-surface-2")
+                        "flex-row items-center rounded-lg border pl-2.5 pr-1.5 py-1 " + COLOR_MOTION_CLASS + " " +
+                        (active() ? "bg-accent-weak border-transparent" : "border-transparent hover:bg-surface-2")
                       }
-                      testID={openID()}
-                      role="button"
-                      accessibilityLabel={u().title}
-                      onPress={openItem}
                       style={{ minWidth: 0 }}
                     >
-                      <View class="flex-col gap-1 flex-1" style={{ minWidth: 0, flex: 1 }}>
-                        <View class="flex-row items-center gap-1.5">
+                      <View
+                        class="flex-row items-center flex-1 min-w-0 gap-2 py-1"
+                        role="button"
+                        accessibilityLabel={u().title}
+                        testID={openID()}
+                        onPress={openItem}
+                      >
+                        <View class="items-center justify-center text-accent w-4 h-4 shrink-0 mt-0.5">
                           <SwitchView identity={u().status} preset={DETAIL_IN}>
                           {isMission() ? (
-                            <Badge variant="secondary" label={t("common.team")} class="px-1.5 py-0 text-[10px] h-[18px] rounded-[4px]" />
+                            <Icon name="users" size={13} />
                           ) : (
-                            <View class="rounded-full" style={{ width: 6, height: 6, backgroundColor: dotColor(u().status), flexShrink: 0 }} />
+                            <View class="rounded-full" style={{ width: 6, height: 6, backgroundColor: dotColor(u().status) }} />
                           )}
                           </SwitchView>
-                          <Text class="text-[12.5px] text-foreground flex-1 truncate" style={{ fontWeight: 500, lineHeight: 17 }}>
-                            {u().title}
+                        </View>
+                        <View class="flex-col flex-1 min-w-0 gap-0.5">
+                          <View class="flex-row items-center">
+                            <Text class={"text-xs flex-1 truncate " + (active() ? "text-accent font-semibold" : "text-foreground font-medium")}>
+                              {u().title}
+                            </Text>
+                          </View>
+                          <Text class="text-xs text-muted-foreground truncate">
+                            {subtitle()}
                           </Text>
                         </View>
-                        <Text class="text-[11px] text-muted-foreground truncate" style={{ paddingLeft: isMission() ? 0 : 12 }}>
-                          {subtitle()}
-                        </Text>
                       </View>
                       <Button
                         variant="ghost"
@@ -187,7 +193,7 @@ export function Sidebar(props: { state: AppState }) {
                         accessibilityLabel={isMission() ? t("action.deleteTeamTask", { title: u().title }) : t("mission.deleteTaskLabel", { title: u().title })}
                         testID={deleteID()}
                         onPress={onDelete}
-                        class="ml-1 rounded-[5px] text-faint hover:text-danger"
+                        class="ml-1 rounded-md text-faint hover:text-danger shrink-0"
                       >
                         <Icon name="trash-2" size={12} />
                       </Button>
@@ -197,8 +203,8 @@ export function Sidebar(props: { state: AppState }) {
               </Each>
             </View>
           </Scroll>
-        </SidebarGroup>
-      </SidebarContent>
+        </View>
+      </View>
 
       <SidebarFooter class="px-3 py-2 border-t border-border">
         <View class="flex-row items-center gap-2">

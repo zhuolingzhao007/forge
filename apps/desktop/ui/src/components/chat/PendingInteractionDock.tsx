@@ -7,6 +7,7 @@ import { Text } from "nsh";
 import { Icon } from "ui-native";
 import { EntryView } from "../../ui/MotionView";
 import { t } from "../../i18n";
+import { CONVERSATION_COLUMN_GUTTER, CONVERSATION_COLUMN_WIDTH } from "../../lib/conversationLayout";
 
 /**
  * Pending chat interactions (approval / ask_user question / plan approval) docked
@@ -34,15 +35,15 @@ export function PendingInteractionDock(props: { s: AppState }) {
         <View
           class="absolute left-0 right-0 bottom-0 items-center"
           style={{
-            paddingLeft: 12,
-            paddingRight: 12,
+            paddingLeft: CONVERSATION_COLUMN_GUTTER,
+            paddingRight: CONVERSATION_COLUMN_GUTTER,
             paddingBottom: 10,
             zIndex: 40,
             pointerEvents: "auto",
           }}
           testID="chat-pending-overlay"
         >
-          <EntryView style={{ width: "100%", maxWidth: 880, minWidth: 0 }}>
+          <EntryView style={{ width: "100%", maxWidth: CONVERSATION_COLUMN_WIDTH, minWidth: 0 }}>
             <ApprovalReviewPanel
               s={s}
               chatPlan={() => ((s.live()?.pendingPlan ?? null) as PendingPlan | null)}

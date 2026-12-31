@@ -7,13 +7,13 @@ describe("animated controls", () => {
       const app = await openForge(createForgeMock(), { reducedMotion });
       await waitText(app, "今天想让 Forge 做什么？");
 
-      await app.press("id:composer-thinking-trigger");
+      await app.press("id:composer-more-options");
       await app.waitFor("id:thinking-option-high", { timeout: 1500 });
       await app.press("id:thinking-option-high");
       await app.waitUntil(() => !app.shows("id:thinking-option-high"), { timeout: 1500 });
-      expect(textIncludes(app, "高")).toBe(true);
+      expect(app.texts("id:composer-more-options").join(" ")).toContain("高");
 
-      await app.press("id:composer-thinking-trigger");
+      await app.press("id:composer-more-options");
       await app.waitFor("id:thinking-option-medium", { timeout: 1500 });
       await app.keyboard.press("escape");
       await app.waitUntil(() => !app.shows("id:thinking-option-medium"), { timeout: 1500 });

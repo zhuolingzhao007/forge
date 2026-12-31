@@ -1,80 +1,110 @@
-import { Text, View } from "nsh";
+import { Text, View, signal } from "nsh";
+import { Icon } from "ui-native";
 import type { AppState } from "../../store";
-import { t } from "../../i18n";
-import { autonomyForMode } from "../../lib/timeline";
-import { autonomyShortLabel, PIPELINE_GUIDE, pipelineGuide } from "../../lib/teamConcepts";
+import { confirmModeLabel } from "../../lib/timeline";
+import { CONFIRM_MODE_GUIDE, PIPELINE_GUIDE } from "../../lib/teamConcepts";
+import { CONVERSATION_COLUMN_OUTER_WIDTH } from "../../lib/conversationLayout";
 import { pipelineLabel } from "../../ui/format";
-import { SwitchView } from "../../ui/MotionView";
+import { ChoicePopover, OptionRow } from "../../ui/choice";
+import { COLOR_MOTION_CLASS } from "../../ui/motion";
 import { SegmentedChoice } from "../../ui/primitives";
-import { Button } from "../../ui/shadcn";
+import { t } from "../../i18n";
+
+function dropdownTrigger(label: string, icon: string, testID: string) {
+  return (
+    <View
+      class={`flex-row items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1 hover:bg-surface-2 ${COLOR_MOTION_CLASS}`}
+      role="button"
+      accessibilityLabel={label}
+      testID={testID}
+      style={{ minWidth: 0 }}
+    >
+      <View class="text-muted-foreground shrink-0">
+        <Icon name={icon} size={12} />
+      </View>
+      <Text class="text-xs text-foreground truncate">{label}</Text>
+      <View class="text-faint shrink-0">
+        <Icon name="chevron-down" size={12} />
+      </View>
+    </View>
+  );
+}
 
 export function ExecutionChoice(props: { s: Pick<AppState, "executionMode" | "teamPipeline" | "missionConfirmMode" | "setMissionConfirmMode"> }) {
   const s = props.s;
   const pipeline = s.teamPipeline;
-  const supervisionLabel = () => {
-    if (pipeline() === "quick") {
-      return s.missionConfirmMode() === "strict" ? t("settings.confirmEachStep") : t("mission.autoExecute");
-    }
-    switch (s.missionConfirmMode()) {
-      case "key":
-        return t("settings.reviewPlanFirst");
-      case "strict":
-        return t("settings.confirmEachStep");
-      default:
-        return t("mission.autoExecute");
-    }
-  };
-  const cycleSupervision = () => {
-    const next =
-      s.missionConfirmMode() === "auto" ? "key" : s.missionConfirmMode() === "key" ? "strict" : "auto";
-    void s.setMissionConfirmMode(next);
-  };
-  const cyclePipeline = () => {
-    const order = PIPELINE_GUIDE.map((guide) => guide.id);
-    const idx = order.indexOf(pipeline());
-    pipeline.set(order[(idx + 1) % order.length]);
-  };
+  const openMenu = signal<"pipeline" | "supervision" | null>(null);
 
   return (
-    <View class="flex-row items-center flex-wrap gap-2 px-4 pt-2" style={{ width: "100%", maxWidth: 900, alignSelf: "center" }}>
-      <SegmentedChoice
-        options={[
-          { value: "auto", label: t("chat.executionAuto") },
-          { value: "single", label: t("chat.executionSingle") },
-          { value: "team", label: t("chat.executionTeam") },
-        ]}
-        label={t("chat.executionMode")}
-        testIDPrefix="execution"
-        value={s.executionMode()}
-        onChange={(mode) => {
-          if (mode === "auto" || mode === "single" || mode === "team") s.executionMode.set(mode);
-        }}
-      />
-      <If when={s.executionMode() === "team"}>
-        <Button
-          variant="outline"
-          size="sm"
-          icon="git-branch"
-          label={t("common.modeLabel", { mode: pipelineLabel(pipeline()) })}
-          testID="mission-pipeline-cycle"
-          onPress={cyclePipeline}
-          class="rounded-[7px] bg-surface text-[12px]"
+    <View
+      class="flex-row items-center justify-center w-full px-4 pt-2 pb-1 shrink-0"
+      style={{ maxWidth: CONVERSATION_COLUMN_OUTER_WIDTH, alignSelf: "center" }}
+    >
+      <View class="flex-row items-stretch gap-2 w-full" style={{ flexWrap: "nowrap" }}>
+        <SegmentedChoice
+          options={[
+            { value: "auto", label: t("chat.executionAuto") },
+            { value: "single", label: t("chat.executionSingle") },
+            { value: "team", label: t("chat.executionTeam") },
+          ]}
+          label={t("chat.executionMode")}
+          testIDPrefix="execution"
+          value={s.executionMode()}
+          onChange={(mode) => {
+            if (mode === "auto" || mode === "single" || mode === "team") s.executionMode.set(mode);
+          }}
         />
-        <Button
-          variant="outline"
-          size="sm"
-          icon="settings"
-          label={t("mission.supervisionLabel", { mode: supervisionLabel() }) + " · " + autonomyShortLabel(autonomyForMode(s.missionConfirmMode()))}
-          testID="mission-supervision-cycle"
-          onPress={cycleSupervision}
-          class="rounded-[7px] bg-surface text-[12px]"
-        />
-        <SwitchView identity={pipeline()} class="flex-1" style={{ minWidth: 150 }}>
-          <Text testID="mission-pipeline-guide" class="text-[11.5px] text-muted-foreground ml-1">
-            {pipelineGuide(pipeline()).summary}
-          </Text>
-        </SwitchView>
-      </If>
+        <If when={s.executionMode() === "team"}>
+          <ChoicePopover
+            open={openMenu() === "pipeline"}
+            onOpenChange={(v) => openMenu.set(v ? "pipeline" : null)}
+            placement="top"
+            align="start"
+            width={320}
+            listMaxHeight={264}
+            trigger={dropdownTrigger(t("common.modeLabel", { mode: pipelineLabel(pipeline()) }), "git-branch", "mission-pipeline-cycle")}
+          >
+            <Each of={PIPELINE_GUIDE} key={(item) => item.id}>
+              {(item) => (
+                <OptionRow
+                  title={t(item().label)}
+                  description={t(item().summary)}
+                  selected={pipeline() === item().id}
+                  testID={"pipeline-option-" + item().id}
+                  onPress={() => {
+                    pipeline.set(item().id);
+                    openMenu.set(null);
+                  }}
+                />
+              )}
+            </Each>
+          </ChoicePopover>
+          <ChoicePopover
+            open={openMenu() === "supervision"}
+            onOpenChange={(v) => openMenu.set(v ? "supervision" : null)}
+            placement="top"
+            align="start"
+            width={320}
+            listMaxHeight={264}
+            trigger={dropdownTrigger(t("mission.supervisionLabel", { mode: confirmModeLabel(s.missionConfirmMode()) }), "shield-check", "mission-supervision-cycle")}
+          >
+            <Each of={CONFIRM_MODE_GUIDE} key={(item) => item.value}>
+              {(item) => (
+                <OptionRow
+                  title={t(item().title)}
+                  description={t(item().desc)}
+                  badge={item().badge ? t(item().badge!) : undefined}
+                  selected={s.missionConfirmMode() === item().value}
+                  testID={"supervision-option-" + item().value}
+                  onPress={() => {
+                    void s.setMissionConfirmMode(item().value);
+                    openMenu.set(null);
+                  }}
+                />
+              )}
+            </Each>
+          </ChoicePopover>
+        </If>
     </View>
   );
 }

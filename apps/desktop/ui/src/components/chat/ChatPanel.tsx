@@ -1,6 +1,5 @@
 import { computed, effect, Scroll, signal, Text, View } from "nsh";
 import type { InputRef, ScrollRef } from "nsh";
-import { Card } from "../../ui/shadcn";
 import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import { statusLabel, statusTone, strategyLabel } from "../../ui/format";
@@ -10,21 +9,14 @@ import { Composer } from "../Composer";
 import { MissionApprovalDock, MissionDiagnostics } from "../mission/MissionDetailView";
 import { MissionControls } from "../mission/MissionView";
 import { ExecutionChoice } from "./ExecutionChoice";
-import { ProjectCard } from "../project/ProjectCard";
+import { NewTaskWelcome } from "./NewTaskWelcome";
 import { ChatTurn } from "./ChatTurn";
+import { CONVERSATION_COLUMN_OUTER_WIDTH } from "../../lib/conversationLayout";
 import { PendingInteractionDock } from "./PendingInteractionDock";
 import { QueuedFollowUp } from "./QueuedFollowUp";
 import { Disclosure } from "../../ui/Disclosure";
 import { createEntryTracker } from "../../ui/motionEntry";
-import { t, msgKey } from "../../i18n";
-
-const SUGGESTION_CARDS = [
-  { label: msgKey("onboarding.fixBugOption"), prompt: "修复一个 Bug：", icon: "circle-alert", hint: msgKey("mission.findRootCauseStep"), testID: "suggest-fix" },
-  { label: msgKey("onboarding.addFeatureOption"), prompt: "增加一个功能：", icon: "sparkles", hint: msgKey("mission.fullImplDesc"), testID: "suggest-feature" },
-  { label: msgKey("common.refactorModule"), prompt: "重构某个模块：", icon: "git-branch", hint: msgKey("mission.splitAndTestAction"), testID: "suggest-refactor" },
-  { label: msgKey("action.explainCode"), prompt: "解释这段代码：", icon: "code", hint: msgKey("graph.structureWalkthroughDesc"), testID: "suggest-explain" },
-];
-const SUGGESTION_ROWS = [SUGGESTION_CARDS.slice(0, 2), SUGGESTION_CARDS.slice(2, 4)];
+import { t } from "../../i18n";
 
 export function ChatPanel(props: { state: AppState }) {
   const s = props.state;
@@ -82,7 +74,13 @@ export function ChatPanel(props: { state: AppState }) {
       }
     }
     const hasContent = list.length > 0 || s.busy() || lv !== null;
-    if (!hasContent) return;
+    if (!hasContent) {
+      if (shouldAutoScroll) {
+        const timer = setTimeout(() => scrollRef()?.scrollTo({ y: 0, animated: false }), 0);
+        return () => clearTimeout(timer);
+      }
+      return;
+    }
     const follow = shouldAutoScroll || autoScroll();
     if (shouldAutoScroll) {
       const timer = setTimeout(() => {
@@ -273,71 +271,13 @@ export function ChatPanel(props: { state: AppState }) {
         style={{ minHeight: 0 }}
         onScrollDragStart={() => autoScroll.set(false)}
       >
-        <PageContent gap={16} selectable={true}>
+        <PageContent maxWidth={CONVERSATION_COLUMN_OUTER_WIDTH} selectable={true}>
           <If when={s.turns().length === 0 && !s.busy()}>
-            <View class="flex-col items-center px-4" style={{ width: "100%", maxWidth: 620, alignSelf: "center", paddingTop: s.project() ? 12 : 36 }}>
-              <If when={!s.project()}>
-                <View
-                  class="items-center justify-center rounded-[12px] mb-3.5 border border-border bg-surface"
-                  style={{ width: 42, height: 42 }}
-                >
-                  <View class="text-accent">
-                    <Icon name="sparkles" size={20} />
-                  </View>
-                </View>
-              </If>
-              <Text class="text-[21px] text-foreground" style={{ fontWeight: 680, letterSpacing: -0.45 }}>
-                {t("chat.welcomePrompt")}
-              </Text>
-              <If when={!!s.project()} else={
-                <Text class="text-[12.5px] text-muted-foreground text-center mt-1.5" style={{ lineHeight: 20 }}>
-                  {t("onboarding.pickProjectDesc")}
-                </Text>
-              }>
-                <ProjectCard state={s} describe={() => suggest(s.draft() || t("project.createPrompt"))} />
-              </If>
-
-              <View class="flex-col gap-2.5 pt-5" style={{ width: "100%" }}>
-                <Each of={SUGGESTION_ROWS} key={(row) => row[0].label}>
-                  {(row) => (
-                    <View class="flex-row gap-2.5 justify-center">
-                      <Each of={row()} key={(x) => x.label}>
-                        {(item) => (
-                          <Card
-                            class="rounded-[9px] border border-border bg-surface transition duration-150 hover:border-accent flex-1"
-                            style={{ minWidth: 0, overflow: "hidden" }}
-                          >
-                            <View
-                              onPress={() => suggest(item().prompt)}
-                              role="button"
-                              accessibilityLabel={t(item().label)}
-                              testID={item().testID}
-                              class="flex-row items-center gap-2.5 px-3 py-2.5 hover:bg-surface-2 transition duration-150"
-                            >
-                              <View
-                                class="items-center justify-center rounded-[7px] bg-surface-2 text-accent"
-                                style={{ width: 26, height: 26, flexShrink: 0 }}
-                              >
-                                <Icon name={item().icon} size={14} />
-                              </View>
-                              <View class="flex-col flex-1" style={{ minWidth: 0 }}>
-                                <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 600 }}>{t(item().label)}</Text>
-                                <Text class="text-[11px] text-muted-foreground truncate">{t(item().hint)}</Text>
-                              </View>
-                            </View>
-                          </Card>
-                        )}
-                      </Each>
-                    </View>
-                  )}
-                </Each>
-              </View>
-
-              <Btn variant="pill" class="mt-5" onPress={() => s.openOnboarding()} testID="onboarding-open-empty">
-                <Icon name="sparkles" size={12} />
-                <Text class="text-[11.5px] text-muted-foreground ml-1">{t("action.viewOnboarding")}</Text>
-              </Btn>
-            </View>
+            <NewTaskWelcome
+              s={s}
+              onSuggest={suggest}
+              onDescribe={() => suggest(s.draft() || t("project.createPrompt"))}
+            />
           </If>
 
           <Each of={entries().turns} key={(t) => t.id}>
@@ -355,7 +295,9 @@ export function ChatPanel(props: { state: AppState }) {
       </Scroll>
 
       <View class="relative" style={{ flexShrink: 0, overflow: "visible", zIndex: 15 }}>
-        <If when={!working()}><ExecutionChoice s={s} /></If>
+        <If when={!working()}>
+          <ExecutionChoice s={s} />
+        </If>
         <Composer
           s={s}
           draft={s.draft}

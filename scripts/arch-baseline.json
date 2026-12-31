@@ -16,12 +16,6 @@
     "forge-workspace"
   ],
   "i18n_bare_cjk": {
-    "components/chat/ChatPanel.tsx": [
-      "{ label: msgKey(\"action.explainCode\"), prompt: \"解释这段代码：\", icon: \"code\", hint: msgKey(\"graph.structureWalkthroughDesc\"), testID: \"suggest-explain\" },",
-      "{ label: msgKey(\"common.refactorModule\"), prompt: \"重构某个模块：\", icon: \"git-branch\", hint: msgKey(\"mission.splitAndTestAction\"), testID: \"suggest-refactor\" },",
-      "{ label: msgKey(\"onboarding.addFeatureOption\"), prompt: \"增加一个功能：\", icon: \"sparkles\", hint: msgKey(\"mission.fullImplDesc\"), testID: \"suggest-feature\" },",
-      "{ label: msgKey(\"onboarding.fixBugOption\"), prompt: \"修复一个 Bug：\", icon: \"circle-alert\", hint: msgKey(\"mission.findRootCauseStep\"), testID: \"suggest-fix\" },"
-    ],
     "components/evolution/LevelOverview.tsx": [
       "hypothesis: \"收紧单次 read_file 输出到 8000 字符、默认命令超时 45s 以减少上下文膨胀\",",
       "hypothesis: \"限制团队并发 worker 上限为 2，降低资源争抢\",",

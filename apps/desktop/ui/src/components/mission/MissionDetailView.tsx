@@ -31,6 +31,7 @@ import { AnimatedIcon, EntryView, SwitchView } from "../../ui/MotionView";
 import { CARD_IN, PANEL_IN } from "../../ui/motion";
 import { createEntryTracker } from "../../ui/motionEntry";
 import { t } from "../../i18n";
+import { CONVERSATION_COLUMN_GUTTER, CONVERSATION_COLUMN_OUTER_WIDTH, CONVERSATION_COLUMN_WIDTH } from "../../lib/conversationLayout";
 
 export function MissionDetailView(props: { s: AppState; mission: MissionDetail; onCloseDiagnostics?: () => void; diagnosticsOpen?: boolean }) {
   const s = props.s;
@@ -89,7 +90,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
       {/* Scrollable conversation stream */}
       <View class="flex-1 flex-col" style={{ minHeight: 0 }}>
         <Scroll ref={scrollRef} onScrollDragStart={() => autoScroll.set(false)} testID="mission-conversation-scroll" class="flex-1" style={{ minHeight: 0 }}>
-          <View class="flex-col gap-5" style={{ width: "100%", maxWidth: 840, alignSelf: "center", paddingLeft: 20, paddingRight: 20, paddingTop: 20, paddingBottom: 24 }}>
+          <View class="flex-col gap-4 w-full px-4 pt-4 pb-6" style={{ maxWidth: CONVERSATION_COLUMN_OUTER_WIDTH, alignSelf: "center" }}>
             <MissionTimeline s={s} mission={m()} />
           </View>
         </Scroll>
@@ -169,42 +170,44 @@ export function MissionStatus(props: MissionProps) {
   };
 
   return (
-    <View class="flex-row items-center gap-3 px-4 border-b border-border bg-surface" style={{ height: 38, flexShrink: 0 }}>
-      <SwitchView identity={missionStatusLabel(m())} testID="mission-status-motion">
-      <StatusBadge
-        label={missionStatusLabel(m())}
-        tone={m().attention === "failure" || status() === "failed" ? "danger" : m().attention === "approval" ? "warning" : status() === "completed" ? "success" : status() === "running" ? "brand" : "neutral"}
-        dot={status() === "running"}
-      />
-      </SwitchView>
-      <StageStepper
-        steps={() =>
-          stagesView().map((st) => {
-            const base = stageKindLabel(st.kind);
-            const label =
-              st.kind === "implement" && totalTasks() > 0 && st.status !== "passed"
-                ? `${base} ${mergedCount()}/${totalTasks()}`
-                : base;
-            const stepStatus =
-              st.status === "passed"
-                ? "passed"
-                : st.status === "running" || st.status === "gating"
-                ? "current"
-                : st.status === "failed"
-                ? "failed"
-                : "pending";
-            return { id: st.id, label, status: stepStatus };
-          })
-        }
-      />
-      <View class="flex-1" />
-      <SwitchView identity={status() + ":" + mergedCount() + ":" + totalTasks()} testID="mission-stats-motion">
-      <Text class="text-[11px] text-muted-foreground whitespace-nowrap" style={{ flexShrink: 0 }}>
-        {status() === "completed" ? t("time.elapsedValue", { time: elapsedText() }) : elapsedText()}
-        {spentTokens() > 0 ? " · " + formatTokens(spentTokens()) : ""}
-        {spentCost() > 0 ? " · " + formatCostUsd(spentCost()) : ""}
-      </Text>
-      </SwitchView>
+    <View class="flex-col items-center border-b border-border bg-surface shrink-0">
+      <View class="flex-row items-center gap-3 flex-wrap w-full px-4 py-2" style={{ maxWidth: CONVERSATION_COLUMN_OUTER_WIDTH }}>
+        <SwitchView identity={missionStatusLabel(m())} testID="mission-status-motion">
+          <StatusBadge
+            label={missionStatusLabel(m())}
+            tone={m().attention === "failure" || status() === "failed" ? "danger" : m().attention === "approval" ? "warning" : status() === "completed" ? "success" : status() === "running" ? "brand" : "neutral"}
+            dot={status() === "running"}
+          />
+        </SwitchView>
+        <StageStepper
+          steps={() =>
+            stagesView().map((st) => {
+              const base = stageKindLabel(st.kind);
+              const label =
+                st.kind === "implement" && totalTasks() > 0 && st.status !== "passed"
+                  ? `${base} ${mergedCount()}/${totalTasks()}`
+                  : base;
+              const stepStatus =
+                st.status === "passed"
+                  ? "passed"
+                  : st.status === "running" || st.status === "gating"
+                  ? "current"
+                  : st.status === "failed"
+                  ? "failed"
+                  : "pending";
+              return { id: st.id, label, status: stepStatus };
+            })
+          }
+        />
+        <View class="flex-1" />
+        <SwitchView identity={status() + ":" + mergedCount() + ":" + totalTasks()} testID="mission-stats-motion">
+          <Text class="text-xs text-muted-foreground whitespace-nowrap shrink-0">
+            {status() === "completed" ? t("time.elapsedValue", { time: elapsedText() }) : elapsedText()}
+            {spentTokens() > 0 ? " · " + formatTokens(spentTokens()) : ""}
+            {spentCost() > 0 ? " · " + formatCostUsd(spentCost()) : ""}
+          </Text>
+        </SwitchView>
+      </View>
     </View>
   );
 }
@@ -341,14 +344,14 @@ export function MissionApprovalDock(props: MissionProps) {
         <View
           class="absolute left-0 right-0 bottom-0 items-center"
           style={{
-            paddingLeft: 12,
-            paddingRight: 12,
+            paddingLeft: CONVERSATION_COLUMN_GUTTER,
+            paddingRight: CONVERSATION_COLUMN_GUTTER,
             paddingBottom: 8,
             zIndex: 30,
             pointerEvents: "auto",
           }}
         >
-          <EntryView preset={CARD_IN} style={{ width: "100%", maxWidth: 880, minWidth: 0 }}>
+          <EntryView preset={CARD_IN} style={{ width: "100%", maxWidth: CONVERSATION_COLUMN_WIDTH, minWidth: 0 }}>
             <ApprovalReviewPanel
               s={s}
               mission={m}

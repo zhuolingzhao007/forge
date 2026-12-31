@@ -7,17 +7,19 @@ import { MAX_ATTACHMENT_BYTES } from "../state/attachments";
 import { fileMention, symbolMention } from "../state/mentions";
 import type { ChatAttachment } from "../types";
 import { PendingAttachmentTile } from "../ui/attachments";
-import { Btn, Chip, IconBtn } from "../ui/primitives";
+import { Btn, Chip } from "../ui/primitives";
 import { ApprovalPolicyPopover } from "./ApprovalPolicyPopover";
-import { AgentPopover } from "./AgentPopover";
 import { ModelPopover } from "./ModelPopover";
 import { ProjectPopover } from "./ProjectPopover";
-import { ThinkingPopover } from "./ThinkingPopover";
+import { ChoicePopover, OptionRow } from "../ui/choice";
+import { THINKING_LEVELS } from "../lib/options";
+import { thinkingLevelLabel } from "../ui/format";
 import { AnimatedIcon, EntryView } from "../ui/MotionView";
-import { CARD_IN, DETAIL_IN } from "../ui/motion";
+import { CARD_IN, DETAIL_IN, COLOR_MOTION_CLASS } from "../ui/motion";
 import { Disclosure } from "../ui/Disclosure";
 import { createEntryTracker } from "../ui/motionEntry";
-import { t, msgKey } from "../i18n";
+import { t } from "../i18n";
+import { CONVERSATION_COLUMN_WIDTH } from "../lib/conversationLayout";
 
 export type ComposerAttachmentSource = {
   list: () => ChatAttachment[];
@@ -105,9 +107,8 @@ export function Composer(props: {
     return { list, added: trackAttachments(prefix(), list.map((a) => a.id)) };
   });
   const projectOpen = signal(false);
-  const agentOpen = signal(false);
+  const footerMenu = signal<"attach" | "more" | null>(null);
   const modelOpen = signal(false);
-  const thinkingOpen = signal(false);
   const policyOpen = signal(false);
   const selection = signal(0);
   const composing = signal(false);
@@ -312,6 +313,15 @@ export function Composer(props: {
     !!props.onQueue && (props.draft().trim() !== "" || props.attachments.list().length > 0);
   const selectorsDisabled = () => props.locked() || props.busy();
   const attachDisabled = () => props.locked() || props.busy();
+  const agentValue = () => (props.agent ? props.agent() : "auto");
+  const changeAgent = (v: string) => { props.onAgentChange?.(v); };
+  effect(() => {
+    const current = footerMenu();
+    if ((current === "attach" && attachDisabled()) || (current === "more" && selectorsDisabled())) {
+      const timer = setTimeout(() => footerMenu.set(null), 0);
+      return () => clearTimeout(timer);
+    }
+  });
 
   return (
     <View class="items-center" style={{ flexShrink: 0, paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 14 }}>
@@ -319,7 +329,7 @@ export function Composer(props: {
         class="flex-col rounded-[16px] border border-border-strong bg-surface overflow-hidden transition duration-150 focus-within:border-primary"
         style={{
           width: "100%",
-          maxWidth: 840,
+          maxWidth: CONVERSATION_COLUMN_WIDTH,
           boxShadow: "0 10px 30px rgba(16,24,40,0.08), 0 1px 3px rgba(16,24,40,0.05)",
         }}
       >
@@ -415,7 +425,7 @@ export function Composer(props: {
           </EntryView>
         </If>
 
-        <View class="px-[15px] pt-[11px] pb-1">
+        <View class="px-[15px] pt-[9px] pb-0.5">
           <View class="relative">
             <If when={props.draft() !== "" && !composing()}>
               <View
@@ -459,7 +469,7 @@ export function Composer(props: {
               submitBehavior="submit"
               class="bg-transparent text-[13.5px] placeholder:text-faint"
               style={{
-                minHeight: 46,
+                minHeight: 36,
                 maxHeight: 150,
                 paddingVertical: 2,
                 paddingHorizontal: 0,
@@ -472,91 +482,175 @@ export function Composer(props: {
           </View>
         </View>
 
-        <View class="flex-row items-center gap-1.5 border-t border-border bg-surface-2 px-2.5 pt-[7px] pb-2">
-          <View class="flex-1 flex-row items-center gap-1" style={{ minWidth: 0 }}>
-            <View
-              class="flex-row items-center gap-[1px] rounded-[10px] border border-border bg-surface-2 p-[2px]"
-              style={{ flexShrink: 0 }}
+        <View class="flex-row items-center gap-1.5 border-t border-border bg-surface-2 px-2.5 py-1.5">
+          <View class="flex-1 flex-row items-center gap-1 min-w-0" style={{ overflow: "hidden" }}>
+            <ChoicePopover
+              open={footerMenu() === "attach"}
+              onOpenChange={(open) => {
+                if (attachDisabled() && open) return;
+                footerMenu.set(open ? "attach" : null);
+              }}
+              placement="top"
+              align="start"
+              width={224}
+              listMaxHeight={180}
+              trigger={
+                <View
+                  class={"flex-row items-center gap-1 rounded-lg border border-border px-2 h-7 hover:bg-surface " + COLOR_MOTION_CLASS + " " + (attachDisabled() ? "opacity-50" : "bg-surface")}
+                  role="button"
+                  accessibilityLabel={t("action.addFiles")}
+                  testID={prefix() + "attach-menu"}
+                  style={{ flexShrink: 0 }}
+                >
+                  <View class="text-muted-foreground"><Icon name="paperclip" size={14} /></View>
+                  <View class="text-faint"><Icon name="chevron-down" size={11} /></View>
+                </View>
+              }
             >
-              <IconBtn
-                variant="icon-sm"
-                name="paperclip"
-                label={t("action.addFiles")}
-                size={14}
+              <OptionRow
+                icon="paperclip"
+                showCheck={false}
                 disabled={attachDisabled()}
-                onPress={() => void props.attachments.pickFiles()}
+                title={t("action.addFiles")}
                 testID={prefix() + "attach-file"}
+                onPress={() => {
+                  footerMenu.set(null);
+                  void props.attachments.pickFiles();
+                }}
               />
-              <IconBtn
-                variant="icon-sm"
-                name="image"
-                label={t("action.addImages")}
-                size={14}
+              <OptionRow
+                icon="image"
+                showCheck={false}
                 disabled={attachDisabled()}
-                onPress={() => void props.attachments.pickImages()}
+                title={t("action.addImages")}
                 testID={prefix() + "attach-image"}
+                onPress={() => {
+                  footerMenu.set(null);
+                  void props.attachments.pickImages();
+                }}
               />
-              <IconBtn
-                variant="icon-sm"
-                name="clipboard"
-                label={t("composer.pasteImageOrText")}
-                size={14}
+              <OptionRow
+                icon="clipboard"
+                showCheck={false}
                 disabled={attachDisabled()}
-                onPress={() => void props.attachments.pasteClipboard(insertPastedText)}
+                title={t("composer.pasteImageOrText")}
                 testID={prefix() + "attach-clipboard"}
+                onPress={() => {
+                  footerMenu.set(null);
+                  void props.attachments.pasteClipboard(insertPastedText);
+                }}
               />
-            </View>
+            </ChoicePopover>
 
-            <View class="flex-1 flex-row items-center gap-1" style={{ minWidth: 0, overflow: "hidden" }}>
-              <ProjectPopover
-                state={s}
-                open={projectOpen}
-                setOpen={projectOpen.set}
-                disabled={selectorsDisabled()}
-              />
-              <ModelPopover
-                state={s}
-                value={props.model}
-                onChange={props.onModelChange}
-                open={modelOpen}
-                setOpen={modelOpen.set}
-                disabled={selectorsDisabled()}
-              />
-              <If when={!!props.agent}>
-                <AgentPopover
-                  state={s}
-                  value={props.agent || (() => "auto")}
-                  onChange={props.onAgentChange || (() => {})}
-                  open={agentOpen}
-                  setOpen={agentOpen.set}
-                  disabled={selectorsDisabled()}
-                />
-              </If>
-              <ThinkingPopover
-                value={props.thinking}
-                onChange={props.onThinkingChange}
-                open={thinkingOpen}
-                setOpen={thinkingOpen.set}
-                disabled={selectorsDisabled()}
-              />
-              <ApprovalPolicyPopover
-                state={s}
-                value={props.policy()}
-                onChange={props.onPolicyChange}
-                open={policyOpen}
-                setOpen={policyOpen.set}
-                disabled={selectorsDisabled()}
-                testID={prefix() + "approval-policy"}
-              />
-            </View>
+            <ProjectPopover
+              state={s}
+              open={projectOpen}
+              setOpen={projectOpen.set}
+              disabled={selectorsDisabled()}
+            />
+            <ModelPopover
+              state={s}
+              value={props.model}
+              onChange={props.onModelChange}
+              open={modelOpen}
+              setOpen={modelOpen.set}
+              disabled={selectorsDisabled()}
+            />
           </View>
 
-          <View class="flex-row items-center gap-2" style={{ flexShrink: 0 }}>
-            <If when={s.settings().showShortcutHints}>
-              <Text class="text-[11px] text-faint whitespace-nowrap">
-                {props.busy() && props.onQueue ? t("chat.enterQueueHint") : t("chat.sendShortcutHint")}
-              </Text>
-            </If>
+          <View class="flex-row items-center gap-1.5 shrink-0">
+            <ApprovalPolicyPopover
+              state={s}
+              value={props.policy()}
+              onChange={props.onPolicyChange}
+              open={policyOpen}
+              setOpen={policyOpen.set}
+              disabled={selectorsDisabled()}
+              testID={prefix() + "approval-policy"}
+            />
+            <ChoicePopover
+              open={footerMenu() === "more"}
+              onOpenChange={(open) => {
+                if (selectorsDisabled() && open) return;
+                footerMenu.set(open ? "more" : null);
+              }}
+              placement="top"
+              align="end"
+              width={320}
+              listMaxHeight={320}
+              footerNote={s.settings().showShortcutHints ? (props.busy() && props.onQueue ? t("chat.enterQueueHint") : t("chat.sendShortcutHint")) : undefined}
+              trigger={
+                <View
+                  class={"flex-row items-center gap-1.5 h-7 rounded-lg px-2 " + (selectorsDisabled() ? "opacity-50" : "hover:bg-surface " + COLOR_MOTION_CLASS)}
+                  role="button"
+                  accessibilityLabel={t("chat.moreRunOptions")}
+                  testID="composer-more-options"
+                  style={{ flexShrink: 0 }}
+                >
+                  <View class="text-muted-foreground"><Icon name="sliders-horizontal" size={13} /></View>
+                  <Text class="text-xs text-muted-foreground">{thinkingLevelLabel(props.thinking())}</Text>
+                  <View class="text-faint"><Icon name="chevron-down" size={11} /></View>
+                </View>
+              }
+            >
+              <View class="w-full flex-col gap-3 px-1.5 py-1">
+                <View class="flex-col gap-2">
+                  <Text class="text-xs text-muted-foreground font-medium px-1">{t("chat.reasoningEffortLabel")}</Text>
+                  <View class="flex-row flex-wrap gap-1.5">
+                    <Each of={THINKING_LEVELS} key={(o) => o.value}>
+                      {(o) => (
+                        <View
+                          class={"rounded-lg border px-2.5 py-1 " + (selectorsDisabled() ? "opacity-50 " : "") + (props.thinking() === o().value ? "border-accent bg-accent-weak" : "border-border bg-surface hover:bg-surface-2")}
+                          role="button"
+                          accessibilityLabel={t(o().title)}
+                          testID={"thinking-option-" + o().value}
+                          onPress={() => {
+                            if (selectorsDisabled()) return;
+                            props.onThinkingChange(o().value);
+                            footerMenu.set(null);
+                          }}
+                        >
+                          <Text class={"text-xs " + (props.thinking() === o().value ? "text-accent font-semibold" : "text-foreground")}>{thinkingLevelLabel(o().value)}</Text>
+                        </View>
+                      )}
+                    </Each>
+                  </View>
+                </View>
+
+                <If when={!!props.agent}>
+                  <View class="flex-col gap-1.5 border-t border-border pt-2">
+                    <Text class="text-xs text-muted-foreground font-medium px-1">{t("chat.sessionAgentPreset")}</Text>
+                    <OptionRow
+                      title={t("common.autoDefault")}
+                      selected={agentValue() === "auto"}
+                      disabled={selectorsDisabled()}
+                      testID="agent-option-auto"
+                      onPress={() => {
+                        if (agentValue() !== "auto") changeAgent("auto");
+                        footerMenu.set(null);
+                      }}
+                    />
+                    <Each of={s.agents()} key={(agent) => agent.id}>
+                      {(agent) => (
+                        <OptionRow
+                          title={agent().name}
+                          description={agent().description || agent().alias}
+                          truncateDescription
+                          selected={agentValue() === agent().id || agentValue() === agent().alias}
+                          disabled={selectorsDisabled()}
+                          testID={"agent-option-" + agent().alias}
+                          onPress={() => {
+                            if (agentValue() !== agent().id) changeAgent(agent().id);
+                            footerMenu.set(null);
+                          }}
+                        />
+                      )}
+                    </Each>
+                  </View>
+                </If>
+
+              </View>
+            </ChoicePopover>
             <If when={!!props.extraFooterActions}>
               {props.extraFooterActions ? props.extraFooterActions() : null}
             </If>
