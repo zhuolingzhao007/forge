@@ -12,6 +12,7 @@ import { graphFreshnessLabel } from "../ui/format";
 import { NoticeBar, PageContent, PageHeader, PageView } from "../ui/page";
 import { Btn, Chip } from "../ui/primitives";
 import { SymbolDetail, type GraphPanelState } from "./graph/SymbolDetail";
+import { t } from "../i18n";
 
 /** Code Graph page: browse/search project symbols on the left, inspect context and impact on the right. */
 export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "project" | "notice"> }) {
@@ -19,6 +20,7 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
   const detailRef = signal<ScrollRef>();
   let lastSelected = "";
   const selected = () => (s.graphContext()?.context.results || [])[0]?.symbol || null;
+  const symbolCount = () => `${s.graphResults().length}${s.graphResultsTruncated() ? "+" : ""}`;
   const isSelected = (sym: CodeSymbol) => {
     const cur = selected();
     return !!cur && cur.path === sym.path && cur.name === sym.name && cur.line === sym.line;
@@ -34,7 +36,7 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
   });
   return (
     <PageView>
-      <PageHeader title="代码图" sub="符号搜索 · 定义 / 引用 / 测试 / 影响范围" />
+      <PageHeader title={t("graph.title")} sub={t("graph.symbolSearchHint")} />
       <NoticeBar message={() => s.notice()} />
       <View class="flex-1 flex-row" style={{ minHeight: 0 }}>
         <View class="flex-col border-r border-border bg-surface" style={{ width: 320, flexShrink: 0, minHeight: 0 }}>
@@ -44,8 +46,8 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
                 value={s.graphQuery()}
                 onChange={(e) => s.setGraphQuery(e.value)}
                 onSubmit={() => void s.searchGraphSymbols()}
-                placeholder="搜索符号名（如 GraphView、run_agent）"
-                accessibilityLabel="搜索符号"
+                placeholder={t("graph.searchSymbolPlaceholder")}
+                accessibilityLabel={t("graph.searchSymbols")}
                 testID="graph-search"
                 style={{ height: 32, flex: 1, minWidth: 0 }}
               />
@@ -56,20 +58,20 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
                 testID="graph-search-button"
                 style={{ height: 32, flexShrink: 0 }}
               >
-                <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>搜索</Text>
+                <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("action.search")}</Text>
               </Btn>
             </View>
             <View class="flex-row items-center gap-2">
               <Text class="text-[11px] text-faint flex-1 truncate">
                 {s.graphListBusy()
-                  ? "正在查询项目符号…"
+                  ? t("graph.searchingSymbols")
                   : s.project() === null
-                    ? "未选择项目"
-                    : `共 ${s.graphResults().length}${s.graphResultsTruncated() ? "+" : ""} 个符号`}
+                    ? t("project.noProjectSelected")
+                    : t("graph.symbolCount", { n: symbolCount() })}
               </Text>
               {s.graphMetadata() ? (
                 <Text class="text-[11px] text-faint truncate">
-                  {`版本 ${s.graphMetadata()!.graph_revision} · ${graphFreshnessLabel(s.graphMetadata()!.freshness)}`}
+                  {t("evolution.revisionLabel", { v: s.graphMetadata()!.graph_revision, f: graphFreshnessLabel(s.graphMetadata()!.freshness) })}
                 </Text>
               ) : null}
             </View>
@@ -86,12 +88,12 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
             <SwitchView identity={s.graphResults().map((sym) => sym.path + ":" + sym.line + ":" + sym.name).join("|")} preset={DETAIL_IN} testID="graph-results-motion" class="flex-col gap-[2px] p-1.5">
               <If when={s.project() === null}>
                 <Text class="text-[12px] text-muted-foreground p-3" style={{ lineHeight: 18 }}>
-                  先在对话页选择项目，再回到这里浏览该项目的符号与影响范围。
+                  {t("graph.selectProjectHint")}
                 </Text>
               </If>
               <If when={s.project() !== null && !s.graphListBusy() && s.graphResults().length === 0}>
                 <Text class="text-[12px] text-muted-foreground p-3" style={{ lineHeight: 18 }}>
-                  没有匹配的符号。试试更短的关键词，或清空搜索框查看全部符号。
+                  {t("graph.noMatchingSymbolsHint")}
                 </Text>
               </If>
               <Each of={s.graphResults()} key={(sym) => sym.path + ":" + sym.line + ":" + sym.name}>
@@ -102,7 +104,7 @@ export function GraphView(props: { state: GraphPanelState & Pick<StoreCore, "pro
                       (isSelected(sym()) ? "bg-accent-weak hover:bg-accent-weak" : "hover:bg-surface-2")
                     }
                     role="button"
-                    accessibilityLabel={"查看符号 " + sym().name + " " + sym().path + ":" + sym().line}
+                    accessibilityLabel={t("graph.viewSymbol", { name: sym().name, path: sym().path + ":" + sym().line })}
                     onPress={() => void s.selectGraphSymbol(sym())}
                     testID={"graph-symbol-" + sym().path + "-" + sym().name + "-" + sym().line}
                   >

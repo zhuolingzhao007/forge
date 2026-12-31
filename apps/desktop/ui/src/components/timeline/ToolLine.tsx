@@ -7,6 +7,7 @@ import { diffLineClass, parseDiffLines } from "../../lib/diff";
 import { MOTION } from "../../ui/motion";
 import { AnimatedIcon, EntryView } from "../../ui/MotionView";
 import { Disclosure } from "../../ui/Disclosure";
+import { t } from "../../i18n";
 
 /** Compact one-line tool step shared by chat turns and mission worker traces. */
 export function ToolLine(props: {
@@ -17,14 +18,14 @@ export function ToolLine(props: {
   animateEntry?: boolean;
   active?: () => boolean;
 }) {
-  const t = () => props.tool();
-  const failed = () => t().state === "failed" || !!t().error;
-  const running = () => t().state === "running" && props.active?.() !== false;
-  const hasDetail = () => !!(t().error || t().diff || t().output);
+  const tool = () => props.tool();
+  const failed = () => tool().state === "failed" || !!tool().error;
+  const running = () => tool().state === "running" && props.active?.() !== false;
+  const hasDetail = () => !!(tool().error || tool().diff || tool().output);
   const open = () => hasDetail() && props.expanded();
-  const stats = () => (t().diff ? diffStats(t().diff) : null);
-  const note = () => toolNote(t());
-  const subject = () => shortSubject(t().arg, 64) || t().name;
+  const stats = () => (tool().diff ? diffStats(tool().diff) : null);
+  const note = () => toolNote(tool());
+  const subject = () => shortSubject(tool().arg, 64) || tool().name;
 
   return (
     <EntryView enabled={!!props.animateEntry}>
@@ -35,14 +36,14 @@ export function ToolLine(props: {
         animate={!running()}
         content={
           <View class="rounded-[8px] border border-border bg-surface-2 px-3 py-2 ml-[28px] my-1 flex-col gap-2">
-            <If when={t().error !== ""}>
+            <If when={tool().error !== ""}>
               <View class="rounded-[6px] bg-danger-weak px-2 py-1.5">
-                <Text class="font-mono text-[11px] text-danger" style={{ lineHeight: 17 }}>{t().error}</Text>
+                <Text class="font-mono text-[11px] text-danger" style={{ lineHeight: 17 }}>{tool().error}</Text>
               </View>
             </If>
-            <If when={t().diff !== ""}>
+            <If when={tool().diff !== ""}>
               <View class="rounded-[6px] border border-border bg-surface px-2.5 py-2">
-                <Each of={parseDiffLines(t().diff)} key="index">
+                <Each of={parseDiffLines(tool().diff)} key="index">
                   {(line) => (
                     <Text class={"font-mono text-[11px] " + diffLineClass(line().kind)} style={{ lineHeight: 17 }}>
                       {line().text}
@@ -51,9 +52,9 @@ export function ToolLine(props: {
                 </Each>
               </View>
             </If>
-            <If when={t().output !== ""}>
+            <If when={tool().output !== ""}>
               <Text class="font-mono text-[11px] text-muted-foreground" style={{ lineHeight: 17 }}>
-                {t().output}
+                {tool().output}
               </Text>
             </If>
           </View>
@@ -63,7 +64,7 @@ export function ToolLine(props: {
           class={"flex-row items-center gap-2 px-2 py-[6px] rounded-[6px] transition-colors duration-150 motion-reduce:transition-none " + (hasDetail() ? "hover:bg-surface-2" : "")}
           role={hasDetail() ? "button" : undefined}
           accessibilityState={hasDetail() ? { expanded: open() } : undefined}
-          accessibilityLabel={toolAction(t().name) + " " + subject()}
+          accessibilityLabel={toolAction(tool().name) + " " + subject()}
           testID={props.testID}
           onPress={() => {
             if (hasDetail()) props.onToggle();
@@ -76,10 +77,10 @@ export function ToolLine(props: {
             }
             style={{ width: 20, height: 20, flexShrink: 0, transitionProperty: "background-color, border-color, color", transitionDuration: reduceMotion() ? 0 : MOTION.fast }}
           >
-            <AnimatedIcon name={failed() ? "circle-alert" : t().state === "done" ? "check" : kindMeta(toolKind(t().name)).icon} size={11} identity={t().state + ":" + running() + ":" + failed()} />
+            <AnimatedIcon name={failed() ? "circle-alert" : tool().state === "done" ? "check" : kindMeta(toolKind(tool().name)).icon} size={11} identity={tool().state + ":" + running() + ":" + failed()} />
           </View>
           <Text class="text-[12px] text-muted-foreground" style={{ flexShrink: 0 }}>
-            {toolAction(t().name)}
+            {toolAction(tool().name)}
           </Text>
           <Text class="font-mono text-[11.5px] text-foreground flex-1 truncate" style={{ minWidth: 0 }}>
             {subject()}
@@ -93,12 +94,12 @@ export function ToolLine(props: {
           </If>
           <If when={stats() === null && failed()}>
             <Text class="text-[11px] text-danger truncate" style={{ maxWidth: 180, flexShrink: 0 }}>
-              {note() || "失败"}
+              {note() || t("status.failedTitle")}
             </Text>
           </If>
           <If when={stats() === null && !failed() && running()}>
             <View class="flex-row items-center gap-1" style={{ flexShrink: 0 }}>
-              <View class="animate-spin text-primary motion-reduce:animate-none" testID={"tool-running-" + t().key}>
+              <View class="animate-spin text-primary motion-reduce:animate-none" testID={"tool-running-" + tool().key}>
                 <Icon name="loader-circle" size={11} />
               </View>
             </View>
@@ -108,9 +109,9 @@ export function ToolLine(props: {
               {note()}
             </Text>
           </If>
-          <If when={t().durationMs > 0 && !running()}>
+          <If when={tool().durationMs > 0 && !running()}>
             <Text class="font-mono text-[10.5px] text-faint" style={{ width: 40, textAlign: "right", flexShrink: 0 }}>
-              {formatDuration(t().durationMs)}
+              {formatDuration(tool().durationMs)}
             </Text>
           </If>
           <If when={hasDetail()}>

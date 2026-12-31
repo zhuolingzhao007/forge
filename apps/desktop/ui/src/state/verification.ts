@@ -1,4 +1,5 @@
 import { api } from "../api";
+import { t } from "../i18n";
 import type { Project, VerificationItem } from "../types";
 import type { StoreCore } from "./core";
 
@@ -35,7 +36,7 @@ export function createVerification(core: StoreCore, viewVersion: () => number) {
         );
       }
     } catch (err) {
-      if (stillMatches()) core.setNotice("验证失败: " + String(err));
+      if (stillMatches()) core.setNotice(t("error.verificationFailed") + String(err));
     } finally {
       if (requestId === verifyRequestSeq) core.verifyBusy.set(false);
     }

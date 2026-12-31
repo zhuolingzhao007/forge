@@ -19,6 +19,7 @@ import { Composer } from "../Composer";
 import { EntryView, SwitchView } from "../../ui/MotionView";
 import { CARD_IN } from "../../ui/motion";
 import { createEntryTracker } from "../../ui/motionEntry";
+import { t } from "../../i18n";
 
 export function MissionHome(props: { s: AppState }) {
   const s = props.s;
@@ -34,15 +35,15 @@ export function MissionHome(props: { s: AppState }) {
 
   const supervisionLabel = () => {
     if (pipeline() === "quick") {
-      return s.missionConfirmMode() === "strict" ? "每步确认" : "自动执行";
+      return s.missionConfirmMode() === "strict" ? t("settings.confirmEachStep") : t("mission.autoExecute");
     }
     switch (s.missionConfirmMode()) {
       case "key":
-        return "先审计划";
+        return t("settings.reviewPlanFirst");
       case "strict":
-        return "每步确认";
+        return t("settings.confirmEachStep");
       default:
-        return "自动执行";
+        return t("mission.autoExecute");
     }
   };
   const cycleSupervision = () => {
@@ -59,7 +60,7 @@ export function MissionHome(props: { s: AppState }) {
   const submit = () => {
     const text = draft().trim();
     if (!text) {
-      s.setNotice("请描述团队任务的目标");
+      s.setNotice(t("mission.goalPlaceholder"));
       return;
     }
     draft.set("");
@@ -78,13 +79,13 @@ export function MissionHome(props: { s: AppState }) {
           </View>
           <View class="flex-col flex-1" style={{ minWidth: 0 }}>
             <Text class="text-[15px] text-foreground" style={{ fontWeight: 650, letterSpacing: -0.15 }}>
-              团队工作台
+              {t("mission.teamWorkspaceTitle")}
             </Text>
             <Text class="text-[12px] text-muted-foreground mt-0.5">
-              多成员并行拆分，在隔离工作区执行，验证通过后再合并回项目。
+              {t("mission.parallelSplitDesc")}
             </Text>
           </View>
-          <SwitchView identity={list().length}><StatusBadge tone="neutral" label={`${list().length} 个任务`} /></SwitchView>
+          <SwitchView identity={list().length}><StatusBadge tone="neutral" label={t("mission.taskCountTasks", { count: list().length })} /></SwitchView>
         </View>
 
         <View class="flex-row items-center gap-2">
@@ -92,7 +93,7 @@ export function MissionHome(props: { s: AppState }) {
             variant="outline"
             size="sm"
             icon="git-branch"
-            label={`模式：${pipelineLabel(pipeline())}`}
+            label={t("common.modeLabel", { mode: pipelineLabel(pipeline()) })}
             testID="mission-pipeline-cycle"
             onPress={cyclePipeline}
             class="rounded-[7px] bg-surface text-[12px]"
@@ -101,7 +102,7 @@ export function MissionHome(props: { s: AppState }) {
             variant="outline"
             size="sm"
             icon="settings"
-            label={`监管：${supervisionLabel()}`}
+            label={t("mission.supervisionLabel", { mode: supervisionLabel() })}
             testID="mission-supervision-cycle"
             onPress={cycleSupervision}
             class="rounded-[7px] bg-surface text-[12px]"
@@ -121,10 +122,10 @@ export function MissionHome(props: { s: AppState }) {
               <Icon name="git-branch" size={22} />
             </View>
             <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>
-              还没有团队任务
+              {t("mission.noTeamTasks")}
             </Text>
             <Text class="text-[12px] text-muted-foreground">
-              直接在下方输入目标并发送，或点击左侧「新任务」开始。
+              {t("mission.startGoalHint")}
             </Text>
           </Card>
         </If>
@@ -148,7 +149,7 @@ export function MissionHome(props: { s: AppState }) {
                 <View
                   testID={"mission-open-" + m().id}
                   role="button"
-                  accessibilityLabel={"打开团队任务 " + m().title}
+                  accessibilityLabel={t("mission.openTeamTask", { title: m().title })}
                   onPress={() => void s.openMission(m().id)}
                   class="rounded-[9px] transition duration-150 hover:bg-surface-2"
                 >
@@ -193,8 +194,8 @@ export function MissionHome(props: { s: AppState }) {
         s={s}
         draft={draft}
         inputRef={inputRef}
-        placeholder="描述团队任务目标… 输入 @ 引用文件或符号，/ 调用技能"
-        submitLabel="执行团队任务"
+        placeholder={t("composer.teamGoalPlaceholder")}
+        submitLabel={t("action.runTeamTask")}
         submitIcon="send"
         busy={() => false}
         onSend={submit}

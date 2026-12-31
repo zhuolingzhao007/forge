@@ -17,6 +17,7 @@ import { AnimatedIcon, EntryView } from "../ui/MotionView";
 import { CARD_IN, DETAIL_IN } from "../ui/motion";
 import { Disclosure } from "../ui/Disclosure";
 import { createEntryTracker } from "../ui/motionEntry";
+import { t, msgKey } from "../i18n";
 
 export type ComposerAttachmentSource = {
   list: () => ChatAttachment[];
@@ -193,9 +194,9 @@ export function Composer(props: {
     const q = ref.query.toLowerCase();
     const used = usedSlashTokens(ref);
     const commands = [
-      { kind: "command" as const, id: "compact", label: "/compact", desc: "压缩当前对话上下文" },
-      { kind: "command" as const, id: "new", label: "/new", desc: "新建对话任务" },
-      { kind: "command" as const, id: "stop", label: "/stop", desc: "停止当前任务" },
+      { kind: "command" as const, id: "compact", label: "/compact", desc: t("chat.compactContext") },
+      { kind: "command" as const, id: "new", label: "/new", desc: t("chat.createChatTask") },
+      { kind: "command" as const, id: "stop", label: "/stop", desc: t("action.stopCurrentTask") },
     ].filter((c) => !used.has(c.id) && (c.id.includes(q) || c.desc.toLowerCase().includes(q)));
     const skills = s
       .skills()
@@ -208,7 +209,7 @@ export function Composer(props: {
         kind: "skill" as const,
         id: skill.id,
         label: "/" + skill.id,
-        desc: skill.description || (skill.manual ? "仅手动触发" : "自动技能"),
+        desc: skill.description || (skill.manual ? t("skills.manualTriggerOnly") : t("skills.autoSkill")),
         manual: skill.manual === true,
       }));
     return [...commands, ...skills];
@@ -340,7 +341,7 @@ export function Composer(props: {
               <View class="text-accent">
                 <Icon name="search" size={12} />
               </View>
-              <Text class="text-[11px] text-faint">插入引用 @{mentionQueryText()}（点击插入到光标处）</Text>
+              <Text class="text-[11px] text-faint">{t("chat.insertReferenceHint", { q: mentionQueryText() })}</Text>
             </View>
             <Scroll class="flex-col" style={{ maxHeight: 170 }}>
               <Each of={mentionResults().files.slice(0, 6)} key={(f) => "file:" + f.path}>
@@ -348,7 +349,7 @@ export function Composer(props: {
                   <Btn variant="item" onPress={() => insertMention(fileMention(file().path))} testID={"mention-file-" + file().path}>
                     <Icon name="file" size={12} />
                     <Text class="font-mono text-[11.5px] text-foreground flex-1 truncate">{file().path}</Text>
-                    <Text class="text-[10px] text-faint">文件</Text>
+                    <Text class="text-[10px] text-faint">{t("common.file")}</Text>
                   </Btn>
                 )}
               </Each>
@@ -368,7 +369,7 @@ export function Composer(props: {
               </Each>
               <If when={mentionResults().files.length === 0 && mentionResults().symbols.length === 0}>
                 <Text class="text-[11.5px] text-muted-foreground px-1 py-1">
-                  {mentionQueryText() ? "没有匹配的文件或符号" : "输入文件名或符号名筛选…"}
+                  {mentionQueryText() ? t("graph.noMatchingSymbols") : t("graph.filterSymbolPlaceholder")}
                 </Text>
               </If>
             </Scroll>
@@ -381,10 +382,10 @@ export function Composer(props: {
               <View class="text-accent">
                 <Icon name="terminal" size={12} />
               </View>
-              <Text class="text-[11.5px] text-accent" style={{ fontWeight: 650 }}>命令与技能</Text>
+              <Text class="text-[11.5px] text-accent" style={{ fontWeight: 650 }}>{t("skills.commandsAndSkills")}</Text>
               <Text class="text-[10.5px] text-faint flex-1 truncate">
                 {slashItems().length > 0 ? `${activeSlashIndex() + 1}/${slashItems().length} · ` : ""}
-                ↑↓ 选择 · Tab/Enter 插入 · Esc 关闭
+                {t("composer.suggestionKeyHint")}
               </Text>
             </View>
             <Scroll ref={slashScroll} class="flex-col" style={{ maxHeight: 190 }}>
@@ -401,14 +402,14 @@ export function Composer(props: {
                       {item().label}
                     </Text>
                     <If when={!!item().manual}>
-                      <Chip label="仅手动" tone="warning" />
+                      <Chip label={t("settings.autonomy.manualOnly")} tone="warning" />
                     </If>
                     <Text class="text-[11px] text-muted-foreground flex-1 truncate">{item().desc}</Text>
                   </Btn>
                 )}
               </Each>
               <If when={slashItems().length === 0}>
-                <Text class="text-[11.5px] text-muted-foreground px-1 py-1">没有匹配的命令或技能</Text>
+                <Text class="text-[11.5px] text-muted-foreground px-1 py-1">{t("composer.noMatchingCommands")}</Text>
               </If>
             </Scroll>
           </EntryView>
@@ -480,7 +481,7 @@ export function Composer(props: {
               <IconBtn
                 variant="icon-sm"
                 name="paperclip"
-                label="添加文件"
+                label={t("action.addFiles")}
                 size={14}
                 disabled={attachDisabled()}
                 onPress={() => void props.attachments.pickFiles()}
@@ -489,7 +490,7 @@ export function Composer(props: {
               <IconBtn
                 variant="icon-sm"
                 name="image"
-                label="添加图片"
+                label={t("action.addImages")}
                 size={14}
                 disabled={attachDisabled()}
                 onPress={() => void props.attachments.pickImages()}
@@ -498,7 +499,7 @@ export function Composer(props: {
               <IconBtn
                 variant="icon-sm"
                 name="clipboard"
-                label="粘贴图片或大文本"
+                label={t("composer.pasteImageOrText")}
                 size={14}
                 disabled={attachDisabled()}
                 onPress={() => void props.attachments.pasteClipboard(insertPastedText)}
@@ -553,7 +554,7 @@ export function Composer(props: {
           <View class="flex-row items-center gap-2" style={{ flexShrink: 0 }}>
             <If when={s.settings().showShortcutHints}>
               <Text class="text-[11px] text-faint whitespace-nowrap">
-                {props.busy() && props.onQueue ? "Enter 追问排队 · Shift+Enter 换行" : "Enter 发送 · Shift+Enter 换行"}
+                {props.busy() && props.onQueue ? t("chat.enterQueueHint") : t("chat.sendShortcutHint")}
               </Text>
             </If>
             <If when={!!props.extraFooterActions}>
@@ -562,12 +563,12 @@ export function Composer(props: {
             <If when={props.busy() && canQueue()}>
               <Btn
                 onPress={() => submit()}
-                accessibilityLabel="追加追问"
+                accessibilityLabel={t("action.queueFollowUp")}
                 testID={prefix() + "followup-button"}
                 style={{ height: 34, borderRadius: 10, paddingLeft: 10, paddingRight: 11 }}
               >
                 <Icon name="send" size={12} />
-                <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>追问</Text>
+                <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{t("chat.followUp")}</Text>
               </Btn>
             </If>
             <If when={props.busy() && !props.canStop}>
@@ -581,7 +582,7 @@ export function Composer(props: {
                   <Icon name="loader-circle" size={12} />
                 </View>
                 <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>
-                  {props.busyLabel || "处理中…"}
+                  {props.busyLabel ? props.busyLabel : t("status.workingLabel")}
                 </Text>
               </Btn>
             </If>
@@ -590,7 +591,7 @@ export function Composer(props: {
                 variant={props.busy() ? "stop" : "send"}
                 disabled={!props.busy() && !canSend()}
                 onPress={() => props.busy() ? props.onStop?.() : submit()}
-                accessibilityLabel={props.busy() ? "停止" : props.submitLabel || "发送"}
+                accessibilityLabel={props.busy() ? t("action.stop") : props.submitLabel ? props.submitLabel : t("action.send")}
                 testID={prefix() + (props.busy() ? "stop-button" : "send-button")}
                 style={{
                   height: 34,

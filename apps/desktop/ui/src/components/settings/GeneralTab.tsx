@@ -9,6 +9,7 @@ import { projectPathLabel } from "../../ui/format";
 import { MarkdownText } from "../../ui/markdown";
 import { Btn, SegmentedChoice, Switch } from "../../ui/primitives";
 import { GroupSection, SettingRow, SettingsPage } from "./parts";
+import { t, isMessageKey } from "../../i18n";
 
 function CodeThemeCard(props: { s: AppState; theme: CodeTheme; dark: boolean; active: boolean }) {
   const swatches = () => paletteSwatches(props.theme, !!props.dark);
@@ -21,7 +22,7 @@ function CodeThemeCard(props: { s: AppState; theme: CodeTheme; dark: boolean; ac
       }
       style={{ minWidth: 0 }}
       role="button"
-      accessibilityLabel={"代码主题 " + props.theme.label}
+      accessibilityLabel={t("settings.codeTheme") + " " + (isMessageKey(props.theme.label) ? t(props.theme.label) : props.theme.label)}
       testID={"settings-code-theme-" + props.theme.id}
       onPress={() => void props.s.saveSettings({ codeTheme: props.theme.id })}
     >
@@ -41,9 +42,9 @@ function CodeThemeCard(props: { s: AppState; theme: CodeTheme; dark: boolean; ac
       </If>
       <View class="flex-col flex-1" style={{ minWidth: 0 }}>
         <Text class="text-[12.5px] text-foreground truncate" style={{ fontWeight: 550 }}>
-          {props.theme.label}
+          {(isMessageKey(props.theme.label) ? t(props.theme.label) : props.theme.label)}
         </Text>
-        <Text class="text-[11px] text-muted-foreground truncate">{props.theme.description}</Text>
+        <Text class="text-[11px] text-muted-foreground truncate">{(isMessageKey(props.theme.description) ? t(props.theme.description) : props.theme.description)}</Text>
       </View>
       <If when={active()}>
         <View class="text-accent" style={{ flexShrink: 0 }} testID={"settings-code-theme-selected-" + props.theme.id}>
@@ -59,28 +60,28 @@ export function GeneralTab(props: { s: AppState }) {
   const selectedThemeId = () => codeThemeById(s.settings().codeTheme).id;
   return (
     <SettingsPage
-      title="通用"
-      description="外观主题、代码语法配色、输入体验、新手引导与工作区位置。"
+      title={t("settings.general")}
+      description={t("settings.appearanceSectionDesc")}
       saving={s.settingsSaving()}
       error={s.settingsSaveError()}
       onDismissError={s.clearSettingsSaveError}
     >
-      <GroupSection title="外观" icon="sun">
-        <SettingRow label="主题" description="立即生效并保存；「跟随系统」随系统外观自动切换。">
+      <GroupSection title={t("settings.appearance")} icon="sun">
+        <SettingRow label={t("settings.general.themeLabel")} description={t("settings.themeApplyNote")}>
           <SegmentedChoice
-            options={THEME_OPTIONS}
+            options={THEME_OPTIONS.map((o) => ({ ...o, label: t(o.label) }))}
             value={s.settings().theme || "system"}
             onChange={(v) => void s.saveSettings({ theme: v })}
-            label="主题"
+            label={t("settings.general.themeLabel")}
             testIDPrefix="settings-theme"
           />
         </SettingRow>
       </GroupSection>
 
       <GroupSection
-        title="代码主题"
+        title={t("settings.codeTheme")}
         icon="file-code"
-        footnote="应用于对话代码块、文件审查与差异视图；每个主题包含浅色/深色两套语法配色，随「主题」自动切换。"
+        footnote={t("settings.syntaxThemeDesc")}
       >
         <View class="flex-col gap-1.5 p-3">
           <Each of={CODE_THEME_ROWS} key={(row) => row.map((t) => t.id).join("-")}>
@@ -101,31 +102,40 @@ export function GeneralTab(props: { s: AppState }) {
           </Each>
         </View>
         <View class="border-t border-border px-3.5 pt-3 pb-5">
-          <Text class="text-[11px] text-muted-foreground pb-2">实时预览</Text>
+          <Text class="text-[11px] text-muted-foreground pb-2">{t("common.livePreview")}</Text>
           <MarkdownText text={() => CODE_PREVIEW_MARKDOWN} />
         </View>
       </GroupSection>
 
-      <GroupSection title="输入与界面" icon="message-square">
-        <SettingRow label="输入框快捷键提示" description="在输入框底部显示「Enter 发送 · Shift+Enter 换行」。">
+      <GroupSection title={t("settings.inputInterface")} icon="message-square">
+        <SettingRow label={t("settings.general.languageLabel")} description={t("settings.languageDesc")}>
+          <SegmentedChoice
+            options={[{ value: "zh", label: "简体中文" }, { value: "en", label: "English" }]}
+            value={s.settings().language || "zh"}
+            onChange={(v) => void s.saveSettings({ language: v })}
+            label={t("settings.general.languageLabel")}
+            testIDPrefix="settings-language"
+          />
+        </SettingRow>
+        <SettingRow label={t("composer.shortcutHints")} description={t("settings.composerShortcutHintDesc")}>
           <Switch
             checked={s.settings().showShortcutHints}
             onChange={(v) => void s.saveSettings({ showShortcutHints: v })}
-            label="输入框快捷键提示"
+            label={t("composer.shortcutHints")}
             testID="settings-shortcut-hints"
           />
         </SettingRow>
-        <SettingRow label="新手引导" description="重新查看核心能力介绍、工作区检查与第一个任务建议。" divided>
+        <SettingRow label={t("onboarding.title")} description={t("onboarding.reviewIntroDesc")} divided>
           <Btn variant="pill" onPress={() => { s.settingsOpen.set(false); s.openOnboarding(); }} testID="settings-open-onboarding">
-            <Text class="text-[12px] text-foreground">打开新手引导</Text>
+            <Text class="text-[12px] text-foreground">{t("action.openOnboarding")}</Text>
           </Btn>
         </SettingRow>
       </GroupSection>
 
-      <GroupSection title="工作区" icon="folder-open">
+      <GroupSection title={t("common.workspace")} icon="folder-open">
         <SettingRow
-          label="当前项目"
-          description={s.project() ? projectPathLabel(s.project()!.root) : "尚未打开项目"}
+          label={t("project.currentProject")}
+          description={s.project() ? projectPathLabel(s.project()!.root) : t("project.noProjectOpenLabel")}
         >
           <Btn
             variant="pill"
@@ -133,17 +143,17 @@ export function GeneralTab(props: { s: AppState }) {
             onPress={() => void s.openPath(s.project()!.root)}
             testID="settings-general-open-project"
           >
-            <Text class="text-[12px] text-foreground">在访达中打开</Text>
+            <Text class="text-[12px] text-foreground">{t("action.revealInFinder")}</Text>
           </Btn>
           <Btn variant="pill" onPress={() => void s.openProject()} testID="settings-switch-project">
-            <Text class="text-[12px] text-foreground">切换项目…</Text>
+            <Text class="text-[12px] text-foreground">{t("action.switchProjectTitle")}</Text>
           </Btn>
         </SettingRow>
-        <SettingRow label="新对话默认模型" description="在「模型」分区管理默认模型、思考程度与供应商。" divided>
+        <SettingRow label={t("settings.newChatDefaultModel")} description={t("settings.models.manageInModelsHint")} divided>
           <View class="flex-row items-center gap-2" style={{ maxWidth: 280 }}>
             <Text class="font-mono text-[11.5px] text-muted-foreground truncate">{s.settings().model || "auto"}</Text>
             <Btn variant="pill" onPress={() => s.settingsSection.set("models")} testID="settings-goto-models">
-              <Text class="text-[12px] text-foreground">前往模型</Text>
+              <Text class="text-[12px] text-foreground">{t("action.goToModels")}</Text>
             </Btn>
           </View>
         </SettingRow>

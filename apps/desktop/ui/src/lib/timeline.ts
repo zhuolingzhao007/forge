@@ -9,6 +9,7 @@ import type {
   MissionTraceItem,
   UiTool,
 } from "../types";
+import { t } from "../i18n";
 
 /** Tasks from the current plan, excluding replaced or rolled-back ones. */
 export function activeTasks(mission: MissionDetail): MissionTask[] {
@@ -50,9 +51,9 @@ export function confirmModeOf(mission: MissionDetail | null, fallback: ConfirmMo
 }
 
 export function confirmModeLabel(mode: string): string {
-  if (mode === "auto") return "全自动执行";
-  if (mode === "strict") return "逐步确认";
-  return "关键节点确认";
+  if (mode === "auto") return t("settings.fullAuto");
+  if (mode === "strict") return t("common.stepByStep");
+  return t("mission.keyCheckpoints");
 }
 
 export function autonomyForMode(mode: ConfirmMode): number {
@@ -66,22 +67,24 @@ export function mergedTasks(tasks: MissionTask[]): MissionTask[] {
 export function progressText(mission: MissionDetail): string {
   const tasks = activeTasks(mission);
   const done = mergedTasks(tasks).length;
-  if (mission.status === "draft") return "草稿：确认目标后即可启动，规划成员会拆分任务";
-  if (mission.status === "paused") return `已暂停${mission.pauseReason ? `（${mission.pauseReason}）` : ""}`;
-  if (mission.status === "cancelled") return "已取消";
-  if (mission.status === "completed") {
-    return tasks.length > 0 ? `已完成 · 交付 ${tasks.length} 个任务全部合并` : "已完成";
+  if (mission.status === "draft") return t("mission.draftStatusDesc");
+  if (mission.status === "paused") {
+    return mission.pauseReason ? t("status.pausedReason", { reason: mission.pauseReason }) : t("status.paused");
   }
-  if (mission.status === "failed") return "执行中断或失败";
+  if (mission.status === "cancelled") return t("status.cancelled");
+  if (mission.status === "completed") {
+    return tasks.length > 0 ? t("status.completedMergedAll", { n: tasks.length }) : t("status.completed");
+  }
+  if (mission.status === "failed") return t("status.executionInterrupted");
   if (mission.status === "running") {
-    if (mission.pendingFollowup) return "正在理解你的新需求并规划增量任务";
-    if (mission.attention === "failure") return "有任务失败，等你决定重试还是跳过";
-    if (mission.attention === "approval") return `等你确认 ${mission.inbox.filter((i) => i.status === "open" && i.blocking).length} 项`;
+    if (mission.pendingFollowup) return t("mission.planningIncrementalTasks");
+    if (mission.attention === "failure") return t("mission.taskFailedDecision");
+    if (mission.attention === "approval") return t("status.awaitingConfirmationCount", { n: mission.inbox.filter((i) => i.status === "open" && i.blocking).length });
     const activeStage = mission.stages.find((s) => s.status === "running" || s.status === "gating");
-    if (activeStage?.kind === "plan") return "正在分析项目并规划任务";
-    if (activeStage?.kind === "deliver") return "正在整理交付结果";
-    if (tasks.length > 0) return `成员并行执行中 · 已完成 ${done}/${tasks.length}`;
-    return "执行中";
+    if (activeStage?.kind === "plan") return t("mission.analyzingPlanning");
+    if (activeStage?.kind === "deliver") return t("mission.preparingDelivery");
+    if (tasks.length > 0) return t("mission.membersParallelProgress", { done, total: tasks.length });
+    return t("status.runningTitle");
   }
   return mission.status;
 }
@@ -173,27 +176,28 @@ export function stepsToChatBlocks(steps: TraceStep[]): ChatBlock[] {
 /** Live one-line action for a running task based on its latest trace rows. */
 export function currentActivity(attemptId: string | undefined, trace: MissionTraceItem[]): string {
   if (!attemptId) return "";
+  const toolFallback = t("common.tools");
   for (let i = trace.length - 1; i >= 0; i -= 1) {
     const t = trace[i];
     if (t.attemptId !== attemptId) continue;
     if (t.kind === "tool") {
       const arg = (t.text || "").replace(/^\{\s*|"path":\s*|"\}|\}$/g, "").slice(0, 48);
-      return `${t.tool || "工具"}${arg && arg !== "{}" ? ` · ${arg}` : ""}`;
+      return `${t.tool || toolFallback}${arg && arg !== "{}" ? ` · ${arg}` : ""}`;
     }
     if (t.kind === "steer") return t.text.slice(0, 60);
     if (t.kind === "status" && !t.text.includes("开始执行任务")) return t.text;
   }
-  return "正在处理…";
+  return t("status.workingTitle");
 }
 
 export function taskSummary(task: MissionTask, attempt: MissionAttempt | undefined): string {
   if (task.status === "merged") {
     const s = (attempt?.summary || "").trim().replace(/\s+/g, " ");
-    return s ? (s.length > 120 ? s.slice(0, 119) + "…" : s) : "已完成并合并";
+    return s ? (s.length > 120 ? s.slice(0, 119) + "…" : s) : t("status.completedMergedLabel");
   }
   if (task.status === "running" || task.status === "verifying") return "";
-  if (task.status === "blocked") return task.card.dependsOn.length > 0 ? `等待前置 ${task.card.dependsOn.join(", ")}` : "等待前置完成";
-  if (task.status === "ready") return "已就绪，等待空闲成员";
+  if (task.status === "blocked") return task.card.dependsOn.length > 0 ? t("status.waitingDeps", { deps: task.card.dependsOn.join(", ") }) : t("status.waitingDependenciesFinish");
+  if (task.status === "ready") return t("mission.waitingIdleMember");
   return "";
 }
 
@@ -232,8 +236,8 @@ export function verificationChipLabel(
   v: MissionAttemptVerification | null | undefined,
 ): string {
   if (!v) return "";
-  if (v.skipped) return `${v.level} 验证跳过`;
-  return v.passed ? `${v.level} 验证通过` : `${v.level} 验证未通过`;
+  if (v.skipped) return t("verify.levelSkipped", { level: v.level });
+  return v.passed ? t("verify.levelPassed", { level: v.level }) : t("verify.levelFailed", { level: v.level });
 }
 
 export function verificationChipTone(
@@ -257,7 +261,7 @@ export function formatCostUsd(cost: number): string {
 
 export function formatTokens(n: number): string {
   if (!n) return "";
-  if (n >= 10_000) return `${(n / 10_000).toFixed(1)} 万 tokens`;
+  if (n >= 10_000) return t("cost.tokensWan", { n: (n / 10_000).toFixed(1) });
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k tokens`;
   return `${n} tokens`;
 }
@@ -386,10 +390,10 @@ export function buildTeamSegments(
     out.push({
       kind: "workers",
       key: `round-${g.msgIdx}-${g.list[0]?.id || "r"}`,
-      title: g.msgIdx < 0 ? "执行阶段" : "增量执行",
+      title: g.msgIdx < 0 ? t("mission.executionStage") : t("lab.incrementalExecution"),
       sub: allDone
-        ? `${entries.length} 个成员全部完成`
-        : `${entries.length} 个成员并行 · 已完成 ${entries.filter((e) => e.attempt?.status === "accepted").length}/${entries.length}`,
+        ? t("mission.membersAllDone", { n: entries.length })
+        : t("mission.parallelProgress", { n: entries.length, done: entries.filter((e) => e.attempt?.status === "accepted").length, total: entries.length }),
       ts: g.msgIdx >= 0 ? msgs[g.msgIdx].ts : mission.createdAt,
       entries,
     });
@@ -405,7 +409,7 @@ export function buildTeamSegments(
       key: `msg-${idx}-${m.ts}`,
       text: m.text,
       ts: m.ts,
-      meta: mission.status === "running" ? "已发送补充指令" : "已发送",
+      meta: mission.status === "running" ? t("mission.followUpSent") : t("status.sent"),
     });
   });
 
@@ -423,8 +427,8 @@ export function buildTeamSegments(
     out.push({
       kind: "workers",
       key: "planned-tasks",
-      title: mission.status === "draft" ? "待执行计划" : "当前任务",
-      sub: `${unstarted.length} 个任务待执行`,
+      title: mission.status === "draft" ? t("mission.pendingPlan") : t("mission.currentTasks"),
+      sub: t("mission.tasksPending", { n: unstarted.length }),
       ts: mission.createdAt,
       entries,
     });

@@ -7,12 +7,13 @@ import type { AppState } from "../../store";
 import type { ExperienceItem, KnowledgeItem } from "../../types";
 import { kindLabel, relativeTime } from "../../ui/format";
 import { Btn, Chip } from "../../ui/primitives";
+import { t, msgKey, type MessageKey } from "../../i18n";
 
-const SOURCE_LABELS: Record<string, string> = {
-  chat: "来自对话",
-  "team-plan": "来自团队规划",
-  "team-worker": "来自团队 Worker",
-  "cli-run": "历史命令行任务",
+const SOURCE_LABELS: Record<string, MessageKey> = {
+  chat: msgKey("common.fromChat"),
+  "team-plan": msgKey("mission.fromTeamPlanning"),
+  "team-worker": msgKey("mission.fromWorker"),
+  "cli-run": msgKey("mission.historicalCliRun"),
 };
 
 /** Compiled memory playbook: active revision plus the "curate" action. */
@@ -23,10 +24,10 @@ export function PlaybookCard(props: { state: AppState }) {
     <SwitchView identity={playbook()?.revision ?? "empty"} preset={DETAIL_IN} class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3" testID="memory-playbook-card">
       <View class="flex-row items-center gap-2">
         <View class="text-accent"><Icon name="sparkles" size={14} /></View>
-        <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>记忆手册 (Playbook)</Text>
+        <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>{t("knowledge.memoryPlaybook")}</Text>
         <If when={playbook() !== null}>
           <Chip label={`rev ${playbook()!.revision}`} tone="accent" />
-          <Text class="text-[11px] text-faint">更新于 {relativeTime(playbook()!.updatedAt)}</Text>
+          <Text class="text-[11px] text-faint">{t("time.updatedAt", { time: relativeTime(playbook()!.updatedAt) })}</Text>
         </If>
         <View style={{ flex: 1 }} />
         <Btn
@@ -35,21 +36,21 @@ export function PlaybookCard(props: { state: AppState }) {
           onPress={() => void s.curateMemory()}
           testID="memory-curate"
         >
-          <Text class="text-[11.5px]">{s.knowledgeBusy() ? "整理中…" : "整理记忆"}</Text>
+          <Text class="text-[11.5px]">{s.knowledgeBusy() ? t("status.curating") : t("action.curateMemory")}</Text>
         </Btn>
       </View>
       <If when={s.project() === null}>
-        <Text class="text-[12px] text-muted-foreground">先在对话页选择项目，再整理该项目的记忆手册。</Text>
+        <Text class="text-[12px] text-muted-foreground">{t("knowledge.selectProjectFirstHint")}</Text>
       </If>
       <If when={s.project() !== null && playbook() === null}>
         <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
-          还没有生效的记忆手册。点「整理记忆」把启用 / 固定的经验合并去重、压缩成分节的运行手册；生成的候选会进入「进化中心」，审批通过后才生效。
+          {t("knowledge.noPlaybookHint")}
         </Text>
       </If>
       <If when={playbook() !== null}>
         <View class="flex-col gap-1.5">
           <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
-            编译自 {Array.isArray(playbook()!.sourceIds) ? playbook()!.sourceIds!.length : 0} 条经验；每次装配上下文时优先注入。原始经验保留在下方，可在进化中心回滚到旧版本。
+            {t("evolution.compiledMemoryDesc", { count: Array.isArray(playbook()!.sourceIds) ? playbook()!.sourceIds!.length : 0 })}
           </Text>
           <View class="rounded-[8px] border border-border bg-surface-2 px-2.5 py-2">
             <Text class="font-mono text-[11.5px] text-foreground" style={{ lineHeight: 17 }}>
@@ -72,24 +73,24 @@ export function ManifestCard(props: { state: AppState }) {
     <SwitchView identity={manifest()?.runId ?? "empty"} preset={DETAIL_IN} class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3" testID="memory-manifest-card">
       <View class="flex-row items-center gap-2">
         <View class="text-accent"><Icon name="cpu" size={14} /></View>
-        <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>最近一次上下文注入</Text>
+        <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>{t("chat.lastContextInjection")}</Text>
         <View style={{ flex: 1 }} />
         <If when={manifest() !== null}>
           <Text class="text-[11px] text-faint">
-            预算 {manifest()!.usedTokens ?? 0} / {manifest()!.budget ?? 0} tokens
+            {t("chat.budgetTokensUsage", { used: manifest()!.usedTokens ?? 0, total: manifest()!.budget ?? 0 })}
           </Text>
         </If>
       </View>
       <If when={manifest() === null}>
         <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
-          还没有记录。发送一次对话或运行团队任务后，这里会显示实际进入模型上下文的条目与被预算丢弃的内容。
+          {t("knowledge.noRecordsDesc")}
         </Text>
       </If>
       <If when={manifest() !== null}>
         <View class="flex-col gap-1.5">
           <Text class="text-[11.5px] text-muted-foreground">
-            {SOURCE_LABELS[manifest()!.source || ""] || manifest()!.source || ""}
-            {manifest()!.runId ? " · 运行 " + String(manifest()!.runId).slice(0, 8) : ""}
+            {SOURCE_LABELS[manifest()!.source || ""] ? t(SOURCE_LABELS[manifest()!.source || ""]) : manifest()!.source || ""}
+            {manifest()!.runId ? " · " + t("common.runLabel", { id: String(manifest()!.runId).slice(0, 8) }) : ""}
             {manifest()!.createdAt ? " · " + relativeTime(manifest()!.createdAt!) : ""}
           </Text>
           <If when={items().length > 0}>
@@ -107,7 +108,7 @@ export function ManifestCard(props: { state: AppState }) {
           <If when={dropped().length > 0}>
             <View class="flex-col gap-1 rounded-[8px] border border-warning bg-warning-weak px-2.5 py-2">
               <Text class="text-[11px] text-warning" style={{ fontWeight: 600 }}>
-                因上下文预算被丢弃（不会进入模型）：
+                {t("chat.droppedByBudgetHint")}
               </Text>
               <Each of={dropped()} key={(entry) => entry.kind + ":" + entry.id}>
                 {(entry) => (
@@ -134,15 +135,15 @@ export function InstructionsCard(props: { state: AppState }) {
     <View class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3" testID="memory-instructions-card">
       <View class="flex-row items-center gap-2">
         <View class="text-accent"><Icon name="book-open" size={14} /></View>
-        <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>仓库规则（自动读取，只读）</Text>
+        <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>{t("knowledge.repoRulesLabel")}</Text>
         <View style={{ flex: 1 }} />
-        <Text class="text-[11px] text-faint">每次对话自动注入</Text>
+        <Text class="text-[11px] text-faint">{t("evolution.injectEveryChat")}</Text>
       </View>
       <If when={rows().length === 0}>
         <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
           {s.project() === null
-            ? "先在对话页选择项目，这里会显示该项目的 AGENTS.md / CLAUDE.md / .agent/memory.md。"
-            : "项目根目录没有 AGENTS.md / CLAUDE.md / .agent/memory.md。"}
+            ? t("knowledge.selectProjectHint")
+            : t("knowledge.memoryFilesMissing")}
         </Text>
       </If>
       <Each of={rows()} key={(file) => file.name}>
@@ -153,22 +154,21 @@ export function InstructionsCard(props: { state: AppState }) {
                 {file().name}
               </Text>
               <Text class="text-[11px] text-faint">
-                {file().injectedChars} / {file().totalChars} 字
+                {t("common.charsCount", { injected: file().injectedChars, total: file().totalChars })}
               </Text>
               <If when={file().mode === "index_recent"}>
-                <Chip label={"索引 + 最近 " + String(file().recentEntries ?? 0) + " 条"} tone="accent" />
+                <Chip label={t("knowledge.indexPlusRecent", { n: String(file().recentEntries ?? 0) })} tone="accent" />
               </If>
               <If when={file().mode !== "index_recent" && file().truncated}>
-                <Chip label="已截断" tone="warning" />
+                <Chip label={t("status.truncated")} tone="warning" />
               </If>
               <Btn variant="pill" onPress={() => toggle(file().name)} testID={"instruction-toggle-" + file().name}>
-                <Text class="text-[11px]">{expanded() === file().name ? "收起" : "查看注入内容"}</Text>
+                <Text class="text-[11px]">{expanded() === file().name ? t("action.collapse") : t("action.viewInjected")}</Text>
               </Btn>
             </View>
             <If when={file().mode === "index_recent"}>
               <Text class="text-[11px] text-faint" style={{ lineHeight: 16 }}>
-                已注入 {file().indexedEntries ?? 0} 条索引摘要 + 最近 {file().recentEntries ?? 0} 条全文；旧条目按需用
-                read_file 或 @.agent/memory.md 读取。
+                {t("knowledge.injectedSummary", { indexed: file().indexedEntries ?? 0, recent: file().recentEntries ?? 0 })}
               </Text>
             </If>
             <Disclosure open={expanded() === file().name} content={<View class="rounded-[6px] border border-border bg-surface px-2 py-1.5">
@@ -181,12 +181,12 @@ export function InstructionsCard(props: { state: AppState }) {
       </Each>
       <If when={rows().some((file) => file.mode === "head_tail")}>
         <Text class="text-[11px] text-warning" style={{ lineHeight: 16 }}>
-          有文件超过单文件 8000 字上限，已保留开头与最新末尾内容；完整内容仍以仓库文件为准。
+          {t("common.fileTruncatedNote")}
         </Text>
       </If>
       <If when={rows().some((file) => file.mode === "index_recent")}>
         <Text class="text-[11px] text-faint" style={{ lineHeight: 16 }}>
-          `.agent/memory.md` 超长时按「索引摘要 + 最近条目全文」注入；需要旧条目时 Agent 会用 read_file 读取该文件，也可以在消息里输入 @.agent/memory.md 引用。
+          {t("knowledge.memoryInjectHint")}
         </Text>
       </If>
     </View>
@@ -207,9 +207,9 @@ export function KnowledgeCard(props: {
     >
       <View class="flex-row items-center gap-1.5 flex-wrap">
         <Chip label={kindLabel(item().kind)} tone="accent" />
-        <Chip label={item().projectId ? "本项目" : "全局"} />
+        <Chip label={item().projectId ? t("project.thisProjectLabel") : t("common.global")} />
         <If when={!item().enabled}>
-          <Chip label="已停用" tone="warning" />
+          <Chip label={t("status.disabledTitle")} tone="warning" />
         </If>
         <Text class="flex-1 text-[13px] text-foreground truncate" style={{ fontWeight: 550 }}>
           {item().title}
@@ -219,34 +219,34 @@ export function KnowledgeCard(props: {
       <Text class="text-[12.5px] text-muted-foreground" style={{ lineHeight: 19 }}>{item().content}</Text>
       <View class="flex-row items-center gap-2">
         <Text class="text-[11px] text-faint flex-1 truncate">
-          已注入 {item().appliedCount} 次
-          {item().citedCount ? ` · 引用 ${item().citedCount} 次` : ""}
-          {item().lastAppliedAt ? " · 最近 " + relativeTime(item().lastAppliedAt!) : ""}
+          {t("knowledge.injectedTimesCount", { n: item().appliedCount })}
+          {item().citedCount ? " · " + t("knowledge.citedTimes", { n: item().citedCount }) : ""}
+          {item().lastAppliedAt ? " · " + t("time.lastTime", { time: relativeTime(item().lastAppliedAt!) }) : ""}
         </Text>
         <Btn variant="pill" onPress={() => props.onEdit(item())} testID={"knowledge-edit-" + item().id}>
-          <Text class="text-[11.5px]">编辑</Text>
+          <Text class="text-[11.5px]">{t("action.editTitle")}</Text>
         </Btn>
         <Btn
           variant="pill"
           onPress={() => void s.toggleKnowledge(item().id, !item().enabled)}
           testID={"knowledge-toggle-" + item().id}
         >
-          <Text class="text-[11.5px]">{item().enabled ? "停用" : "启用"}</Text>
+          <Text class="text-[11.5px]">{item().enabled ? t("action.disableTitle") : t("action.enable")}</Text>
         </Btn>
         <Btn variant="pill" onPress={() => void s.deleteKnowledge(item().id)} testID={"knowledge-delete-" + item().id}>
-          <Text class="text-[11.5px] text-danger">删除</Text>
+          <Text class="text-[11.5px] text-danger">{t("action.delete")}</Text>
         </Btn>
       </View>
     </SwitchView>
   );
 }
 
-const EXP_STATUS: Record<string, { label: string; tone: "success" | "accent" | "warning" | "default" }> = {
-  active: { label: "启用", tone: "success" },
-  promoted: { label: "启用", tone: "success" },
-  validated: { label: "已验证", tone: "accent" },
-  candidate: { label: "候选", tone: "accent" },
-  deprecated: { label: "已停用", tone: "warning" },
+const EXP_STATUS: Record<string, { label: MessageKey; tone: "success" | "accent" | "warning" | "default" }> = {
+  active: { label: msgKey("action.enable"), tone: "success" },
+  promoted: { label: msgKey("action.enable"), tone: "success" },
+  validated: { label: msgKey("status.validated"), tone: "accent" },
+  candidate: { label: msgKey("common.candidate"), tone: "accent" },
+  deprecated: { label: msgKey("status.disabledTitle"), tone: "warning" },
 };
 
 export function experienceStatusMeta(status: string) {
@@ -269,40 +269,40 @@ export function ExperienceCard(props: { state: AppState; item: () => ExperienceI
     >
       <View class="flex-row items-center gap-1.5 flex-wrap">
         <If when={exp().policy === "pinned"}>
-          <Chip label="固定注入" tone="accent" />
+          <Chip label={t("evolution.pinnedInjection")} tone="accent" />
         </If>
         <If when={exp().policy === "muted"}>
-          <Chip label="已停用" tone="warning" />
+          <Chip label={t("status.disabledTitle")} tone="warning" />
         </If>
         <If when={exp().policy !== "pinned" && exp().policy !== "muted"}>
-          <Chip label={experienceStatusMeta(exp().status).label} tone={experienceStatusMeta(exp().status).tone} />
+          <Chip label={t(experienceStatusMeta(exp().status).label)} tone={experienceStatusMeta(exp().status).tone} />
         </If>
-        <Chip label={exp().scope === "project" ? "本项目" : "全局"} />
+        <Chip label={exp().scope === "project" ? t("project.thisProjectLabel") : t("common.global")} />
         <Text class="flex-1 text-[12.5px] text-foreground truncate" style={{ fontWeight: 550 }}>
           {exp().title}
         </Text>
-        <Text class="text-[11px] text-faint">置信 {Math.round(exp().confidence * 100)}%</Text>
+        <Text class="text-[11px] text-faint">{t("evolution.confidenceLabel", { n: Math.round(exp().confidence * 100) })}</Text>
       </View>
       <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>{exp().rule}</Text>
       <View class="flex-row items-center gap-2">
         <Text class="text-[11px] text-faint flex-1 truncate">
-          出现 {exp().occurrences} 次 · 已注入 {exp().appliedCount ?? 0} 次
-          {exp().citedCount ? ` · 引用 ${exp().citedCount} 次` : ""}
-          {exp().lastAppliedAt ? " · 最近 " + relativeTime(exp().lastAppliedAt!) : ""}
+          {t("evolution.occurrenceInjectionStats", { occ: exp().occurrences, inj: exp().appliedCount ?? 0 })}
+          {exp().citedCount ? " · " + t("knowledge.citedTimes", { n: exp().citedCount }) : ""}
+          {exp().lastAppliedAt ? " · " + t("time.lastTime", { time: relativeTime(exp().lastAppliedAt!) }) : ""}
         </Text>
         <Btn
           variant="pill"
           onPress={() => void s.setExperienceStatus(exp().id, enabled() ? "deprecated" : "active")}
           testID={"experience-toggle-" + exp().id}
         >
-          <Text class="text-[11.5px]">{enabled() ? "停用" : "启用"}</Text>
+          <Text class="text-[11.5px]">{enabled() ? t("action.disableTitle") : t("action.enable")}</Text>
         </Btn>
         <Btn
           variant="pill"
           onPress={() => void s.knowledgeFromExperience(exp().id)}
           testID={"experience-to-knowledge-" + exp().id}
         >
-          <Text class="text-[11.5px]">沉淀为知识</Text>
+          <Text class="text-[11.5px]">{t("action.saveAsKnowledge")}</Text>
         </Btn>
       </View>
     </SwitchView>

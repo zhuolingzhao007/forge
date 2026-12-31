@@ -7,6 +7,7 @@ import { Radio, RadioGroup, Select, Switch as BaseSwitch } from "nsh/base";
 import { Icon } from "ui-native";
 import { inputClass } from "./input";
 import { COLOR_MOTION_CLASS, CONTROL_MOTION_CLASS, MOTION, POPUP_END_CLASS, POPUP_MOTION_CLASS, POPUP_START_CLASS } from "./motion";
+import { t } from "../i18n";
 
 export { inputClass } from "./input";
 
@@ -184,8 +185,8 @@ export function FormSelect(props: {
       align="start"
       cover={props.searchable ? false : true}
       searchable={props.searchable}
-      searchPlaceholder={props.searchPlaceholder}
-      searchAccessibilityLabel={props.searchable ? `${props.accessibilityLabel}搜索` : undefined}
+      searchPlaceholder={props.searchPlaceholder ? props.searchPlaceholder : undefined}
+      searchAccessibilityLabel={props.searchable ? `${props.accessibilityLabel} ${t("action.search")}` : undefined}
       searchTestID={props.searchTestID}
       searchClass={inputClass + " text-[12.5px]"}
       searchStyle={{ height: 32, marginBottom: 6 }}
@@ -195,7 +196,7 @@ export function FormSelect(props: {
       empty={
         props.searchable ? (
           <View class="px-3 py-3">
-            <Text class="text-[12px] text-muted-foreground">没有匹配的选项</Text>
+            <Text class="text-[12px] text-muted-foreground">{t("common.noMatchingOptions")}</Text>
           </View>
         ) : undefined
       }

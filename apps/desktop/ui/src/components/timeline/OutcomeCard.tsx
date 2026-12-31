@@ -3,6 +3,7 @@ import { Icon } from "ui-native";
 import { Btn, Chip } from "../../ui/primitives";
 import { Disclosure } from "../../ui/Disclosure";
 import { AnimatedIcon, SwitchView } from "../../ui/MotionView";
+import { t } from "../../i18n";
 
 export function OutcomeCard(props: {
   status: "completed" | "failed" | "cancelled" | "paused";
@@ -50,7 +51,7 @@ export function OutcomeCard(props: {
       </If>
       <If when={!!props.extraAction && props.status === "completed"}>
         <View class="flex-row items-center gap-2">
-          <Text class="text-[11.5px] text-muted-foreground">可在下方输入框继续提新要求</Text>
+          <Text class="text-[11.5px] text-muted-foreground">{t("chat.continueRequestsHint")}</Text>
         </View>
       </If>
       </View>
@@ -64,7 +65,7 @@ export function OutcomeCard(props: {
           {props.title()}
         </Text>
         </SwitchView>
-        <Btn variant="icon-sm" accessibilityLabel={open() ? "收起交付结果" : "展开交付结果"} testID="outcome-toggle" onPress={() => open.update((value) => !value)}>
+        <Btn variant="icon-sm" accessibilityLabel={open() ? t("action.collapseDeliverables") : t("action.expandDeliveryResult")} testID="outcome-toggle" onPress={() => open.update((value) => !value)}>
           <AnimatedIcon name={open() ? "chevron-up" : "chevron-down"} identity={open()} size={13} />
         </Btn>
       </View>

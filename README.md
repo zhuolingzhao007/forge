@@ -10,7 +10,7 @@ Open a repository, ask a question about the code, or give Forge a change to impl
 
 ![Forge showing a search race fix, two modified files, acceptance criteria and a passing test run in a sample project](.github/assets/forge-workbench.png)
 
-*The NSH desktop app with sample data. The interface is in Chinese. The steps below use the labels shown in the app.*
+*The NSH desktop app with sample data. The interface supports Chinese (default) and English; the steps below use the Chinese labels shown in the app. See [Interface language](#interface-language).*
 
 ## Build & test
 
@@ -73,6 +73,12 @@ See [Contributing](CONTRIBUTING.md) for feature branches, pull requests and the 
 | **工程** · Engineering | Explore callers in **代码图**, run project checks in **验证** and inspect changes in **Git**. |
 | **设置** · Settings | Add skills and stdio MCP servers, inspect project memory, or enable Context Mode under **上下文与索引** to search large tool outputs locally. |
 
+### Interface language
+
+Forge defaults to Chinese and also ships an English interface. Open **设置** from the bottom of the left sidebar, the gear icon in the top-right bar, or **Cmd + ,**. Under **通用** (General), find **输入与界面 → 界面语言** and choose **English** or **简体中文**.
+
+The change applies immediately and is saved as `"language": "en"` or `"zh"` in `~/.forge/ui-settings.json`, so it survives restarts. Buttons, labels, dialogs and status notices switch language; model responses, code and backend log text stay in their original language.
+
 ### Project initialization
 
 Open a folder, select a recent project or return to an earlier chat. Forge checks the workspace, reads project rules and starts indexing locally. You can send the first message while it works. Click the project name below the message box and choose **项目初始化**, or use the card in a new chat. For an empty folder, **描述要创建的项目** starts a draft.
@@ -95,7 +101,7 @@ If a file matches neither version, the Mission pauses. Save your edits elsewhere
 
 ### Data and model access
 
-The default data directory is `~/.forge/`. It contains history and run state in `forge.db`, provider settings in `pi/models.json` and credentials in `pi/auth.json`. Each `projects/<projectId>/` holds preferences and, for the built-in graph, a rebuildable `graph.db` with paths, hashes, identifiers and symbol signatures. Clearing the Context Mode index removes cached tool output and file text for this project.
+The default data directory is `~/.forge/`. It contains history and run state in `forge.db`, provider settings in `pi/models.json`, credentials in `pi/auth.json` and UI preferences (theme, interface language, shortcuts) in `ui-settings.json`. Each `projects/<projectId>/` holds preferences and, for the built-in graph, a rebuildable `graph.db` with paths, hashes, identifiers and symbol signatures. Clearing the Context Mode index removes cached tool output and file text for this project.
 
 To try Forge with temporary app data, run `FORGE_DATA_DIR="$(mktemp -d)" nsh run .` from `apps/desktop/ui`. File edits and external indexing still target the selected folder. Forge sends your prompt and relevant context to the selected model provider. This can include source code, project knowledge and tool output.
 

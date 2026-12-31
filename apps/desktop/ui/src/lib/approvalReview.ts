@@ -1,5 +1,6 @@
 import type { MissionDetail, PendingApproval, PendingPlan, PendingQuestion } from "../types";
 import { gateNameLabel, inboxKindLabel } from "../ui/format";
+import { t } from "../i18n";
 
 export type ReviewItem = {
   key: string;
@@ -48,25 +49,25 @@ export function missionApprovalItems(m: MissionDetail): ReviewItem[] {
   );
   const out: ReviewItem[] = [];
   if (planInbox) {
-    const tasks = m.tasks.filter((t) => !["stale", "superseded", "merged"].includes(t.status));
-    for (const t of tasks) {
+    const tasks = m.tasks.filter((task) => !["stale", "superseded", "merged"].includes(task.status));
+    for (const task of tasks) {
       out.push({
-        key: "task:" + t.id,
+        key: "task:" + task.id,
         kind: "task",
-        shortTitle: t.card.objective,
-        shortSub: t.card.writeScope.join("、") || "只读 / 验证",
+        shortTitle: task.card.objective,
+        shortSub: task.card.writeScope.join("、") || t("common.readOnlyVerify"),
         inboxId: planInbox.id,
         inboxKind: "approval",
         isPlanApproval: true,
         task: {
-          id: t.id,
-          objective: t.card.objective,
-          writeScope: t.card.writeScope || [],
-          readScope: t.card.readScope || [],
-          dependsOn: t.card.dependsOn || [],
-          risk: t.risk || t.card.risk,
-          verifyLevel: t.verifyLevel || t.card.verifyLevel,
-          contracts: t.card.contracts,
+          id: task.id,
+          objective: task.card.objective,
+          writeScope: task.card.writeScope || [],
+          readScope: task.card.readScope || [],
+          dependsOn: task.card.dependsOn || [],
+          risk: task.risk || task.card.risk,
+          verifyLevel: task.verifyLevel || task.card.verifyLevel,
+          contracts: task.card.contracts,
         },
       });
     }
@@ -81,18 +82,18 @@ export function missionApprovalItems(m: MissionDetail): ReviewItem[] {
 
 export function chatPlanApprovalItems(plan: PendingPlan | null): ReviewItem[] {
   if (!plan) return [];
-  return (plan.plan?.tasks || []).map((t, i) => ({
-    key: "cptask:" + (t.localId || i),
+  return (plan.plan?.tasks || []).map((task, i) => ({
+    key: "cptask:" + (task.localId || i),
     kind: "chat_plan",
-    shortTitle: t.objective || "",
-    shortSub: (t.writeScope || []).join("、"),
-    contextNote: plan.plan?.objective ? `计划目标：${plan.plan.objective}` : undefined,
+    shortTitle: task.objective || "",
+    shortSub: (task.writeScope || []).join("、"),
+    contextNote: plan.plan?.objective ? t("mission.planObjective", { objective: plan.plan.objective }) : undefined,
     task: {
-      id: t.localId || `T${i + 1}`,
-      objective: t.objective || "",
-      writeScope: t.writeScope || [],
+      id: task.localId || `T${i + 1}`,
+      objective: task.objective || "",
+      writeScope: task.writeScope || [],
       readScope: [],
-      dependsOn: t.dependsOn || [],
+      dependsOn: task.dependsOn || [],
       risk: "",
       verifyLevel: 0,
     },
@@ -119,18 +120,18 @@ export function chatQuestionApprovalItems(q: PendingQuestion | null): ReviewItem
     key: "cq:" + q.id,
     kind: "chat_question",
     shortTitle: q.question,
-    shortSub: `${q.options.length} 个选项`,
+    shortSub: t("common.optionsCount", { n: q.options.length }),
   }];
 }
 
 function inboxToItem(i: MissionDetail["inbox"][number]): ReviewItem {
   const p = (i.payload || {}) as Record<string, unknown>;
   if (i.actions) {
-    const reason = String(p.reason || "未提供原因");
+    const reason = String(p.reason || t("error.noReasonProvided"));
     return {
       key: "inbox:" + i.id,
       kind: "inbox",
-      shortTitle: p.taskId ? `${String(p.taskId)} 失败` : inboxKindLabel(i.kind),
+      shortTitle: p.taskId ? t("status.itemFailed", { id: String(p.taskId) }) : inboxKindLabel(i.kind),
       shortSub: reason,
       inboxId: i.id,
       inboxKind: i.kind,
@@ -143,7 +144,7 @@ function inboxToItem(i: MissionDetail["inbox"][number]): ReviewItem {
     return {
       key: "inbox:" + i.id,
       kind: "inbox",
-      shortTitle: `${String(p.tool || "操作")} ${String(p.path || "")}`.trim(),
+      shortTitle: `${String(p.tool || t("common.actions"))} ${String(p.path || "")}`.trim(),
       shortSub: typeof p.summary === "string" ? p.summary : "",
       inboxId: i.id,
       inboxKind: i.kind,
@@ -158,8 +159,8 @@ function inboxToItem(i: MissionDetail["inbox"][number]): ReviewItem {
     return {
       key: "inbox:" + i.id,
       kind: "inbox",
-      shortTitle: "计划调整：" + (typeof prop.reason === "string" ? prop.reason : String(p.reason || "变更范围")),
-      shortSub: `提案 ${String(p.proposalId || "")}`,
+      shortTitle: t("chat.planAdjustment") + (typeof prop.reason === "string" ? prop.reason : String(p.reason || t("git.changeScope"))),
+      shortSub: t("evolution.proposalLabel", { id: String(p.proposalId || "") }),
       inboxId: i.id,
       inboxKind: i.kind,
       proposalId: String(p.proposalId || ""),
@@ -170,15 +171,15 @@ function inboxToItem(i: MissionDetail["inbox"][number]): ReviewItem {
   if (i.kind === "redteam") {
     const uncertain = Array.isArray(p.uncertain) ? (p.uncertain as Record<string, unknown>[]) : [];
     const lines = uncertain.slice(0, 8).map((u, idx) => {
-      const base = `${idx + 1}. [${String(u.kind || "attack")}] ${String(u.message || "未提供说明")}`;
-      return u.repro ? `${base}\n   复现参考：${String(u.repro)}` : base;
+      const base = `${idx + 1}. [${String(u.kind || "attack")}] ${String(u.message || t("common.noDescriptionProvided"))}`;
+      return u.repro ? `${base}\n   ${t("lab.reproReference")}${String(u.repro)}` : base;
     });
-    const summary = uncertain[0] && uncertain[0].message ? String(uncertain[0].message) : "红队评审存在不确定项，请判断能否放行";
+    const summary = uncertain[0] && uncertain[0].message ? String(uncertain[0].message) : t("mission.redTeamUncertainHint");
     return {
       key: "inbox:" + i.id,
       kind: "inbox",
-      shortTitle: `红队评审：有 ${uncertain.length || 1} 项不确定项待判断`,
-      shortSub: "批准将通过红队门禁；拒绝会终止当前阶段",
+      shortTitle: t("mission.redTeamUncertainties", { n: uncertain.length || 1 }),
+      shortSub: t("mission.redTeamGateHint"),
       inboxId: i.id,
       inboxKind: i.kind,
       summary,
@@ -187,13 +188,13 @@ function inboxToItem(i: MissionDetail["inbox"][number]): ReviewItem {
   }
   if (i.kind === "escalation") {
     const esc = Array.isArray(p.escalations) ? (p.escalations as Record<string, unknown>[]) : [];
-    const summary = esc[0] && esc[0].message ? String(esc[0].message) : "评审模型请求人工裁决";
-    const lines = esc.map((e, idx) => `${idx + 1}. ${String(e.message || "需人工判断")}`);
+    const summary = esc[0] && esc[0].message ? String(esc[0].message) : t("status.reviewNeedsHuman");
+    const lines = esc.map((e, idx) => `${idx + 1}. ${String(e.message || t("status.needsHumanJudgment"))}`);
     return {
       key: "inbox:" + i.id,
       kind: "inbox",
-      shortTitle: "评审需要人工裁决",
-      shortSub: "批准将通过当前评审门禁；拒绝将终止任务",
+      shortTitle: t("mission.reviewNeedsJudgment"),
+      shortSub: t("mission.reviewGateHint"),
       inboxId: i.id,
       inboxKind: i.kind,
       summary,

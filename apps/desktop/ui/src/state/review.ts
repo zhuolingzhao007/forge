@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { t } from "../i18n";
 import { api } from "../api";
 import type { RunHunkState, RunStep } from "../types";
 import type { StoreCore } from "./core";
@@ -73,16 +74,16 @@ export function createReview(core: StoreCore) {
               : t,
           ),
         );
-        setNotice(`已拒绝 ${path} 的剩余差异（文件已恢复为本次运行前状态）`);
+        setNotice(t("git.rejectedRemaining", { path }));
       } else {
         await loadRunHunks(runId, path);
-        setNotice(`已拒绝 ${path} 的第 ${hunkIndex + 1} 个差异块`);
+        setNotice(t("git.hunkRejected", { path, n: hunkIndex + 1 }));
       }
       return true;
     } catch (err) {
       if (prev) setReview(key, { ...prev, loading: false });
       else setReview(key, null);
-      setNotice("拒绝差异块失败: " + String(err));
+      setNotice(t("error.rejectHunkFailed") + String(err));
       return false;
     }
   };
@@ -129,11 +130,11 @@ export function createReview(core: StoreCore) {
         else void loadRunHunks(runId, path);
       }
       await loadRunSteps(runId);
-      const clearedText = cleared.length > 0 ? `，清除 ${cleared.length} 个已还原文件的变更` : "";
-      setNotice(`已回滚到步骤 ${step}（恢复 ${Number(res.restored || 0)} 个文件${clearedText}）`);
+      const clearedText = cleared.length > 0 ? t("git.clearedRestoredChanges", { n: cleared.length }) : "";
+      setNotice(t("git.rolledBackToStep", { step, count: Number(res.restored || 0), cleared: clearedText }));
       return true;
     } catch (err) {
-      setNotice("回滚步骤失败: " + String(err));
+      setNotice(t("error.rollbackStepFailed") + String(err));
       return false;
     } finally {
       setStepsBusy(runId, false);
@@ -158,11 +159,11 @@ export function createReview(core: StoreCore) {
             : t,
         ),
       );
-      const detail = `恢复 ${restored} 个文件${removed > 0 ? `，删除 ${removed} 个新文件` : ""}`;
+      const detail = t("git.restoredFiles", { count: restored }) + (removed > 0 ? t("mission.removedNewFilesCount", { n: removed }) : "");
       resetReviews();
-      setNotice(path ? `已撤销 ${path} 的修改（${detail}）` : `已撤销本轮修改（${detail}）`);
+      setNotice(path ? t("git.revertedChangesNotice", { path, detail }) : t("git.revertedTurnChanges", { detail }));
     } catch (err) {
-      setNotice("撤销失败: " + String(err));
+      setNotice(t("error.revertFailed") + String(err));
     }
   };
 

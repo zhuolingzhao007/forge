@@ -3,6 +3,7 @@ import { contextSavedRatio, formatBytes } from "../../lib/settings";
 import type { AppState } from "../../store";
 import { Btn, Chip, Switch } from "../../ui/primitives";
 import { GroupSection, InlineAlert, InlineConfirm, SettingRow, SettingsPage } from "./parts";
+import { t } from "../../i18n";
 
 export function ContextTab(props: { s: AppState }) {
   const s = props.s;
@@ -11,54 +12,54 @@ export function ContextTab(props: { s: AppState }) {
   const statCells = () => {
     const st = s.contextIndexStats();
     return [
-      { label: "已索引来源", value: String(st?.sourceCount || 0) },
-      { label: "分块数量", value: String(st?.chunkCount || 0) },
-      { label: "索引原文体积", value: formatBytes(st?.indexedBytes || 0) },
-      { label: "预览代替全文比例", value: contextSavedRatio(st?.indexedBytes || 0, st?.returnedBytes || 0) },
+      { label: t("knowledge.indexedSources"), value: String(st?.sourceCount || 0) },
+      { label: t("common.chunkCount"), value: String(st?.chunkCount || 0) },
+      { label: t("graph.indexedSize"), value: formatBytes(st?.indexedBytes || 0) },
+      { label: t("cost.previewSavingsLabel"), value: contextSavedRatio(st?.indexedBytes || 0, st?.returnedBytes || 0) },
     ];
   };
 
   return (
     <SettingsPage
-      title="上下文与索引"
-      description="Context Mode、当前项目的本地索引与相关配置入口。"
+      title={t("settings.contextAndIndexing")}
+      description={t("settings.contextModeIndexDesc")}
       saving={s.settingsSaving()}
       error={s.settingsSaveError()}
       onDismissError={s.clearSettingsSaveError}
     >
       <GroupSection title="Context Mode" icon="layers">
         <SettingRow
-          label="启用 Context Mode（全局）"
-          description="开启后模型获得 ctx_* 工具：大文件与超长输出写入本地索引，只看预览并按需搜索。"
+          label={t("settings.context.enableGlobalLabel")}
+          description={t("settings.contextModeDescGives")}
         >
           <Switch
             checked={s.settings().contextMode}
             onChange={(v) => void s.saveSettings({ contextMode: v })}
-            label="启用 Context Mode（全局）"
+            label={t("settings.context.enableGlobalLabel")}
             testID="settings-context-mode"
           />
         </SettingRow>
         <SettingRow
-          label="当前状态与作用范围"
-          description="适用于普通对话和团队任务。"
+          label={t("mission.statusScope")}
+          description={t("common.appliesToChatsMissions")}
           divided
         >
           <Chip
-            label={s.settings().contextMode ? "已开启" : "已关闭"}
+            label={s.settings().contextMode ? t("status.enabledLabel") : t("status.disabledLabel")}
             tone={s.settings().contextMode ? "accent" : "default"}
           />
         </SettingRow>
       </GroupSection>
 
       <GroupSection
-        title="当前项目的 Context Mode 索引"
+        title={t("knowledge.contextIndexLabel")}
         icon="database"
         action={
           <If when={!!s.contextIndexStats()?.projectName}>
             <Chip label={s.contextIndexStats()!.projectName!} />
           </If>
         }
-        footnote="此处统计工具输出和文件文本分块。代码图的覆盖范围与重建入口在项目选择器的「项目初始化」中。"
+        footnote={t("knowledge.chunkStatsNote")}
       >
         <View class="flex-row border-b border-border">
           <Each of={statCells()} key={(c) => c.label}>
@@ -74,8 +75,8 @@ export function ContextTab(props: { s: AppState }) {
           </Each>
         </View>
         <SettingRow
-          label={s.contextIndexStats()?.hasProject === false ? "尚未打开项目" : "本地检索索引"}
-          description={s.contextIndexStats()?.hasProject === false ? "打开项目后可查看和清理该项目的 Context Mode 索引。" : "只清理本项目的检索索引缓存。"}
+          label={s.contextIndexStats()?.hasProject === false ? t("project.noProjectOpenLabel") : t("settings.localSearchIndex")}
+          description={s.contextIndexStats()?.hasProject === false ? t("project.contextModeIndexHint") : t("settings.clearIndexScopeNote")}
         >
           <If
             when={confirmPurge()}
@@ -86,13 +87,13 @@ export function ContextTab(props: { s: AppState }) {
                 onPress={() => confirmPurge.set(true)}
                 testID="context-purge-index"
               >
-                <Text class="text-[12px] text-danger">{s.contextIndexBusy() ? "清理中…" : "清空 Context Mode 索引"}</Text>
+                <Text class="text-[12px] text-danger">{s.contextIndexBusy() ? t("status.clearing") : t("action.clearContextIndex")}</Text>
               </Btn>
             }
           >
             <InlineConfirm
-              prompt="确认清空此项目的 Context Mode 索引？"
-              confirmLabel="确认清空"
+              prompt={t("settings.clearContextIndexConfirm")}
+              confirmLabel={t("action.confirmClear")}
               busy={s.contextIndexBusy()}
               onCancel={() => confirmPurge.set(false)}
               onConfirm={() => {
@@ -107,32 +108,32 @@ export function ContextTab(props: { s: AppState }) {
         <InlineAlert tone="danger" text={s.contextIndexError()} />
       </If>
 
-      <GroupSection title="相关配置入口" icon="book-open">
-        <SettingRow label="记忆与经验" description="仓库规则注入、项目知识、自动经验与 Playbook 在「项目记忆」分区统一管理。">
+      <GroupSection title={t("settings.relatedSettings")} icon="book-open">
+        <SettingRow label={t("evolution.memoryExperience")} description={t("project.memoryManagedNote")}>
           <Btn
             variant="pill"
             onPress={() => s.settingsSection.set("memory")}
             testID="context-goto-knowledge"
           >
-            <Text class="text-[12px] text-foreground">项目记忆</Text>
+            <Text class="text-[12px] text-foreground">{t("knowledge.projectMemory")}</Text>
           </Btn>
         </SettingRow>
-        <SettingRow label="技能（Skills）" description="内置与自定义技能的触发阶段、工具需求与手动 / 命令在「技能」分区编辑。" divided>
+        <SettingRow label={t("skills.titleFull")} description={t("skills.editInSkillsHint")} divided>
           <Btn
             variant="pill"
             onPress={() => s.settingsSection.set("skills")}
             testID="context-goto-skills"
           >
-            <Text class="text-[12px] text-foreground">技能</Text>
+            <Text class="text-[12px] text-foreground">{t("skills.title")}</Text>
           </Btn>
         </SettingRow>
-        <SettingRow label="上下文预算与自动精简" description="全局上下文预算（context_policy）由「进化中心」评审晋升后生效，避免绕过治理直改。" divided>
+        <SettingRow label={t("settings.contextBudgetTitle")} description={t("settings.contextPolicyGovernanceNote")} divided>
           <Btn
             variant="pill"
             onPress={() => s.settingsSection.set("evolution")}
             testID="context-goto-evolution"
           >
-            <Text class="text-[12px] text-foreground">进化中心</Text>
+            <Text class="text-[12px] text-foreground">{t("evolution.centerTitle")}</Text>
           </Btn>
         </SettingRow>
       </GroupSection>

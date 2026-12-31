@@ -14,6 +14,7 @@ import {
 import { Btn, Chip } from "../../ui/primitives";
 import { SwitchView } from "../../ui/MotionView";
 import { CONTROL_MOTION_CLASS } from "../../ui/motion";
+import { t } from "../../i18n";
 
 export type TeamConceptTab = "pipeline" | "confirm" | "verify";
 
@@ -44,14 +45,14 @@ export function TeamConceptsPopover(props: {
         <View
           class={"flex-row items-center gap-1.5 h-[28px] rounded-[8px] px-2.5 border border-border bg-surface hover:bg-surface-2 " + CONTROL_MOTION_CLASS}
           role="button"
-          accessibilityLabel="团队模式概念说明"
+          accessibilityLabel={t("mission.teamConceptsGuide")}
           testID={props.triggerTestID || "team-concepts-trigger"}
         >
           <View class="text-muted-foreground">
             <Icon name="book-open" size={12} />
           </View>
           <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>
-            {props.triggerLabel || "概念说明"}
+            {props.triggerLabel || t("graph.concepts")}
           </Text>
         </View>
       }
@@ -59,10 +60,10 @@ export function TeamConceptsPopover(props: {
       <View class="flex-col" style={{ width: 620 }} testID="team-concepts-panel">
         <View class="flex-row items-center justify-between px-4 pt-3 pb-2.5 border-b border-border">
           <View class="flex-col gap-[1px]">
-            <Text class="text-[13px] text-foreground" style={{ fontWeight: 650 }}>团队模式：模板、自治度与验证等级</Text>
-            <Text class="text-[11px] text-muted-foreground">这三个概念名字相近但互相独立，分别控制不同事情</Text>
+            <Text class="text-[13px] text-foreground" style={{ fontWeight: 650 }}>{t("mission.teamModeTitle")}</Text>
+            <Text class="text-[11px] text-muted-foreground">{t("mission.conceptsIndependentNote")}</Text>
           </View>
-          <Btn variant="icon-sm" onPress={close} accessibilityLabel="关闭概念说明" testID="team-concepts-close">
+          <Btn variant="icon-sm" onPress={close} accessibilityLabel={t("action.closeConceptsGuide")} testID="team-concepts-close">
             <Icon name="x" size={13} />
           </Btn>
         </View>
@@ -70,23 +71,23 @@ export function TeamConceptsPopover(props: {
         <View class="flex-col px-4 py-3 gap-3">
           <View class="flex-row gap-2">
             <View class="flex-1 rounded-[8px] bg-surface-2 px-2.5 py-2" style={{ minWidth: 0 }}>
-              <Text class="text-[11.5px] text-accent" style={{ fontWeight: 650 }}>① 流程模板</Text>
-              <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>决定跑哪些阶段（是否含需求、独立验证、复盘）。对应「快速 / 标准 / 完整」。</Text>
+              <Text class="text-[11.5px] text-accent" style={{ fontWeight: 650 }}>{t("mission.pipelineTemplateTitle")}</Text>
+              <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{t("mission.pipelineModeHint")}</Text>
             </View>
             <View class="flex-1 rounded-[8px] bg-surface-2 px-2.5 py-2" style={{ minWidth: 0 }}>
-              <Text class="text-[11.5px] text-accent" style={{ fontWeight: 650 }}>② 自治度 L0–L4</Text>
-              <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>决定多久不用你管（自动恢复、批准计划调整、红队）。列表里的「自治 L」指它。</Text>
+              <Text class="text-[11.5px] text-accent" style={{ fontWeight: 650 }}>{t("mission.autonomyLevelTitle")}</Text>
+              <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{t("settings.autonomy.levelDesc")}</Text>
             </View>
             <View class="flex-1 rounded-[8px] bg-surface-2 px-2.5 py-2" style={{ minWidth: 0 }}>
-              <Text class="text-[11.5px] text-accent" style={{ fontWeight: 650 }}>③ 验证等级 L1–L5</Text>
-              <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>决定跑哪些检查命令（类型/lint、测试、集成、形式化）。验证页与 L1–L5 指它。</Text>
+              <Text class="text-[11.5px] text-accent" style={{ fontWeight: 650 }}>{t("verify.verificationLevelsTitle")}</Text>
+              <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{t("settings.verifyScopeDesc")}</Text>
             </View>
           </View>
 
           <View class="flex-row items-center gap-1.5 border-b border-border pb-2">
-            <TabButton active={tab() === "pipeline"} label="流程模板与门禁" onPress={() => tab.set("pipeline")} testID="concepts-tab-pipeline" />
-            <TabButton active={tab() === "confirm"} label="确认频率与自治度" onPress={() => tab.set("confirm")} testID="concepts-tab-confirm" />
-            <TabButton active={tab() === "verify"} label="验证等级 L1–L5" onPress={() => tab.set("verify")} testID="concepts-tab-verify" />
+            <TabButton active={tab() === "pipeline"} label={t("settings.pipelineGatesTitle")} onPress={() => tab.set("pipeline")} testID="concepts-tab-pipeline" />
+            <TabButton active={tab() === "confirm"} label={t("settings.autonomyLabel")} onPress={() => tab.set("confirm")} testID="concepts-tab-confirm" />
+            <TabButton active={tab() === "verify"} label={t("verify.levelsTitle")} onPress={() => tab.set("verify")} testID="concepts-tab-verify" />
           </View>
 
           <Scroll style={{ maxHeight: 396 }} fadingEdgeLength={{ end: 10 }} testID="team-concepts-scroll">
@@ -102,20 +103,20 @@ export function TeamConceptsPopover(props: {
                         }
                       >
                         <View style={{ width: 44, flexShrink: 0 }}>
-                          <Chip label={p().label} tone={props.activePipeline && props.activePipeline() === p().id ? "accent" : "default"} />
+                          <Chip label={t(p().label)} tone={props.activePipeline && props.activePipeline() === p().id ? "accent" : "default"} />
                         </View>
                         <View class="flex-1 flex-col gap-[2px]" style={{ minWidth: 0 }}>
-                          <Text class="font-mono text-[11.5px] text-foreground">{p().flow}</Text>
-                          <Text class="text-[11.5px] text-foreground" style={{ lineHeight: 16 }}>{p().summary}</Text>
-                          <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 15 }}>适合：{p().bestFor}</Text>
+                          <Text class="font-mono text-[11.5px] text-foreground">{t(p().flow)}</Text>
+                          <Text class="text-[11.5px] text-foreground" style={{ lineHeight: 16 }}>{t(p().summary)}</Text>
+                          <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 15 }}>{t("common.bestForLabel", { bestFor: t(p().bestFor) })}</Text>
                         </View>
                       </View>
                     )}
                   </Each>
                   <View class="rounded-[8px] bg-surface-2 px-2.5 py-2 mt-2 flex-col gap-1.5">
-                    <Text class="text-[11px] text-foreground" style={{ fontWeight: 600, lineHeight: 16 }}>门禁如何工作：</Text>
-                    <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{GATE_FLOW_NOTE}</Text>
-                    <Text class="text-[11px] text-warning" style={{ lineHeight: 16 }}>{REDTEAM_GATE_NOTE}</Text>
+                    <Text class="text-[11px] text-foreground" style={{ fontWeight: 600, lineHeight: 16 }}>{t("mission.gatesHowWorkLabel")}</Text>
+                    <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{t(GATE_FLOW_NOTE)}</Text>
+                    <Text class="text-[11px] text-warning" style={{ lineHeight: 16 }}>{t(REDTEAM_GATE_NOTE)}</Text>
                   </View>
                 </View>
               </If>
@@ -126,19 +127,19 @@ export function TeamConceptsPopover(props: {
                     {(c) => (
                       <View class="flex-col gap-1 rounded-[8px] bg-surface-2 px-3 py-2">
                         <View class="flex-row items-center justify-between">
-                          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{c().title}</Text>
-                          <Chip label={`默认自治度 L${c().autoLevel}`} tone="accent" />
+                          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{t(c().title)}</Text>
+                          <Chip label={t("settings.defaultAutonomy", { level: c().autoLevel })} tone="accent" />
                         </View>
-                        <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{c().desc}</Text>
+                        <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{t(c().desc)}</Text>
                       </View>
                     )}
                   </Each>
-                  <Text class="text-[11px] text-muted-foreground mt-1">自治度（autonomy）数值本身在底层还控制这些行为：</Text>
+                  <Text class="text-[11px] text-muted-foreground mt-1">{t("settings.autonomyBehaviorNote")}</Text>
                   <Each of={AUTONOMY_GUIDE} key={(a) => a.level}>
                     {(a) => (
                       <View class="flex-col gap-[2px] border-b border-border py-1.5">
-                        <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{a().title}</Text>
-                        <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{a().summary}</Text>
+                        <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{t(a().title)}</Text>
+                        <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{t(a().summary)}</Text>
                       </View>
                     )}
                   </Each>
@@ -148,8 +149,8 @@ export function TeamConceptsPopover(props: {
               <If when={tab() === "verify"}>
                 <View class="flex-col gap-1.5">
                   <View class="rounded-[8px] bg-surface-2 px-3 py-2.5 flex-col gap-2 border border-border">
-                    <Text class="text-[11px] text-foreground" style={{ fontWeight: 600, lineHeight: 16 }}>关于任务卡上的「验证要求 L1–L5」：</Text>
-                    <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{TASK_VERIFY_NOTE_SHORT}</Text>
+                    <Text class="text-[11px] text-foreground" style={{ fontWeight: 600, lineHeight: 16 }}>{t("verify.requirementNoteTitle")}</Text>
+                    <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{t(TASK_VERIFY_NOTE_SHORT)}</Text>
                     <If when={!!props.onGoVerify}>
                       <Btn
                         variant="pill"
@@ -159,11 +160,11 @@ export function TeamConceptsPopover(props: {
                         }}
                         testID="concepts-go-verify"
                       >
-                        <Text class="text-[11.5px] text-foreground">前往「验证」页手动运行 L1–L5</Text>
+                        <Text class="text-[11.5px] text-foreground">{t("verify.goToVerifyHint")}</Text>
                       </Btn>
                     </If>
                   </View>
-                  <Text class="text-[11px] text-muted-foreground pt-1">「验证」页按以下级别执行检查</Text>
+                  <Text class="text-[11px] text-muted-foreground pt-1">{t("verify.levelsHint")}</Text>
                   <Each of={VERIFY_LEVELS} key={(l) => l.value}>
                     {(l) => (
                       <View class="flex-row items-start gap-2.5 rounded-[8px] bg-surface-2 px-2.5 py-2">
@@ -171,14 +172,14 @@ export function TeamConceptsPopover(props: {
                           <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 650 }}>{l().value}</Text>
                         </View>
                         <View class="flex-1 flex-col gap-[1px]" style={{ minWidth: 0 }}>
-                          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{l().shortTitle}</Text>
+                          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{t(l().shortTitle)}</Text>
                           <Text class="font-mono text-[10.5px] text-faint">{l().cap}</Text>
-                          <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{l().desc}</Text>
+                          <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{t(l().desc)}</Text>
                         </View>
                       </View>
                     )}
                   </Each>
-                  <Text class="text-[10.5px] text-faint mt-1" style={{ lineHeight: 16 }}>{VERIFY_RULES_NOTE}</Text>
+                  <Text class="text-[10.5px] text-faint mt-1" style={{ lineHeight: 16 }}>{t(VERIFY_RULES_NOTE)}</Text>
                 </View>
               </If>
             </SwitchView>

@@ -5,6 +5,7 @@ import { THINKING_LEVELS } from "../lib/options";
 import { thinkingLevelLabel } from "../ui/format";
 import { Btn } from "../ui/primitives";
 import { CONTROL_MOTION_CLASS } from "../ui/motion";
+import { t } from "../i18n";
 
 /** Per-conversation reasoning-effort picker shown in the composer footer. */
 export function ThinkingPopover(props: {
@@ -47,14 +48,14 @@ export function ThinkingPopover(props: {
               : "hover:bg-surface hover:shadow-[0_1px_2px_rgba(16,24,40,0.06)]")
           }
           role="button"
-          accessibilityLabel={`选择思考程度：${thinkingLevelLabel(props.value())}`}
+          accessibilityLabel={t("chat.selectReasoningEffortLabel", { label: thinkingLevelLabel(props.value()) })}
           testID="composer-thinking-trigger"
           style={{ flexShrink: 0 }}
         >
           <View class="text-faint shrink-0">
             <Icon name="sliders-horizontal" size={12} />
           </View>
-          <Text class="text-[10.5px] text-faint whitespace-nowrap">思考</Text>
+          <Text class="text-[10.5px] text-faint whitespace-nowrap">{t("chat.thinking")}</Text>
           <Text class="text-[11.5px] text-foreground whitespace-nowrap" style={{ fontWeight: 600 }}>
             {thinkingLevelLabel(props.value())}
           </Text>
@@ -66,7 +67,7 @@ export function ThinkingPopover(props: {
     >
       <View class="flex-col" style={{ width: 300 }}>
         <Text class="text-faint uppercase tracking-[0.05em] px-2 pt-[5px] pb-[3px]" style={{ fontSize: 11, fontWeight: 600 }}>
-          本次对话思考程度
+          {t("chat.reasoningEffortLabel")}
         </Text>
         <Each of={THINKING_LEVELS} key={(o) => o.value}>
           {(option) => (
@@ -76,7 +77,7 @@ export function ThinkingPopover(props: {
               onPress={() => pick(option().value)}
               testID={"thinking-option-" + option().value}
             >
-              <Text class="flex-1 text-[12.5px] text-foreground">{option().title}</Text>
+              <Text class="flex-1 text-[12.5px] text-foreground">{t(option().title)}</Text>
               <If when={props.value() === option().value}>
                 <View class="text-accent">
                   <Icon name="check" size={13} />
@@ -86,7 +87,7 @@ export function ThinkingPopover(props: {
           )}
         </Each>
         <Text class="text-[10.5px] text-faint px-2 pt-1 pb-0.5" style={{ lineHeight: 15 }}>
-          默认 中（medium），模型不支持的档位由 Pi 自动调整；仅作用于当前对话，不影响其他对话或新对话默认值。
+          {t("chat.effortNote")}
         </Text>
       </View>
     </Popover>

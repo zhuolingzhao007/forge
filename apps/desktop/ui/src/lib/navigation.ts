@@ -1,17 +1,18 @@
+import { msgKey } from "../i18n";
 export const NAV_GROUPS = [
   {
-    label: "工作",
+    label: msgKey("common.work"),
     items: [
-      { id: "chat", label: "对话", icon: "message-square" },
-      { id: "team", label: "团队", icon: "user" },
+      { id: "chat", label: msgKey("nav.chat"), icon: "message-square" },
+      { id: "team", label: msgKey("common.team"), icon: "user" },
     ],
   },
   {
-    label: "工程",
+    label: msgKey("common.engineering"),
     items: [
-      { id: "git", label: "Git", icon: "git-branch" },
-      { id: "verify", label: "验证", icon: "circle-check" },
-      { id: "graph", label: "代码图", icon: "search" },
+      { id: "git", label: msgKey("nav.git"), icon: "git-branch" },
+      { id: "verify", label: msgKey("verify.title"), icon: "circle-check" },
+      { id: "graph", label: msgKey("graph.title"), icon: "search" },
     ],
   },
 ] as const;

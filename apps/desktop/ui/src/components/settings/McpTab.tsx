@@ -6,6 +6,7 @@ import type { McpServerInfo } from "../../types";
 import type { AppState } from "../../store";
 import { Btn, Chip, Field, FormSelect, Switch } from "../../ui/primitives";
 import { GroupSection, InlineAlert, InlineConfirm, SettingsPage } from "./parts";
+import { t } from "../../i18n";
 
 type McpView = "list" | "form" | "import";
 
@@ -39,8 +40,8 @@ export function McpTab(props: { s: AppState }) {
   const openDirErr = signal("");
 
   const scopeOptions = () => {
-    const items = [{ value: "global", title: "全局（mcp.json，所有项目可用）" }];
-    if (s.project()) items.push({ value: "project", title: `当前项目（${s.project()!.name}/.mcp.json）` });
+    const items = [{ value: "global", title: t("settings.mcp.scopeGlobalLabel") }];
+    if (s.project()) items.push({ value: "project", title: t("settings.mcpCurrentProject", { name: s.project()!.name }) });
     return items;
   };
 
@@ -117,18 +118,18 @@ export function McpTab(props: { s: AppState }) {
     });
     saving.set(false);
     if (!res.ok) {
-      formError.set(res.error || "保存 MCP 服务器失败");
+      formError.set(res.error || t("error.saveMcpServerFailed"));
       return;
     }
     view.set("list");
-    sectionNotice.set(`已保存服务器 ${formName().trim()}，后续对话与团队任务自动生效`);
+    sectionNotice.set(t("settings.serverSavedNote", { name: formName().trim() }));
   };
 
   const testDraft = async () => {
     if (draftTesting()) return;
     const command = formCommand().trim();
     if (!command) {
-      formError.set("请先填写启动命令 command 再测试");
+      formError.set(t("settings.mcp.enterCommandFirstHint"));
       return;
     }
     const parsedEnv = parseEnvLines(formEnv());
@@ -149,8 +150,8 @@ export function McpTab(props: { s: AppState }) {
     draftTesting.set(false);
     draftTestResult.set(
       res.ok
-        ? { ok: true, text: `连接成功 · ${res.tools.length} 个工具`, tools: res.tools }
-        : { ok: false, text: `连接失败：${res.error || "未知错误"}`, tools: [] },
+        ? { ok: true, text: t("status.connectedToolsCount", { n: res.tools.length }), tools: res.tools }
+        : { ok: false, text: t("error.connectionFailed", { err: res.error || t("error.unknown") }), tools: [] },
     );
   };
 
@@ -162,7 +163,7 @@ export function McpTab(props: { s: AppState }) {
       return;
     }
     if (importScope() === "project" && !s.project()) {
-      importError.set("当前没有打开的项目，请选择写入全局 mcp.json");
+      importError.set(t("settings.noProjectMcpHint"));
       return;
     }
     importing.set(true);
@@ -174,16 +175,18 @@ export function McpTab(props: { s: AppState }) {
     });
     importing.set(false);
     if (!res.ok) {
-      importError.set(res.error || "导入 MCP 服务器失败");
+      importError.set(res.error || t("error.importMcpFailed"));
       return;
     }
     const imported = res.imported || [];
     const skipped = res.skipped || [];
     view.set("list");
+    const skipNote = skipped.length > 0 ? t("common.skippedDuplicates", { n: skipped.length, names: skipped.join(", ") }) : "";
+    const emptyNote = skipped.length > 0 ? t("settings.mcpDuplicateServersKept", { n: skipped.length }) : "";
     sectionNotice.set(
       imported.length === 0
-        ? `没有新服务器被导入${skipped.length > 0 ? `：${skipped.length} 个同名服务器已保留原配置` : ""}`
-        : `已导入 ${imported.length} 个服务器（${imported.join(", ")}）${skipped.length > 0 ? `；跳过 ${skipped.length} 个同名项（${skipped.join(", ")}）` : ""}`,
+        ? t("settings.noNewServersImported", { note: emptyNote })
+        : t("settings.serversImported", { n: imported.length, names: imported.join(", "), note: skipNote }),
     );
   };
 
@@ -198,8 +201,8 @@ export function McpTab(props: { s: AppState }) {
     const res = await s.testMcpServer(m);
     testingName.set("");
     const text = res.ok
-      ? `连接成功 · ${res.tools.length} 个工具`
-      : `连接失败：${res.error || "未知错误"}`;
+      ? t("status.connectedToolsCount", { n: res.tools.length })
+      : t("error.connectionFailed", { err: res.error || t("error.unknown") });
     testResults.update((map) => ({ ...map, [m.name]: { ok: res.ok, text, tools: res.tools } }));
   };
 
@@ -211,13 +214,13 @@ export function McpTab(props: { s: AppState }) {
   const importPreviewText = () => {
     const p = importPreview();
     if (p === null) return "";
-    return p.ok ? `解析到 ${p.names.length} 个服务器：${p.names.join(", ")}` : p.error;
+    return p.ok ? t("settings.parsedServersCount", { n: p.names.length, names: p.names.join(", ") }) : p.error;
   };
 
   return (
     <SettingsPage
-      title="MCP 服务器"
-      description="外部工具服务器的接入、JSON 导入、启停与连接测试。"
+      title={t("settings.mcpServers")}
+      description={t("settings.mcpSectionDesc")}
       saving={s.settingsSaving()}
       error={s.settingsSaveError()}
       onDismissError={s.clearSettingsSaveError}
@@ -226,11 +229,11 @@ export function McpTab(props: { s: AppState }) {
         title={
           view() === "form"
             ? editingExisting()
-              ? `编辑 MCP 服务器：${formName()}`
-              : "添加 MCP 服务器"
+              ? t("settings.editMcpServer", { name: formName() })
+              : t("action.addMcpServer")
             : view() === "import"
-              ? "从 JSON 导入 MCP 服务器"
-              : "已配置服务器"
+              ? t("settings.mcp.importFromJson")
+              : t("settings.configuredServers")
         }
         icon="terminal"
         action={
@@ -240,30 +243,30 @@ export function McpTab(props: { s: AppState }) {
               <View class="flex-row items-center gap-1.5">
                 <Btn variant="pill" onPress={() => {
                   openDirErr.set("");
-                  void s.openPath(s.dataDir()).then((err) => { if (err) openDirErr.set("打开目录失败: " + err); });
+                  void s.openPath(s.dataDir()).then((err) => { if (err) openDirErr.set(t("error.openDirectoryFailed", { err })); });
                 }} testID="mcp-open-global-dir">
                   <Icon name="folder-open" size={12} />
-                  <Text class="text-[11.5px] text-foreground">全局配置目录</Text>
+                  <Text class="text-[11.5px] text-foreground">{t("settings.globalConfigDir")}</Text>
                 </Btn>
                 <Btn variant="pill" onPress={openImport} testID="mcp-import-open">
                   <Icon name="file" size={12} />
-                  <Text class="text-[11.5px] text-foreground">导入 JSON</Text>
+                  <Text class="text-[11.5px] text-foreground">{t("action.importJson")}</Text>
                 </Btn>
                 <Btn variant="primary" onPress={openAdd} testID="mcp-add">
                   <Icon name="plus" size={12} />
-                  <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>添加服务器</Text>
+                  <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("action.addServer")}</Text>
                 </Btn>
               </View>
             }
           >
             <Btn variant="pill" onPress={() => view.set("list")} disabled={saving() || importing()} testID="mcp-editor-back">
-              <Text class="text-[12px] text-foreground">返回列表</Text>
+              <Text class="text-[12px] text-foreground">{t("action.backToList")}</Text>
             </Btn>
           </If>
         }
         footnote={
           view() === "list"
-            ? "合并规则与运行时一致：全局 mcp.json 先加载，项目 .mcp.json 同名项覆盖全局（含停用状态）。配置保存后立即对后续工具调用生效；模型通过 mcp_list_tools / mcp_call 调用，审批与沙箱受「权限与安全」约束。当前仅支持 stdio 类型。"
+            ? t("settings.mcpMergeRulesDesc")
             : undefined
         }
       >
@@ -271,46 +274,46 @@ export function McpTab(props: { s: AppState }) {
           <View class="flex-col gap-2.5 px-3.5 py-3">
             <View class="flex-row gap-2.5">
               <View class="flex-1">
-                <Field label="写入位置">
+                <Field label={t("knowledge.targetFileLabel")}>
                   <FormSelect
                     value={formScope()}
                     items={scopeOptions()}
                     onChange={(v) => formScope.set(v === "project" ? "project" : "global")}
-                    accessibilityLabel="MCP 写入位置"
+                    accessibilityLabel={t("settings.mcpTargetFile")}
                     testID="mcp-scope"
                   />
                 </Field>
               </View>
               <View class="flex-1">
-                <Field label="服务器名称">
+                <Field label={t("settings.serverNameLabel")}>
                   <Input
                     value={formName()}
                     onChange={(e) => { formName.set(e.value); draftTestResult.set(null); }}
                     readonly={editingExisting()}
-                    placeholder="例如 filesystem"
-                    accessibilityLabel="MCP 服务器名称"
+                    placeholder={t("settings.mcpExampleHint")}
+                    accessibilityLabel={t("settings.mcpServerNameLabel")}
                     testID="mcp-name"
                     style={{ height: 32 }}
                   />
                 </Field>
               </View>
             </View>
-            <Field label="启动命令 command">
+            <Field label={t("settings.startupCommandLabel")}>
               <Input
                 value={formCommand()}
                 onChange={(e) => { formCommand.set(e.value); draftTestResult.set(null); }}
-                placeholder="npx 或 uvx 或绝对路径"
-                accessibilityLabel="MCP 启动命令"
+                placeholder={t("settings.mcpCommandPlaceholder")}
+                accessibilityLabel={t("settings.mcp.commandLabel")}
                 testID="mcp-command"
                 style={{ height: 32 }}
               />
             </Field>
-            <Field label="参数 args（每行一个，避免引号歧义）">
+            <Field label={t("common.argsLabel")}>
               <NativeInput
                 value={formArgs()}
                 onChange={(e) => { formArgs.set(e.value); draftTestResult.set(null); }}
                 placeholder={"-y\n@modelcontextprotocol/server-filesystem\n."}
-                accessibilityLabel="MCP 参数"
+                accessibilityLabel={t("settings.mcp.argsLabel")}
                 testID="mcp-args"
                 multiline
                 autoCorrect={false}
@@ -318,12 +321,12 @@ export function McpTab(props: { s: AppState }) {
                 style={{ minHeight: 60, paddingVertical: 6 }}
               />
             </Field>
-            <Field label={editingExisting() ? "环境变量 env（每行 KEY=VALUE；留空保留原环境变量）" : "环境变量 env（每行 KEY=VALUE，可选）"}>
+            <Field label={editingExisting() ? t("settings.mcp.envLabel") : t("settings.envVarsLabel")}>
               <NativeInput
                 value={formEnv()}
                 onChange={(e) => { formEnv.set(e.value); if (e.value.trim()) formClearEnv.set(false); draftTestResult.set(null); }}
                 placeholder={"API_KEY=sk-...\nREGION=us-west-2"}
-                accessibilityLabel="MCP 环境变量"
+                accessibilityLabel={t("settings.mcpEnvLabel")}
                 testID="mcp-env"
                 multiline
                 autoCorrect={false}
@@ -333,12 +336,12 @@ export function McpTab(props: { s: AppState }) {
             </Field>
             <View class="flex-row items-center justify-between gap-2">
               <View class="flex-row items-center gap-2">
-                <Switch checked={formEnabled()} onChange={(v) => formEnabled.set(v)} label="启用该服务器" testID="mcp-form-enabled" />
-                <Text class="text-[12px] text-foreground">启用该服务器</Text>
+                <Switch checked={formEnabled()} onChange={(v) => formEnabled.set(v)} label={t("action.enableServer")} testID="mcp-form-enabled" />
+                <Text class="text-[12px] text-foreground">{t("action.enableServer")}</Text>
               </View>
               <If when={editingExisting()}>
                 <Btn variant="pill" active={formClearEnv()} onPress={() => { formClearEnv.set(!formClearEnv()); if (!formClearEnv()) formEnv.set(""); draftTestResult.set(null); }} testID="mcp-clear-env">
-                  <Text class="text-[11.5px]">{formClearEnv() ? "保存时将清空原环境变量（点此撤销）" : "清空原环境变量"}</Text>
+                  <Text class="text-[11.5px]">{formClearEnv() ? t("settings.mcp.envClearWarning") : t("settings.clearEnvVars")}</Text>
                 </Btn>
               </If>
             </View>
@@ -358,7 +361,7 @@ export function McpTab(props: { s: AppState }) {
                       {(t) => <Chip label={t()} />}
                     </Each>
                     <If when={draftTestResult()!.tools.length > 24}>
-                      <Text class="text-[11px] text-faint">… 共 {draftTestResult()!.tools.length} 个工具</Text>
+                      <Text class="text-[11px] text-faint">{t("chat.toolsTotal", { n: draftTestResult()!.tools.length })}</Text>
                     </If>
                   </View>
                 </If>
@@ -376,14 +379,14 @@ export function McpTab(props: { s: AppState }) {
                     <Icon name="loader-circle" size={11} />
                   </View>
                 </If>
-                <Text class="text-[11.5px] text-foreground">{draftTesting() ? "测试中…" : "测试连接"}</Text>
+                <Text class="text-[11.5px] text-foreground">{draftTesting() ? t("status.testing") : t("action.testConnection")}</Text>
               </Btn>
               <View class="flex-row items-center gap-2">
                 <Btn variant="pill" onPress={() => view.set("list")} disabled={saving()} testID="mcp-form-cancel">
-                  <Text class="text-[12px] text-foreground">取消</Text>
+                  <Text class="text-[12px] text-foreground">{t("action.cancel")}</Text>
                 </Btn>
                 <Btn variant="primary" disabled={saving()} onPress={() => void submitForm()} testID="mcp-form-save">
-                  <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>{saving() ? "保存中…" : "保存服务器"}</Text>
+                  <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>{saving() ? t("status.savingLabel") : t("settings.saveServer")}</Text>
                 </Btn>
               </View>
             </View>
@@ -392,21 +395,21 @@ export function McpTab(props: { s: AppState }) {
 
         <If when={view() === "import"}>
           <View class="flex-col gap-2.5 px-3.5 py-3">
-            <Field label="写入位置">
+            <Field label={t("knowledge.targetFileLabel")}>
               <FormSelect
                 value={importScope()}
                 items={scopeOptions()}
                 onChange={(v) => importScope.set(v === "project" ? "project" : "global")}
-                accessibilityLabel="导入写入位置"
+                accessibilityLabel={t("settings.importTargetLabel")}
                 testID="mcp-import-scope"
               />
             </Field>
-            <Field label="配置 JSON（支持 Claude Desktop / Cursor 的 mcpServers 格式或按名称组织的对象）">
+            <Field label={t("settings.mcp.configJsonLabel")}>
               <NativeInput
                 value={importText()}
                 onChange={(e) => { importText.set(e.value); importError.set(""); }}
                 placeholder={'{\n  "mcpServers": {\n    "filesystem": {\n      "command": "npx",\n      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]\n    }\n  }\n}'}
-                accessibilityLabel="MCP 导入 JSON"
+                accessibilityLabel={t("settings.mcpImportJson")}
                 testID="mcp-import-json"
                 multiline
                 autoCorrect={false}
@@ -425,22 +428,22 @@ export function McpTab(props: { s: AppState }) {
               </Text>
             </If>
             <View class="flex-row items-center gap-2">
-              <Switch checked={importOverwrite()} onChange={(v) => importOverwrite.set(v)} label="覆盖同名服务器" testID="mcp-import-overwrite" />
-              <Text class="text-[12px] text-foreground">覆盖同名服务器</Text>
+              <Switch checked={importOverwrite()} onChange={(v) => importOverwrite.set(v)} label={t("settings.overwriteServers")} testID="mcp-import-overwrite" />
+              <Text class="text-[12px] text-foreground">{t("settings.overwriteServers")}</Text>
             </View>
             <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
-              关闭时，已存在的同名服务器会跳过并保留原配置。环境变量会写入本地 mcp.json，界面上仅显示变量名、不回显密钥值。
+              {t("settings.mcpImportNote")}
             </Text>
             <If when={importError() !== ""}>
               <InlineAlert tone="danger" text={importError()} testID="mcp-import-error" />
             </If>
             <View class="flex-row items-center justify-end gap-2">
               <Btn variant="pill" onPress={() => view.set("list")} disabled={importing()} testID="mcp-import-cancel">
-                <Text class="text-[12px] text-foreground">取消</Text>
+                <Text class="text-[12px] text-foreground">{t("action.cancel")}</Text>
               </Btn>
               <Btn variant="primary" disabled={importing() || !importText().trim()} onPress={() => void submitImport()} testID="mcp-import-submit">
                 <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>
-                  {importing() ? "导入中…" : "导入服务器"}
+                  {importing() ? t("status.importing") : t("action.importServers")}
                 </Text>
               </Btn>
             </View>
@@ -456,7 +459,7 @@ export function McpTab(props: { s: AppState }) {
               <If when={s.mcpError() !== ""}>
                 <InlineAlert tone="danger" text={s.mcpError()} testID="mcp-error">
                   <Btn variant="pill" style={{ height: 26 }} onPress={() => void s.loadMcpServers()} testID="mcp-retry">
-                    <Text class="text-[11.5px] text-foreground">重试加载</Text>
+                    <Text class="text-[11.5px] text-foreground">{t("action.retryLoading")}</Text>
                   </Btn>
                 </InlineAlert>
               </If>
@@ -468,7 +471,7 @@ export function McpTab(props: { s: AppState }) {
           <If when={s.mcpServers().length === 0}>
             <View class="px-3.5 py-4">
               <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
-                {s.mcpBusy() ? "正在读取 MCP 配置…" : "还没有配置 MCP 服务器。点击右上角「添加服务器」或「导入 JSON」接入 stdio 工具。"}
+                {s.mcpBusy() ? t("status.loadingMcpConfig") : t("settings.noMcpServersHint")}
               </Text>
             </View>
           </If>
@@ -478,13 +481,13 @@ export function McpTab(props: { s: AppState }) {
                 <View class="flex-col gap-2 px-3.5 py-3">
                   <View class="flex-row items-center gap-2">
                     <Text class="font-mono text-[13px] text-foreground" style={{ fontWeight: 600 }}>{m().name}</Text>
-                    <Chip label={m().source === "project" ? "项目 .mcp.json" : "全局 mcp.json"} tone={m().source === "project" ? "accent" : "default"} />
-                    <Chip label={m().enabled !== false ? "已启用" : "已停用"} tone={m().enabled !== false ? "default" : "warning"} />
+                    <Chip label={m().source === "project" ? t("settings.projectMcpJson") : t("settings.globalMcpJson")} tone={m().source === "project" ? "accent" : "default"} />
+                    <Chip label={m().enabled !== false ? t("status.enabledTitle") : t("status.disabledTitle")} tone={m().enabled !== false ? "default" : "warning"} />
                     <View class="flex-1" />
                     <Switch
                       checked={m().enabled !== false}
                       onChange={(v) => void s.toggleMcpServer(m(), v)}
-                      label={"启用 " + m().name}
+                      label={t("action.enableNamed", { name: m().name })}
                       testID={"mcp-toggle-" + m().name}
                     />
                   </View>
@@ -492,7 +495,7 @@ export function McpTab(props: { s: AppState }) {
                     {"$ " + [m().command, ...(m().args || [])].join(" ")}
                   </Text>
                   <If when={(m().envKeys || []).length > 0}>
-                    <Text class="text-[11px] text-faint">环境变量：<Text class="font-mono">{(m().envKeys || []).join(", ")}</Text>（值不在界面展示）</Text>
+                    <Text class="text-[11px] text-faint">{t("common.envVarsLabel")}<Text class="font-mono">{(m().envKeys || []).join(", ")}</Text>{t("settings.envValueHidden")}</Text>
                   </If>
                   <View class="flex-row items-center gap-2 flex-wrap">
                     <Btn
@@ -506,22 +509,22 @@ export function McpTab(props: { s: AppState }) {
                           <Icon name="loader-circle" size={11} />
                         </View>
                       </If>
-                      <Text class="text-[11.5px] text-foreground">{testingName() === m().name ? "测试中…" : "测试连接"}</Text>
+                      <Text class="text-[11.5px] text-foreground">{testingName() === m().name ? t("status.testing") : t("action.testConnection")}</Text>
                     </Btn>
                     <Btn variant="pill" onPress={() => openEdit(m())} testID={"mcp-edit-" + m().name}>
-                      <Text class="text-[11.5px] text-foreground">编辑</Text>
+                      <Text class="text-[11.5px] text-foreground">{t("action.editTitle")}</Text>
                     </Btn>
                     <If
                       when={confirmDeleteName() === m().name}
                       else={
                         <Btn variant="pill" onPress={() => confirmDeleteName.set(m().name)} testID={"mcp-delete-" + m().name}>
-                          <Text class="text-[11.5px] text-danger">删除</Text>
+                          <Text class="text-[11.5px] text-danger">{t("action.delete")}</Text>
                         </Btn>
                       }
                     >
                       <InlineConfirm
-                        prompt={`删除「${m().name}」配置？`}
-                        confirmLabel="删除"
+                        prompt={t("settings.deleteConfigConfirm", { name: m().name })}
+                        confirmLabel={t("action.delete")}
                         onCancel={() => confirmDeleteName.set("")}
                         onConfirm={() => {
                           void s.deleteMcpServer({ name: m().name, scope: m().source === "project" ? "project" : "global" }).then((res) => {
@@ -545,7 +548,7 @@ export function McpTab(props: { s: AppState }) {
                             {(t) => <Chip label={t()} />}
                           </Each>
                           <If when={(testResults()[m().name]?.tools || []).length > 24}>
-                            <Text class="text-[11px] text-faint">… 共 {(testResults()[m().name]?.tools || []).length} 个</Text>
+                            <Text class="text-[11px] text-faint">{t("common.moreTotal", { n: (testResults()[m().name]?.tools || []).length })}</Text>
                           </If>
                         </View>
                       </If>

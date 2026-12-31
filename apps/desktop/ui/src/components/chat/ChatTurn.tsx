@@ -19,41 +19,42 @@ import { FlowBlocks } from "../timeline/FlowBlocks";
 import { AnimatedIcon, EntryView, SwitchView } from "../../ui/MotionView";
 import { CARD_IN, DETAIL_IN, FADE_IN } from "../../ui/motion";
 import { chatMotionPhase } from "../../ui/motionEntry";
+import { t } from "../../i18n";
 
 /** One user/agent turn in the conversation thread. */
 export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animateEntry?: boolean }) {
   const s = props.s;
-  const t = () => props.turn();
-  const isLive = () => t().live;
-  const activeAtMount = !!t().live;
+  const turn = () => props.turn();
+  const isLive = () => turn().live;
+  const activeAtMount = !!turn().live;
   const freshTurn = !!props.animateEntry;
-  const prompt = () => t().prompt;
-  const blocks = computed(() => (isLive() && s.live() ? liveBlocks(s.live()!) : t().blocks));
+  const prompt = () => turn().prompt;
+  const blocks = computed(() => (isLive() && s.live() ? liveBlocks(s.live()!) : turn().blocks));
   const text = () =>
     blocks()
       .filter((block) => block.kind === "text")
       .map((block) => (block as { kind: "text"; text: string }).text)
       .join("");
   const running = () => {
-    if (isLive()) return s.live() ? s.live()!.running : t().running;
+    if (isLive()) return s.live() ? s.live()!.running : turn().running;
     return false;
   };
-  const error = () => (isLive() && s.live() ? s.live()!.error : t().error);
+  const error = () => (isLive() && s.live() ? s.live()!.error : turn().error);
   const phase = computed(() => {
     const live = isLive() ? s.live() : null;
     const pending = !!(live?.pendingApproval || live?.pendingQuestion || live?.pendingPlan);
     const current = blocks();
-    return chatMotionPhase(running(), pending, !!error(), t().status, current[current.length - 1]?.kind);
+    return chatMotionPhase(running(), pending, !!error(), turn().status, current[current.length - 1]?.kind);
   });
-  const phaseLabel = () => ({ waiting: "准备执行", thinking: "分析中", tools: "使用工具", answer: "正在回答", approval: "等待确认", completed: "已完成", failed: "执行失败", cancelled: "已停止", paused: "已暂停", interrupted: "已中断", ended: "已结束" }[phase()]);
+  const phaseLabel = () => ({ waiting: t("status.preparingRun"), thinking: t("status.analyzingLabel"), tools: t("status.usingTools"), answer: t("status.responding"), approval: t("status.awaitingConfirmationLabel"), completed: t("status.completed"), failed: t("status.executionFailed"), cancelled: t("status.stopped"), paused: t("status.paused"), interrupted: t("status.interrupted"), ended: t("status.ended") }[phase()]);
   const phaseIcon = () => ({ waiting: "circle-dashed", thinking: "brain", tools: "wrench", answer: "message-square", approval: "shield-check", completed: "circle-check", failed: "circle-alert", cancelled: "square", paused: "pause", interrupted: "circle-dashed", ended: "circle" }[phase()]);
   const statusText = () => {
     const live = s.live();
     if (isLive() && live && (live.pendingApproval !== null || !!live.pendingQuestion || !!live.pendingPlan)) {
-      return "等待你的确认";
+      return t("status.waitingConfirmation");
     }
-    const raw = (live && live.status) || "正在理解任务并检查项目";
-    return raw.replace(/…+$/, "").replace(/\.\.\.$/, "").trim() || "正在处理";
+    const raw = (live && live.status) || t("mission.understandingInspecting");
+    return raw.replace(/…+$/, "").replace(/\.\.\.$/, "").trim() || t("status.processingLabel");
   };
   const expanded = (key: string) => s.expandedTools()[key];
   const setExpanded = (key: string, value: boolean) => {
@@ -66,32 +67,32 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
     editing.set(true);
   };
   const saveEdit = async () => {
-    const ok = await s.forkFromTurn(t().id, editText());
+    const ok = await s.forkFromTurn(turn().id, editText());
     if (ok) editing.set(false);
   };
 
   return (
     <View class="flex-col gap-4">
-      <EntryView enabled={freshTurn} preset={CARD_IN} class="flex-row gap-[10px]" testID={"user-message-" + t().id}>
+      <EntryView enabled={freshTurn} preset={CARD_IN} class="flex-row gap-[10px]" testID={"user-message-" + turn().id}>
         <View
           class="items-center justify-center rounded-[7px] bg-border"
           style={{ width: 24, height: 24, flexShrink: 0, marginTop: 1 }}
         >
-          <Text class="text-[11px] text-muted-foreground" style={{ fontWeight: 650 }}>你</Text>
+          <Text class="text-[11px] text-muted-foreground" style={{ fontWeight: 650 }}>{t("common.you")}</Text>
         </View>
         <View class="flex-1 flex-col" style={{ minWidth: 0 }}>
           <View class="flex-row items-center gap-1.5 mb-[3px]">
-            <Text class="text-[11.5px] text-muted-foreground">你</Text>
+            <Text class="text-[11.5px] text-muted-foreground">{t("common.you")}</Text>
             <View style={{ flex: 1 }} />
-            <If when={!t().live && !editing()}>
-              <Btn variant="pill" onPress={startEdit} testID={"edit-user-" + t().id} style={{ height: 24 }}>
-                <Text class="text-[11px] text-foreground">编辑</Text>
+            <If when={!turn().live && !editing()}>
+              <Btn variant="pill" onPress={startEdit} testID={"edit-user-" + turn().id} style={{ height: 24 }}>
+                <Text class="text-[11px] text-foreground">{t("action.editTitle")}</Text>
               </Btn>
-              <Btn variant="pill" onPress={() => void s.forkFromTurn(t().id)} testID={"fork-user-" + t().id} style={{ height: 24 }}>
-                <Text class="text-[11px] text-foreground">分叉</Text>
+              <Btn variant="pill" onPress={() => void s.forkFromTurn(turn().id)} testID={"fork-user-" + turn().id} style={{ height: 24 }}>
+                <Text class="text-[11px] text-foreground">{t("action.fork")}</Text>
               </Btn>
             </If>
-            <CopyButton text={prompt} testID={"copy-user-" + t().id} />
+            <CopyButton text={prompt} testID={"copy-user-" + turn().id} />
           </View>
           <View class="rounded-[10px] border border-border bg-surface px-3 py-[9px]">
             <If when={editing()}>
@@ -99,7 +100,7 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
                 <Textarea
                   value={editText()}
                   onChange={(e) => editText.set(e.value)}
-                  accessibilityLabel="编辑消息"
+                  accessibilityLabel={t("action.editMessage")}
                   testID="edit-prompt-input"
                   style={{ minHeight: 70, maxHeight: 200, paddingVertical: 8 }}
                 />
@@ -110,19 +111,19 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
                     onPress={() => void saveEdit()}
                     testID="edit-prompt-save"
                   >
-                    <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>保存并重跑（新分支）</Text>
+                    <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("action.saveAndRerunBranch")}</Text>
                   </Btn>
                   <Btn variant="pill" onPress={() => editing.set(false)} testID="edit-prompt-cancel">
-                    <Text class="text-[12px] text-foreground">取消</Text>
+                    <Text class="text-[12px] text-foreground">{t("action.cancel")}</Text>
                   </Btn>
                 </View>
               </View>
             </If>
             <If when={!editing()}>
               <Text class="text-[13px] text-foreground" style={{ lineHeight: 19.5 }}>{prompt()}</Text>
-              <If when={(t().attachments || []).length > 0}>
+              <If when={(turn().attachments || []).length > 0}>
                 <View class="flex-row flex-wrap gap-1.5 pt-2 mt-2 border-t border-border">
-                  <Each of={t().attachments || []} key={(a, i) => a.name + ":" + i}>
+                  <Each of={turn().attachments || []} key={(a, i) => a.name + ":" + i}>
                     {(att) => <AttachmentChip att={() => att()} />}
                   </Each>
                 </View>
@@ -143,18 +144,18 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
           <View class="flex-row items-center gap-1.5 mb-[3px]">
             <Text class="text-[11.5px] text-muted-foreground">Forge</Text>
             <Chip label="Agent" />
-            <SwitchView identity={phase()} preset={DETAIL_IN} class="flex-row items-center gap-1 text-muted-foreground" testID={"chat-phase-" + t().id}>
+            <SwitchView identity={phase()} preset={DETAIL_IN} class="flex-row items-center gap-1 text-muted-foreground" testID={"chat-phase-" + turn().id}>
               <AnimatedIcon name={phaseIcon()} identity={phase()} size={11} />
               <Text class="text-[10.5px] text-muted-foreground">{phaseLabel()}</Text>
             </SwitchView>
             <View style={{ flex: 1 }} />
-            <If when={!t().live && !running() && prompt().trim() !== ""}>
-              <Btn variant="pill" onPress={() => void s.forkFromTurn(t().id)} testID={"regenerate-" + t().id} style={{ height: 24 }}>
-                <Text class="text-[11px] text-foreground">重新生成</Text>
+            <If when={!turn().live && !running() && prompt().trim() !== ""}>
+              <Btn variant="pill" onPress={() => void s.forkFromTurn(turn().id)} testID={"regenerate-" + turn().id} style={{ height: 24 }}>
+                <Text class="text-[11px] text-foreground">{t("action.regenerate")}</Text>
               </Btn>
             </If>
             <If when={text() !== ""}>
-              <CopyButton text={text} testID={"copy-assistant-" + t().id} />
+              <CopyButton text={text} testID={"copy-assistant-" + turn().id} />
             </If>
           </View>
 
@@ -164,15 +165,15 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
                 <View class="text-danger">
                   <Icon name="circle-alert" size={14} />
                 </View>
-                <Text class="text-[12.5px] text-danger" style={{ fontWeight: 600 }}>执行失败</Text>
+                <Text class="text-[12.5px] text-danger" style={{ fontWeight: 600 }}>{t("status.executionFailed")}</Text>
               </View>
               <Text class="text-[12px] text-danger">{error() || ""}</Text>
               <View class="flex-row items-center gap-2 pt-1">
                 <Btn onPress={() => s.retry(prompt())}>
-                  <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>重试</Text>
+                  <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{t("action.retry")}</Text>
                 </Btn>
                 <Btn onPress={() => s.settingsOpen.set(true)}>
-                  <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>打开设置</Text>
+                  <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{t("action.openSettings")}</Text>
                 </Btn>
               </View>
             </EntryView>
@@ -187,7 +188,7 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
 
           <If when={!isLive() || s.live() !== null}>
             <FlowBlocks
-              scope={() => t().id}
+              scope={() => turn().id}
               blocks={blocks}
               running={running}
               expanded={expanded}
@@ -196,55 +197,55 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
             />
           </If>
 
-          <If when={t().plan !== null}>
+          <If when={turn().plan !== null}>
             <EntryView enabled={activeAtMount} preset={CARD_IN}>
             <PlanCard
-              plan={() => t().plan as RunPlan}
-              onRunTeam={() => s.createMissionFromPlan((t().plan as RunPlan)?.plan?.objective || t().prompt || "")}
+              plan={() => turn().plan as RunPlan}
+              onRunTeam={() => s.createMissionFromPlan((turn().plan as RunPlan)?.plan?.objective || turn().prompt || "")}
             />
             </EntryView>
           </If>
 
-          <If when={!running() && !error() && (t().changes.length > 0 || t().verification !== null)}>
+          <If when={!running() && !error() && (turn().changes.length > 0 || turn().verification !== null)}>
             <EntryView enabled={activeAtMount} preset={FADE_IN} class="flex-row items-center gap-2 pt-1 mt-1">
               <View class="text-success">
                 <Icon name="circle-check" size={14} />
               </View>
-              <Text class="text-[13px] text-foreground" style={{ fontWeight: 650 }}>交付成果</Text>
-              <SwitchView identity={t().changes.length} class="flex-1">
+              <Text class="text-[13px] text-foreground" style={{ fontWeight: 650 }}>{t("mission.deliverables")}</Text>
+              <SwitchView identity={turn().changes.length} class="flex-1">
               <Text class="text-[11.5px] text-muted-foreground">
-                {t().changes.length > 0 ? `${t().changes.length} 个文件已修改` : "已完成"}
+                {turn().changes.length > 0 ? t("git.filesModified", { count: turn().changes.length }) : t("status.completed")}
               </Text>
               </SwitchView>
             </EntryView>
           </If>
 
-          <If when={t().changes.length > 0}>
+          <If when={turn().changes.length > 0}>
             <DiffCard
-              turnId={() => t().id}
-              changes={() => t().changes}
+              turnId={() => turn().id}
+              changes={() => turn().changes}
               expanded={expanded}
               onExpandedChange={setExpanded}
-              onUndo={!t().live && t().runId ? () => void s.undoRun(t().runId as string) : undefined}
-              onUndoFile={!t().live && t().runId ? (path) => void s.undoRun(t().runId as string, path) : undefined}
-              hunkStateFor={!t().live && t().runId ? (path) => s.hunkStateFor(t().runId as string, path) : undefined}
-              onLoadHunks={!t().live && t().runId ? (path) => void s.loadRunHunks(t().runId as string, path) : undefined}
+              onUndo={!turn().live && turn().runId ? () => void s.undoRun(turn().runId as string) : undefined}
+              onUndoFile={!turn().live && turn().runId ? (path) => void s.undoRun(turn().runId as string, path) : undefined}
+              hunkStateFor={!turn().live && turn().runId ? (path) => s.hunkStateFor(turn().runId as string, path) : undefined}
+              onLoadHunks={!turn().live && turn().runId ? (path) => void s.loadRunHunks(turn().runId as string, path) : undefined}
               onRejectHunk={
-                !t().live && t().runId
-                  ? (path, hunkIndex) => s.revertRunHunk(t().runId as string, path, hunkIndex)
+                !turn().live && turn().runId
+                  ? (path, hunkIndex) => s.revertRunHunk(turn().runId as string, path, hunkIndex)
                   : undefined
               }
-              steps={!t().live && t().runId ? () => s.runSteps()[t().runId as string] || [] : undefined}
-              stepsLoading={!t().live && t().runId ? () => !!s.runStepsBusy()[t().runId as string] : undefined}
-              onLoadSteps={!t().live && t().runId ? () => void s.loadRunSteps(t().runId as string) : undefined}
+              steps={!turn().live && turn().runId ? () => s.runSteps()[turn().runId as string] || [] : undefined}
+              stepsLoading={!turn().live && turn().runId ? () => !!s.runStepsBusy()[turn().runId as string] : undefined}
+              onLoadSteps={!turn().live && turn().runId ? () => void s.loadRunSteps(turn().runId as string) : undefined}
               onRollbackStep={
-                !t().live && t().runId ? (step) => s.rollbackRunStep(t().runId as string, step) : undefined
+                !turn().live && turn().runId ? (step) => s.rollbackRunStep(turn().runId as string, step) : undefined
               }
             />
           </If>
 
-          <If when={t().verification !== null}>
-            <VerificationCard item={() => t().verification as VerificationItem} />
+          <If when={turn().verification !== null}>
+            <VerificationCard item={() => turn().verification as VerificationItem} />
           </If>
 
         </View>

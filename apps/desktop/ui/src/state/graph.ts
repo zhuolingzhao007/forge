@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { t } from "../i18n";
 import { api as desktopApi } from "../api";
 import type { QueryMetadata } from "../api/generated";
 import type { ProjectContext } from "./core";
@@ -50,7 +51,7 @@ export function createGraph(core: ProjectContext, api = desktopApi) {
       graphResultsTruncated.set(!!res.truncated);
       return res;
     } catch (err) {
-      if (seq === graphSearchSeq) core.setNotice("搜索符号失败: " + String(err));
+      if (seq === graphSearchSeq) core.setNotice(t("error.symbolSearchFailed") + String(err));
     } finally {
       if (seq === graphSearchSeq) graphListBusy.set(false);
     }
@@ -86,7 +87,7 @@ export function createGraph(core: ProjectContext, api = desktopApi) {
       if (contextSeq !== graphContextSeq || seq !== graphImpactSeq || graphWorkspace() !== root) return;
       graphImpact.set(res);
     } catch (err) {
-      if (contextSeq === graphContextSeq && seq === graphImpactSeq) core.setNotice("影响分析失败: " + String(err));
+      if (contextSeq === graphContextSeq && seq === graphImpactSeq) core.setNotice(t("error.impactAnalysisFailed") + String(err));
     } finally {
       if (contextSeq === graphContextSeq && seq === graphImpactSeq) graphBusy.set(false);
     }
@@ -111,9 +112,9 @@ export function createGraph(core: ProjectContext, api = desktopApi) {
       });
       if (seq !== graphContextSeq || graphWorkspace() !== root) return;
       graphContext.set(res);
-      if (!res.context.results.length) core.setNotice("符号已变化，请重新搜索并选择定义");
+      if (!res.context.results.length) core.setNotice(t("graph.symbolChangedHint"));
     } catch (err) {
-      if (seq === graphContextSeq) core.setNotice("查询代码图失败: " + String(err));
+      if (seq === graphContextSeq) core.setNotice(t("graph.queryFailed") + String(err));
     } finally {
       if (seq === graphContextSeq) graphBusy.set(false);
     }
@@ -133,7 +134,7 @@ export function createGraph(core: ProjectContext, api = desktopApi) {
     if (!result || seq !== graphContextSeq) return;
     const matches = result.symbols.filter((symbol) => symbol.name === name && symbol.path === current.path);
     if (matches.length === 1 && !result.truncated) await selectGraphSymbol(matches[0]);
-    else core.setNotice("请按路径和行号选择定义");
+    else core.setNotice(t("graph.selectDefinitionPrompt"));
   };
 
   const setGraphTab = (tab: "context" | "impact") => {

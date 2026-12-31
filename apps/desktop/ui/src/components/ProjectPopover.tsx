@@ -7,6 +7,7 @@ import { shortPath } from "../ui/format";
 import { Btn } from "../ui/primitives";
 import { CONTROL_MOTION_CLASS, DETAIL_IN } from "../ui/motion";
 import { AnimatedIcon, SwitchView } from "../ui/MotionView";
+import { t } from "../i18n";
 
 /** Per-conversation project switcher embedded in the composer footer. */
 export function ProjectPopover(props: {
@@ -48,7 +49,7 @@ export function ProjectPopover(props: {
             (s.project() ? "text-muted-foreground" : "text-warning")
           }
           role="button"
-          accessibilityLabel="切换项目"
+          accessibilityLabel={t("action.switchProjectLabel")}
           testID="composer-project-trigger"
           style={{ flexShrink: 0, minWidth: 0, overflow: "hidden" }}
         >
@@ -57,7 +58,7 @@ export function ProjectPopover(props: {
           </View>
           <SwitchView identity={s.project()?.id ?? "none"} preset={DETAIL_IN} style={{ flexShrink: 0 }}>
           <Text class="text-[11.5px] truncate" style={{ fontWeight: 600, maxWidth: 110, minWidth: 0, overflow: "hidden" }}>
-            {s.project() ? s.project()!.name : "选择项目"}
+            {s.project() ? s.project()!.name : t("project.selectProject")}
           </Text>
           </SwitchView>
           <View class={"shrink-0 text-faint transition-transform duration-[180ms] motion-reduce:transition-none " + (props.open() ? "rotate-180" : "rotate-0")}>
@@ -70,12 +71,12 @@ export function ProjectPopover(props: {
         <If when={!!s.project()}>
           <Btn variant="item" onPress={() => { props.setOpen(false); s.openProjectPanel("structure"); }} testID="project-setup">
             <Icon name="layers" size={14} />
-            <Text class="flex-1 text-[13px] text-foreground">项目初始化</Text>
+            <Text class="flex-1 text-[13px] text-foreground">{t("project.setupTitle")}</Text>
             <Text class="text-[11px] text-muted-foreground truncate">{s.project()?.name}</Text>
           </Btn>
         </If>
         <Text class="text-faint uppercase tracking-[0.05em] px-2 pt-[5px] pb-[3px]" style={{ fontSize: 11, fontWeight: 600 }}>
-          当前对话项目
+          {t("chat.currentProject")}
         </Text>
         <Each of={s.projects()} key={(p) => p.id}>
           {(p) => (
@@ -96,17 +97,17 @@ export function ProjectPopover(props: {
           )}
         </Each>
         <If when={s.projects().length === 0}>
-          <Text class="text-[12px] text-muted-foreground px-2 py-2">还没有打开过的项目</Text>
+          <Text class="text-[12px] text-muted-foreground px-2 py-2">{t("project.noOpenedProjects")}</Text>
         </If>
         <Text class="text-faint uppercase tracking-[0.05em] px-2 pt-[5px] pb-[3px]" style={{ fontSize: 11, fontWeight: 600 }}>
-          打开其他项目
+          {t("project.openOtherProject")}
         </Text>
         <Btn variant="item" onPress={() => { props.setOpen(false); void s.openProject(); }} testID="open-folder">
           <Icon name="folder" size={14} />
-          <Text class="flex-1 text-[13px] text-foreground">选择文件夹…</Text>
+          <Text class="flex-1 text-[13px] text-foreground">{t("action.chooseFolder")}</Text>
         </Btn>
         <Text class="text-[10.5px] text-faint px-2 pt-1.5 pb-0.5" style={{ lineHeight: 15 }}>
-          切换项目会开始新的对话，并在新项目中运行。
+          {t("project.switchProjectChatHint")}
         </Text>
       </View>
     </Popover>

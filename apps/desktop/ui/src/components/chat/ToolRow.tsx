@@ -4,6 +4,7 @@ import { diffLineClass, parseDiffLines } from "../../lib/diff";
 import { diffStats, kindMeta, shortSubject, toolAction, toolKind, toolNote } from "../../lib/tools";
 import type { UiTool } from "../../types";
 import { formatDuration } from "../../ui/format";
+import { t } from "../../i18n";
 
 /** One semantic step in the execution trace, expandable to error / diff / output. */
 export function ToolRow(props: {
@@ -11,16 +12,16 @@ export function ToolRow(props: {
   expanded: () => boolean;
   onToggle: () => void;
 }) {
-  const t = () => props.tool();
-  const failed = () => t().state === "failed";
-  const running = () => t().state === "running";
-  const done = () => t().state === "done";
-  const hasDetail = () => !!(t().error || t().diff || t().output);
+  const tool = () => props.tool();
+  const failed = () => tool().state === "failed";
+  const running = () => tool().state === "running";
+  const done = () => tool().state === "done";
+  const hasDetail = () => !!(tool().error || tool().diff || tool().output);
   const open = () => hasDetail() && props.expanded();
-  const stats = () => (t().diff ? diffStats(t().diff) : null);
-  const note = () => toolNote(t());
-  const subject = () => shortSubject(t().arg) || "—";
-  const icon = () => kindMeta(toolKind(t().name)).icon;
+  const stats = () => (tool().diff ? diffStats(tool().diff) : null);
+  const note = () => toolNote(tool());
+  const subject = () => shortSubject(tool().arg) || "—";
+  const icon = () => kindMeta(toolKind(tool().name)).icon;
 
   return (
     <View class="flex-col border-b border-border">
@@ -30,7 +31,7 @@ export function ToolRow(props: {
           (hasDetail() ? "hover:bg-surface-2" : "")
         }
         role={hasDetail() ? "button" : undefined}
-        accessibilityLabel={toolAction(t().name) + " " + subject()}
+        accessibilityLabel={toolAction(tool().name) + " " + subject()}
         onPress={() => {
           if (hasDetail()) props.onToggle();
         }}
@@ -50,7 +51,7 @@ export function ToolRow(props: {
         <View class="flex-1 flex-col gap-[1px]" style={{ minWidth: 0 }}>
           <View class="flex-row items-center gap-1.5" style={{ minWidth: 0 }}>
             <Text class="text-[11.5px] text-muted-foreground" style={{ flexShrink: 0 }}>
-              {toolAction(t().name)}
+              {toolAction(tool().name)}
             </Text>
             <Text class="font-mono text-[11.5px] text-foreground truncate" style={{ minWidth: 0 }}>
               {subject()}
@@ -77,23 +78,23 @@ export function ToolRow(props: {
             <View class="animate-spin text-muted-foreground">
               <Icon name="loader-circle" size={11} />
             </View>
-            <Text class="text-[11px] text-muted-foreground">执行中</Text>
+            <Text class="text-[11px] text-muted-foreground">{t("status.runningTitle")}</Text>
           </If>
           <If when={done()}>
             <View class="text-success">
               <Icon name="check" size={11} />
             </View>
             <Text class="font-mono text-[11px] text-faint">
-              {t().durationMs > 0 ? formatDuration(t().durationMs) : "完成"}
+              {tool().durationMs > 0 ? formatDuration(tool().durationMs) : t("common.done")}
             </Text>
           </If>
           <If when={failed()}>
             <View class="text-danger">
               <Icon name="circle-alert" size={11} />
             </View>
-            <Text class="text-[11px] text-danger">失败</Text>
-            <If when={t().durationMs > 0}>
-              <Text class="font-mono text-[11px] text-faint">{formatDuration(t().durationMs)}</Text>
+            <Text class="text-[11px] text-danger">{t("status.failedTitle")}</Text>
+            <If when={tool().durationMs > 0}>
+              <Text class="font-mono text-[11px] text-faint">{formatDuration(tool().durationMs)}</Text>
             </If>
           </If>
           <If when={hasDetail()}>
@@ -107,25 +108,25 @@ export function ToolRow(props: {
       <If when={open()}>
         <View class="border-t border-border bg-surface-2 px-3 py-2.5">
           <View class="flex-col gap-2.5" style={{ paddingLeft: 30 }}>
-            <If when={t().error !== ""}>
+            <If when={tool().error !== ""}>
               <View class="flex-col gap-1">
                 <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 10.5, fontWeight: 650 }}>
-                  错误
+                  {t("common.error")}
                 </Text>
                 <View class="rounded-[8px] border border-danger bg-danger-weak px-2.5 py-2">
                   <Text class="font-mono text-[11px] text-danger" style={{ lineHeight: 17 }}>
-                    {t().error}
+                    {tool().error}
                   </Text>
                 </View>
               </View>
             </If>
-            <If when={t().diff !== ""}>
+            <If when={tool().diff !== ""}>
               <View class="flex-col gap-1">
                 <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 10.5, fontWeight: 650 }}>
-                  变更
+                  {t("common.change")}
                 </Text>
                 <View class="rounded-[8px] border border-border bg-surface px-2.5 py-2">
-                  <Each of={parseDiffLines(t().diff)} key="index">
+                  <Each of={parseDiffLines(tool().diff)} key="index">
                     {(line) => (
                       <Text class={"font-mono text-[11px] " + diffLineClass(line().kind)} style={{ lineHeight: 17 }}>
                         {line().text}
@@ -135,14 +136,14 @@ export function ToolRow(props: {
                 </View>
               </View>
             </If>
-            <If when={t().output !== ""}>
+            <If when={tool().output !== ""}>
               <View class="flex-col gap-1">
                 <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 10.5, fontWeight: 650 }}>
-                  输出
+                  {t("common.output")}
                 </Text>
                 <View class="rounded-[8px] border border-border bg-surface px-2.5 py-2">
                   <Text class="font-mono text-[11px] text-muted-foreground" style={{ lineHeight: 17 }}>
-                    {t().output}
+                    {tool().output}
                   </Text>
                 </View>
               </View>

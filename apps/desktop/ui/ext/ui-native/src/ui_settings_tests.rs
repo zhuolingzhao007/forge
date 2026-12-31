@@ -4,7 +4,10 @@ fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "forge-ui-provider-{tag}-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
     ));
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -36,8 +39,12 @@ fn custom_provider_save_load_update_delete_roundtrip() {
     .unwrap();
     let (models, providers) = load_models(&data_dir);
     assert_eq!(models.len(), 2);
-    assert!(models.iter().any(|m| m.provider == "local-vllm" && m.id == "qwen3" && m.name == "qwen3"));
-    assert!(models.iter().any(|m| m.id == "llama-4" && m.name == "Llama 4"));
+    assert!(models
+        .iter()
+        .any(|m| m.provider == "local-vllm" && m.id == "qwen3" && m.name == "qwen3"));
+    assert!(models
+        .iter()
+        .any(|m| m.id == "llama-4" && m.name == "Llama 4"));
     let provider = providers.iter().find(|p| p.id == "local-vllm").unwrap();
     assert_eq!(provider.name, "Local vLLM");
     assert_eq!(provider.api, "openai-completions");
@@ -68,9 +75,21 @@ fn custom_provider_save_load_update_delete_roundtrip() {
     assert!(provider.configured);
 
     // Invalid provider payloads are rejected.
-    assert!(save_provider(&data_dir, &json!({"id": "../bad", "baseUrl": "https://x", "models": ["m"]})).is_err());
-    assert!(save_provider(&data_dir, &json!({"id": "ok", "baseUrl": "ftp://x", "models": ["m"]})).is_err());
-    assert!(save_provider(&data_dir, &json!({"id": "ok", "baseUrl": "https://x", "models": []})).is_err());
+    assert!(save_provider(
+        &data_dir,
+        &json!({"id": "../bad", "baseUrl": "https://x", "models": ["m"]})
+    )
+    .is_err());
+    assert!(save_provider(
+        &data_dir,
+        &json!({"id": "ok", "baseUrl": "ftp://x", "models": ["m"]})
+    )
+    .is_err());
+    assert!(save_provider(
+        &data_dir,
+        &json!({"id": "ok", "baseUrl": "https://x", "models": []})
+    )
+    .is_err());
 
     delete_provider(&data_dir, "local-vllm").unwrap();
     let (models, providers) = load_models(&data_dir);
@@ -93,20 +112,34 @@ fn ui_settings_new_fields_roundtrip_and_validation() {
     assert_eq!(json["defaultApprovalPolicy"], "allow");
     assert_eq!(json["defaultMaxAgents"], 3);
     for key in [
-        "model", "projectId", "theme", "contextMode", "showShortcutHints", "thinkingLevel",
-        "sandboxTier", "defaultApprovalPolicy", "defaultMaxAgents", "missionConfirmMode", "onboardingDone",
+        "model",
+        "projectId",
+        "theme",
+        "contextMode",
+        "showShortcutHints",
+        "thinkingLevel",
+        "sandboxTier",
+        "defaultApprovalPolicy",
+        "defaultMaxAgents",
+        "missionConfirmMode",
+        "onboardingDone",
+        "language",
     ] {
         assert!(json.get(key).is_some(), "missing settings_json key {key}");
     }
+    assert_eq!(json["language"], "zh");
 
     let settings = UiSettings {
         theme: Some("system".into()),
         default_approval_policy: Some("ask".into()),
         default_max_agents: Some(7),
+        language: Some("en".into()),
         ..UiSettings::default()
     };
     save_ui_settings(&data_dir, &settings).unwrap();
     let loaded = load_ui_settings(&data_dir);
+    assert_eq!(loaded.language.as_deref(), Some("en"));
+    assert_eq!(settings_json(&loaded)["language"], "en");
     assert_eq!(loaded.theme.as_deref(), Some("system"));
     assert_eq!(loaded.default_approval_policy.as_deref(), Some("ask"));
     assert_eq!(loaded.default_max_agents, Some(7));
@@ -117,7 +150,7 @@ fn ui_settings_new_fields_roundtrip_and_validation() {
 
     // Invalid persisted values are ignored on load and fall back in settings_json.
     for bad in [
-        json!({"theme": "neon", "defaultApprovalPolicy": "yolo", "defaultMaxAgents": 0}),
+        json!({"theme": "neon", "defaultApprovalPolicy": "yolo", "defaultMaxAgents": 0, "language": "fr"}),
         json!({"defaultMaxAgents": 17}),
         json!({"defaultMaxAgents": "5", "defaultApprovalPolicy": 42}),
     ] {
@@ -126,19 +159,30 @@ fn ui_settings_new_fields_roundtrip_and_validation() {
         assert_eq!(loaded.default_approval_policy, None);
         assert_eq!(loaded.default_max_agents, None);
         assert_eq!(loaded.theme, None);
+        assert_eq!(loaded.language, None);
         let json = settings_json(&loaded);
+        assert_eq!(json["language"], "zh");
         assert_eq!(json["defaultApprovalPolicy"], "allow");
         assert_eq!(json["defaultMaxAgents"], 3);
         assert_eq!(json["theme"], Value::Null);
     }
 
     // Boundary values 1 and 16 accepted; 16 written survives roundtrip.
-    std::fs::write(settings_path(&data_dir), json!({"defaultMaxAgents": 16, "defaultApprovalPolicy": "readonly", "theme": "light"}).to_string()).unwrap();
+    std::fs::write(
+        settings_path(&data_dir),
+        json!({"defaultMaxAgents": 16, "defaultApprovalPolicy": "readonly", "theme": "light"})
+            .to_string(),
+    )
+    .unwrap();
     let loaded = load_ui_settings(&data_dir);
     assert_eq!(loaded.default_max_agents, Some(16));
     assert_eq!(loaded.default_approval_policy.as_deref(), Some("readonly"));
     assert_eq!(loaded.theme.as_deref(), Some("light"));
-    std::fs::write(settings_path(&data_dir), json!({"defaultMaxAgents": 1}).to_string()).unwrap();
+    std::fs::write(
+        settings_path(&data_dir),
+        json!({"defaultMaxAgents": 1}).to_string(),
+    )
+    .unwrap();
     assert_eq!(load_ui_settings(&data_dir).default_max_agents, Some(1));
 
     let _ = std::fs::remove_dir_all(base);
@@ -199,7 +243,10 @@ fn legacy_import_merges_and_skips_existing_providers() {
     std::fs::write(legacy.join("auth.json"), "{}").unwrap();
 
     // First import populates the Forge-owned config.
-    assert_eq!(import_legacy_providers_from(&data_dir, &legacy, false).unwrap(), (1, 0));
+    assert_eq!(
+        import_legacy_providers_from(&data_dir, &legacy, false).unwrap(),
+        (1, 0)
+    );
     let (models, providers) = load_models(&data_dir);
     assert_eq!(models.len(), 1);
     assert_eq!(providers[0].id, "legacy-a");
@@ -219,7 +266,10 @@ fn legacy_import_merges_and_skips_existing_providers() {
         .to_string(),
     )
     .unwrap();
-    assert_eq!(import_legacy_providers_from(&data_dir, &legacy, true).unwrap(), (1, 1));
+    assert_eq!(
+        import_legacy_providers_from(&data_dir, &legacy, true).unwrap(),
+        (1, 1)
+    );
     let (models, providers) = load_models(&data_dir);
     assert_eq!(models.len(), 2);
     assert!(providers.iter().any(|p| p.id == "legacy-a"));
@@ -263,12 +313,17 @@ fn code_theme_setting_roundtrip_and_validation() {
     assert_eq!(settings_json(&loaded)["codeTheme"], "default");
 
     // Invalid values are not written back.
-    let mut bad = UiSettings { code_theme: Some("../evil".into()), ..UiSettings::default() };
+    let mut bad = UiSettings {
+        code_theme: Some("../evil".into()),
+        ..UiSettings::default()
+    };
     save_ui_settings(&data_dir, &bad).unwrap();
     let text = std::fs::read_to_string(settings_path(&data_dir)).unwrap();
     assert!(!text.contains("codeTheme"));
     bad.code_theme = Some("tokyo-night".into());
     save_ui_settings(&data_dir, &bad).unwrap();
-    assert!(std::fs::read_to_string(settings_path(&data_dir)).unwrap().contains("tokyo-night"));
+    assert!(std::fs::read_to_string(settings_path(&data_dir))
+        .unwrap()
+        .contains("tokyo-night"));
     let _ = std::fs::remove_dir_all(base);
 }

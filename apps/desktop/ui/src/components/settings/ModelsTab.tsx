@@ -13,9 +13,10 @@ import { THINKING_LEVEL_OPTIONS } from "../../lib/options";
 import type { AppState } from "../../store";
 import { Btn, Chip, Field, FormSelect, ListRow } from "../../ui/primitives";
 import { GroupSection, InlineAlert, InlineConfirm, SettingRow, SettingsPage } from "./parts";
+import { t, msgKey, isMessageKey } from "../../i18n";
 
 const API_OPTIONS = [
-  { value: "openai-completions", title: "OpenAI Completions（兼容，默认）" },
+  { value: "openai-completions", title: msgKey("settings.models.openaiCompletions") },
   { value: "openai-responses", title: "OpenAI Responses" },
   { value: "anthropic-messages", title: "Anthropic Messages" },
   { value: "google-generative-ai", title: "Google Generative AI" },
@@ -93,7 +94,7 @@ export function ModelsTab(props: { s: AppState }) {
   const setDefaultModel = async (value: string, label: string) => {
     modelHint.set("");
     const ok = await s.saveSettings({ model: value });
-    if (ok) modelHint.set(`已设为默认模型：${label}`);
+    if (ok) modelHint.set(t("settings.defaultModelSet", { label }));
   };
 
   const openAdd = () => {
@@ -114,7 +115,7 @@ export function ModelsTab(props: { s: AppState }) {
   const openEdit = () => {
     const info = providerInfo();
     if (!info) {
-      detailError.set("请先选择要编辑的供应商");
+      detailError.set(t("settings.selectProviderFirst"));
       return;
     }
     detailError.set("");
@@ -151,11 +152,11 @@ export function ModelsTab(props: { s: AppState }) {
     const id = formId().trim();
     const baseUrl = formBaseUrl().trim();
     const models = parseModels();
-    if (!id || !/^[A-Za-z0-9._-]+$/.test(id)) return formError.set("Provider ID 只能包含字母、数字、. _ -");
+    if (!id || !/^[A-Za-z0-9._-]+$/.test(id)) return formError.set(t("error.providerIdInvalid"));
     if (!baseUrl.startsWith("https://") && !baseUrl.startsWith("http://")) {
-      return formError.set("Base URL 须以 http:// 或 https:// 开头");
+      return formError.set(t("error.baseUrlInvalid"));
     }
-    if (models.length === 0) return formError.set("请至少填写一个模型 ID（每行一个）");
+    if (models.length === 0) return formError.set(t("settings.modelIdRequired"));
     saving.set(true);
     formError.set("");
     const result = await s.saveProvider({
@@ -169,12 +170,12 @@ export function ModelsTab(props: { s: AppState }) {
     });
     saving.set(false);
     if (!result.ok) {
-      formError.set(result.error || "保存 Provider 失败");
+      formError.set(result.error || t("error.saveProviderFailed"));
       return;
     }
     editorOpen.set(false);
     selectedId.set(id);
-    modelHint.set(result.message || `已保存供应商 ${id}`);
+    modelHint.set(result.message || t("settings.providerSavedLabel", { id }));
   };
 
   const removeProvider = async () => {
@@ -186,12 +187,12 @@ export function ModelsTab(props: { s: AppState }) {
     deleting.set(false);
     confirmDelete.set(false);
     if (!result.ok) {
-      detailError.set(result.error || "删除供应商失败");
+      detailError.set(result.error || t("error.deleteProviderFailed"));
       return;
     }
     const first = s.providers()[0];
     selectedId.set(first ? first.id : "");
-    modelHint.set(result.message || `已删除供应商 ${info.id}`);
+    modelHint.set(result.message || t("settings.models.providerDeleted", { id: info.id }));
   };
 
   const importLegacy = async () => {
@@ -200,11 +201,11 @@ export function ModelsTab(props: { s: AppState }) {
     const result = await s.importLegacyProviders();
     importing.set(false);
     if (!result.ok) {
-      detailError.set(result.error || "导入旧 Pi 配置失败");
+      detailError.set(result.error || t("error.piImportFailed"));
       return;
     }
     if (!providerInfo() && s.providers()[0]) selectedId.set(s.providers()[0].id);
-    modelHint.set(result.message || "已从 ~/.pi/agent 导入配置");
+    modelHint.set(result.message || t("settings.importedPiConfig"));
   };
 
   const refresh = async () => {
@@ -212,39 +213,39 @@ export function ModelsTab(props: { s: AppState }) {
     refreshing.set(true);
     await s.refreshModels();
     refreshing.set(false);
-    modelHint.set(`已重新读取 ${s.models().length} 个模型`);
+    modelHint.set(t("settings.modelsReloaded", { n: s.models().length }));
   };
 
   return (
     <SettingsPage
-      title="模型"
-      description="新对话的默认模型与思考程度，以及模型供应商与凭据。"
+      title={t("common.model")}
+      description={t("settings.models.defaultModelDesc")}
       saving={s.settingsSaving()}
       error={s.settingsSaveError()}
       onDismissError={s.clearSettingsSaveError}
     >
-      <GroupSection title="新对话默认值" icon="sparkles">
-        <SettingRow label="默认模型" description="作为新对话默认模型；下拉内可按模型名或供应商搜索，当前对话可在输入框底部单独切换。">
+      <GroupSection title={t("chat.newChatDefaults")} icon="sparkles">
+        <SettingRow label={t("settings.defaultModel")} description={t("settings.defaultModelDesc")}>
           <View style={{ width: 272 }}>
             <FormSelect
               value={s.settings().model || "auto"}
-              items={modelItems()}
+              items={modelItems().map((it) => ({ ...it, title: it.value === "auto" ? t("settings.autoModelOption") : it.title, group: it.group === "自动选择" ? t("common.autoSelect") : it.group }))}
               onChange={(v) => void s.saveSettings({ model: v })}
-              accessibilityLabel="默认模型"
+              accessibilityLabel={t("settings.defaultModel")}
               testID="settings-default-model"
               searchable
-              searchPlaceholder="搜索模型 ID 或供应商…"
+              searchPlaceholder={t("settings.searchModelsPlaceholder")}
               searchTestID="settings-default-model-search"
             />
           </View>
         </SettingRow>
-        <SettingRow label="默认思考程度" description="模型不支持所选档位时，Pi 会按模型能力自动调整。" divided>
+        <SettingRow label={t("settings.defaultReasoningEffort")} description={t("settings.modelLevelNote")} divided>
           <View style={{ width: 272 }}>
             <FormSelect
               value={s.settings().thinkingLevel || "medium"}
-              items={THINKING_LEVEL_OPTIONS}
+              items={THINKING_LEVEL_OPTIONS.map((o) => ({ ...o, title: isMessageKey(o.title) ? t(o.title) : o.title }))}
               onChange={(v) => void s.saveSettings({ thinkingLevel: v })}
-              accessibilityLabel="默认思考程度"
+              accessibilityLabel={t("settings.defaultReasoningEffort")}
               testID="settings-thinking-level"
             />
           </View>
@@ -255,31 +256,31 @@ export function ModelsTab(props: { s: AppState }) {
         <View class="flex-row items-center justify-between gap-2 flex-wrap" style={{ minHeight: 26 }}>
           <View class="flex-row items-center gap-1.5">
             <View class="text-muted-foreground"><Icon name="cpu" size={13} /></View>
-            <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 600 }}>模型供应商</Text>
+            <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 600 }}>{t("settings.models.providerSection")}</Text>
           </View>
           <View class="flex-row items-center gap-1.5">
             <Btn variant="pill" onPress={() => void importLegacy()} disabled={importing()} testID="provider-import">
-              <Text class="text-[11.5px] text-foreground">{importing() ? "导入中…" : "从 Pi 导入"}</Text>
+              <Text class="text-[11.5px] text-foreground">{importing() ? t("status.importing") : t("settings.importFromPi")}</Text>
             </Btn>
             <Btn variant="pill" onPress={() => void refresh()} disabled={refreshing()} testID="settings-refresh-models">
               <Icon name="refresh-cw" size={12} />
-              <Text class="text-[11.5px] text-foreground">{refreshing() ? "读取中…" : "刷新模型"}</Text>
+              <Text class="text-[11.5px] text-foreground">{refreshing() ? t("status.checkingLoading") : t("action.refreshModels")}</Text>
             </Btn>
             <Btn variant="primary" onPress={openAdd} testID="provider-add">
               <Icon name="plus" size={12} />
-              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>新增供应商</Text>
+              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("settings.addProvider")}</Text>
             </Btn>
           </View>
         </View>
         <View class="flex-col gap-2.5">
           <If when={s.modelConfigError() !== null}>
-            <InlineAlert tone="danger" text={`模型配置读取失败：${s.modelConfigError() || ""}`} testID="model-config-error">
+            <InlineAlert tone="danger" text={t("error.loadModelConfigFailed", { err: s.modelConfigError() || "" })} testID="model-config-error">
               <View class="flex-row items-center gap-2">
                 <Btn variant="pill" style={{ height: 26 }} onPress={() => void refresh()} testID="provider-refresh-after-error">
-                  <Text class="text-[11.5px] text-foreground">重新加载</Text>
+                  <Text class="text-[11.5px] text-foreground">{t("action.reload")}</Text>
                 </Btn>
                 <Btn variant="pill" style={{ height: 26 }} onPress={() => void s.openPath(s.piDir())} testID="provider-open-pi-dir">
-                  <Text class="text-[11.5px] text-foreground">打开配置目录</Text>
+                  <Text class="text-[11.5px] text-foreground">{t("action.openConfigFolder")}</Text>
                 </Btn>
               </View>
             </InlineAlert>
@@ -302,15 +303,15 @@ export function ModelsTab(props: { s: AppState }) {
                     <Input
                       value={providerQuery()}
                       onChange={(e) => providerQuery.set(e.value)}
-                      placeholder="筛选供应商 / 模型"
-                      accessibilityLabel="筛选供应商"
+                      placeholder={t("settings.modelFilterPlaceholderProviders")}
+                      accessibilityLabel={t("settings.models.filterProviders")}
                       testID="provider-filter"
                       class="text-[11.5px]"
                       style={{ height: 28 }}
                     />
                   </View>
                   <If when={providerQuery() !== ""}>
-                    <Btn variant="icon-sm" onPress={() => providerQuery.set("")} accessibilityLabel="清空供应商筛选" testID="provider-filter-clear">
+                    <Btn variant="icon-sm" onPress={() => providerQuery.set("")} accessibilityLabel={t("action.clearProviderFilter")} testID="provider-filter-clear">
                       <Icon name="x" size={12} />
                     </Btn>
                   </If>
@@ -318,14 +319,14 @@ export function ModelsTab(props: { s: AppState }) {
               </If>
               <If when={s.providers().length === 0}>
                 <View class="p-3">
-                  <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 17 }}>还没有供应商。点击上方「新增供应商」添加，或从旧 Pi 配置导入。</Text>
+                  <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 17 }}>{t("settings.models.noProvidersHint")}</Text>
                 </View>
               </If>
               <If when={s.providers().length > 0 && filteredProviders().length === 0}>
                 <View class="flex-col items-center gap-2 p-3">
-                  <Text class="text-[11.5px] text-muted-foreground text-center">没有匹配的供应商</Text>
+                  <Text class="text-[11.5px] text-muted-foreground text-center">{t("settings.noMatchingProviders")}</Text>
                   <Btn variant="pill" onPress={() => providerQuery.set("")} testID="provider-filter-reset">
-                    <Text class="text-[11px]">清空筛选</Text>
+                    <Text class="text-[11px]">{t("action.clearFilterTitle")}</Text>
                   </Btn>
                 </View>
               </If>
@@ -352,7 +353,7 @@ export function ModelsTab(props: { s: AppState }) {
                         {p().name || p().id}
                       </Text>
                     </View>
-                    <Text class="text-[11px] text-muted-foreground">{p().modelCount} 个模型 · {p().configured ? "已配凭据" : "无凭据"}</Text>
+                    <Text class="text-[11px] text-muted-foreground">{t("settings.models.modelCount", { count: p().modelCount })} · {p().configured ? t("status.credentialsSet") : t("status.noCredentials")}</Text>
                   </ListRow>
                 )}
               </Each>
@@ -363,10 +364,10 @@ export function ModelsTab(props: { s: AppState }) {
                 <View class="flex-col gap-2.5 rounded-[10px] border border-border bg-surface px-3.5 py-3">
                   <View class="flex-row items-center justify-between">
                     <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>
-                      {editingExisting() ? `编辑供应商：${formId()}` : "新增供应商"}
+                      {editingExisting() ? t("settings.models.editProviderTitle", { id: formId() }) : t("settings.addProvider")}
                     </Text>
                     <Btn variant="pill" onPress={() => editorOpen.set(false)} disabled={saving()} testID="provider-cancel">
-                      <Text class="text-[11.5px]">取消</Text>
+                      <Text class="text-[11.5px]">{t("action.cancel")}</Text>
                     </Btn>
                   </View>
                   <View class="flex-row gap-2">
@@ -376,7 +377,7 @@ export function ModelsTab(props: { s: AppState }) {
                           value={formId()}
                           onChange={(e) => formId.set(e.value)}
                           readonly={editingExisting()}
-                          placeholder="例如 my-provider"
+                          placeholder={t("settings.providerIdPlaceholder")}
                           accessibilityLabel="Provider ID"
                           testID="provider-id"
                           style={{ height: 32 }}
@@ -384,12 +385,12 @@ export function ModelsTab(props: { s: AppState }) {
                       </Field>
                     </View>
                     <View class="flex-1">
-                      <Field label="显示名称（可选）">
+                      <Field label={t("common.displayNameOptional")}>
                         <Input
                           value={formName()}
                           onChange={(e) => formName.set(e.value)}
-                          placeholder="例如 My Provider"
-                          accessibilityLabel="供应商显示名称"
+                          placeholder={t("settings.models.providerPlaceholder")}
+                          accessibilityLabel={t("settings.providerDisplayName")}
                           testID="provider-name"
                           style={{ height: 32 }}
                         />
@@ -406,21 +407,21 @@ export function ModelsTab(props: { s: AppState }) {
                       style={{ height: 32 }}
                     />
                   </Field>
-                  <Field label="API 类型">
+                  <Field label={t("settings.apiType")}>
                     <FormSelect
                       value={formApi()}
-                      items={API_OPTIONS}
+                      items={API_OPTIONS.map((o) => ({ ...o, title: isMessageKey(o.title) ? t(o.title) : o.title }))}
                       onChange={(v) => formApi.set(v)}
-                      accessibilityLabel="API 类型"
+                      accessibilityLabel={t("settings.apiType")}
                       testID="provider-api"
                     />
                   </Field>
-                  <Field label="API Key（存于私有 auth.json；留空保持现有）">
+                  <Field label={t("settings.apiKeyLabel")}>
                     <Input
                       type="password"
                       value={formApiKey()}
                       onChange={(e) => formApiKey.set(e.value)}
-                      placeholder={providerInfo()?.configured && !editingExisting() ? "" : editingExisting() && providerInfo()?.configured ? "已配置，留空保持不变" : "sk-...（留空则用环境变量）"}
+                      placeholder={providerInfo()?.configured && !editingExisting() ? "" : editingExisting() && providerInfo()?.configured ? t("settings.configuredKeepBlankHint") : t("settings.apiKeyEnvPlaceholder")}
                       accessibilityLabel="API Key"
                       testID="provider-api-key"
                       style={{ height: 32 }}
@@ -428,15 +429,15 @@ export function ModelsTab(props: { s: AppState }) {
                   </Field>
                   <If when={editingExisting() && providerInfo()?.configured}>
                     <Btn variant="pill" active={formClearKey()} onPress={() => formClearKey.set(!formClearKey())} testID="provider-clear-key">
-                      <Text class="text-[11.5px]">{formClearKey() ? "保存时将清除已存密钥" : "清除已保存的密钥"}</Text>
+                      <Text class="text-[11.5px]">{formClearKey() ? t("settings.clearKeyOnSave") : t("settings.clearApiKey")}</Text>
                     </Btn>
                   </If>
-                  <Field label="模型列表（每行一个 ID，可用 id | 名称）">
+                  <Field label={t("settings.modelListHint")}>
                     <Textarea
                       value={formModels()}
                       onChange={(e) => formModels.set(e.value)}
                       placeholder={"model-a\nmodel-b | Model B"}
-                      accessibilityLabel="模型列表"
+                      accessibilityLabel={t("settings.modelList")}
                       testID="provider-models"
                       style={{ minHeight: 68, maxHeight: 140, paddingVertical: 6 }}
                     />
@@ -446,11 +447,11 @@ export function ModelsTab(props: { s: AppState }) {
                   </If>
                   <View class="flex-row items-center justify-end gap-2">
                     <Btn variant="pill" onPress={() => editorOpen.set(false)} disabled={saving()} testID="provider-cancel-bottom">
-                      <Text class="text-[12px]">取消</Text>
+                      <Text class="text-[12px]">{t("action.cancel")}</Text>
                     </Btn>
                     <Btn variant="primary" disabled={saving()} onPress={() => void submitProvider()} testID="provider-save">
                       <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>
-                        {saving() ? "保存中…" : "保存供应商"}
+                        {saving() ? t("status.savingLabel") : t("action.saveProvider")}
                       </Text>
                     </Btn>
                   </View>
@@ -463,7 +464,7 @@ export function ModelsTab(props: { s: AppState }) {
                   else={
                     <View class="rounded-[10px] border border-border bg-surface p-4">
                       <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
-                        配置保存在 <Text class="font-mono">~/.forge/pi/</Text>（models.json 与私有 auth.json），不会写入项目仓库。支持 OpenAI 兼容或 Pi 支持的 API 端点。
+                        {t("settings.configStoredAt")} <Text class="font-mono">~/.forge/pi/</Text>{t("settings.modelsConfigNote")}
                       </Text>
                     </View>
                   }
@@ -473,17 +474,17 @@ export function ModelsTab(props: { s: AppState }) {
                       <View class="flex-1 flex-col gap-1" style={{ minWidth: 0 }}>
                         <View class="flex-row items-center gap-2">
                           <Text class="text-[13.5px] text-foreground" style={{ fontWeight: 600 }}>{providerInfo()!.name || providerInfo()!.id}</Text>
-                          <Chip label={providerInfo()!.configured ? "已配置凭据" : "未配置凭据"} tone={providerInfo()!.configured ? "success" : "warning"} />
+                          <Chip label={providerInfo()!.configured ? t("status.credentialsConfigured") : t("settings.noCredentialsConfigured")} tone={providerInfo()!.configured ? "success" : "warning"} />
                         </View>
                         <Text class="font-mono text-[11.5px] text-muted-foreground">{providerInfo()!.id}</Text>
                       </View>
                       <View class="flex-row items-center gap-2">
                         <Btn variant="pill" onPress={openEdit} testID="provider-edit">
-                          <Text class="text-[12px] text-foreground">编辑</Text>
+                          <Text class="text-[12px] text-foreground">{t("action.editTitle")}</Text>
                         </Btn>
                         <If when={!confirmDelete()}>
                           <Btn variant="pill" onPress={() => confirmDelete.set(true)} testID="provider-delete">
-                            <Text class="text-[12px] text-danger">删除</Text>
+                            <Text class="text-[12px] text-danger">{t("action.delete")}</Text>
                           </Btn>
                         </If>
                       </View>
@@ -491,10 +492,10 @@ export function ModelsTab(props: { s: AppState }) {
                     <View class="flex-col border-t border-border">
                       <View class="flex-row items-center justify-between gap-3 px-3 py-2">
                         <Text class="text-[12px] text-muted-foreground" style={{ width: 68, flexShrink: 0 }}>Base URL</Text>
-                        <Text class="font-mono text-[11.5px] text-foreground flex-1 text-right truncate">{providerInfo()!.baseUrl || "Pi 默认地址"}</Text>
+                        <Text class="font-mono text-[11.5px] text-foreground flex-1 text-right truncate">{providerInfo()!.baseUrl || t("settings.piDefaultEndpoint")}</Text>
                       </View>
                       <View class="flex-row items-center justify-between gap-3 px-3 py-2 border-t border-border">
-                        <Text class="text-[12px] text-muted-foreground" style={{ width: 68, flexShrink: 0 }}>API 类型</Text>
+                        <Text class="text-[12px] text-muted-foreground" style={{ width: 68, flexShrink: 0 }}>{t("settings.apiType")}</Text>
                         <Text class="font-mono text-[11.5px] text-foreground flex-1 text-right truncate">{providerInfo()!.api || "openai-completions"}</Text>
                       </View>
                     </View>
@@ -503,11 +504,11 @@ export function ModelsTab(props: { s: AppState }) {
                         <View class="flex-row items-center justify-between">
                           <Text class="text-[11.5px] text-muted-foreground">
                             {modelQuery().trim() !== ""
-                              ? `匹配 ${filteredModels().length} / ${providerModels().length} 个模型`
-                              : `模型（${providerModels().length}）· 点击即可设为默认`}
+                              ? t("settings.models.matchCount", { matched: filteredModels().length, total: providerModels().length })
+                              : t("settings.modelsCountHint", { n: providerModels().length })}
                           </Text>
                           <If when={modelQuery() !== ""}>
-                            <Btn variant="icon-sm" onPress={() => setModelQuery("")} accessibilityLabel="清空模型筛选" testID="provider-model-filter-clear">
+                            <Btn variant="icon-sm" onPress={() => setModelQuery("")} accessibilityLabel={t("action.clearModelFilter")} testID="provider-model-filter-clear">
                               <Icon name="x" size={12} />
                             </Btn>
                           </If>
@@ -515,15 +516,15 @@ export function ModelsTab(props: { s: AppState }) {
                         <Input
                           value={modelQuery()}
                           onChange={(e) => setModelQuery(e.value)}
-                          placeholder="筛选模型：支持空格分隔多个关键词，如 deepseek v4"
-                          accessibilityLabel="筛选当前供应商模型"
+                          placeholder={t("settings.modelFilterPlaceholderModels")}
+                          accessibilityLabel={t("settings.filterProviderModels")}
                           testID="provider-model-filter"
                           class="text-[12px]"
                           style={{ height: 30 }}
                         />
                         <If when={providerModels().length === 0}>
                           <Text class="text-[11.5px] text-muted-foreground" testID="provider-models-empty-hint">
-                            该供应商暂无模型，点击上方「编辑」添加。
+                            {t("settings.models.noModelsHint")}
                           </Text>
                         </If>
                       </View>
@@ -532,11 +533,11 @@ export function ModelsTab(props: { s: AppState }) {
                         else={
                           <View class="border-t border-border flex-col items-center gap-2 px-3 py-4">
                             <Text class="text-[11.5px] text-muted-foreground text-center">
-                              {`没有匹配「${modelQuery().trim()}」的模型`}
+                              {t("settings.noMatchingModels", { q: modelQuery().trim() })}
                             </Text>
                             <If when={modelQuery() !== ""}>
                               <Btn variant="pill" onPress={() => setModelQuery("")} testID="provider-model-filter-reset">
-                                <Text class="text-[11.5px]">清除筛选</Text>
+                                <Text class="text-[11.5px]">{t("action.clearFilterLabel")}</Text>
                               </Btn>
                             </If>
                           </View>
@@ -555,18 +556,18 @@ export function ModelsTab(props: { s: AppState }) {
                                   style={{ height: 32 }}
                                   active={s.settings().model === "auto" || s.settings().model === ""}
                                   onPress={() => void setDefaultModel("auto", "Auto")}
-                                  accessibilityLabel="设为默认模型 Auto"
+                                  accessibilityLabel={t("settings.setAutoDefaultModel")}
                                   testID="provider-model-use-auto"
                                 >
                                   <Text class="font-mono text-[12px] flex-1 truncate text-foreground">auto</Text>
-                                  <Text class="text-[11px] text-muted-foreground" style={{ flexShrink: 0 }}>按路由自动选择</Text>
+                                  <Text class="text-[11px] text-muted-foreground" style={{ flexShrink: 0 }}>{t("settings.models.autoRouted")}</Text>
                                   <If
                                     when={s.settings().model === "auto" || s.settings().model === ""}
                                     else={
-                                      <Text class="text-[11px] text-muted-foreground" style={{ flexShrink: 0 }}>设为默认</Text>
+                                      <Text class="text-[11px] text-muted-foreground" style={{ flexShrink: 0 }}>{t("action.setAsDefault")}</Text>
                                     }
                                   >
-                                    <Chip label="当前默认" tone="accent" />
+                                    <Chip label={t("common.currentDefault")} tone="accent" />
                                   </If>
                                 </Btn>
                               </If>
@@ -577,7 +578,7 @@ export function ModelsTab(props: { s: AppState }) {
                                     style={{ height: 32 }}
                                     active={s.settings().model === modelValue(m())}
                                     onPress={() => void setDefaultModel(modelValue(m()), `${m().provider}/${m().id}`)}
-                                    accessibilityLabel={"设为默认模型 " + m().id}
+                                    accessibilityLabel={t("action.setDefaultModel", { id: m().id })}
                                     testID={"provider-model-use-" + m().id}
                                   >
                                     <Text class={"font-mono text-[12px] truncate " + (s.settings().model === modelValue(m()) ? "text-accent flex-1" : "text-foreground flex-1")} style={{ minWidth: 0 }}>
@@ -589,10 +590,10 @@ export function ModelsTab(props: { s: AppState }) {
                                     <If
                                       when={s.settings().model === modelValue(m())}
                                       else={
-                                        <Text class="text-[11px] text-muted-foreground" style={{ flexShrink: 0 }}>设为默认</Text>
+                                        <Text class="text-[11px] text-muted-foreground" style={{ flexShrink: 0 }}>{t("action.setAsDefault")}</Text>
                                       }
                                     >
-                                      <Chip label="当前默认" tone="accent" />
+                                      <Chip label={t("common.currentDefault")} tone="accent" />
                                     </If>
                                   </Btn>
                                 )}
@@ -605,8 +606,8 @@ export function ModelsTab(props: { s: AppState }) {
                     <If when={confirmDelete()}>
                       <View class="border-t border-border px-3 py-2.5">
                         <InlineConfirm
-                          prompt={`删除供应商「${providerInfo()!.id}」及其凭据？若它是默认模型将重置为 Auto。`}
-                          confirmLabel="确认删除"
+                          prompt={t("settings.deleteProviderConfirm", { id: providerInfo()!.id })}
+                          confirmLabel={t("action.confirmDelete")}
                           busy={deleting()}
                           onCancel={() => confirmDelete.set(false)}
                           onConfirm={() => void removeProvider()}

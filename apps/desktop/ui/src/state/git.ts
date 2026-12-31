@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { t, msgKey, type MessageKey } from "../i18n";
 import { api } from "../api";
 import type { StoreCore } from "./core";
 import type {
@@ -13,7 +14,7 @@ import type {
 
 export type GitTab = "changes" | "branches" | "history";
 
-const SYNC_LABELS: Record<GitSyncOp, string> = { fetch: "获取", pull: "拉取", push: "推送" };
+const SYNC_LABELS: Record<GitSyncOp, MessageKey> = { fetch: msgKey("action.fetch"), pull: msgKey("action.pull"), push: msgKey("action.push") };
 
 /** Git panel state: working tree, diffs, branches, commit history and remote sync. */
 export function createGit(core: StoreCore) {
@@ -101,7 +102,7 @@ export function createGit(core: StoreCore) {
     } catch (err) {
       if (seq !== diffSeq) return;
       gitDiff.set(null);
-      core.setNotice("读取差异失败: " + String(err));
+      core.setNotice(t("error.diffLoadFailed") + String(err));
     } finally {
       if (seq === diffSeq) gitDiffBusy.set(false);
     }
@@ -128,7 +129,7 @@ export function createGit(core: StoreCore) {
     } catch (err) {
       if (seq !== branchesSeq) return;
       gitBranches.set(null);
-      core.setNotice("读取分支失败: " + String(err));
+      core.setNotice(t("error.loadBranchesFailed") + String(err));
     } finally {
       if (seq === branchesSeq) gitBranchesBusy.set(false);
     }
@@ -150,7 +151,7 @@ export function createGit(core: StoreCore) {
     } catch (err) {
       if (seq !== logSeq) return;
       gitLog.set(null);
-      core.setNotice("读取提交历史失败: " + String(err));
+      core.setNotice(t("error.loadCommitHistoryFailed") + String(err));
     } finally {
       if (seq === logSeq) gitLogBusy.set(false);
     }
@@ -224,7 +225,7 @@ export function createGit(core: StoreCore) {
       await api("/git/stage", { workspace: p.root, path, stage });
       await loadGitStatus();
     } catch (err) {
-      core.setNotice((stage ? "暂存失败: " : "取消暂存失败: ") + String(err));
+      core.setNotice((stage ? t("git.stageFailed") : t("error.unstageFailed")) + String(err));
     } finally {
       gitBusy.set(false);
     }
@@ -241,7 +242,7 @@ export function createGit(core: StoreCore) {
       await api("/git/stage", { workspace: p.root, paths, stage });
       await loadGitStatus();
     } catch (err) {
-      core.setNotice((stage ? "暂存失败: " : "取消暂存失败: ") + String(err));
+      core.setNotice((stage ? t("git.stageFailed") : t("error.unstageFailed")) + String(err));
     } finally {
       gitBusy.set(false);
     }
@@ -252,7 +253,7 @@ export function createGit(core: StoreCore) {
     const message = gitCommitMessage().trim();
     if (!p || gitCommitBusy()) return;
     if (!message) {
-      core.setNotice("请填写提交信息");
+      core.setNotice(t("git.commitMessageRequired"));
       return;
     }
     gitCommitBusy.set(true);
@@ -262,12 +263,12 @@ export function createGit(core: StoreCore) {
         .split("\n")
         .map((line) => line.trim())
         .filter(Boolean)[0];
-      core.setNotice(first ? "已提交：" + first : "已提交");
+      core.setNotice(first ? t("git.committedPrefix") + first : t("status.committed"));
       gitCommitMessage.set("");
       gitAiReview.set(null);
       await loadGitStatus();
     } catch (err) {
-      core.setNotice("提交失败: " + String(err));
+      core.setNotice(t("error.commitFailed") + String(err));
     } finally {
       gitCommitBusy.set(false);
     }
@@ -292,7 +293,7 @@ export function createGit(core: StoreCore) {
     } catch (err) {
       if (seq !== detailSeq) return;
       gitCommitDetail.set(null);
-      core.setNotice("读取提交详情失败: " + String(err));
+      core.setNotice(t("error.loadCommitFailed") + String(err));
     } finally {
       if (seq === detailSeq) gitCommitDetailBusy.set(false);
     }
@@ -304,13 +305,13 @@ export function createGit(core: StoreCore) {
     gitBranchBusy.set(true);
     try {
       await api("/git/branch/switch", { workspace: p.root, name });
-      core.setNotice("已切换到分支 " + name);
+      core.setNotice(t("git.switchedToBranch") + name);
       gitSelectedBranch.set(name);
       gitSelectedPath.set(null);
       gitDiff.set(null);
       await loadGitStatus();
     } catch (err) {
-      core.setNotice("切换分支失败: " + String(err));
+      core.setNotice(t("error.switchBranchFailed") + String(err));
     } finally {
       gitBranchBusy.set(false);
     }
@@ -321,20 +322,20 @@ export function createGit(core: StoreCore) {
     const name = gitNewBranch().trim();
     if (!p || gitBranchBusy()) return;
     if (!name) {
-      core.setNotice("请输入新分支名");
+      core.setNotice(t("git.enterBranchNamePrompt"));
       return;
     }
     gitBranchBusy.set(true);
     try {
       await api("/git/branch/create", { workspace: p.root, name });
-      core.setNotice("已创建并切换到分支 " + name);
+      core.setNotice(t("git.branchCreated") + name);
       gitNewBranch.set("");
       gitSelectedBranch.set(name);
       gitSelectedPath.set(null);
       gitDiff.set(null);
       await loadGitStatus();
     } catch (err) {
-      core.setNotice("新建分支失败: " + String(err));
+      core.setNotice(t("error.createBranchFailed") + String(err));
     } finally {
       gitBranchBusy.set(false);
     }
@@ -354,7 +355,7 @@ export function createGit(core: StoreCore) {
     gitDiscardBusy.set(true);
     try {
       const res = await api("/git/discard", { workspace: p.root, path });
-      core.setNotice(res && res.untracked ? "已删除未跟踪文件 " + path : "已还原 " + path);
+      core.setNotice(res && res.untracked ? t("git.deletedUntrackedPrefix") + path : t("git.restoredPrefix") + path);
       gitDiscardConfirm.set(null);
       if (gitSelectedPath() === path) {
         gitSelectedPath.set(null);
@@ -362,7 +363,7 @@ export function createGit(core: StoreCore) {
       }
       await loadGitStatus();
     } catch (err) {
-      core.setNotice("还原失败: " + String(err));
+      core.setNotice(t("error.restoreFailed") + String(err));
     } finally {
       gitDiscardBusy.set(false);
     }
@@ -378,10 +379,10 @@ export function createGit(core: StoreCore) {
         .split("\n")
         .map((line) => line.trim())
         .filter(Boolean)[0];
-      core.setNotice(SYNC_LABELS[op] + "完成" + (first ? "：" + first : ""));
+      core.setNotice(t(SYNC_LABELS[op]) + t("common.done") + (first ? "：" + first : ""));
       await loadGitStatus();
     } catch (err) {
-      core.setNotice(SYNC_LABELS[op] + "失败: " + String(err));
+      core.setNotice(t(SYNC_LABELS[op]) + t("error.failedPrefixTitle") + String(err));
     } finally {
       gitSyncBusy.set("");
     }
@@ -395,13 +396,13 @@ export function createGit(core: StoreCore) {
       const res = await api("/git/ai/commit-message", { workspace: p.root });
       const message = String((res && res.message) || "").trim();
       if (!message) {
-        core.setNotice("生成提交信息失败: 模型没有返回内容");
+        core.setNotice(t("error.commitMessageEmpty"));
         return;
       }
       gitCommitMessage.set(message);
-      core.setNotice("已生成提交信息");
+      core.setNotice(t("git.commitMessageGenerated"));
     } catch (err) {
-      core.setNotice("生成提交信息失败: " + String(err));
+      core.setNotice(t("error.generateCommitMessageFailed") + String(err));
     } finally {
       gitAiBusy.set("");
     }
@@ -422,7 +423,7 @@ export function createGit(core: StoreCore) {
         truncated: !!(res && res.truncated),
       });
     } catch (err) {
-      core.setNotice("AI 审查失败: " + String(err));
+      core.setNotice(t("error.aiReviewFailed") + String(err));
     } finally {
       gitAiBusy.set("");
     }
@@ -449,13 +450,13 @@ export function createGit(core: StoreCore) {
       const explanation = String((res && res.explanation) || "").trim();
       if (!explanation) {
         gitAiExplainKind.set("");
-        core.setNotice("AI 解释失败: 模型没有返回内容");
+        core.setNotice(t("error.aiExplanationEmpty"));
         return;
       }
       gitAiExplanation.set(explanation);
     } catch (err) {
       gitAiExplainKind.set("");
-      core.setNotice("AI 解释失败: " + String(err));
+      core.setNotice(t("error.aiExplainFailed") + String(err));
     } finally {
       gitAiBusy.set("");
     }
@@ -472,13 +473,13 @@ export function createGit(core: StoreCore) {
       const explanation = String((res && res.explanation) || "").trim();
       if (!explanation) {
         gitAiExplainKind.set("");
-        core.setNotice("AI 解释失败: 模型没有返回内容");
+        core.setNotice(t("error.aiExplanationEmpty"));
         return;
       }
       gitAiExplanation.set(explanation);
     } catch (err) {
       gitAiExplainKind.set("");
-      core.setNotice("AI 解释失败: " + String(err));
+      core.setNotice(t("error.aiExplainFailed") + String(err));
     } finally {
       gitAiBusy.set("");
     }

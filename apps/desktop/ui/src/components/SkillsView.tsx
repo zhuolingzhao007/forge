@@ -16,6 +16,7 @@ import type { AppState } from "../store";
 import type { SkillInfo } from "../types";
 import { Btn, Chip, Field, FormSelect } from "../ui/primitives";
 import { GroupSection, InlineAlert, InlineConfirm, InlineNotice, SettingRow } from "./settings/parts";
+import { t } from "../i18n";
 
 function SkillDetailPane(props: {
   s: AppState;
@@ -39,39 +40,39 @@ function SkillDetailPane(props: {
           </Text>
           <Text class="text-[11px] text-faint">v{props.skill().version}</Text>
           <Chip
-            label={props.skill().source === "overlay" ? "数据目录" : "内置"}
+            label={props.skill().source === "overlay" ? t("settings.dataDirectory") : t("common.builtIn")}
             tone={props.skill().source === "overlay" ? "accent" : "default"}
           />
           <If when={props.skill().source === "overlay" && props.skill().builtin}>
-            <Chip label="覆盖内置" tone="warning" />
+            <Chip label={t("skills.overridesBuiltIn")} tone="warning" />
           </If>
           <Chip
-            label={props.skill().manual ? `仅手动 · /${props.skill().id}` : "自动"}
+            label={props.skill().manual ? t("skills.manualOnlyTrigger", { id: props.skill().id }) : t("common.auto")}
             tone={props.skill().manual ? "warning" : "default"}
           />
         </View>
         <Text class="text-[12.5px] text-muted-foreground" style={{ lineHeight: 18 }}>
-          {props.skill().description || "（无描述）"}
+          {props.skill().description || t("common.noDescriptionLabel")}
         </Text>
       </View>
 
       <View class="flex-row items-center gap-1.5 flex-wrap">
         <Btn variant="pill" onPress={() => props.onSelectEdit(props.skill())} testID={"skill-edit-" + props.skill().id}>
           <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>
-            {props.skill().source === "overlay" ? "编辑" : "自定义覆盖"}
+            {props.skill().source === "overlay" ? t("action.editTitle") : t("action.customizeOverride")}
           </Text>
         </Btn>
         <Btn variant="pill" onPress={() => props.onSelectDuplicate(props.skill())} testID="skill-duplicate">
-          <Text class="text-[11.5px] text-foreground">复制为新技能</Text>
+          <Text class="text-[11.5px] text-foreground">{t("action.duplicateAsSkill")}</Text>
         </Btn>
         <Btn
           variant="pill"
           onPress={() => props.onUseInChat(props.skill())}
-          accessibilityLabel={`在对话输入框插入 /${props.skill().id}`}
+          accessibilityLabel={t("skills.insertSlashCommand", { id: props.skill().id })}
           testID="skill-use-in-chat"
         >
           <Icon name="message-square" size={12} />
-          <Text class="text-[11.5px] text-foreground">在对话中使用</Text>
+          <Text class="text-[11.5px] text-foreground">{t("action.useInChat")}</Text>
         </Btn>
         <If when={props.skill().source === "overlay"}>
           <View class="flex-1" />
@@ -84,14 +85,14 @@ function SkillDetailPane(props: {
                 testID={"skill-delete-" + props.skill().id}
               >
                 <Text class="text-[11.5px] text-danger">
-                  {props.skill().builtin ? "删除覆盖" : "删除"}
+                  {props.skill().builtin ? t("action.removeOverride") : t("action.delete")}
                 </Text>
               </Btn>
             }
           >
             <InlineConfirm
-              prompt={props.skill().builtin ? `删除覆盖并恢复内置「${props.skill().id}」？` : `删除「${props.skill().id}」？`}
-              confirmLabel={props.skill().builtin ? "恢复内置" : "删除"}
+              prompt={props.skill().builtin ? t("skills.removeOverrideConfirm", { id: props.skill().id }) : t("common.confirmDeleteNamed", { id: props.skill().id })}
+              confirmLabel={props.skill().builtin ? t("action.restoreBuiltIn") : t("action.delete")}
               busy={s.skillsBusy()}
               onCancel={props.onCancelDelete}
               onConfirm={() => props.onConfirmDelete(props.skill())}
@@ -105,19 +106,19 @@ function SkillDetailPane(props: {
       </If>
 
       <GroupSection
-        title="触发与适用范围"
+        title={t("skills.triggerScopeTitle")}
         footnote={
           props.skill().manual
-            ? `在对话框输入 /${props.skill().id} 选择并发送即可调用（放在消息开头的 /技能id 会被解析为显式技能）。`
-            : "普通对话默认从 chat 和 implement 阶段各取第 1 个自动技能；团队任务按任务类型取对应阶段的第 1 个自动技能。若被同名覆盖或 Agent 指定技能，以实际选择为准。"
+            ? t("skills.invokeHint", { id: props.skill().id })
+            : t("skills.autoTriggerDesc")
         }
       >
         <SettingRow
-          label={`阶段：${props.skill().phases.length > 0 ? props.skill().phases.join(", ") : "所有阶段"}`}
-          description="标记该技能适用的运行阶段（phases 为空表示所有阶段匹配）"
+          label={t("mission.phasesLabel") + (props.skill().phases.length > 0 ? props.skill().phases.join(", ") : t("mission.allPhasesLabel"))}
+          description={t("skills.phasesHint")}
         >
           <View class="flex-row items-center gap-1 flex-wrap">
-            <If when={props.skill().phases.length > 0} else={<Chip label="全部" />}>
+            <If when={props.skill().phases.length > 0} else={<Chip label={t("common.all")} />}>
               <Each of={props.skill().phases} key={(p) => p}>
                 {(p) => <Chip label={p() + " · " + phaseLabel(p())} />}
               </Each>
@@ -125,20 +126,20 @@ function SkillDetailPane(props: {
           </View>
         </SettingRow>
         <SettingRow
-          label={`依赖工具：${props.skill().requiresTools.length > 0 ? props.skill().requiresTools.join(", ") : "无"}`}
-          description="manifest 声明的依赖工具（元数据记录）"
+          label={t("skills.requiredToolsShort") + (props.skill().requiresTools.length > 0 ? props.skill().requiresTools.join(", ") : t("common.none"))}
+          description={t("skills.manifestToolsHint")}
           divided
         />
         <SettingRow
-          label={`上下文上限：${props.skill().maxContextTokens} tokens`}
-          description="manifest 预算参考值（注入时按整体上下文预算组装，不截断正文）"
+          label={t("chat.contextLimitLabel", { n: props.skill().maxContextTokens })}
+          description={t("skills.manifestBudgetHint")}
           divided
         />
       </GroupSection>
 
       <GroupSection
-        title="完整内容"
-        footnote="同名数据目录技能会覆盖内置资源；删除覆盖后自动恢复内置版本。"
+        title={t("common.fullContent")}
+        footnote={t("skills.overrideNoteDesc")}
       >
         <View class="px-3.5 py-3">
           <Text class="font-mono text-[12px] text-foreground" style={{ lineHeight: 18 }}>
@@ -251,7 +252,7 @@ export function SkillsView(props: { state: AppState }) {
     const base = ["500", "600", "900", "1500", "2000", "3000", "5000"];
     const cur = formMaxTokens();
     if (!base.includes(cur)) base.unshift(cur);
-    return base.map((v) => ({ value: v, title: `${v} tokens${v === "1500" ? "（默认）" : ""}` }));
+    return base.map((v) => ({ value: v, title: `${v} tokens` + (v === "1500" ? t("common.defaultTag") : "") }));
   };
 
   const submitForm = async () => {
@@ -263,7 +264,7 @@ export function SkillsView(props: { state: AppState }) {
       return;
     }
     if (editingId() === null && s.skills().some((sk) => sk.id === id)) {
-      formError.set(`技能 ${id} 已存在：请在左侧选中它后点「编辑」或「自定义覆盖」，或换一个 id`);
+      formError.set(t("error.skillExists", { id }));
       return;
     }
     formSubmitting.set(true);
@@ -279,7 +280,7 @@ export function SkillsView(props: { state: AppState }) {
     });
     formSubmitting.set(false);
     if (!res.ok) {
-      formError.set(res.error || "保存技能失败");
+      formError.set(res.error || t("error.saveSkillFailed"));
       return;
     }
     mode.set("detail");
@@ -294,7 +295,7 @@ export function SkillsView(props: { state: AppState }) {
       deleteError.set("");
       mode.set("detail");
     } else {
-      deleteError.set(res.error || "删除技能失败");
+      deleteError.set(res.error || t("error.deleteSkillFailed"));
     }
   };
 
@@ -309,14 +310,14 @@ export function SkillsView(props: { state: AppState }) {
     <View class="flex-1 flex-col bg-surface" style={{ minHeight: 0, minWidth: 0 }} testID="skills-master-detail">
       <View class="flex-row items-center gap-3 border-b border-border px-6 pt-4 pb-3" style={{ flexShrink: 0 }}>
         <View class="flex-1 flex-col gap-[2px]" style={{ minWidth: 0 }}>
-          <Text class="text-[16px] text-foreground" style={{ fontWeight: 650 }}>技能</Text>
+          <Text class="text-[16px] text-foreground" style={{ fontWeight: 650 }}>{t("skills.title")}</Text>
           <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
-            {`${s.skills().length} 个技能 · 内置 + 数据目录覆盖`}
+            {t("skills.skillSourceSummary", { n: s.skills().length })}
           </Text>
         </View>
         <Btn variant="primary" onPress={startNew} testID="skill-new">
           <Icon name="plus" size={12} />
-          <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>新建技能</Text>
+          <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("skills.newSkill")}</Text>
         </Btn>
       </View>
 
@@ -326,8 +327,8 @@ export function SkillsView(props: { state: AppState }) {
             <Input
               value={query()}
               onChange={(e) => query.set(e.value)}
-              placeholder="搜索 id、描述、阶段…"
-              accessibilityLabel="搜索技能"
+              placeholder={t("skills.searchPlaceholderId")}
+              accessibilityLabel={t("skills.searchPlaceholderSkills")}
               testID="skill-search"
               class="text-[12px]"
               style={{ height: 30 }}
@@ -341,7 +342,7 @@ export function SkillsView(props: { state: AppState }) {
                 onPress={() => sourceFilter.set("all")}
                 testID="skill-filter-all"
               >
-                <Text class="text-[11px]">全部</Text>
+                <Text class="text-[11px]">{t("common.all")}</Text>
               </Btn>
               <Btn
                 variant="pill"
@@ -351,7 +352,7 @@ export function SkillsView(props: { state: AppState }) {
                 onPress={() => sourceFilter.set("builtin")}
                 testID="skill-filter-builtin"
               >
-                <Text class="text-[11px]">内置</Text>
+                <Text class="text-[11px]">{t("common.builtIn")}</Text>
               </Btn>
               <Btn
                 variant="pill"
@@ -361,12 +362,12 @@ export function SkillsView(props: { state: AppState }) {
                 onPress={() => sourceFilter.set("overlay")}
                 testID="skill-filter-overlay"
               >
-                <Text class="text-[11px]">自定义</Text>
+                <Text class="text-[11px]">{t("common.custom")}</Text>
               </Btn>
             </View>
             <If when={query().trim() !== "" || sourceFilter() !== "all"}>
               <Text class="text-[10.5px] text-faint px-0.5">
-                {`显示 ${visibleSkills().length} / ${s.skills().length} 个技能`}
+                {t("skills.showingCount", { visible: visibleSkills().length, total: s.skills().length })}
               </Text>
             </If>
           </View>
@@ -377,9 +378,9 @@ export function SkillsView(props: { state: AppState }) {
                 <Text class="px-2 py-3 text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
                   {s.skills().length === 0
                     ? s.skillsBusy()
-                      ? "正在读取技能…"
-                      : "还没有技能，点右上角「新建技能」创建。"
-                    : "没有匹配筛选条件的技能。"}
+                      ? t("skills.loading")
+                      : t("skills.emptySkills")
+                    : t("skills.noFilterMatch")}
                 </Text>
               </If>
               <Each of={visibleSkills()} key={(skill) => skill.id}>
@@ -400,16 +401,16 @@ export function SkillsView(props: { state: AppState }) {
                           {skill().id}
                         </Text>
                         <If when={skill().manual}>
-                          <Chip label="手动" tone="warning" />
+                          <Chip label={t("common.manual")} tone="warning" />
                         </If>
                         <If when={skill().source === "overlay" && skill().builtin}>
-                          <Chip label="覆盖" tone="accent" />
+                          <Chip label={t("common.override")} tone="accent" />
                         </If>
                       </View>
                       <Text class="text-[11px] text-muted-foreground truncate">
-                        {(skill().source === "builtin" ? "内置" : "数据目录") +
+                        {(skill().source === "builtin" ? t("common.builtIn") : t("settings.dataDirectory")) +
                           " · " +
-                          (skill().phases.length > 0 ? skill().phases.join(", ") : "所有阶段")}
+                          (skill().phases.length > 0 ? skill().phases.join(", ") : t("mission.allPhasesLabel"))}
                       </Text>
                     </View>
                   </Btn>
@@ -422,7 +423,7 @@ export function SkillsView(props: { state: AppState }) {
         <SwitchView identity={loadingInitial() ? "loading" : showForm() ? "form:" + (editingId() || "new") : "detail:" + s.skillsSelectedId()} preset={DETAIL_IN} testID="skill-pane-motion" class="flex-1 flex-col bg-surface" style={{ minWidth: 0, minHeight: 0 }}>
           <If when={loadingInitial()}>
             <View class="items-center justify-center py-16">
-              <Text class="text-[12.5px] text-muted-foreground">正在读取技能…</Text>
+              <Text class="text-[12.5px] text-muted-foreground">{t("skills.loading")}</Text>
             </View>
           </If>
 
@@ -432,41 +433,41 @@ export function SkillsView(props: { state: AppState }) {
                 <Text class="text-[13.5px] text-foreground" style={{ fontWeight: 600 }}>
                   {editingId() !== null
                     ? editingBuiltin()
-                      ? `自定义覆盖内置技能 · ${editingId()}`
-                      : `编辑技能 · ${editingId()}`
-                    : "新建技能"}
+                      ? t("skills.customOverrideTitle", { id: editingId() || "" })
+                      : t("skills.editSkillTitle", { id: editingId() || "" })
+                    : t("skills.newSkill")}
                 </Text>
                 <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
                   {editingBuiltin()
-                    ? "保存会写入数据目录的同名覆盖技能，不修改内置资源；之后可在详情页用「删除覆盖」恢复内置。"
-                    : "保存写入数据目录的 skills/<id>/；输入 /技能id 发送可手动触发（不受自动阶段限制）。"}
+                    ? t("skills.overrideSaveDesc")
+                    : t("skills.saveLocationDesc")}
                 </Text>
 
-                <Field label={editingId() !== null ? "技能 id（编辑时不可改名）" : "技能 id"}>
+                <Field label={editingId() !== null ? t("skills.skillIdLabelCannot") : t("skills.skillIdLabelLabel")}>
                   <NativeInput
                     value={formId()}
                     onChange={(e) => formId.set(e.value)}
                     readonly={editingId() !== null}
                     autoCorrect={false}
                     autoCapitalize="none"
-                    placeholder="技能 id，例如 my-review"
-                    accessibilityLabel="技能 id"
+                    placeholder={t("skills.idPlaceholder")}
+                    accessibilityLabel={t("skills.skillIdLabelLabel")}
                     testID="skill-id"
                     style={{ height: 32 }}
                   />
                 </Field>
-                <Field label="一句话描述">
+                <Field label={t("common.shortDescription")}>
                   <Input
                     value={formDesc()}
                     onChange={(e) => formDesc.set(e.value)}
-                    placeholder="什么时候使用这个技能"
-                    accessibilityLabel="技能描述"
+                    placeholder={t("skills.whenToUse")}
+                    accessibilityLabel={t("skills.descriptionLabel")}
                     testID="skill-description"
                     style={{ height: 32 }}
                   />
                 </Field>
 
-                <Field label="适用阶段（勾选生效阶段；全部不勾选 = 所有阶段可用）">
+                <Field label={t("skills.applicablePhasesHint")}>
                   <View class="flex-col gap-1.5">
                     <View class="flex-row items-center gap-1.5 flex-wrap">
                       <Each of={phaseChoices()} key={(p) => p}>
@@ -484,58 +485,58 @@ export function SkillsView(props: { state: AppState }) {
                       </Each>
                     </View>
                     <Text class="text-[11px] text-faint" testID="skill-phases-summary">
-                      {`当前：${orderedPhases(formPhases()).join(", ") || "所有阶段（phases 为空）"}`}
+                      {t("common.currentLabel") + (orderedPhases(formPhases()).join(", ") || t("mission.allPhasesEmpty"))}
                     </Text>
                   </View>
                 </Field>
 
                 <View class="flex-row gap-2.5">
                   <View class="flex-1">
-                    <Field label="触发方式">
+                    <Field label={t("common.triggerMode")}>
                       <FormSelect
                         value={formManual() ? "manual" : "auto"}
                         items={[
-                          { value: "auto", title: "自动（按阶段/Agent 注入）" },
-                          { value: "manual", title: "仅手动（输入 / 选择触发）" },
+                          { value: "auto", title: t("skills.autoInjectedOption") },
+                          { value: "manual", title: t("skills.manualTriggerLabel") },
                         ]}
                         onChange={(v) => formManual.set(v === "manual")}
-                        accessibilityLabel="技能触发方式"
+                        accessibilityLabel={t("skills.triggerMode")}
                         testID="skill-trigger-mode"
                       />
                     </Field>
                   </View>
                   <View class="flex-1">
-                    <Field label="上下文预算参考">
+                    <Field label={t("chat.contextBudgetRef")}>
                       <FormSelect
                         value={formMaxTokens()}
                         items={maxTokenOptions()}
                         onChange={(v) => formMaxTokens.set(v)}
-                        accessibilityLabel="技能上下文预算"
+                        accessibilityLabel={t("skills.contextBudgetLabel")}
                         testID="skill-max-tokens"
                       />
                     </Field>
                   </View>
                 </View>
 
-                <Field label="依赖工具（可选，逗号分隔；元数据记录，不限制其他工具调用）">
+                <Field label={t("skills.requiredToolsLabelOptional")}>
                   <NativeInput
                     value={formTools()}
                     onChange={(e) => formTools.set(e.value)}
                     autoCorrect={false}
                     autoCapitalize="none"
-                    placeholder="例如 read_file, edit_file"
-                    accessibilityLabel="技能依赖工具"
+                    placeholder={t("settings.toolExampleHint")}
+                    accessibilityLabel={t("skills.requiredToolsLabelSkill")}
                     testID="skill-requires-tools"
                     style={{ height: 32 }}
                   />
                 </Field>
 
-                <Field label="技能正文（Markdown 步骤/检查清单）">
+                <Field label={t("skills.bodyLabel")}>
                   <NativeInput
                     value={formContent()}
                     onChange={(e) => formContent.set(e.value)}
-                    placeholder="技能正文（Markdown 步骤/检查清单）…"
-                    accessibilityLabel="技能内容"
+                    placeholder={t("skills.instructionsPlaceholder")}
+                    accessibilityLabel={t("skills.contentLabel")}
                     testID="skill-content"
                     multiline
                     autoCorrect={false}
@@ -560,11 +561,11 @@ export function SkillsView(props: { state: AppState }) {
                   onPress={() => mode.set("detail")}
                   testID="skill-cancel"
                 >
-                  <Text class="text-[12px] text-foreground">取消</Text>
+                  <Text class="text-[12px] text-foreground">{t("action.cancel")}</Text>
                 </Btn>
                 <Btn variant="primary" disabled={busy()} onPress={() => void submitForm()} testID="skill-save">
                   <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>
-                    {formSubmitting() ? "保存中…" : "保存技能"}
+                    {formSubmitting() ? t("status.savingLabel") : t("action.saveSkill")}
                   </Text>
                 </Btn>
               </View>

@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { t } from "../i18n";
 import { api } from "../api";
 import type { ProjectContext } from "./core";
 import { listSnapshots } from "./fabric";
@@ -21,7 +22,7 @@ export function createLab(core: ProjectContext) {
       labBundles.set(releases.bundles || []);
       labActive.set(releases.active || []);
     } catch (err) {
-      core.setNotice("读取实验室失败: " + String(err));
+      core.setNotice(t("error.loadLabFailed") + String(err));
     }
   };
 
@@ -33,14 +34,14 @@ export function createLab(core: ProjectContext) {
       const [latest] = await listSnapshots(projectId, 1);
       if (core.project()?.id !== projectId) return;
       if (!latest) {
-        core.setNotice("还没有快照，请先到「虚拟工作层」抓取项目快照");
+        core.setNotice(t("graph.noSnapshotHint"));
         return;
       }
       const res = await api("/lab/candidate/create", { project_id: projectId, snapshot_id: latest.id });
-      core.setNotice("已从快照 " + String(latest.id).slice(0, 8) + " 创建候选，可在下方构建并打包");
+      core.setNotice(t("project.fromSnapshotPrefix") + String(latest.id).slice(0, 8) + t("lab.candidateReadyHint"));
       if (res.candidate) await loadLab();
     } catch (err) {
-      core.setNotice("创建实验室候选失败: " + String(err));
+      core.setNotice(t("error.createLabCandidateFailed") + String(err));
     } finally {
       labBusy.set(false);
     }
@@ -54,15 +55,15 @@ export function createLab(core: ProjectContext) {
       for (;;) {
         const job = await api("/evolution/job/status", { jobId });
         if (job.status === "completed") {
-          core.setNotice("桌面运行时包已生成，可审阅后发布");
+          core.setNotice(t("evolution.runtimeBundleReady"));
           break;
         }
-        if (job.status !== "running") throw new Error(job.error || "任务中断");
+        if (job.status !== "running") throw new Error(job.error || t("mission.taskInterrupted"));
         core.setNotice(job.stage);
         await new Promise<void>((resolve) => setTimeout(resolve, 1500));
       }
     } catch (err) {
-      core.setNotice("构建或打包失败：" + String(err).slice(-500));
+      core.setNotice(t("error.buildFailed") + String(err).slice(-500));
     } finally {
       await loadLab();
       labBusy.set(false);
@@ -74,10 +75,10 @@ export function createLab(core: ProjectContext) {
     labBusy.set(true);
     try {
       await api("/lab/promote", { bundle_id: bundleId, approved_by: LOCAL_APPROVER });
-      core.setNotice("已批准发布 " + bundleId.slice(0, 8));
+      core.setNotice(t("status.releaseApproved") + bundleId.slice(0, 8));
       await loadLab();
     } catch (err) {
-      core.setNotice("发布失败: " + String(err));
+      core.setNotice(t("error.releaseFailed") + String(err));
     } finally {
       labBusy.set(false);
     }
@@ -88,10 +89,10 @@ export function createLab(core: ProjectContext) {
     labBusy.set(true);
     try {
       await api("/lab/rollback", { target, approved_by: LOCAL_APPROVER });
-      core.setNotice("已回滚发布 " + target);
+      core.setNotice(t("status.releaseRolledBack") + target);
       await loadLab();
     } catch (err) {
-      core.setNotice("回滚发布失败: " + String(err));
+      core.setNotice(t("error.rollbackReleaseFailed") + String(err));
     } finally {
       labBusy.set(false);
     }

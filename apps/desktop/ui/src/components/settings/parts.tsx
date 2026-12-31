@@ -2,6 +2,7 @@ import type { JSX } from "nsh";
 import { Scroll, Text, View } from "nsh";
 import { Icon } from "ui-native";
 import { Btn, Chip, IconBtn } from "../../ui/primitives";
+import { t } from "../../i18n";
 
 export function SettingsPage(props: {
   title: string;
@@ -23,7 +24,7 @@ export function SettingsPage(props: {
             <View class="animate-spin text-accent motion-reduce:animate-none">
               <Icon name="loader-circle" size={12} />
             </View>
-            <Text class="text-[11.5px] text-muted-foreground">正在保存…</Text>
+            <Text class="text-[11.5px] text-muted-foreground">{t("status.savingTitle")}</Text>
           </View>
         </If>
       </View>
@@ -121,7 +122,7 @@ export function InlineAlert(props: {
         {props.children}
       </View>
       <If when={!!props.onDismiss}>
-        <IconBtn name="x" label="关闭提示" size={12} variant="icon-sm" onPress={() => props.onDismiss && props.onDismiss()} testID="settings-alert-dismiss" />
+        <IconBtn name="x" label={t("action.dismissNotification")} size={12} variant="icon-sm" onPress={() => props.onDismiss && props.onDismiss()} testID="settings-alert-dismiss" />
       </If>
     </View>
   );
@@ -153,10 +154,10 @@ export function InlineConfirm(props: {
     <View class="flex-row items-center gap-2 rounded-[8px] bg-danger-weak px-2.5 py-1.5">
       <Text class="text-[11.5px] text-danger">{props.prompt}</Text>
       <Btn style={{ height: 26 }} onPress={props.onCancel} disabled={props.busy} testID={props.testIDPrefix ? props.testIDPrefix + "-cancel" : undefined}>
-        <Text class="text-[12px] text-foreground">取消</Text>
+        <Text class="text-[12px] text-foreground">{t("action.cancel")}</Text>
       </Btn>
       <Btn variant="danger" style={{ height: 26 }} onPress={props.onConfirm} disabled={props.busy} testID={props.testIDPrefix ? props.testIDPrefix + "-confirm" : undefined}>
-        <Text class="text-[12px] text-primary-foreground">{props.busy ? "处理中…" : props.confirmLabel || "确认"}</Text>
+        <Text class="text-[12px] text-primary-foreground">{props.busy ? t("status.workingLabel") : props.confirmLabel || t("action.confirm")}</Text>
       </Btn>
     </View>
   );
@@ -184,7 +185,7 @@ export function PathRow(props: {
       <If when={!!props.onOpen}>
         <Btn variant="pill" style={{ height: 28 }} onPress={() => props.onOpen && props.onOpen()} testID={props.openTestID}>
           <Icon name="folder-open" size={12} />
-          <Text class="text-[11.5px] text-foreground">{props.openLabel || "在访达中打开"}</Text>
+          <Text class="text-[11.5px] text-foreground">{props.openLabel || t("action.revealInFinder")}</Text>
         </Btn>
       </If>
     </View>

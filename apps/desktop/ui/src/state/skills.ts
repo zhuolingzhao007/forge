@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { t } from "../i18n";
 import { api } from "../api";
 import type { SkillInfo, SkillInput } from "../types";
 import type { StoreCore } from "./core";
@@ -24,21 +25,21 @@ export function createSkills(core: StoreCore) {
         skillsSelectedId.set(list.length > 0 ? list[0].id : null);
       }
     } catch (err) {
-      core.setNotice("读取技能失败: " + String(err));
+      core.setNotice(t("error.loadSkillsFailed") + String(err));
     } finally {
       skillsBusy.set(false);
     }
   };
 
   const saveSkill = async (input: SkillInput): Promise<{ ok: boolean; error?: string }> => {
-    if (skillsBusy()) return { ok: false, error: "正在保存技能，请稍候" };
+    if (skillsBusy()) return { ok: false, error: t("skills.savingWait") };
     skillsBusy.set(true);
     try {
       await api("/skills/save", input);
       skillsBusy.set(false);
       await loadSkills();
       skillsSelectedId.set(input.id.trim());
-      core.setNotice(`已保存技能 ${input.id}`);
+      core.setNotice(t("skills.savedMessage", { id: input.id }));
       return { ok: true };
     } catch (err) {
       return { ok: false, error: String(err) };
@@ -48,13 +49,13 @@ export function createSkills(core: StoreCore) {
   };
 
   const deleteSkill = async (id: string): Promise<{ ok: boolean; error?: string }> => {
-    if (skillsBusy()) return { ok: false, error: "正在处理技能操作，请稍候" };
+    if (skillsBusy()) return { ok: false, error: t("skills.processingOperation") };
     skillsBusy.set(true);
     try {
       const res = await api("/skills/delete", { id });
       skillsBusy.set(false);
       await loadSkills();
-      core.setNotice(res.restoredBuiltin ? `已删除覆盖，恢复内置技能 ${id}` : `已删除技能 ${id}`);
+      core.setNotice(res.restoredBuiltin ? t("skills.overrideRemovedMessage", { id }) : t("skills.deletedSkillNotice", { id }));
       return { ok: true };
     } catch (err) {
       return { ok: false, error: String(err) };

@@ -8,6 +8,7 @@ import type { FabricState } from "../state/fabric";
 import { relativeTime } from "../ui/format";
 import { Btn, Chip } from "../ui/primitives";
 import { InlineNotice, SettingsPage } from "./settings/parts";
+import { t } from "../i18n";
 
 export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice" | "project"> }) {
   const s = props.state;
@@ -17,8 +18,8 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
   const selected = () => s.selectedLayerId();
   return (
     <SettingsPage
-      title="虚拟工作层"
-      description={`${s.layers().length} 个工作层 · ${s.project()?.name || "全部项目"} 的快照 ${s.snapshots().length} 个`}
+      title={t("project.virtualLayersTitle")}
+      description={t("lab.layerSnapshotSummary", { a: s.layers().length, name: s.project()?.name || t("project.allProjects"), b: s.snapshots().length })}
     >
       <InlineNotice message={() => s.notice()} />
       <View class="flex-col gap-3.5">
@@ -29,7 +30,7 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
             onPress={() => void s.captureSnapshot()}
             testID="fabric-capture"
           >
-            <Text class="text-[12px]">抓取快照</Text>
+            <Text class="text-[12px]">{t("lab.captureSnapshot")}</Text>
           </Btn>
           <Btn
             variant="primary"
@@ -37,18 +38,18 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
             onPress={() => void s.forkLayer(s.snapshots()[0].id)}
             testID="fabric-fork"
           >
-            <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>新建工作层</Text>
+            <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("action.newLayer")}</Text>
           </Btn>
           <Btn variant="pill" disabled={s.fabricBusy()} onPress={() => void s.loadFabric()} testID="fabric-refresh">
             <Icon name="refresh-cw" size={13} />
-            <Text class="text-[12px]">刷新</Text>
+            <Text class="text-[12px]">{t("action.refresh")}</Text>
           </Btn>
         </View>
         <View class="flex-col gap-2">
-          <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>逻辑工作层 (Layers)</Text>
+          <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>{t("graph.logicalLayers")}</Text>
           <If when={s.layers().length === 0}>
             <Text class="text-[12.5px] text-muted-foreground">
-              还没有虚拟层。点击「新建工作层」将使用最新快照。
+              {t("git.noVirtualLayersHint")}
             </Text>
           </If>
           <Each of={s.layers()} key={(l) => l.id}>
@@ -69,10 +70,10 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
                     <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>
                       {layer().id.slice(0, 8)} · rev {layer().revision}
                     </Text>
-                    <Text class="text-[11px] text-faint">{Object.keys(layer().overlay || {}).length} 个文件改动</Text>
+                    <Text class="text-[11px] text-faint">{t("git.fileChangesCount", { n: Object.keys(layer().overlay || {}).length })}</Text>
                   </View>
                   <Text class="text-[11.5px] text-muted-foreground truncate">
-                    基础快照 {layer().base_snapshot.slice(0, 8)} · 更新 {relativeTime(layer().updated_at)}
+                    {t("lab.baseSnapshotInfo", { id: layer().base_snapshot.slice(0, 8), time: relativeTime(layer().updated_at) })}
                   </Text>
                 </View>
                 <Btn
@@ -81,7 +82,7 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
                   onPress={() => void s.materializeLayer(layer().id)}
                   testID={"materialize-" + layer().id}
                 >
-                  <Text class="text-[12px]">物化</Text>
+                  <Text class="text-[12px]">{t("action.materialize")}</Text>
                 </Btn>
               </View></EntryView>
             )}
@@ -91,13 +92,13 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
         <If when={!!diff()}>
           <EntryView preset={DETAIL_IN} class="flex-col"><SwitchView identity={selected() || "none"} preset={DETAIL_IN} testID="fabric-detail-motion" class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-3">
             <View class="flex-row items-center gap-2">
-              <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>层差异</Text>
-              <Chip label={(diff()!.diff.changes || []).length + " 个变更"} tone="accent" />
+              <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>{t("lab.layerDiff")}</Text>
+              <Chip label={t("git.changeCount", { n: (diff()!.diff.changes || []).length })} tone="accent" />
               <View style={{ flex: 1 }} />
               <Text class="text-[11px] text-faint">fingerprint {diff()!.diff.fingerprint.slice(0, 12)}</Text>
             </View>
             <If when={(diff()!.diff.changes || []).length === 0}>
-              <Text class="text-[12px] text-muted-foreground">该层相对基础快照没有文件改动。</Text>
+              <Text class="text-[12px] text-muted-foreground">{t("git.noLayerChanges")}</Text>
             </If>
             <Each of={diff()!.diff.changes || []} key={(c) => c.path}>
               {(change) => (
@@ -114,13 +115,13 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
               )}
             </Each>
             <View class="flex-col gap-2 border-t border-border pt-2">
-              <Text class="text-[11.5px] text-muted-foreground">向所选层写入文件（虚拟覆盖，不修改工作区源文件）</Text>
+              <Text class="text-[11.5px] text-muted-foreground">{t("project.writeLayerHint")}</Text>
               <View class="flex-row gap-2">
                 <Input
                   value={layerPath()}
                   onChange={(e) => layerPath.set(e.value)}
-                  placeholder="相对路径，例如 src/notes.md"
-                  accessibilityLabel="层文件路径"
+                  placeholder={t("project.relativePathPlaceholder")}
+                  accessibilityLabel={t("project.layerFilePath")}
                   testID="fabric-layer-path"
                   style={{ height: 32, flex: 1 }}
                 />
@@ -133,14 +134,14 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
                   }}
                   testID="fabric-layer-write"
                 >
-                  <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>写入层</Text>
+                  <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("project.writeLayer")}</Text>
                 </Btn>
               </View>
               <Textarea
                 value={layerContent()}
                 onChange={(e) => layerContent.set(e.value)}
-                placeholder="文件内容…"
-                accessibilityLabel="层文件内容"
+                placeholder={t("common.fileContentsPlaceholder")}
+                accessibilityLabel={t("project.layerFileContent")}
                 testID="fabric-layer-content"
                 style={{ minHeight: 54, maxHeight: 140, paddingVertical: 8 }}
               />
@@ -149,10 +150,10 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
         </If>
 
         <View class="flex-col gap-2">
-          <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>项目快照 (Snapshots)</Text>
+          <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>{t("project.snapshotsTitle")}</Text>
           <If when={s.snapshots().length === 0}>
             <Text class="text-[12.5px] text-muted-foreground">
-              {s.project() ? "还没有快照。点击「抓取快照」保存当前工作树。" : "请先选择项目，再抓取快照。"}
+              {s.project() ? t("lab.noSnapshotsDesc") : t("error.selectProjectFirst")}
             </Text>
           </If>
           <Each of={s.snapshots()} key={(snap) => snap.id}>
@@ -161,7 +162,7 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
                 <Chip label={snap().source} />
                 <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>{snap().id.slice(0, 8)}</Text>
                 <Text class="text-[11.5px] text-muted-foreground flex-1 truncate">
-                  tree {snap().root_tree.slice(0, 8)} · {snap().metadata?.file_count ?? "-"} 文件
+                  {t("git.treeFileCount", { tree: snap().root_tree.slice(0, 8), n: snap().metadata?.file_count ?? "-" })}
                 </Text>
                 <Text class="text-[11px] text-faint">{relativeTime(snap().created_at)}</Text>
               </EntryView>

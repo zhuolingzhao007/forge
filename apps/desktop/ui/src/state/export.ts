@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { t } from "../i18n";
 import { api } from "../api";
 import type { ExportResult } from "../types";
 import type { StoreCore } from "./core";
@@ -18,9 +19,9 @@ export function createExport(core: StoreCore) {
       const res = await api("/task/export", { taskId: id, format, save });
       if (my !== seq) return;
       exportData.set(res);
-      if (save && res.path) core.setNotice(`已导出到 ${res.path}`);
+      if (save && res.path) core.setNotice(t("common.exportedTo", { path: res.path }));
     } catch (err) {
-      if (my === seq) core.setNotice("导出失败: " + String(err));
+      if (my === seq) core.setNotice(t("error.exportFailed") + String(err));
     } finally {
       if (my === seq) exportBusy.set(false);
     }

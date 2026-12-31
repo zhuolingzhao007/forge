@@ -22,6 +22,7 @@ import { ModelsTab } from "./settings/ModelsTab";
 import { PermissionsTab } from "./settings/PermissionsTab";
 import { TeamTab } from "./settings/TeamTab";
 import { SkillsView } from "./SkillsView";
+import { t } from "../i18n";
 
 export function SettingsDialog(props: { state: AppState }) {
   const s = props.state;
@@ -68,7 +69,7 @@ export function SettingsDialog(props: { state: AppState }) {
     <Dialog
       open={s.settingsOpen()}
       role="dialog"
-      accessibilityLabel="设置"
+      accessibilityLabel={t("common.settings")}
       style={{ flex: 1 }}
       onOpenChange={(e) => {
         if (!e.open) closeSettings();
@@ -93,12 +94,12 @@ export function SettingsDialog(props: { state: AppState }) {
           }}
         >
           <View class="flex-row items-center border-b border-border px-4 gap-2.5" style={{ height: 52, flexShrink: 0 }}>
-            <Text class="text-[14px] text-foreground" style={{ fontWeight: 650 }}>设置</Text>
+            <Text class="text-[14px] text-foreground" style={{ fontWeight: 650 }}>{t("common.settings")}</Text>
             <SwitchView identity={s.settingsSaving() ? "saving" : s.settingsSaveError() ? "error" : "saved"} preset={DETAIL_IN} testID="settings-save-status">
-              <Text class={s.settingsSaveError() ? "text-[11px] text-danger" : "text-[11px] text-faint"}>{s.settingsSaving() ? "正在保存…" : s.settingsSaveError() ? "保存失败" : "更改自动保存"}</Text>
+              <Text class={s.settingsSaveError() ? "text-[11px] text-danger" : "text-[11px] text-faint"}>{s.settingsSaving() ? t("status.savingTitle") : s.settingsSaveError() ? t("error.saveFailed") : t("settings.autoSaveNote")}</Text>
             </SwitchView>
             <View class="flex-1" />
-            <IconBtn name="x" label="关闭设置" size={15} onPress={closeSettings} testID="settings-close" />
+            <IconBtn name="x" label={t("action.closeSettings")} size={15} onPress={closeSettings} testID="settings-close" />
           </View>
 
           <View class="flex-1 flex-row" style={{ minHeight: 0 }}>
@@ -111,8 +112,8 @@ export function SettingsDialog(props: { state: AppState }) {
                   <Input
                     value={navQuery()}
                     onChange={(e) => navQuery.set(e.value)}
-                    placeholder="搜索设置…"
-                    accessibilityLabel="搜索设置"
+                    placeholder={t("settings.searchPlaceholderLabel")}
+                    accessibilityLabel={t("settings.searchPlaceholderSettings")}
                     testID="settings-search"
                     class="pl-7 text-[12px]"
                     style={{ height: 30 }}
@@ -121,12 +122,12 @@ export function SettingsDialog(props: { state: AppState }) {
               </View>
 
               <Scroll class="flex-1" style={{ minHeight: 0 }}>
-                <SelectionTabs orientation="vertical" accessibilityLabel="设置分类" class="gap-1">
+                <SelectionTabs orientation="vertical" accessibilityLabel={t("settings.categories")} class="gap-1">
                   <Each of={groupSettingsSections(filterSettingsSections(navQuery()))} key={(g) => g.group}>
                     {(g) => (
                       <View class="flex-col gap-[2px]">
                         <View class="px-2 pt-1.5 pb-[2px]">
-                          <Text class="text-[11px] text-faint" style={{ fontWeight: 600 }}>{g().group}</Text>
+                          <Text class="text-[11px] text-faint" style={{ fontWeight: 600 }}>{t(g().group)}</Text>
                         </View>
                         <Each of={g().items} key={(item) => item.id}>
                           {(item) => (
@@ -138,7 +139,7 @@ export function SettingsDialog(props: { state: AppState }) {
                             >
                               <Icon name={item().icon} size={14} />
                               <Text class="text-[12.5px]" style={{ fontWeight: s.settingsSection() === item().id ? 550 : 400 }}>
-                                {item().label}
+                                {t(item().label)}
                               </Text>
                             </SelectionTab>
                           )}
@@ -147,7 +148,7 @@ export function SettingsDialog(props: { state: AppState }) {
                     )}
                   </Each>
                   <If when={filterSettingsSections(navQuery()).length === 0}>
-                    <Text class="px-2.5 py-3 text-[12px] text-faint">没有匹配「{navQuery().trim()}」的设置项。</Text>
+                    <Text class="px-2.5 py-3 text-[12px] text-faint">{t("settings.noMatchingSettings", { query: navQuery().trim() })}</Text>
                   </If>
                 </SelectionTabs>
               </Scroll>

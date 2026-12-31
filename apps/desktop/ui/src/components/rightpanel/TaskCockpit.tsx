@@ -11,6 +11,7 @@ import { ProjectTree } from "./ProjectTree";
 import { ApprovalDetailPanel } from "./ApprovalDetailPanel";
 import { SwitchView } from "../../ui/MotionView";
 import { DETAIL_IN } from "../../ui/motion";
+import { t, msgKey, type MessageKey } from "../../i18n";
 
 function FileRowView(props: { file: () => FileRow; selected: () => boolean; onPress: () => void }) {
   return (
@@ -20,7 +21,7 @@ function FileRowView(props: { file: () => FileRow; selected: () => boolean; onPr
         (props.selected() ? "bg-accent-weak" : "hover:bg-surface-2")
       }
       role="button"
-      accessibilityLabel={`查看文件 ${props.file().path}`}
+      accessibilityLabel={t("action.viewFileNamed", { path: props.file().path })}
       onPress={props.onPress}
     >
       <View
@@ -93,6 +94,30 @@ function CriterionRow(props: { item: () => AcceptanceItem }) {
 function AttentionRow(props: { item: () => AttentionItem; onResume: () => void }) {
   const item = () => props.item();
   const tone = () => (item().kind === "verification_failed" ? "text-danger" : "text-warning");
+  // presenter.ts keeps raw Chinese labels for its unit-tested view model; localize them at render time.
+  const label = () => {
+    const it = item();
+    switch (it.kind) {
+      case "approval":
+        return t("status.approvalPendingTarget", { target: it.label.replace(/^等待审批：/, "") });
+      case "question":
+        return t("status.waitingAnswer");
+      case "plan":
+        return t("status.planAwaitingApprovalTitle");
+      case "interrupted":
+        return t("status.lastRunInterrupted");
+      case "verification_failed":
+        return t("verify.failedAtLevel", { level: it.label.replace(/^验证未通过（|）$/g, "") });
+      case "failed_tools": {
+        const m = it.label.match(/^(\d+)/);
+        return t("chat.toolCallsFailed", { count: m ? Number(m[1]) : 0 });
+      }
+      case "unverified": {
+        const m = it.label.match(/(\d+)/);
+        return t("git.unverifiedChanges", { count: m ? Number(m[1]) : 0 });
+      }
+    }
+  };
   return (
     <View class="flex-col gap-1 rounded-[8px] border border-border bg-surface-2 px-2.5 py-2">
       <View class="flex-row items-start gap-2">
@@ -101,17 +126,17 @@ function AttentionRow(props: { item: () => AttentionItem; onResume: () => void }
         </View>
         <View class="flex-1 flex-col" style={{ minWidth: 0 }}>
           <Text class="text-[12px] text-foreground" style={{ fontWeight: 550, lineHeight: 17 }}>
-            {item().label}
+            {label()}
           </Text>
           <If when={!!item().detail}>
             <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>
-              {item().detail || ""}
+              {item().kind === "interrupted" ? t("mission.canResumeHint") : item().detail || ""}
             </Text>
           </If>
         </View>
         <If when={item().kind === "interrupted"}>
           <Btn variant="pill" onPress={props.onResume} testID="cockpit-resume">
-            <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>继续任务</Text>
+            <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>{t("action.resumeTask")}</Text>
           </Btn>
         </If>
       </View>
@@ -164,12 +189,12 @@ export function TaskCockpit(props: { state: AppState }) {
   });
 
   const tabs = () => {
-    const list = [
-      { id: "overview", label: "任务", testID: "inspector-tab-overview" },
-      { id: "tree", label: "项目目录", icon: "folder", testID: "inspector-tab-tree" },
+    const list: { id: string; label: string; testID: string; icon?: string }[] = [
+      { id: "overview", label: t("common.task"), testID: "inspector-tab-overview" },
+      { id: "tree", label: t("project.filesTitle"), icon: "folder", testID: "inspector-tab-tree" },
     ];
     if (s.approvalDetailOpen() || s.inspectorTab() === "approval") {
-      list.push({ id: "approval", label: "审批", testID: "inspector-tab-approval" } as { id: string; label: string; testID: string; icon?: string });
+      list.push({ id: "approval", label: t("common.approval"), testID: "inspector-tab-approval" });
     }
     return list;
   };
@@ -177,8 +202,8 @@ export function TaskCockpit(props: { state: AppState }) {
   const runIdForCost = () => s.selectedRun() || s.currentRun() || null;
   const totalsLine = () => {
     const parts: string[] = [];
-    if (model().roundCount > 0) parts.push(`${model().roundCount} 轮`);
-    parts.push(`${model().toolCount} 次工具`);
+    if (model().roundCount > 0) parts.push(t("chat.turnCount", { count: model().roundCount }));
+    parts.push(t("chat.toolCallCount", { count: model().toolCount }));
     parts.push(`${formatTokens(model().tokenCount)} tokens`);
     if (model().costUsd > 0) parts.push(formatCost(model().costUsd));
     if (model().durationMs > 0) parts.push(formatDuration(model().durationMs));
@@ -218,11 +243,11 @@ export function TaskCockpit(props: { state: AppState }) {
             <View class="flex-col items-center gap-2 px-4 py-8">
               <View class="text-faint"><Icon name="list" size={24} /></View>
               <Text class="text-[12px] text-muted-foreground text-center" style={{ lineHeight: 19 }}>
-                发送任务后，这里会显示任务状态、需要处理的事项、验收与修改文件。
+                {t("mission.taskPanelHint")}
               </Text>
               <If when={s.project() !== null}>
                 <Btn variant="pill" onPress={() => s.selectInspectorTab("tree")} testID="cockpit-open-tree">
-                  <Text class="text-[11.5px]">查看项目目录</Text>
+                  <Text class="text-[11.5px]">{t("action.viewProjectFiles")}</Text>
                 </Btn>
               </If>
             </View>
@@ -233,12 +258,12 @@ export function TaskCockpit(props: { state: AppState }) {
               <View class="flex-row items-center gap-1.5">
                 <SwitchView identity={model().status} preset={DETAIL_IN}><Chip label={statusLabel(model().status)} tone={statusTone(model().status)} /></SwitchView>
                 <If when={model().roundCount > 0}>
-                  <Text class="text-[11px] text-faint">{model().roundCount} 轮</Text>
+                  <Text class="text-[11px] text-faint">{t("chat.turnCount", { count: model().roundCount })}</Text>
                 </If>
                 <View style={{ flex: 1 }} />
                 <If when={model().verificationOutcome !== null}>
                   <Chip
-                    label={"验证 " + outcomeLabel(model().verificationOutcome || "")}
+                    label={t("verify.outcomeLabel", { outcome: outcomeLabel(model().verificationOutcome || "") })}
                     tone={verificationTone()}
                   />
                 </If>
@@ -251,7 +276,7 @@ export function TaskCockpit(props: { state: AppState }) {
             </View>
 
             <If when={model().attention.length > 0}>
-              <PanelSection title="需要处理" extra={() => String(model().attention.length)}>
+              <PanelSection title={t("status.needsAttention")} extra={() => String(model().attention.length)}>
                 <View class="flex-col gap-1.5">
                   <Each of={model().attention} key={(item) => item.kind + ":" + item.label}>
                     {(item) => (
@@ -264,7 +289,7 @@ export function TaskCockpit(props: { state: AppState }) {
 
             <If when={model().criteria.length > 0}>
               <PanelSection
-                title="计划与验收"
+                title={t("mission.planAndAcceptance")}
                 extra={() => `${model().criteria.filter((c) => c.state === "done").length}/${model().criteria.length}`}
               >
                 <View class="flex-col gap-2">
@@ -275,9 +300,9 @@ export function TaskCockpit(props: { state: AppState }) {
               </PanelSection>
             </If>
 
-            <PanelSection title="修改文件" extra={() => (model().fileCount > 0 ? `${model().fileCount} 个` : "")}>
+            <PanelSection title={t("git.changedFilesTitle")} extra={() => (model().fileCount > 0 ? t("common.countUnit", { count: model().fileCount }) : "")}>
               <If when={model().files.length === 0}>
-                <Text class="text-[12px] text-muted-foreground">暂无修改</Text>
+                <Text class="text-[12px] text-muted-foreground">{t("git.noChanges")}</Text>
               </If>
               <Each of={model().files} key={(f) => f.path}>
                 {(f) => (
@@ -290,7 +315,7 @@ export function TaskCockpit(props: { state: AppState }) {
               </Each>
             </PanelSection>
 
-            <PanelSection title="本任务合计">
+            <PanelSection title={t("mission.taskTotals")}>
               <View class="flex-row items-center gap-2">
                 <Text class="text-[11.5px] text-muted-foreground flex-1 truncate" style={{ lineHeight: 17 }}>
                   {totalsLine()}
@@ -300,7 +325,7 @@ export function TaskCockpit(props: { state: AppState }) {
                   onPress={() => s.openCostRun(runIdForCost())}
                   testID="cockpit-open-cost"
                 >
-                  <Text class="text-[11px]">成本明细</Text>
+                  <Text class="text-[11px]">{t("cost.costBreakdown")}</Text>
                 </Btn>
               </View>
             </PanelSection>

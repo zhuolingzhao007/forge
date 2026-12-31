@@ -1,4 +1,5 @@
 import type { EvolutionProposal } from "../types";
+import { t } from "../i18n";
 
 type ScopedProposal = Pick<EvolutionProposal, "target_kind" | "proposed_change">;
 export type ScopeMode = "project" | "global";
@@ -40,25 +41,35 @@ export function proposalScopeProjectId(proposal: ScopedProposal): string | null 
   return null;
 }
 
+export function isGlobalProposalScope(proposal: ScopedProposal): boolean {
+  if (!isProjectBindableKind(proposal.target_kind)) return true;
+  const change = proposal.proposed_change || {};
+  return (
+    change.scope_preference === "global" ||
+    change.project_scope_id === "global" ||
+    change.scope?.projectId === "global"
+  );
+}
+
 export function proposalScopeBadge(
   proposal: ScopedProposal,
   projects: { id: string; name: string }[],
   currentProjectId?: string,
 ): string {
-  if (!isProjectBindableKind(proposal.target_kind)) return "全局";
+  if (!isProjectBindableKind(proposal.target_kind)) return t("common.global");
   const change = proposal.proposed_change || {};
   const pid = proposalScopeProjectId(proposal);
   const explicitlyGlobal =
     change.scope_preference === "global" ||
     change.project_scope_id === "global" ||
     change.scope?.projectId === "global";
-  if (explicitlyGlobal) return "全局";
+  if (explicitlyGlobal) return t("common.global");
   if (pid) {
-    if (currentProjectId && pid === currentProjectId) return "本项目";
+    if (currentProjectId && pid === currentProjectId) return t("project.thisProjectLabel");
     const found = projects.find((p) => p.id === pid);
-    return found ? found.name : `项目 ${pid.slice(0, 8)}`;
+    return found ? found.name : t("project.projectLabel", { id: pid.slice(0, 8) });
   }
-  return "默认本项目";
+  return t("settings.defaultToThisProject");
 }
 
 export function findingScopeMode(finding: { scope?: string; targetKind?: string }): ScopeMode {
@@ -72,8 +83,8 @@ export function pointerScopeLabel(
   currentProjectId?: string,
   projects: { id: string; name: string }[] = [],
 ): string {
-  if (scopeKind !== "project") return "全局";
-  if (currentProjectId && scopeId === currentProjectId) return "本项目";
+  if (scopeKind !== "project") return t("common.global");
+  if (currentProjectId && scopeId === currentProjectId) return t("project.thisProjectLabel");
   const found = projects.find((p) => p.id === scopeId);
-  return found ? found.name : `项目 ${scopeId.slice(0, 8)}`;
+  return found ? found.name : t("project.projectLabel", { id: scopeId.slice(0, 8) });
 }

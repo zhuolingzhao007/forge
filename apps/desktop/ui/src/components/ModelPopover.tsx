@@ -9,6 +9,7 @@ import type { ModelInfo } from "../types";
 import { modelLabel } from "../ui/format";
 import { Btn } from "../ui/primitives";
 import { CONTROL_MOTION_CLASS } from "../ui/motion";
+import { t } from "../i18n";
 
 /** Per-conversation model picker shown inside the composer. */
 export function ModelPopover(props: {
@@ -93,7 +94,7 @@ export function ModelPopover(props: {
               : "hover:bg-surface hover:shadow-[0_1px_2px_rgba(16,24,40,0.06)]")
           }
           role="button"
-          accessibilityLabel={`选择模型：${label()}`}
+          accessibilityLabel={t("chat.selectModelLabel", { label: label() })}
           testID="composer-model-trigger"
           style={{ flexShrink: 1, minWidth: 0, overflow: "hidden" }}
         >
@@ -111,7 +112,7 @@ export function ModelPopover(props: {
     >
       <View class="flex-col" style={{ width: 320 }}>
         <Text class="text-faint uppercase tracking-[0.05em] px-2 pt-[5px] pb-[3px]" style={{ fontSize: 11, fontWeight: 600 }}>
-          本次对话模型
+          {t("chat.currentModel")}
         </Text>
         <If when={s.models().length > 10}>
           <View class="px-1 pb-1.5">
@@ -119,8 +120,8 @@ export function ModelPopover(props: {
               ref={searchRef}
               value={search()}
               onChange={(e) => search.set(e.value)}
-              placeholder="搜索模型…"
-              accessibilityLabel="搜索模型"
+              placeholder={t("settings.searchModels")}
+              accessibilityLabel={t("settings.models.searchModels")}
               testID="model-search"
               class="rounded-[7px] border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-foreground placeholder:text-faint"
               style={{ height: 30 }}
@@ -128,7 +129,7 @@ export function ModelPopover(props: {
           </View>
         </If>
         <Btn variant="item" active={props.value() === "auto" || !props.value()} onPress={() => pick("auto")} testID="model-auto">
-          <Text class="flex-1 text-[13px] text-foreground">Auto（首个可用）</Text>
+          <Text class="flex-1 text-[13px] text-foreground">{t("settings.autoFirstAvailable")}</Text>
           <Text class="text-[11px] text-muted-foreground">Pi</Text>
         </Btn>
         <Scroll style={{ maxHeight: 290 }} contentStyle={{ width: "100%" }}>
@@ -157,12 +158,12 @@ export function ModelPopover(props: {
               )}
             </Each>
             <If when={groups().length === 0}>
-              <Text class="text-[12px] text-muted-foreground px-2 py-3">没有匹配的模型</Text>
+              <Text class="text-[12px] text-muted-foreground px-2 py-3">{t("settings.models.noMatchingModels")}</Text>
             </If>
           </View>
         </Scroll>
         <Text class="text-[10.5px] text-faint px-2 pt-1.5 pb-0.5" style={{ lineHeight: 15 }}>
-          仅作用于当前对话；新对话的默认模型在「设置 → 模型与供应商」中配置。
+          {t("chat.modelScopeNote")}
         </Text>
       </View>
     </Popover>

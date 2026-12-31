@@ -10,6 +10,7 @@ import { diffLineClass, diffStats, parseDiffLines } from "../lib/diff";
 import { relativeTime } from "../ui/format";
 import { NoticeBar, PageHeader, PageView } from "../ui/page";
 import { Btn, Chip, IconBtn } from "../ui/primitives";
+import { t } from "../i18n";
 
 function DiffLines(props: { text: () => string }) {
   return (
@@ -46,9 +47,9 @@ function commitTime(seconds: number): string {
 }
 
 function severityLabel(sev: string): string {
-  if (sev === "high") return "高";
-  if (sev === "low") return "低";
-  return "中";
+  if (sev === "high") return t("common.high");
+  if (sev === "low") return t("common.low");
+  return t("common.medium");
 }
 
 function severityTone(sev: string): "danger" | "warning" | "accent" {
@@ -74,7 +75,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
     const st = s.gitStatus();
     if (!st) return "status · diff · stage · commit";
     const track = st.upstream ? ` → ${st.upstream}` : "";
-    return `${st.branch}${track} · ${stagedCount()} 已暂存 / ${files().length} 变更`;
+    return t("git.stagedSummary", { branch: st.branch, track, staged: stagedCount(), total: files().length });
   };
 
   return (
@@ -88,11 +89,11 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
           testID="git-refresh"
         >
           <Icon name="refresh-cw" size={12} />
-          <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>刷新</Text>
+          <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>{t("action.refresh")}</Text>
         </Btn>
         <IconBtn
           name="panel-right"
-          label="收起/展开提交面板"
+          label={t("git.toggleCommitPanel")}
           size={15}
           onPress={() => s.toggleRightPanel("git")}
           testID="toggle-right-panel-git"
@@ -105,7 +106,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
           <View class="text-faint">
             <Icon name="git-branch" size={28} />
           </View>
-          <Text class="text-[13px] text-muted-foreground">先在对话页选择项目，再查看该项目的 Git 状态。</Text>
+          <Text class="text-[13px] text-muted-foreground">{t("git.selectProjectHint")}</Text>
         </EntryView>
       </If>
 
@@ -114,10 +115,10 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
           <View class="text-faint">
             <Icon name="circle-alert" size={28} />
           </View>
-          <Text class="text-[13px] text-foreground" style={{ fontWeight: 550 }}>无法读取 Git 状态</Text>
+          <Text class="text-[13px] text-foreground" style={{ fontWeight: 550 }}>{t("git.statusReadError")}</Text>
           <Text class="text-[12px] text-muted-foreground">{s.gitError()}</Text>
           <Btn variant="pill" onPress={() => void s.loadGitStatus()} testID="git-retry">
-            <Text class="text-[12px] text-foreground">重试</Text>
+            <Text class="text-[12px] text-foreground">{t("action.retry")}</Text>
           </Btn>
         </EntryView>
       </If>
@@ -131,7 +132,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                   <Icon name="git-branch" size={14} />
                 </View>
                 <Text class="font-mono text-[12px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>
-                  {s.gitStatus()?.branch || (s.gitBusy() ? "读取中…" : "-")}
+                  {s.gitStatus()?.branch || (s.gitBusy() ? t("status.checkingLoading") : "-")}
                 </Text>
                 <If when={(s.gitStatus()?.ahead || 0) > 0}>
                   <Chip label={`↑${s.gitStatus()!.ahead}`} tone="accent" />
@@ -141,8 +142,8 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                 </If>
               </View>
               <Text class="text-[11px] text-faint truncate">
-                {s.gitStatus()?.upstream ? `跟踪 ${s.gitStatus()!.upstream}` : "未设置上游分支"}
-                {s.gitStatus()?.truncated ? " · 文件较多，仅显示前 500 个" : ""}
+                {s.gitStatus()?.upstream ? t("common.tracking", { u: s.gitStatus()!.upstream }) : t("git.noUpstream")}
+                {s.gitStatus()?.truncated ? t("git.filesTruncatedHint") : ""}
               </Text>
               <View class="flex-row items-center gap-1">
                 <Btn
@@ -152,7 +153,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                   testID="git-sync-fetch"
                 >
                   <Icon name="refresh-cw" size={11} />
-                  <Text class="text-[11px] text-foreground">{s.gitSyncBusy() === "fetch" ? "获取中…" : "获取"}</Text>
+                  <Text class="text-[11px] text-foreground">{s.gitSyncBusy() === "fetch" ? t("status.fetching") : t("action.fetch")}</Text>
                 </Btn>
                 <Btn
                   variant="pill"
@@ -161,7 +162,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                   testID="git-sync-pull"
                 >
                   <Icon name="download" size={11} />
-                  <Text class="text-[11px] text-foreground">{s.gitSyncBusy() === "pull" ? "拉取中…" : "拉取"}</Text>
+                  <Text class="text-[11px] text-foreground">{s.gitSyncBusy() === "pull" ? t("status.pulling") : t("action.pull")}</Text>
                 </Btn>
                 <Btn
                   variant="pill"
@@ -170,7 +171,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                   testID="git-sync-push"
                 >
                   <Icon name="upload" size={11} />
-                  <Text class="text-[11px] text-foreground">{s.gitSyncBusy() === "push" ? "推送中…" : "推送"}</Text>
+                  <Text class="text-[11px] text-foreground">{s.gitSyncBusy() === "push" ? t("status.pushing") : t("action.push")}</Text>
                 </Btn>
               </View>
             </View>
@@ -182,7 +183,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                 onPress={() => void s.openGitTab("changes")}
                 testID="git-tab-changes"
               >
-                <Text class="text-[11.5px] text-foreground">更改 {files().length}</Text>
+                <Text class="text-[11.5px] text-foreground">{t("git.changesLabelCount", { n: files().length })}</Text>
               </Btn>
               <Btn
                 variant="pill"
@@ -190,7 +191,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                 onPress={() => void s.openGitTab("branches")}
                 testID="git-tab-branches"
               >
-                <Text class="text-[11.5px] text-foreground">分支</Text>
+                <Text class="text-[11.5px] text-foreground">{t("git.branches")}</Text>
               </Btn>
               <Btn
                 variant="pill"
@@ -198,7 +199,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                 onPress={() => void s.openGitTab("history")}
                 testID="git-tab-history"
               >
-                <Text class="text-[11.5px] text-foreground">历史</Text>
+                <Text class="text-[11.5px] text-foreground">{t("common.history")}</Text>
               </Btn>
             </View>
 
@@ -210,7 +211,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                   onPress={() => void s.stageAllGit(true)}
                   testID="git-stage-all"
                 >
-                  <Text class="text-[11px] text-foreground">全部暂存</Text>
+                  <Text class="text-[11px] text-foreground">{t("action.stageAll")}</Text>
                 </Btn>
                 <Btn
                   variant="pill"
@@ -218,14 +219,14 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                   onPress={() => void s.stageAllGit(false)}
                   testID="git-unstage-all"
                 >
-                  <Text class="text-[11px] text-foreground">全部取消暂存</Text>
+                  <Text class="text-[11px] text-foreground">{t("git.unstageAll")}</Text>
                 </Btn>
               </View>
               <Scroll class="flex-1" style={{ minHeight: 0 }}>
                 <View class="flex-col gap-[2px] p-1.5">
                   <If when={!s.gitBusy() && files().length === 0}>
                     <Text class="text-[12px] text-muted-foreground p-3" style={{ lineHeight: 18 }}>
-                      {s.gitStatus() ? "工作区干净，没有待处理的更改。" : "正在读取 Git 状态…"}
+                      {s.gitStatus() ? t("git.workingTreeClean") : t("git.loadingStatus")}
                     </Text>
                   </If>
                   <Each of={files()} key={(f) => f.path}>
@@ -240,7 +241,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                           class="flex-1 flex-row items-center gap-1.5 px-2 py-[6px]"
                           style={{ minWidth: 0 }}
                           role="button"
-                          accessibilityLabel={`查看差异 ${file().path}`}
+                          accessibilityLabel={t("action.viewDiffFor", { path: file().path })}
                           onPress={() => void s.selectGitFile(file().path)}
                           testID={"git-file-" + file().path}
                         >
@@ -257,7 +258,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                             <IconBtn
                               variant="icon-sm"
                               name="plus"
-                              label={`暂存 ${file().path}`}
+                              label={t("git.stageFileAria", { path: file().path })}
                               size={12}
                               disabled={s.gitBusy()}
                               onPress={() => void s.stageGitPath(file().path, true)}
@@ -268,7 +269,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                             <IconBtn
                               variant="icon-sm"
                               name="x"
-                              label={`取消暂存 ${file().path}`}
+                              label={t("git.unstageFile", { path: file().path })}
                               size={12}
                               disabled={s.gitBusy()}
                               onPress={() => void s.stageGitPath(file().path, false)}
@@ -290,8 +291,8 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                   onChange={(e) => s.gitNewBranch.set(e.value)}
                   autoCorrect={false}
                   autoCapitalize="none"
-                  placeholder="新分支名，例如 feat/xxx"
-                  accessibilityLabel="新分支名"
+                  placeholder={t("git.newBranchPlaceholder")}
+                  accessibilityLabel={t("git.newBranchNameLabel")}
                   testID="git-branch-input"
                   style={{ height: 30, flex: 1 }}
                 />
@@ -301,16 +302,16 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                   onPress={() => void s.createGitBranch()}
                   testID="git-branch-create"
                 >
-                  <Text class="text-[11.5px] text-primary-foreground" style={{ fontWeight: 550 }}>新建</Text>
+                  <Text class="text-[11.5px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("action.new")}</Text>
                 </Btn>
               </View>
               <Scroll class="flex-1" style={{ minHeight: 0 }}>
                 <View class="flex-col gap-[2px] p-1.5">
                   <If when={s.gitBranchesBusy() && !s.gitBranches()}>
-                    <Text class="text-[12px] text-muted-foreground p-3">正在读取分支…</Text>
+                    <Text class="text-[12px] text-muted-foreground p-3">{t("git.loadingBranches")}</Text>
                   </If>
                   <If when={!s.gitBranchesBusy() && branches().length === 0}>
-                    <Text class="text-[12px] text-muted-foreground p-3">还没有分支。</Text>
+                    <Text class="text-[12px] text-muted-foreground p-3">{t("git.noBranches")}</Text>
                   </If>
                   <Each of={branches()} key={(b) => b.name}>
                     {(branch, index) => (
@@ -320,7 +321,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                           (s.gitSelectedBranch() === branch().name ? "bg-accent-weak" : "hover:bg-surface-2")
                         }
                         role="button"
-                        accessibilityLabel={`查看分支 ${branch().name}`}
+                        accessibilityLabel={t("git.viewBranch", { name: branch().name })}
                         onPress={() => s.gitSelectedBranch.set(branch().name)}
                         testID={"git-branch-" + branch().name}
                       >
@@ -330,11 +331,11 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                           </View>
                           <Text class="font-mono text-[11.5px] text-foreground flex-1 truncate">{branch().name}</Text>
                           <If when={branch().isCurrent}>
-                            <Chip label="当前" tone="accent" />
+                            <Chip label={t("common.current")} tone="accent" />
                           </If>
                         </View>
                         <Text class="text-[10.5px] text-faint truncate">
-                          {branch().shortSha} · {branch().subject || "（无提交）"}
+                          {branch().shortSha} · {branch().subject || t("git.noCommitsLabel")}
                         </Text>
                       </View></EntryView>
                     )}
@@ -347,10 +348,10 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
               <Scroll class="flex-1" style={{ minHeight: 0 }}>
                 <View class="flex-col gap-[2px] p-1.5">
                   <If when={s.gitLogBusy() && !s.gitLog()}>
-                    <Text class="text-[12px] text-muted-foreground p-3">正在读取提交历史…</Text>
+                    <Text class="text-[12px] text-muted-foreground p-3">{t("git.loadingHistory")}</Text>
                   </If>
                   <If when={!s.gitLogBusy() && commits().length === 0}>
-                    <Text class="text-[12px] text-muted-foreground p-3">暂无提交历史。</Text>
+                    <Text class="text-[12px] text-muted-foreground p-3">{t("git.noCommitsHistory")}</Text>
                   </If>
                   <Each of={commits()} key={(c) => c.sha}>
                     {(commit, index) => (
@@ -360,7 +361,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                           (s.gitSelectedCommit() === commit().sha ? "bg-accent-weak" : "hover:bg-surface-2")
                         }
                         role="button"
-                        accessibilityLabel={`查看提交 ${commit().shortSha}`}
+                        accessibilityLabel={t("git.viewCommit", { sha: commit().shortSha })}
                         onPress={() => void s.selectGitCommit(commit().sha)}
                         testID={"git-commit-item-" + commit().shortSha}
                       >
@@ -400,7 +401,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                     >
                       <Icon name="sparkles" size={11} />
                       <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>
-                        {s.gitAiBusy() === "review" ? "审查中…" : "AI 审查更改"}
+                        {s.gitAiBusy() === "review" ? t("status.reviewingTitle") : t("action.aiReviewChanges")}
                       </Text>
                     </Btn>
                     <Btn
@@ -409,7 +410,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                       onPress={() => s.setGitReviewScope("all")}
                       testID="git-ai-review-scope-all"
                     >
-                      <Text class="text-[11px] text-foreground">全部更改</Text>
+                      <Text class="text-[11px] text-foreground">{t("common.allChanges")}</Text>
                     </Btn>
                     <Btn
                       variant="pill"
@@ -417,17 +418,17 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                       onPress={() => s.setGitReviewScope("staged")}
                       testID="git-ai-review-scope-staged"
                     >
-                      <Text class="text-[11px] text-foreground">仅已暂存</Text>
+                      <Text class="text-[11px] text-foreground">{t("git.stagedOnly")}</Text>
                     </Btn>
                     <View class="flex-1" />
                     <If when={!!s.gitAiReview()}>
                       <Btn variant="pill" onPress={() => s.clearGitAiReview()} testID="git-ai-review-close">
-                        <Text class="text-[11px] text-foreground">清除结果</Text>
+                        <Text class="text-[11px] text-foreground">{t("action.clearResults")}</Text>
                       </Btn>
                     </If>
                   </View>
                   <If when={s.gitAiBusy() === "review"}>
-                    <Text class="text-[12px] text-muted-foreground">AI 正在审查更改…</Text>
+                    <Text class="text-[12px] text-muted-foreground">{t("git.aiReviewingChanges")}</Text>
                   </If>
                   <If when={!!s.gitAiReview()}>
                     <EntryView preset={CARD_IN}
@@ -436,20 +437,20 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                     >
                       <View class="flex-row items-center gap-1.5">
                         <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 650 }}>
-                          AI 审查结果
+                          {t("verify.aiReviewResults")}
                         </Text>
                         <Text class="text-[11px] text-faint">
-                          {s.gitAiReviewScope() === "staged" ? "仅已暂存" : "全部更改"}
+                          {s.gitAiReviewScope() === "staged" ? t("git.stagedOnly") : t("common.allChanges")}
                         </Text>
                         <If when={s.gitAiReview()!.truncated}>
-                          <Text class="text-[11px] text-warning">差异过长，已截断</Text>
+                          <Text class="text-[11px] text-warning">{t("git.diffTruncated")}</Text>
                         </If>
                       </View>
                       <Text class="text-[12px] text-foreground" style={{ lineHeight: 18 }}>
                         {s.gitAiReview()!.summary}
                       </Text>
                       <If when={s.gitAiReview()!.issues.length === 0}>
-                        <Text class="text-[11.5px] text-muted-foreground">未发现明显问题。</Text>
+                        <Text class="text-[11.5px] text-muted-foreground">{t("verify.noObviousIssues")}</Text>
                       </If>
                       <Each of={s.gitAiReview()!.issues} key="index">
                         {(issue) => (
@@ -480,7 +481,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                     <View class="text-faint">
                       <Icon name="file" size={28} />
                     </View>
-                    <Text class="text-[12.5px] text-muted-foreground">选择左侧文件查看差异</Text>
+                    <Text class="text-[12.5px] text-muted-foreground">{t("git.selectFileForDiffHint")}</Text>
                   </View>
                 </If>
                 <If when={!!s.gitSelectedPath()}>
@@ -489,13 +490,13 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                       {s.gitSelectedPath()}
                     </Text>
                     <If when={!!selectedFile() && selectedFile()!.untracked}>
-                      <Chip label="未跟踪" tone="success" />
+                      <Chip label={t("git.untracked")} tone="success" />
                     </If>
                     <If when={!!selectedFile() && selectedFile()!.staged}>
-                      <Chip label="已暂存" tone="accent" />
+                      <Chip label={t("status.staged")} tone="accent" />
                     </If>
                     <If when={!!selectedFile() && selectedFile()!.unstaged && !selectedFile()!.untracked}>
-                      <Chip label="未暂存" tone="warning" />
+                      <Chip label={t("git.unstaged")} tone="warning" />
                     </If>
                     <If when={!!selectedFile() && selectedFile()!.unstaged}>
                       <Btn
@@ -504,7 +505,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                         onPress={() => void s.stageGitPath(selectedFile()!.path, true)}
                         testID="git-stage-selected"
                       >
-                        <Text class="text-[11px] text-foreground">暂存</Text>
+                        <Text class="text-[11px] text-foreground">{t("action.stage")}</Text>
                       </Btn>
                     </If>
                     <If when={!!selectedFile() && selectedFile()!.staged}>
@@ -514,7 +515,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                         onPress={() => void s.stageGitPath(selectedFile()!.path, false)}
                         testID="git-unstage-selected"
                       >
-                        <Text class="text-[11px] text-foreground">取消暂存</Text>
+                        <Text class="text-[11px] text-foreground">{t("git.unstage")}</Text>
                       </Btn>
                     </If>
                     <If when={!!selectedFile() && selectedFile()!.unstaged}>
@@ -525,7 +526,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                         testID="git-discard-btn"
                       >
                         <Icon name="undo-2" size={11} />
-                        <Text class="text-[11px] text-foreground">还原</Text>
+                        <Text class="text-[11px] text-foreground">{t("action.restore")}</Text>
                       </Btn>
                     </If>
                   </View>
@@ -538,17 +539,17 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                     >
                       <Icon name="sparkles" size={11} />
                       <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>
-                        {s.gitAiBusy() === "explain" ? "解释中…" : "AI 解释这个文件"}
+                        {s.gitAiBusy() === "explain" ? t("status.explaining") : t("action.aiExplainFile")}
                       </Text>
                     </Btn>
                     <If when={!!s.gitAiExplanation() && s.gitAiExplainKind() === "file"}>
                       <Btn variant="pill" onPress={() => s.clearGitAiExplanation()} testID="git-ai-explain-close">
-                        <Text class="text-[11px] text-foreground">收起解释</Text>
+                        <Text class="text-[11px] text-foreground">{t("action.hideExplanation")}</Text>
                       </Btn>
                     </If>
                   </View>
                   <If when={s.gitAiBusy() === "explain" && s.gitAiExplainKind() === "file"}>
-                    <Text class="text-[12px] text-muted-foreground">AI 正在解释这个差异…</Text>
+                    <Text class="text-[12px] text-muted-foreground">{t("git.aiExplainingDiff")}</Text>
                   </If>
                   <If when={!!s.gitAiExplanation() && s.gitAiExplainKind() === "file"}>
                     <EntryView preset={CARD_IN}
@@ -556,7 +557,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                       testID="git-ai-explain-result"
                     >
                       <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 650 }}>
-                        AI 解释
+                        {t("common.aiExplanation")}
                       </Text>
                       <Each of={s.gitAiExplanation()!.split("\n")} key="index">
                         {(line) => (
@@ -571,8 +572,8 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                     <EntryView preset={CARD_IN} class="flex-col gap-2 rounded-[10px] border border-danger bg-danger-weak px-3 py-2.5">
                       <Text class="text-[12px] text-foreground" style={{ lineHeight: 18 }}>
                         {selectedFile()!.untracked
-                          ? "确定删除这个未跟踪文件？文件会从磁盘移除。"
-                          : "确定还原该文件的未暂存修改？修改会丢失。"}
+                          ? t("git.deleteUntrackedConfirm")
+                          : t("git.discardUnstagedConfirm")}
                       </Text>
                       <View class="flex-row items-center gap-1.5">
                         <Btn
@@ -582,7 +583,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                           testID="git-discard-confirm"
                         >
                           <Text class="text-[11.5px] text-primary-foreground" style={{ fontWeight: 550 }}>
-                            {s.gitDiscardBusy() ? "还原中…" : "确认还原"}
+                            {s.gitDiscardBusy() ? t("status.restoring") : t("action.confirmRestore")}
                           </Text>
                         </Btn>
                         <Btn
@@ -591,26 +592,26 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                           onPress={() => s.cancelDiscardGit()}
                           testID="git-discard-cancel"
                         >
-                          <Text class="text-[11.5px] text-foreground">取消</Text>
+                          <Text class="text-[11.5px] text-foreground">{t("action.cancel")}</Text>
                         </Btn>
                       </View>
                     </EntryView>
                   </If>
                   <If when={s.gitDiffBusy()}>
-                    <Text class="text-[12px] text-muted-foreground">正在读取差异…</Text>
+                    <Text class="text-[12px] text-muted-foreground">{t("status.loadingDiff")}</Text>
                   </If>
                   <If when={!s.gitDiffBusy() && s.gitDiff() === null}>
-                    <Text class="text-[12px] text-muted-foreground">没有可显示的差异。</Text>
+                    <Text class="text-[12px] text-muted-foreground">{t("git.noDiffToDisplay")}</Text>
                   </If>
                   <If when={!s.gitDiffBusy() && s.gitDiff() !== null}>
                     <If when={s.gitDiff()!.truncated}>
-                      <Text class="text-[11px] text-warning">差异过长，已截断显示。</Text>
+                      <Text class="text-[11px] text-warning">{t("git.diffTruncatedHint")}</Text>
                     </If>
                     <If when={s.gitDiff()!.staged !== ""}>
                       <View class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3 py-2.5">
                         <View class="flex-row items-center gap-1.5">
                           <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 650 }}>
-                            已暂存
+                            {t("status.staged")}
                           </Text>
                           <Text class="font-mono text-[11px] text-success">+{stagedStats().additions}</Text>
                           <Text class="font-mono text-[11px] text-danger">-{stagedStats().deletions}</Text>
@@ -624,7 +625,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                       <View class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3 py-2.5">
                         <View class="flex-row items-center gap-1.5">
                           <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 650 }}>
-                            {s.gitDiff()!.untracked ? "未跟踪文件" : "未暂存更改"}
+                            {s.gitDiff()!.untracked ? t("git.untrackedFile") : t("git.unstagedChanges")}
                           </Text>
                           <Text class="font-mono text-[11px] text-success">+{unstagedStats().additions}</Text>
                           <Text class="font-mono text-[11px] text-danger">-{unstagedStats().deletions}</Text>
@@ -635,7 +636,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                       </View>
                     </If>
                     <If when={s.gitDiff()!.staged === "" && s.gitDiff()!.unstaged === ""}>
-                      <Text class="text-[12px] text-muted-foreground">没有可显示的差异。</Text>
+                      <Text class="text-[12px] text-muted-foreground">{t("git.noDiffToDisplay")}</Text>
                     </If>
                   </If>
                 </If>
@@ -647,7 +648,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                     <View class="text-faint">
                       <Icon name="git-branch" size={28} />
                     </View>
-                    <Text class="text-[12.5px] text-muted-foreground">选择左侧分支查看详情，或输入名称新建分支</Text>
+                    <Text class="text-[12.5px] text-muted-foreground">{t("git.branchSelectHint")}</Text>
                   </View>
                 </If>
                 <If when={!!selectedBranch()}>
@@ -660,7 +661,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                         {selectedBranch()!.name}
                       </Text>
                       <If when={selectedBranch()!.isCurrent}>
-                        <Chip label="当前分支" tone="accent" />
+                        <Chip label={t("git.currentBranch")} tone="accent" />
                       </If>
                       <Btn
                         variant="primary"
@@ -669,22 +670,22 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                         testID="git-branch-switch"
                       >
                         <Text class="text-[11.5px] text-primary-foreground" style={{ fontWeight: 550 }}>
-                          {s.gitBranchBusy() ? "切换中…" : "切换到此分支"}
+                          {s.gitBranchBusy() ? t("status.switching") : t("action.switchBranch")}
                         </Text>
                       </Btn>
                     </View>
                     <Text class="text-[11.5px] text-muted-foreground">
-                      {selectedBranch()!.upstream ? "跟踪 " + selectedBranch()!.upstream : "未设置上游分支"}
+                      {selectedBranch()!.upstream ? t("common.tracking", { u: selectedBranch()!.upstream }) : t("git.noUpstream")}
                     </Text>
                     <View class="flex-col gap-1 rounded-[8px] border border-border bg-background px-2.5 py-2">
-                      <Text class="text-[11px] text-faint">最新提交</Text>
-                      <Text class="text-[12px] text-foreground">{selectedBranch()!.subject || "（无提交）"}</Text>
+                      <Text class="text-[11px] text-faint">{t("git.latestCommit")}</Text>
+                      <Text class="text-[12px] text-foreground">{selectedBranch()!.subject || t("git.noCommitsLabel")}</Text>
                       <Text class="font-mono text-[10.5px] text-faint">
                         {selectedBranch()!.shortSha} · {commitTime(selectedBranch()!.time)}
                       </Text>
                     </View>
                     <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 17 }}>
-                      切换分支使用 git switch：工作区有未提交改动时会尽量保留，发生冲突则拒绝切换并提示原因。
+                      {t("git.switchBranchDesc")}
                     </Text>
                   </View>
                 </If>
@@ -696,14 +697,14 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                     <View class="text-faint">
                       <Icon name="git-commit-horizontal" size={28} />
                     </View>
-                    <Text class="text-[12.5px] text-muted-foreground">选择左侧提交查看详情</Text>
+                    <Text class="text-[12.5px] text-muted-foreground">{t("git.selectCommitHint")}</Text>
                   </View>
                 </If>
                 <If when={!!s.gitSelectedCommit() && s.gitCommitDetailBusy()}>
-                  <Text class="text-[12px] text-muted-foreground">正在读取提交详情…</Text>
+                  <Text class="text-[12px] text-muted-foreground">{t("git.loadingCommitDetails")}</Text>
                 </If>
                 <If when={!!s.gitSelectedCommit() && !s.gitCommitDetailBusy() && s.gitCommitDetail() === null}>
-                  <Text class="text-[12px] text-muted-foreground">无法读取该提交详情。</Text>
+                  <Text class="text-[12px] text-muted-foreground">{t("git.commitDetailsUnavailable")}</Text>
                 </If>
                 <If when={!!s.gitCommitDetail()}>
                   <EntryView preset={DETAIL_IN} class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3 py-3">
@@ -731,7 +732,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                     >
                       <Icon name="sparkles" size={11} />
                       <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>
-                        {s.gitAiBusy() === "explain" ? "解释中…" : "AI 解释这次提交"}
+                        {s.gitAiBusy() === "explain" ? t("status.explaining") : t("action.aiExplainCommit")}
                       </Text>
                     </Btn>
                     <If when={!!s.gitAiExplanation() && s.gitAiExplainKind() === "commit"}>
@@ -740,12 +741,12 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                         onPress={() => s.clearGitAiExplanation()}
                         testID="git-ai-explain-commit-close"
                       >
-                        <Text class="text-[11px] text-foreground">收起解释</Text>
+                        <Text class="text-[11px] text-foreground">{t("action.hideExplanation")}</Text>
                       </Btn>
                     </If>
                   </View>
                   <If when={s.gitAiBusy() === "explain" && s.gitAiExplainKind() === "commit"}>
-                    <Text class="text-[12px] text-muted-foreground">AI 正在解释这次提交…</Text>
+                    <Text class="text-[12px] text-muted-foreground">{t("git.aiExplainingCommit")}</Text>
                   </If>
                   <If when={!!s.gitAiExplanation() && s.gitAiExplainKind() === "commit"}>
                     <EntryView preset={CARD_IN}
@@ -753,7 +754,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                       testID="git-ai-explain-commit-result"
                     >
                       <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 650 }}>
-                        AI 解释
+                        {t("common.aiExplanation")}
                       </Text>
                       <Each of={s.gitAiExplanation()!.split("\n")} key="index">
                         {(line) => (
@@ -767,7 +768,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                   <If when={s.gitCommitDetail()!.files.length > 0}>
                     <View class="flex-col gap-1 rounded-[10px] border border-border bg-surface px-3 py-2.5">
                       <Text class="text-[11px] text-faint uppercase tracking-[0.05em]" style={{ fontWeight: 650 }}>
-                        变更文件 ({s.gitCommitDetail()!.files.length})
+                        {t("git.changedFilesLabel", { n: s.gitCommitDetail()!.files.length })}
                       </Text>
                       <Each of={s.gitCommitDetail()!.files} key="index">
                         {(file, index) => (
@@ -787,7 +788,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                   <If when={s.gitCommitDetail()!.diff !== ""}>
                     <View class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3 py-2.5">
                       <If when={s.gitCommitDetail()!.truncated}>
-                        <Text class="text-[11px] text-warning">差异过长，已截断显示。</Text>
+                        <Text class="text-[11px] text-warning">{t("git.diffTruncatedHint")}</Text>
                       </If>
                       <View class="flex-col">
                         <DiffLines text={() => s.gitCommitDetail()?.diff || ""} />

@@ -6,6 +6,7 @@ import type { StoreCore } from "../../state/core";
 import type { EvolutionState } from "../../state/evolution";
 import { EVOLUTION_LEVELS, type EvolutionLevelId } from "../../lib/evolutionLevels";
 import { Btn, Chip } from "../../ui/primitives";
+import { t } from "../../i18n";
 
 const PENDING = ["proposed", "candidate", "experimenting", "eligible", "awaiting_approval"];
 
@@ -37,12 +38,12 @@ export function LevelOverview(props: { state: EvolutionState & Pick<StoreCore, "
     <View class="flex-col gap-2 rounded-[10px] border border-border bg-surface px-3 py-2.5" testID="evolution-level-overview">
       <View class="flex-row items-center gap-2">
         <Text class="text-[12px] text-foreground" style={{ fontWeight: 650 }}>
-          五个进化层级（L1–L5）
+          {t("evolution.levelsTitle")}
         </Text>
-        <Text class="text-[11px] text-faint flex-1 truncate">点层级卡筛选下方提案；每层都标明真实生效位置与验证方式</Text>
+        <Text class="text-[11px] text-faint flex-1 truncate">{t("evolution.levelFilterHint")}</Text>
         <If when={selectedLevel() !== "all"}>
           <Btn variant="pill" style={{ height: 24 }} onPress={() => s.setEvolutionLevelFilter("all")} testID="level-filter-clear">
-            <Text class="text-[11px]">清除层级筛选</Text>
+            <Text class="text-[11px]">{t("action.clearLevelFilter")}</Text>
           </Btn>
         </If>
       </View>
@@ -61,10 +62,10 @@ export function LevelOverview(props: { state: EvolutionState & Pick<StoreCore, "
             <View class="flex-row items-center gap-1">
               <Chip label={lvl.id} tone={lvl.id === "L5" ? "warning" : "accent"} />
               <View class="flex-1" />
-              <Text class="text-[10.5px] text-faint">{pendingCountFor(lvl.id)} 待审</Text>
+              <Text class="text-[10.5px] text-faint">{t("evolution.pendingReviewCount", { n: pendingCountFor(lvl.id) })}</Text>
             </View>
             <Text class="text-[11.5px] text-foreground truncate" style={{ fontWeight: 650 }}>
-              {lvl.shortTitle}
+              {t(lvl.shortTitle)}
             </Text>
           </View>
         ))}
@@ -73,16 +74,16 @@ export function LevelOverview(props: { state: EvolutionState & Pick<StoreCore, "
       <If when={activeMeta() !== null}>
         <SwitchView identity={selectedLevel()} preset={DETAIL_IN} class="flex-col gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 py-2" testID="level-detail-box">
           <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>
-            {activeMeta()!.id} · {activeMeta()!.title}
+            {activeMeta()!.id} · {t(activeMeta()!.title)}
           </Text>
           <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16.5 }}>
-            改什么：{activeMeta()!.whatChanges}
+            {t("mission.whatChangesLabel")}{t(activeMeta()!.whatChanges)}
           </Text>
           <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16.5 }}>
-            生效位置：{activeMeta()!.whereItTakesEffect}
+            {t("common.effectiveScopeLabel")}{t(activeMeta()!.whereItTakesEffect)}
           </Text>
           <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16.5 }}>
-            怎么验证：{activeMeta()!.howToVerify}
+            {t("verify.howToVerifyLabel")}{t(activeMeta()!.howToVerify)}
           </Text>
 
           <If when={selectedLevel() === "L2"}>
@@ -98,7 +99,7 @@ export function LevelOverview(props: { state: EvolutionState & Pick<StoreCore, "
                 }
                 testID="level-quick-workflow"
               >
-                <Text class="text-[11.5px]">示例：创建 Workflow SOP 提案（quick + L3）</Text>
+                <Text class="text-[11.5px]">{t("skills.exampleProposal")}</Text>
               </Btn>
             </View>
           </If>
@@ -108,7 +109,7 @@ export function LevelOverview(props: { state: EvolutionState & Pick<StoreCore, "
               <Input
                 class="h-[28px] flex-1 min-w-[200px]"
                 value={providerModelDraft()}
-                placeholder="已配置模型 provider::model（留空取当前默认模型）"
+                placeholder={t("settings.configuredModelHint")}
                 testID="level-provider-model-input"
                 onChange={(e) => providerModelDraft.set(e.value)}
               />
@@ -124,7 +125,7 @@ export function LevelOverview(props: { state: EvolutionState & Pick<StoreCore, "
                 }}
                 testID="level-quick-provider"
               >
-                <Text class="text-[11.5px]">创建模型路由偏好提案</Text>
+                <Text class="text-[11.5px]">{t("evolution.createRoutingProposal")}</Text>
               </Btn>
             </View>
           </If>
@@ -142,7 +143,7 @@ export function LevelOverview(props: { state: EvolutionState & Pick<StoreCore, "
                 }
                 testID="level-quick-tool"
               >
-                <Text class="text-[11.5px]">示例：Tool 参数提案（8k 字符 / 45s）</Text>
+                <Text class="text-[11.5px]">{t("evolution.proposalExampleLabel")}</Text>
               </Btn>
               <Btn
                 variant="pill"
@@ -156,7 +157,7 @@ export function LevelOverview(props: { state: EvolutionState & Pick<StoreCore, "
                 }
                 testID="level-quick-concurrency"
               >
-                <Text class="text-[11.5px]">示例：并发上限提案（2）</Text>
+                <Text class="text-[11.5px]">{t("evolution.exampleProposal")}</Text>
               </Btn>
             </View>
           </If>

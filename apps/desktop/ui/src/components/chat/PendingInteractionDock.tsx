@@ -6,6 +6,7 @@ import { Btn } from "../../ui/primitives";
 import { Text } from "nsh";
 import { Icon } from "ui-native";
 import { EntryView } from "../../ui/MotionView";
+import { t } from "../../i18n";
 
 /**
  * Pending chat interactions (approval / ask_user question / plan approval) docked
@@ -25,7 +26,7 @@ export function PendingInteractionDock(props: { s: AppState }) {
       <If when={collapsed()}>
         <View class="flex-row justify-center py-2" style={{ flexShrink: 0 }}>
           <Btn variant="primary" onPress={() => collapsed.set(false)} testID="chat-approval-reopen">
-            <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>有待确认操作 · 点击展开查看详情</Text>
+            <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>{t("mission.pendingConfirmationsHint")}</Text>
           </Btn>
         </View>
       </If>

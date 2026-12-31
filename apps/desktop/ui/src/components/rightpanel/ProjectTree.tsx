@@ -17,6 +17,7 @@ import { mergeChanges, uiToolsFromCalls } from "../../lib/turns";
 import { fetchFileIconPack } from "../../state/fileIcons";
 import type { AppState } from "../../store";
 import type { FileRow } from "./presenter";
+import { t } from "../../i18n";
 
 const ROW_HEIGHT = 26;
 const INDENT = 26;
@@ -120,7 +121,7 @@ function TreeRow(props: {
       }
       style={{ height: ROW_HEIGHT, paddingRight: 6, minWidth: 0, position: "relative" }}
       role="button"
-      accessibilityLabel={(dir() ? "文件夹 " : "文件 ") + props.node().path}
+      accessibilityLabel={(dir() ? t("common.folder") : t("git.filePrefix")) + props.node().path}
       onPress={() => (dir() ? props.onToggle() : props.onOpen())}
     >
       {/* Connector lines only (no chevrons): continuation spines, curved branch elbows, parent stubs. */}
@@ -222,7 +223,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
   const tree = computed(() => {
     const files = s.projectTree();
     if (files === null) return null;
-    return buildFileTree(files, s.project()?.name || "项目");
+    return buildFileTree(files, s.project()?.name || t("common.project"));
   });
   /** Effective expanded map: the user's toggles once any exist, else the default (top two levels). */
   const expandedMap = computed<Record<string, boolean>>(() => {
@@ -261,7 +262,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
     return isNewFileDiff(hit.diff) || hit.tool === "write_file" ? "A" : "M";
   };
 
-  const projectName = () => s.project()?.name || "项目";
+  const projectName = () => s.project()?.name || t("common.project");
   const fileCount = () => s.projectTree()?.length ?? 0;
 
   return (
@@ -281,13 +282,13 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
             {projectName()}
           </Text>
           <Text class="text-[11px] text-muted-foreground">
-            {fileCount()} 个文件
+            {t("common.fileCountLabel", { count: fileCount() })}
           </Text>
         </View>
         <Button
           variant="ghost"
           size="icon-xs"
-          accessibilityLabel="刷新项目目录"
+          accessibilityLabel={t("action.refreshProjectFiles")}
           testID="project-tree-refresh"
           onPress={() => void s.loadProjectTree(true)}
           class="rounded-[6px] text-muted-foreground hover:text-foreground"
@@ -305,7 +306,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
           <InputGroupInput
             value={filter()}
             onChange={(e) => filter.set(e.value)}
-            placeholder="筛选文件…"
+            placeholder={t("common.filterFilesPlaceholder")}
             testID="project-tree-filter"
             class="text-[12px] text-foreground placeholder:text-faint"
           />
@@ -338,11 +339,11 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
             <Button
               variant="outline"
               size="sm"
-              accessibilityLabel="重试"
+              accessibilityLabel={t("action.retry")}
               onPress={() => void s.loadProjectTree(true)}
               class="rounded-[7px]"
             >
-              <Text class="text-[12px] text-foreground">重试</Text>
+              <Text class="text-[12px] text-foreground">{t("action.retry")}</Text>
             </Button>
           </View>
         </If>
@@ -352,7 +353,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
             <View class="text-faint">
               <Icon name="folder" size={20} />
             </View>
-            <Text class="text-[12px] text-muted-foreground">项目中没有可显示的文本文件。</Text>
+            <Text class="text-[12px] text-muted-foreground">{t("project.noTextFiles")}</Text>
           </View>
         </If>
 
@@ -362,7 +363,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
               <View class="text-faint">
                 <Icon name="search" size={18} />
               </View>
-              <Text class="text-[12px] text-muted-foreground">没有匹配「{filter().trim()}」的文件</Text>
+              <Text class="text-[12px] text-muted-foreground">{t("common.noMatchingFiles", { query: filter().trim() })}</Text>
             </View>
           </If>
           <Each of={filteredFiles()} key={(p) => "hit:" + p}>
@@ -371,7 +372,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
                 class="flex-row items-center rounded-[6px] transition duration-150 hover:bg-surface-2"
                 style={{ height: ROW_HEIGHT, paddingRight: 6, minWidth: 0 }}
                 role="button"
-                accessibilityLabel={"文件 " + p()}
+                accessibilityLabel={t("git.filePrefix") + p()}
                 onPress={() => void s.openFileReview(p())}
               >
                 <View class="mr-1" style={{ flexShrink: 0 }}>
@@ -422,7 +423,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
         </If>
 
         <If when={s.projectTreeTruncated()}>
-          <Text class="text-[11px] text-faint px-2 pt-2">文件较多，仅显示前 5000 个。</Text>
+          <Text class="text-[11px] text-faint px-2 pt-2">{t("common.fileLimitNote")}</Text>
         </If>
       </View>
     </View>

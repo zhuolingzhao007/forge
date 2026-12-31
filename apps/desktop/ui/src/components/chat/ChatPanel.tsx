@@ -13,12 +13,13 @@ import { PendingInteractionDock } from "./PendingInteractionDock";
 import { QueuedFollowUp } from "./QueuedFollowUp";
 import { Disclosure } from "../../ui/Disclosure";
 import { createEntryTracker } from "../../ui/motionEntry";
+import { t, msgKey } from "../../i18n";
 
 const SUGGESTION_CARDS = [
-  { label: "修复一个 Bug", prompt: "修复一个 Bug：", icon: "circle-alert", hint: "定位根因并验证修复", testID: "suggest-fix" },
-  { label: "增加一个功能", prompt: "增加一个功能：", icon: "sparkles", hint: "从方案到代码完整实现", testID: "suggest-feature" },
-  { label: "重构某个模块", prompt: "重构某个模块：", icon: "git-branch", hint: "按职责拆分并跑全量测试", testID: "suggest-refactor" },
-  { label: "解释这段代码", prompt: "解释这段代码：", icon: "code", hint: "梳理结构、数据流与调用链", testID: "suggest-explain" },
+  { label: msgKey("onboarding.fixBugOption"), prompt: "修复一个 Bug：", icon: "circle-alert", hint: msgKey("mission.findRootCauseStep"), testID: "suggest-fix" },
+  { label: msgKey("onboarding.addFeatureOption"), prompt: "增加一个功能：", icon: "sparkles", hint: msgKey("mission.fullImplDesc"), testID: "suggest-feature" },
+  { label: msgKey("common.refactorModule"), prompt: "重构某个模块：", icon: "git-branch", hint: msgKey("mission.splitAndTestAction"), testID: "suggest-refactor" },
+  { label: msgKey("action.explainCode"), prompt: "解释这段代码：", icon: "code", hint: msgKey("graph.structureWalkthroughDesc"), testID: "suggest-explain" },
 ];
 const SUGGESTION_ROWS = [SUGGESTION_CARDS.slice(0, 2), SUGGESTION_CARDS.slice(2, 4)];
 
@@ -119,7 +120,7 @@ export function ChatPanel(props: { state: AppState }) {
     const { ids: skillIds, rest } = parseLeadingSkills(command);
     if (skillIds.length > 0) {
       if (!rest) {
-        s.setNotice("请在技能后输入任务描述，例如 /" + skillIds[0] + " 帮我审查这次改动");
+        s.setNotice(t("chat.skillTaskHint", { skill: skillIds[0] }));
         return;
       }
       s.draft.set("");
@@ -128,7 +129,7 @@ export function ChatPanel(props: { state: AppState }) {
       return;
     }
     if (command.startsWith("/") && !command.includes(" ")) {
-      s.setNotice(`未知命令或技能：${command}（输入 / 查看可用命令与技能）`);
+      s.setNotice(t("error.unknownCommand", { command }));
       return;
     }
     autoScroll.set(true);
@@ -139,7 +140,7 @@ export function ChatPanel(props: { state: AppState }) {
     const { ids, rest } = parseLeadingSkills(s.draft());
     if (ids.length > 0) {
       if (!rest) {
-        s.setNotice("请在技能后输入任务描述后再排队");
+        s.setNotice(t("skills.taskDescriptionRequired"));
         return;
       }
       s.draft.set(rest);
@@ -157,8 +158,8 @@ export function ChatPanel(props: { state: AppState }) {
   const title = () => {
     const list = s.turns();
     if (list.length > 0) return list[0].prompt;
-    if (s.runMeta() && s.runMeta()!.request) return s.runMeta()!.request || "新任务";
-    return "新任务";
+    if (s.runMeta() && s.runMeta()!.request) return s.runMeta()!.request || t("action.newTask");
+    return t("action.newTask");
   };
 
   const headerStatus = () => {
@@ -167,15 +168,15 @@ export function ChatPanel(props: { state: AppState }) {
     if (s.selectedRun()) return s.runMeta()?.status || "completed";
     return "idle";
   };
-  const headerStatusLabel = () => (headerStatus() === "idle" ? "就绪" : statusLabel(headerStatus()));
+  const headerStatusLabel = () => (headerStatus() === "idle" ? t("status.ready") : statusLabel(headerStatus()));
   const strategy = () => strategyLabel(s.runMeta()?.strategy || "focused");
   const contextUsage = () => (s.live() && s.live()!.contextUsage ? s.live()!.contextUsage : s.contextUsage());
   const contextLabel = () => {
     const cu = contextUsage();
     if (!cu || !cu.contextWindow) return "";
-    if (cu.tokens === null || cu.tokens === undefined) return "上下文 已压缩";
+    if (cu.tokens === null || cu.tokens === undefined) return t("chat.contextCompactedLabel");
     const pct = cu.percent !== null && cu.percent !== undefined ? cu.percent : (cu.tokens / cu.contextWindow) * 100;
-    return `上下文 ${Math.round(pct)}%`;
+    return t("chat.contextUsagePct", { pct: Math.round(pct) });
   };
   const contextTone = () => {
     const cu = contextUsage();
@@ -204,7 +205,7 @@ export function ChatPanel(props: { state: AppState }) {
             variant="pill"
             disabled={s.busy()}
             onPress={() => void s.compactContext()}
-            accessibilityLabel="上下文用量，点击压缩上下文"
+            accessibilityLabel={t("chat.contextUsageCompactHint")}
             testID="context-compact"
             style={{ height: 26 }}
           >
@@ -216,7 +217,7 @@ export function ChatPanel(props: { state: AppState }) {
         <If when={!!(s.threadId() || s.selectedRun())}>
           <IconBtn
             name="file"
-            label="导出任务"
+            label={t("action.exportTask")}
             size={15}
             onPress={() => void s.openExport((s.threadId() || s.selectedRun()) as string)}
             testID="export-task"
@@ -224,7 +225,7 @@ export function ChatPanel(props: { state: AppState }) {
         </If>
         <IconBtn
           name="panel-left"
-          label="收起/展开任务面板"
+          label={t("action.toggleTaskPanel")}
           size={15}
           onPress={() => s.toggleRightPanel("chat")}
           testID="toggle-inspector"
@@ -239,11 +240,11 @@ export function ChatPanel(props: { state: AppState }) {
             <Icon name="circle-alert" size={13} />
           </View>
           <Text class="text-[12px] text-warning flex-1">
-            上次运行被中断（{statusLabel(interrupted()!.status)}），可继续完成任务。
+            {t("mission.runInterruptedHint", { status: statusLabel(interrupted()!.status) })}
           </Text>
           <Btn variant="pill" onPress={() => void s.resumeInterrupted()} testID="resume-interrupted">
             <Icon name="play" size={11} />
-            <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>继续任务</Text>
+            <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>{t("action.resumeTask")}</Text>
           </Btn>
         </View>
       </If>
@@ -268,14 +269,14 @@ export function ChatPanel(props: { state: AppState }) {
                 </View>
               </If>
               <Text class="text-[21px] text-foreground" style={{ fontWeight: 680, letterSpacing: -0.45 }}>
-                今天想让 Forge 做什么？
+                {t("chat.welcomePrompt")}
               </Text>
               <If when={!!s.project()} else={
                 <Text class="text-[12.5px] text-muted-foreground text-center mt-1.5" style={{ lineHeight: 20 }}>
-                  选择项目并描述任务。Forge 会阅读代码、修改文件、运行验证，并把每一步都展示给你。
+                  {t("onboarding.pickProjectDesc")}
                 </Text>
               }>
-                <ProjectCard state={s} describe={() => suggest(s.draft() || "请帮我创建一个项目，需求是：")} />
+                <ProjectCard state={s} describe={() => suggest(s.draft() || t("project.createPrompt"))} />
               </If>
 
               <View class="flex-col gap-2.5 pt-5" style={{ width: "100%" }}>
@@ -291,7 +292,7 @@ export function ChatPanel(props: { state: AppState }) {
                             <View
                               onPress={() => suggest(item().prompt)}
                               role="button"
-                              accessibilityLabel={item().label}
+                              accessibilityLabel={t(item().label)}
                               testID={item().testID}
                               class="flex-row items-center gap-2.5 px-3 py-2.5 hover:bg-surface-2 transition duration-150"
                             >
@@ -302,8 +303,8 @@ export function ChatPanel(props: { state: AppState }) {
                                 <Icon name={item().icon} size={14} />
                               </View>
                               <View class="flex-col flex-1" style={{ minWidth: 0 }}>
-                                <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 600 }}>{item().label}</Text>
-                                <Text class="text-[11px] text-muted-foreground truncate">{item().hint}</Text>
+                                <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 600 }}>{t(item().label)}</Text>
+                                <Text class="text-[11px] text-muted-foreground truncate">{t(item().hint)}</Text>
                               </View>
                             </View>
                           </Card>
@@ -316,7 +317,7 @@ export function ChatPanel(props: { state: AppState }) {
 
               <Btn variant="pill" class="mt-5" onPress={() => s.openOnboarding()} testID="onboarding-open-empty">
                 <Icon name="sparkles" size={12} />
-                <Text class="text-[11.5px] text-muted-foreground ml-1">查看新手引导</Text>
+                <Text class="text-[11.5px] text-muted-foreground ml-1">{t("action.viewOnboarding")}</Text>
               </Btn>
             </View>
           </If>
@@ -341,8 +342,8 @@ export function ChatPanel(props: { state: AppState }) {
           draft={s.draft}
           inputRef={inputRef}
           placeholder={s.busy()
-            ? "输入追问，Enter 排队，当前回复结束后自动发送…（输入 @ 引用文件或符号）"
-            : "描述你要完成的任务… 输入 @ 引用文件或符号，例如：修复登录后状态丢失的问题"}
+            ? t("chat.followUpPlaceholder")
+            : t("composer.taskPlaceholder")}
           busy={s.busy}
           canStop={true}
           onSend={() => doSend()}

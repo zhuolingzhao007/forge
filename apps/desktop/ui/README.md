@@ -37,6 +37,16 @@ FORGE_UPDATE_BINDINGS=1 cargo test -p forge-protocol desktop_bindings
 
 The regular Rust test compares the checked-in declarations against the Rust types. `nsh check` checks route usage and the invalid calls in [apiContracts.ts](tests/support/apiContracts.ts).
 
+## Internationalization
+
+UI copy uses semantic dotted message keys via `t(key, params)` from `src/i18n/`. `t` accepts only `MessageKey` (`keyof typeof zh`), so `nsh check` rejects unknown keys and provides autocomplete. Do not write raw Chinese strings into JSX text, label/title/placeholder props or notices; call `t` inside JSX expressions, props, getters, helper functions or event handlers — never at module top level.
+
+- **Dictionaries:** add keys to both `src/i18n/locales/zh/<ns>.ts` and `src/i18n/locales/en/<ns>.ts` under an existing namespace (see `src/i18n/locales/zh.ts`; add a namespace to both `zh.ts` and `en.ts` only when needed). English modules are typed `Record<keyof typeof <ns>Zh, string>` and `en` as `Record<keyof typeof zh, string>`, so missing, extra or duplicate keys fail `nsh check`. `tests/unit/i18n.test.ts` also checks `{placeholder}` parity.
+- **Parameters and plurals:** use `{name}` placeholders (`count` and `n` act as aliases). Count strings use `_one`/`_other` entries in both `zh` and `en` files (both hold the same Chinese text in `zh`); `t(key, { count })` selects by CLDR category.
+- **Option maps and controls:** option/label constants store `MessageKey` values (`msgKey("...")`, `Record<string, MessageKey>`) and render through `{t(item.label)}`. Controls in `src/ui/primitives.tsx` (`FormSelect`, `ChoiceGroup`, `SegmentedChoice`) take already-localized strings, so pass mapped labels with `t(...)` at the call site.
+- **Persistence:** the native bridge stores `language` (`"zh"` or `"en"`, default `"zh"`) in `ui-settings.json`; `src/state/settings.ts` calls `setLocale` on bootstrap, save and rollback. Never wrap logic comparisons, API payloads, LLM prompts, `testID`s or backend trace text in `t()`; compare stable codes/ids, not translated labels.
+- **Tests:** `tests/ui/i18n.test.tsx` switches language from settings and sweeps all main pages and settings tabs in English, failing on leftover Chinese chrome (language names excluded) or leaked keys. See [CONTRIBUTING.md](../../../CONTRIBUTING.md#界面文案与国际化).
+
 ## Incremental updates
 
 - [Task sync](src/state/polling.ts) waits on `/sync/wait` for active runs, a Mission or a watched project. The [native bridge](ext/ui-native/src/ui_sync.rs) returns a process epoch and counters for runs, Mission state, traces and projects. The desktop batches bursts over 100 ms and reconciles active tasks about every two seconds.

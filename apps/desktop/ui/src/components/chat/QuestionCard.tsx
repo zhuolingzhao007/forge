@@ -3,6 +3,7 @@ import { Input } from "../../ui/input";
 import { Icon } from "ui-native";
 import type { PendingQuestion } from "../../types";
 import { Btn, Chip } from "../../ui/primitives";
+import { t } from "../../i18n";
 
 /** Clarification card for the `ask_user` tool: list-style options plus an always-available custom answer. */
 export function QuestionCard(props: { question: () => PendingQuestion; onAnswer: (answer: string) => void }) {
@@ -21,10 +22,10 @@ export function QuestionCard(props: { question: () => PendingQuestion; onAnswer:
         <View class="text-accent">
           <Icon name="message-square" size={14} />
         </View>
-        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 600 }}>AI 在等你回答</Text>
-        <Chip label="等待回答" tone="accent" />
+        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 600 }}>{t("chat.aiWaitingReply")}</Text>
+        <Chip label={t("status.waitingForAnswer")} tone="accent" />
         <View style={{ flex: 1 }} />
-        <Text class="text-[10.5px] text-muted-foreground">点击选项或自定义输入</Text>
+        <Text class="text-[10.5px] text-muted-foreground">{t("chat.pickOptionHint")}</Text>
       </View>
       <View class="flex-col gap-2 px-3 py-2.5">
         <Text class="text-[13px] text-foreground" style={{ lineHeight: 20 }}>{q().question}</Text>
@@ -65,8 +66,8 @@ export function QuestionCard(props: { question: () => PendingQuestion; onAnswer:
               value={draft()}
               onChange={(e) => draft.set(e.value)}
               onSubmit={() => answer(draft())}
-              placeholder="或者输入自定义回答…"
-              accessibilityLabel="自定义回答"
+              placeholder={t("chat.customAnswerPlaceholderType")}
+              accessibilityLabel={t("chat.customAnswerLabel")}
               testID="question-input"
               class="text-[12.5px] text-foreground"
               style={{ height: 34 }}
@@ -79,7 +80,7 @@ export function QuestionCard(props: { question: () => PendingQuestion; onAnswer:
             testID="question-answer"
           >
             <Icon name="send" size={11} />
-            <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>发送</Text>
+            <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("action.send")}</Text>
           </Btn>
         </View>
       </View>

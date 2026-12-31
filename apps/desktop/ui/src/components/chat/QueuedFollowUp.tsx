@@ -4,6 +4,7 @@ import { AttachmentChip } from "../../ui/attachments";
 import { Chip, IconBtn } from "../../ui/primitives";
 import { EntryView } from "../../ui/MotionView";
 import { CARD_IN } from "../../ui/motion";
+import { t } from "../../i18n";
 
 /** A follow-up waiting for the active run to finish; removable until it is sent. */
 export function QueuedFollowUp(props: { item: () => QueuedFollowUpModel; onRemove: () => void; animateEntry?: boolean; delay?: number }) {
@@ -16,20 +17,20 @@ export function QueuedFollowUp(props: { item: () => QueuedFollowUpModel; onRemov
         class="items-center justify-center rounded-[7px] bg-border"
         style={{ width: 24, height: 24, flexShrink: 0, marginTop: 1 }}
       >
-        <Text class="text-[11px] text-muted-foreground" style={{ fontWeight: 650 }}>你</Text>
+        <Text class="text-[11px] text-muted-foreground" style={{ fontWeight: 650 }}>{t("common.you")}</Text>
       </View>
       <View class="flex-1 flex-col" style={{ minWidth: 0 }}>
         <View class="flex-row items-center gap-1.5 mb-[3px]">
-          <Text class="text-[11.5px] text-muted-foreground">你</Text>
-          <Chip label="排队中" tone="accent" />
+          <Text class="text-[11.5px] text-muted-foreground">{t("common.you")}</Text>
+          <Chip label={t("status.queued")} tone="accent" />
           <Text class="text-[11px] text-faint truncate" style={{ minWidth: 0 }}>
-            当前回复结束后自动发送
+            {t("chat.autoSendAfterReply")}
           </Text>
           <View style={{ flex: 1 }} />
           <IconBtn
             variant="icon-danger"
             name="x"
-            label="取消这条追问"
+            label={t("action.cancelFollowUp")}
             size={12}
             onPress={props.onRemove}
             testID={"followup-remove-" + it().id}

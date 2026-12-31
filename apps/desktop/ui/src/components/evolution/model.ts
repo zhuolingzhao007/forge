@@ -1,4 +1,5 @@
 import type { EvolutionProposal } from "../../types";
+import { t } from "../../i18n";
 
 export function proposalTitle(p: EvolutionProposal): string {
   const change = p.proposed_change || {};
@@ -7,10 +8,10 @@ export function proposalTitle(p: EvolutionProposal): string {
 
 export function generatedLabel(p: EvolutionProposal): string {
   const generated = p.proposed_change?.generated_by;
-  if (generated === "llm") return "模型提炼";
-  if (generated === "rule") return "规则提炼";
-  if (generated === "curator") return "记忆园丁";
-  return "手工创建";
+  if (generated === "llm") return t("common.modelDrafted");
+  if (generated === "rule") return t("status.ruleDrafted");
+  if (generated === "curator") return t("knowledge.memoryCurator");
+  return t("evolution.createdManually");
 }
 
 /** Full proposal body: knowledge rule, skill content, mutation or config JSON. */
@@ -18,10 +19,10 @@ export function proposalBody(p: EvolutionProposal): string {
   const change = p.proposed_change || {};
   if (p.target_kind === "knowledge") return change.rule || "";
   if (p.target_kind === "skill") {
-    return `技能 ${change.skill_id || p.target_id || ""}\n${change.content || ""}`;
+    return `${t("skills.skillWithId", { id: change.skill_id || p.target_id || "" })}\n${change.content || ""}`;
   }
   if (p.target_kind === "playbook") return change.content || "";
-  if (change.mutation) return "变更 " + JSON.stringify(change.mutation, null, 2);
-  if (change.config) return "配置 " + JSON.stringify(change.config, null, 2);
+  if (change.mutation) return t("common.change") + " " + JSON.stringify(change.mutation, null, 2);
+  if (change.config) return t("common.config") + " " + JSON.stringify(change.config, null, 2);
   return JSON.stringify(change, null, 2);
 }

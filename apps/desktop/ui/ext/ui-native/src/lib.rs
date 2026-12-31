@@ -644,6 +644,11 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
                     settings.code_theme = Some(v.to_string());
                 }
             }
+            if let Some(v) = params.get("language").and_then(|x| x.as_str()) {
+                if valid_language(v) {
+                    settings.language = Some(v.to_string());
+                }
+            }
             if let Some(v) = params.get("defaultApprovalPolicy").and_then(|x| x.as_str()) {
                 if valid_approval_policy(v) {
                     settings.default_approval_policy = Some(v.to_string());

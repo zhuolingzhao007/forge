@@ -6,19 +6,20 @@ import { projectPathLabel } from "../ui/format";
 import { Btn, Chip } from "../ui/primitives";
 import { AnimatedIcon, EntryView, SwitchView } from "../ui/MotionView";
 import { CARD_IN, DETAIL_IN, MOTION } from "../ui/motion";
+import { t, msgKey, type MessageKey } from "../i18n";
 
 const CAPABILITIES = [
-  { icon: "message-square", title: "对话与计划审批", desc: "多步任务先出计划，批准后再执行；工具调用按过程分块展示。" },
-  { icon: "git-branch", title: "并行任务与追问队列", desc: "多个任务同时运行，追问会排队并在当前回复结束后自动发送。" },
-  { icon: "shield-check", title: "审阅与撤销", desc: "逐文件/逐块接受或拒绝修改，多步回滚，审批记忆与命令沙箱。" },
-  { icon: "sparkles", title: "工程工作台", desc: "代码图、Git 面板、技能管理、MCP 工具与成本可观测面板。" },
+  { icon: "message-square", title: msgKey("settings.approval.chatPlanTitle"), desc: msgKey("chat.planFirstDesc") },
+  { icon: "git-branch", title: msgKey("mission.parallelQueueTitle"), desc: msgKey("chat.concurrentFollowUpHint") },
+  { icon: "shield-check", title: msgKey("git.reviewAndRevert"), desc: msgKey("settings.reviewRevertDesc") },
+  { icon: "sparkles", title: msgKey("nav.engineeringWorkspace"), desc: msgKey("settings.featuresOverviewDesc") },
 ];
 
-const TIPS = [
-  "在输入框输入 @ 引用项目里的文件或符号，自动补全后插入到光标处。",
-  "对话框底部可切换项目、模型、Agent 预设、思考程度和审批策略（仅作用于当前对话）。",
-  "右侧任务面板会展示任务状态、需要处理的事项、验收与修改文件；各页面都有自己的右侧详情。",
-  "侧栏「工程」里有 Git、技能、成本、代码图和工作区；「设置」里可配置模型、MCP 与命令沙箱。",
+const TIPS: MessageKey[] = [
+  msgKey("composer.atMentionHint"),
+  msgKey("chat.composerSwitchHint"),
+  msgKey("onboarding.rightPanelHint"),
+  msgKey("onboarding.sidebarGuide"),
 ];
 
 function StepDots(props: { step: () => number }) {
@@ -77,7 +78,7 @@ export function OnboardingDialog(props: { state: AppState }) {
     <Dialog
       open={s.onboardingOpen()}
       role="dialog"
-      accessibilityLabel="新手引导"
+      accessibilityLabel={t("onboarding.title")}
       style={{ flex: 1 }}
       onOpenChange={(e) => {
         if (!e.open) void s.completeOnboarding();
@@ -104,10 +105,10 @@ export function OnboardingDialog(props: { state: AppState }) {
             <View class="text-accent">
               <Icon name="sparkles" size={15} />
             </View>
-            <Text class="text-[13.5px] text-foreground flex-1" style={{ fontWeight: 600 }}>新手引导</Text>
+            <Text class="text-[13.5px] text-foreground flex-1" style={{ fontWeight: 600 }}>{t("onboarding.title")}</Text>
             <StepDots step={step} />
             <Btn variant="pill" onPress={() => void s.completeOnboarding()} testID="onboarding-skip">
-              <Text class="text-[11.5px] text-muted-foreground">跳过引导</Text>
+              <Text class="text-[11.5px] text-muted-foreground">{t("onboarding.skipTour")}</Text>
             </Btn>
           </View>
 
@@ -115,10 +116,10 @@ export function OnboardingDialog(props: { state: AppState }) {
             <If when={step() === 0}>
               <View class="flex-col gap-3">
                 <Text class="text-[20px] text-foreground" style={{ fontWeight: 700, letterSpacing: -0.3 }}>
-                  欢迎使用 Forge
+                  {t("onboarding.welcomeTitle")}
                 </Text>
                 <Text class="text-[12.5px] text-muted-foreground" style={{ lineHeight: 20 }}>
-                  Forge 是本地优先的软件工程 Agent 平台：选择项目并描述任务，它会阅读代码、修改文件、运行验证，并把每一步展示给你。
+                  {t("onboarding.forgeIntroDesc")}
                 </Text>
                 <View class="grid grid-cols-2 gap-2 pt-1">
                   <Each of={CAPABILITIES} key={(c) => c.title}>
@@ -128,8 +129,8 @@ export function OnboardingDialog(props: { state: AppState }) {
                           <Icon name={cap().icon} size={14} />
                         </View>
                         <View class="flex-col gap-0.5 flex-1" style={{ minWidth: 0 }}>
-                          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{cap().title}</Text>
-                          <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{cap().desc}</Text>
+                          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{t(cap().title)}</Text>
+                          <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{t(cap().desc)}</Text>
                         </View>
                       </EntryView>
                     )}
@@ -140,53 +141,53 @@ export function OnboardingDialog(props: { state: AppState }) {
 
             <If when={step() === 1}>
               <View class="flex-col gap-2.5">
-                <Text class="text-[16px] text-foreground" style={{ fontWeight: 650 }}>连接工作区与运行时</Text>
+                <Text class="text-[16px] text-foreground" style={{ fontWeight: 650 }}>{t("onboarding.connectTitle")}</Text>
                 <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
-                  确认下面几项就绪后就可以开始；未配置模型也可以在设置里稍后添加。
+                  {t("onboarding.readyChecklistHint")}
                 </Text>
                 <View class="flex-row gap-2 pt-1">
                   <View class="flex-1">
                     <CheckRow
                       ok={() => s.project() !== null}
-                      label="工作区"
-                      detail={() => (s.project() ? s.project()!.name + " · " + projectPathLabel(s.project()!.root) : "尚未打开项目，点击右侧按钮选择目录")}
+                      label={t("common.workspace")}
+                      detail={() => (s.project() ? s.project()!.name + " · " + projectPathLabel(s.project()!.root) : t("project.noProjectOpenHintYet"))}
                     />
                   </View>
                   <Btn variant="pill" onPress={() => void s.openProject()} testID="onboarding-open-project">
                     <Icon name="folder-open" size={12} />
-                    <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>打开项目</Text>
+                    <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>{t("action.openProject")}</Text>
                   </Btn>
                 </View>
                 <CheckRow
                   ok={() => s.backendOk()}
-                  label="Rust 运行时与数据目录"
-                  detail={() => `${s.backendOk() ? "已连接" : "未连接"} · ${s.dataDir() || "~/.forge"}`}
+                  label={t("settings.rustRuntimeDirLabel")}
+                  detail={() => `${s.backendOk() ? t("status.connected") : t("status.offline")} · ${s.dataDir() || "~/.forge"}`}
                 />
                 <View class="flex-row gap-2">
                   <View class="flex-1">
                     <CheckRow
                       ok={() => s.models().length > 0 && !s.modelConfigError()}
-                      label="模型与供应商"
+                      label={t("settings.modelsProviders")}
                       detail={() =>
                         s.modelConfigError()
-                          ? s.modelConfigError() || "模型配置错误"
-                          : `${s.models().length} 个模型 · ${s.providers().length} 个供应商`
+                          ? s.modelConfigError() || t("error.modelConfigError")
+                          : t("settings.modelsProvidersCount", { models: s.models().length, providers: s.providers().length })
                       }
                     />
                   </View>
                   <Btn variant="pill" onPress={openSettings} testID="onboarding-open-settings">
                     <Icon name="settings" size={12} />
-                    <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>配置模型</Text>
+                    <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>{t("action.configureModels")}</Text>
                   </Btn>
                 </View>
                 <View class="flex-row items-center gap-1.5 rounded-[8px] border border-border bg-surface px-3 py-2">
-                  <Chip label="Agent 预设" tone="accent" />
+                  <Chip label={t("settings.agentPresets")} tone="accent" />
                   <Text class="text-[11.5px] text-muted-foreground flex-1 truncate">
-                    {s.agents().length > 0 ? `${s.agents().length} 个可用预设` : "启动后自动加载内置 Agent"}
+                    {s.agents().length > 0 ? t("settings.presetsAvailable", { n: s.agents().length }) : t("settings.agents.autoLoadBuiltinDesc")}
                   </Text>
                   <Chip label="MCP" />
                   <Text class="text-[11.5px] text-muted-foreground">
-                    {s.mcpServers().length > 0 ? `${s.mcpServers().length} 个服务器` : "可选"}
+                    {s.mcpServers().length > 0 ? t("common.serversCount", { n: s.mcpServers().length }) : t("common.optional")}
                   </Text>
                 </View>
               </View>
@@ -194,9 +195,9 @@ export function OnboardingDialog(props: { state: AppState }) {
 
             <If when={step() === 2}>
               <View class="flex-col gap-2.5">
-                <Text class="text-[16px] text-foreground" style={{ fontWeight: 650 }}>开始第一个任务</Text>
+                <Text class="text-[16px] text-foreground" style={{ fontWeight: 650 }}>{t("action.startFirstTask")}</Text>
                 <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
-                  几个能立刻提升效率的小技巧：
+                  {t("onboarding.tipsTitle")}
                 </Text>
                 <View class="flex-col gap-2">
                   <Each of={TIPS} key="index">
@@ -205,36 +206,36 @@ export function OnboardingDialog(props: { state: AppState }) {
                         <View class="items-center justify-center rounded-full bg-accent-weak" style={{ width: 18, height: 18, flexShrink: 0, marginTop: 1 }}>
                           <Text class="text-[10px] text-accent" style={{ fontWeight: 650 }}>{i() + 1}</Text>
                         </View>
-                        <Text class="text-[12px] text-foreground flex-1" style={{ lineHeight: 18 }}>{tip()}</Text>
+                        <Text class="text-[12px] text-foreground flex-1" style={{ lineHeight: 18 }}>{t(tip())}</Text>
                       </View>
                     )}
                   </Each>
                 </View>
                 <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 18 }}>
                   {s.project()
-                    ? `工作区已就绪：${s.project()!.name}。关闭引导后直接描述任务即可。`
-                    : "还没有打开项目：可以在对话框底部的项目选择器里选择或打开项目。"}
+                    ? t("onboarding.workspaceReady", { name: s.project()!.name })
+                    : t("project.noProjectOpenHintChoose")}
                 </Text>
               </View>
             </If>
           </SwitchView>
 
           <View class="flex-row items-center gap-2 border-t border-border px-4 py-3" style={{ flexShrink: 0 }}>
-            <Text class="text-[11px] text-faint">第 {step() + 1} / 3 步</Text>
+            <Text class="text-[11px] text-faint">{t("common.stepOfTotal", { n: step() + 1 })}</Text>
             <View class="flex-1" />
             <If when={step() > 0}>
               <Btn variant="pill" onPress={prev} testID="onboarding-prev">
-                <Text class="text-[12px] text-foreground">上一步</Text>
+                <Text class="text-[12px] text-foreground">{t("action.previous")}</Text>
               </Btn>
             </If>
             <If when={step() < 2}>
               <Btn variant="primary" onPress={next} testID="onboarding-next">
-                <Text class="text-[12.5px] text-primary-foreground" style={{ fontWeight: 550 }}>下一步</Text>
+                <Text class="text-[12.5px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("action.next")}</Text>
               </Btn>
             </If>
             <If when={step() === 2}>
               <Btn variant="primary" onPress={() => void s.completeOnboarding()} testID="onboarding-done">
-                <Text class="text-[12.5px] text-primary-foreground" style={{ fontWeight: 550 }}>开始使用</Text>
+                <Text class="text-[12.5px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("onboarding.getStarted")}</Text>
               </Btn>
             </If>
           </View>

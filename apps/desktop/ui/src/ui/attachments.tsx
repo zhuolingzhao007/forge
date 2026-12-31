@@ -3,6 +3,7 @@ import type { ViewStyle } from "nsh";
 import { Icon } from "ui-native";
 import type { AttachmentMeta, ChatAttachment } from "../types";
 import { formatBytes } from "./format";
+import { t } from "../i18n";
 
 /** 已发送消息里的附件小卡片（只保留名称、类型与大小）。 */
 export function AttachmentChip(props: { att: () => AttachmentMeta }) {
@@ -42,13 +43,13 @@ export function PendingAttachmentTile(props: { att: () => ChatAttachment; onRemo
           </View>
           <Text class="text-[11.5px] text-foreground flex-1 truncate" style={{ fontWeight: 550 }}>{a().name}</Text>
           <Text class="text-[10.5px] text-faint">
-            {a().textChars ?? (a().previewText || "").length} 字{a().textLines ? ` · ${a().textLines} 行` : ""}
+            {t("common.charCount", { n: a().textChars ?? (a().previewText || "").length })}{a().textLines ? ` · ${t("common.linesCount", { n: a().textLines })}` : ""}
           </Text>
           <View
             class="items-center justify-center rounded-[5px] text-muted-foreground"
             style={{ width: 18, height: 18 }}
             role="button"
-            accessibilityLabel={`移除 ${a().name}`}
+            accessibilityLabel={t("action.removeItem", { name: a().name })}
             onPress={() => props.onRemove()}
           >
             <Icon name="x" size={11} />
@@ -74,7 +75,7 @@ export function PendingAttachmentTile(props: { att: () => ChatAttachment; onRemo
           class="absolute items-center justify-center rounded-full"
           style={{ top: 4, right: 4, width: 18, height: 18, backgroundColor: "rgba(16,24,40,0.62)" }}
           role="button"
-          accessibilityLabel={`移除 ${a().name}`}
+          accessibilityLabel={t("action.removeItem", { name: a().name })}
           onPress={() => props.onRemove()}
         >
           <View class="text-primary-foreground">
@@ -88,13 +89,13 @@ export function PendingAttachmentTile(props: { att: () => ChatAttachment; onRemo
         </View>
         <View class="flex-col" style={{ minWidth: 0 }}>
           <Text class="text-[12px] text-foreground truncate" style={{ fontWeight: 550, maxWidth: 138 }}>{a().name}</Text>
-          <Text class="text-[10.5px] text-faint">{formatBytes(a().size)} · 文件</Text>
+          <Text class="text-[10.5px] text-faint">{formatBytes(a().size)} · {t("common.file")}</Text>
         </View>
         <View
           class="items-center justify-center rounded-[6px] border border-border bg-surface text-muted-foreground"
           style={{ width: 20, height: 20, flexShrink: 0 }}
           role="button"
-          accessibilityLabel={`移除 ${a().name}`}
+          accessibilityLabel={t("action.removeItem", { name: a().name })}
           onPress={() => props.onRemove()}
         >
           <Icon name="x" size={11} />

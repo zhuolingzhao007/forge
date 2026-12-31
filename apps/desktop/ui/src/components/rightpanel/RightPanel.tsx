@@ -5,6 +5,7 @@ import { IconBtn } from "../../ui/primitives";
 import { SelectionTab, SelectionTabs } from "../../ui/SelectionTabs";
 import { SwitchView } from "../../ui/MotionView";
 import { DETAIL_IN } from "../../ui/motion";
+import { t } from "../../i18n";
 
 export type RightPanelTab = {
   id: string;
@@ -38,7 +39,7 @@ export function RightPanel(props: {
     >
       <View class="flex-row items-center gap-2 border-b border-border px-2.5" style={{ height: 44, flexShrink: 0 }}>
         <If when={!!props.tabs && props.tabs!.length > 0}>
-          <SelectionTabs orientation="horizontal" accessibilityLabel="右侧面板分类" class="flex-1 items-center gap-0.5 rounded-[9px] border border-border bg-surface-2 p-[2px]">
+          <SelectionTabs orientation="horizontal" accessibilityLabel={t("common.rightPanelSections")} class="flex-1 items-center gap-0.5 rounded-[9px] border border-border bg-surface-2 p-[2px]">
             <Each of={props.tabs || []} key={(tab) => tab.id}>
               {(tab) => {
                 const active = () => !!(props.activeTab && props.activeTab() === tab().id);
@@ -77,7 +78,7 @@ export function RightPanel(props: {
         </If>
         <If when={!props.tabs || props.tabs!.length === 0}>
           <Text class="flex-1 text-[12.5px] text-foreground truncate" style={{ fontWeight: 600 }}>
-            {props.title || ""}
+            {props.title ? props.title : ""}
           </Text>
           <If when={!!props.subtitle}>
             <Text class="text-[11px] text-faint truncate" style={{ maxWidth: 120 }}>
@@ -88,7 +89,7 @@ export function RightPanel(props: {
         <If when={!!props.onClose}>
           <IconBtn
             name="x"
-            label="关闭右侧面板"
+            label={t("action.closeRightPanel")}
             size={13}
             variant="icon-sm"
             onPress={() => {

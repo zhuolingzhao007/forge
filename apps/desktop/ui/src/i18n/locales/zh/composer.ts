@@ -1,0 +1,16 @@
+export const composerZh = {
+  "composer.atMentionHint": "在输入框输入 @ 引用项目里的文件或符号，自动补全后插入到光标处。",
+  "composer.attachmentsDisabledRunning": "任务执行中，暂不能添加附件或大文本",
+  "composer.clipboardTextAdded": "已把剪贴板大文本添加为文本附件（{n} 字）",
+  "composer.cycleSuggestionsHint": "切换 / 技能与 @ 引用候选",
+  "composer.imageTooLarge": "剪贴板图片超过 4 MB，无法添加",
+  "composer.maxAttachmentsHint": "最多添加 {n} 个附件",
+  "composer.noMatchingCommands": "没有匹配的命令或技能",
+  "composer.pasteImageOrText": "粘贴图片或大文本",
+  "composer.pastedTextAttached": "已把粘贴的大文本添加为文本附件（{n} 字）",
+  "composer.selectProjectFirst": "请先在对话框中选择项目",
+  "composer.shortcutHints": "输入框快捷键提示",
+  "composer.suggestionKeyHint": "↑↓ 选择 · Tab/Enter 插入 · Esc 关闭",
+  "composer.taskPlaceholder": "描述你要完成的任务… 输入 @ 引用文件或符号，例如：修复登录后状态丢失的问题",
+  "composer.teamGoalPlaceholder": "描述团队任务目标… 输入 @ 引用文件或符号，/ 调用技能",
+};

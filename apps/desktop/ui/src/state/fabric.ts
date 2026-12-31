@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { t } from "../i18n";
 import { api } from "../api";
 import type { ProjectContext } from "./core";
 import type { FabricSnapshot, LayerDiffResponse, WorkspaceLayer } from "../types";
@@ -44,7 +45,7 @@ export function createFabric(core: ProjectContext) {
       const selected = selectedLayerId();
       if (selected && !layers().some((layer) => layer.id === selected)) clearSelection();
     } catch (err) {
-      if (seq === listSeq) core.setNotice("读取 Fabric 失败: " + String(err));
+      if (seq === listSeq) core.setNotice(t("error.loadFabricFailed") + String(err));
     }
   };
 
@@ -57,10 +58,10 @@ export function createFabric(core: ProjectContext) {
       if (core.project()?.id !== projectId) return;
       const skipped = (snapshot.metadata?.skipped_large?.length || 0)
         + (snapshot.metadata?.skipped_unreadable?.length || 0) + (snapshot.metadata?.skipped_non_utf8 || 0);
-      core.setNotice("已抓取快照 " + snapshot.id.slice(0, 8) + (skipped ? "，跳过 " + skipped + " 个文件" : ""));
+      core.setNotice(t("project.snapshotCaptured") + snapshot.id.slice(0, 8) + (skipped ? t("verify.skippedFiles", { n: skipped }) : ""));
       await loadFabric();
     } catch (err) {
-      if (core.project()?.id === projectId) core.setNotice("抓取快照失败: " + String(err));
+      if (core.project()?.id === projectId) core.setNotice(t("error.snapshotFailed") + String(err));
     } finally {
       fabricBusy.set(false);
     }
@@ -75,7 +76,7 @@ export function createFabric(core: ProjectContext) {
       if (seq !== diffSeq) return;
       layerDiff.set(res);
     } catch (err) {
-      if (seq === diffSeq) core.setNotice("读取层差异失败: " + String(err));
+      if (seq === diffSeq) core.setNotice(t("error.loadLayerDiffFailed") + String(err));
     }
   };
 
@@ -88,10 +89,10 @@ export function createFabric(core: ProjectContext) {
       if (res.layer && res.layer.id) {
         await loadFabric();
         if (selection === diffSeq) await selectLayer(res.layer.id);
-        core.setNotice("已创建工作层 " + String(res.layer.id).slice(0, 8));
+        core.setNotice(t("git.workspaceLayerCreated") + String(res.layer.id).slice(0, 8));
       }
     } catch (err) {
-      core.setNotice("创建工作层失败: " + String(err));
+      core.setNotice(t("error.createLayerFailed") + String(err));
     } finally {
       fabricBusy.set(false);
     }
@@ -104,9 +105,9 @@ export function createFabric(core: ProjectContext) {
       await api("/fabric/layer/write", { layer_id: layerId, path, content });
       await loadFabric();
       if (selectedLayerId() === layerId) await selectLayer(layerId);
-      core.setNotice("已写入层文件 " + path);
+      core.setNotice(t("lab.layerFileWrittenPrefix") + path);
     } catch (err) {
-      core.setNotice("写入层文件失败: " + String(err));
+      core.setNotice(t("error.writeLayerFileFailed") + String(err));
     } finally {
       fabricBusy.set(false);
     }
@@ -118,10 +119,10 @@ export function createFabric(core: ProjectContext) {
     try {
       const res = await api("/fabric/materialize", { layer_id: layerId });
       const root = res.materialized ? res.materialized.root : "";
-      core.setNotice("已物化到 " + root);
+      core.setNotice(t("common.materializedToPrefix") + root);
       await loadFabric();
     } catch (err) {
-      core.setNotice("物化失败: " + String(err));
+      core.setNotice(t("error.materializeFailed") + String(err));
     } finally {
       fabricBusy.set(false);
     }

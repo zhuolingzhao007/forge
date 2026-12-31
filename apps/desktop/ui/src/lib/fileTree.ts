@@ -1,3 +1,5 @@
+import { t } from "../i18n";
+
 /** A file or folder in the project tree built from workspace-relative paths. */
 export type FileTreeNode = {
   /** Display name (last path segment). */
@@ -15,7 +17,7 @@ export type FileTreeNode = {
  * the file is kept alongside the directory's children).
  */
 export function buildFileTree(paths: string[], rootName: string): FileTreeNode {
-  const root: FileTreeNode = { name: rootName || "项目", path: "", dir: true, children: [] };
+  const root: FileTreeNode = { name: rootName || t("common.project"), path: "", dir: true, children: [] };
   const dirs = new Map<string, FileTreeNode>();
   dirs.set("", root);
   const ensureDir = (path: string): FileTreeNode => {

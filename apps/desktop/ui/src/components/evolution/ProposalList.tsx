@@ -15,13 +15,14 @@ import { ProposalDetailContent } from "./ProposalDetail";
 import { CodePatchSection } from "./CodePatchSection";
 import { ReplayExperimentBox } from "./ReplayExperimentBox";
 import { isCodePatchProposal, levelForProposal, proposalMatchesLevel, type EvolutionLevelId } from "../../lib/evolutionLevels";
-import { defaultScopeModeOf, isProjectBindableKind, proposalScopeBadge } from "../../lib/evolutionScope";
+import { defaultScopeModeOf, isProjectBindableKind, proposalScopeBadge, isGlobalProposalScope } from "../../lib/evolutionScope";
+import { t, msgKey, type MessageKey } from "../../i18n";
 
-const FILTERS: { id: "all" | "pending" | "promoted" | "closed"; label: string }[] = [
-  { id: "all", label: "全部" },
-  { id: "pending", label: "待处理" },
-  { id: "promoted", label: "已采纳" },
-  { id: "closed", label: "已关闭" },
+const FILTERS: { id: "all" | "pending" | "promoted" | "closed"; label: MessageKey }[] = [
+  { id: "all", label: msgKey("common.all") },
+  { id: "pending", label: msgKey("status.pendingLabel") },
+  { id: "promoted", label: msgKey("status.adopted") },
+  { id: "closed", label: msgKey("status.disabledLabel") },
 ];
 
 const PENDING_STATUSES = ["proposed", "candidate", "experimenting", "eligible", "awaiting_approval", "inconclusive"];
@@ -67,9 +68,9 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
     <SwitchView identity={s.evolutionFilter() + ":" + s.evolutionLevelFilter()} preset={DETAIL_IN} testID="proposal-filter-motion" class="flex-col gap-2.5">
       <View class="flex-row items-center gap-1.5 flex-wrap">
         <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>
-          配置与策略提案 ({filtered().length})
+          {t("evolution.configPolicyProposals", { count: filtered().length })}
         </Text>
-        <Text class="text-[11px] text-faint flex-1 truncate">每张卡片标明「采纳后改什么、在哪里生效」</Text>
+        <Text class="text-[11px] text-faint flex-1 truncate">{t("evolution.cardEffectNote")}</Text>
         <Each of={FILTERS} key={(f) => f.id}>
           {(filter) => (
             <Btn
@@ -79,7 +80,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
               onPress={() => s.setEvolutionFilter(filter().id)}
               testID={"evolution-filter-" + filter().id}
             >
-              <Text class="text-[11.5px]">{filter().label}</Text>
+              <Text class="text-[11.5px]">{filter().id === "closed" ? t("status.closed") : t(filter().label)}</Text>
             </Btn>
           )}
         </Each>
@@ -87,7 +88,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
       <If when={filtered().length === 0}>
         <View class="rounded-[10px] border border-border bg-surface px-3.5 py-4">
           <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
-            当前筛选下没有提案。完成几次对话或团队任务后，系统会自动采集信号并生成待审提案；也可点上方「提炼待审提案」立即生成。
+            {t("evolution.noFilteredProposalsHint")}
           </Text>
         </View>
       </If>
@@ -110,10 +111,10 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                 <Chip label={targetLabel(proposal().target_kind)} tone="accent" />
                 <Chip
                   label={proposalScopeBadge(proposal(), s.projects(), s.project()?.id)}
-                  tone={proposalScopeBadge(proposal(), s.projects(), s.project()?.id) === "全局" ? "default" : "accent"}
+                  tone={isGlobalProposalScope(proposal()) ? "default" : "accent"}
                 />
                 <If when={!!proposal().proposed_change?.revised_from}>
-                  <Chip label="迭代重提" tone="warning" />
+                  <Chip label={t("evolution.revisedResubmission")} tone="warning" />
                 </If>
                 <Text class="text-[12.5px] text-foreground flex-1 truncate" style={{ fontWeight: 600 }}>
                   {proposalTitle(proposal())}
@@ -132,7 +133,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                 </View>
               </If>
               <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
-                依据：{proposal().hypothesis}
+                {t("common.rationaleLabel")}{proposal().hypothesis}
               </Text>
               <Text class="text-[11px] text-faint truncate">
                 {`id ${proposal().id.slice(0, 8)} · ${generatedLabel(proposal())}${proposal().target_id ? ` · ${proposal().target_id}` : ""}`}
@@ -141,11 +142,11 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
               <View class="flex-col gap-1 rounded-[8px] border border-border bg-surface px-2.5 py-2" testID={"impact-box-" + proposal().id}>
                 <View class="flex-row items-center gap-2">
                   <Text class="text-[11.5px] text-accent" style={{ fontWeight: 600 }}>
-                    采纳后改什么：{impact().consumer}
+                    {t("evolution.adoptionChangesLabel")}{impact().consumer}
                   </Text>
                 </View>
                 <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16.5 }}>
-                  生效位置：{impact().where}
+                  {t("common.effectiveScopeLabel")}{impact().where}
                 </Text>
                 <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16.5 }}>
                   {impact().detail}
@@ -155,7 +156,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
               <If when={isProjectBindableKind(proposal().target_kind) && action().mode !== "none"}>
                 <View class="flex-row items-center gap-1.5">
                   <Text class="text-[11px] text-muted-foreground">
-                    {proposal().target_kind === "knowledge" ? "经验作用范围" : "作用范围"}
+                    {proposal().target_kind === "knowledge" ? t("knowledge.experienceScope") : t("common.scope")}
                   </Text>
                   <Btn
                     variant="pill"
@@ -164,7 +165,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                     onPress={() => setScopeMode(proposal().id, "project")}
                     testID={"scope-mode-project-" + proposal().id}
                   >
-                    <Text class="text-[11px]">{s.project() ? `本项目（${s.project()!.name}）` : "当前项目"}</Text>
+                    <Text class="text-[11px]">{s.project() ? t("project.thisProjectName", { name: s.project()!.name }) : t("project.currentProject")}</Text>
                   </Btn>
                   <Btn
                     variant="pill"
@@ -173,12 +174,12 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                     onPress={() => setScopeMode(proposal().id, "global")}
                     testID={"scope-mode-global-" + proposal().id}
                   >
-                    <Text class="text-[11px]">全局所有项目</Text>
+                    <Text class="text-[11px]">{t("project.allGlobal")}</Text>
                   </Btn>
                 </View>
               </If>
               <If when={!isProjectBindableKind(proposal().target_kind) && action().mode !== "none"}>
-                <Text class="text-[11px] text-faint">全局策略（所有项目共用，不按项目区分）</Text>
+                <Text class="text-[11px] text-faint">{t("settings.globalPolicyLabel")}</Text>
               </If>
 
               <View class="flex-row items-center gap-1.5 flex-wrap">
@@ -192,10 +193,10 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                   }}
                   testID={"select-proposal-" + proposal().id}
                 >
-                  <Text class="text-[11.5px]">{openDetailId() === proposal().id ? "收起详情" : "查看完整提案"}</Text>
+                  <Text class="text-[11.5px]">{openDetailId() === proposal().id ? t("action.hideDetails") : t("action.viewFullProposal")}</Text>
                 </Btn>
                 <If when={!!proposal().proposed_change?.lab_candidate_id}>
-                  <Chip label={"Lab 候选 " + String(proposal().proposed_change?.lab_candidate_id).slice(0, 8)} tone="accent" />
+                  <Chip label={t("lab.candidateLabel", { id: String(proposal().proposed_change?.lab_candidate_id).slice(0, 8) })} tone="accent" />
                 </If>
                 <If when={s.project() !== null && !proposal().proposed_change?.lab_candidate_id}>
                   <Btn
@@ -204,7 +205,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                     onPress={() => void s.sendProposalToLab(proposal().id)}
                     testID={"to-lab-" + proposal().id}
                   >
-                    <Text class="text-[11.5px]">送入实验室</Text>
+                    <Text class="text-[11.5px]">{t("action.sendToLab")}</Text>
                   </Btn>
                 </If>
                 <View style={{ flex: 1 }} />
@@ -241,7 +242,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                       }
                       testID={"promote-" + proposal().id}
                     >
-                      <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>通过并生效</Text>
+                      <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("action.approveAndApply")}</Text>
                     </Btn>
                   </If>
                   <Btn
@@ -250,7 +251,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                     onPress={() => void s.rejectProposal(proposal().id)}
                     testID={"reject-" + proposal().id}
                   >
-                    <Text class="text-[12px]">拒绝</Text>
+                    <Text class="text-[12px]">{t("action.reject")}</Text>
                   </Btn>
                 </If>
               </View>
@@ -258,18 +259,18 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
               <If when={s.evolutionOverrideTarget() === proposal().id}>
                 <EntryView preset={CARD_IN} class="flex-col gap-2 rounded-[8px] border border-border bg-surface-2 px-3 py-2.5" testID="evolution-review-box">
                   <Text class="text-[11.5px] text-foreground" style={{ lineHeight: 17 }}>
-                    确认采纳「{proposalTitle(proposal())}」→ 生效于：{impact().where}。采纳后可随时在下方「效果与回滚」或「生效中的版本」回滚。
+                    {t("evolution.confirmAdoptMessage", { title: proposalTitle(proposal()), where: impact().where })}
                   </Text>
                   <Input
                     class="h-[30px] w-full"
                     value={s.evolutionOverrideReason()}
-                    placeholder="采纳原因（会记录到审计，可修改）"
+                    placeholder={t("evolution.adoptionReasonLabel")}
                     testID="evolution-override-reason"
                     onChange={(e) => s.setEvolutionOverrideReason(e.value)}
                   />
                   <View class="flex-row items-center justify-end gap-2">
                     <Btn variant="pill" onPress={() => s.cancelOverride()} testID="evolution-override-cancel">
-                      <Text class="text-[12px]">取消</Text>
+                      <Text class="text-[12px]">{t("action.cancel")}</Text>
                     </Btn>
                     <Btn
                       variant="primary"
@@ -284,7 +285,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                       }
                       testID="evolution-override-confirm"
                     >
-                      <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>确认采纳</Text>
+                      <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("action.confirmAdoption")}</Text>
                     </Btn>
                   </View>
                 </EntryView>
@@ -302,14 +303,14 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                   onPress={() => advancedOpenId.set(advancedOpenId() === proposal().id ? null : proposal().id)}
                   testID={"exp-advanced-" + proposal().id}
                 >
-                  <Text class="text-[11px] text-muted-foreground">外部评测样本账本（高级）</Text>
+                  <Text class="text-[11px] text-muted-foreground">{t("lab.externalLedgerLabel")}</Text>
                 </Btn>
-                <Text class="text-[10.5px] text-faint flex-1 truncate">手工录入外部 benchmark 样本；不会自动跑测试</Text>
+                <Text class="text-[10.5px] text-faint flex-1 truncate">{t("lab.manualSampleNote")}</Text>
               </View>
 
               <Disclosure open={advancedOpenId() === proposal().id} content={<View class="flex-col gap-1.5 rounded-[8px] border border-border bg-surface-2 px-3 py-2">
                   <View class="flex-row items-center gap-2">
-                    <Text class="text-[11px] text-foreground" style={{ fontWeight: 600 }}>手工评测样本（外部 benchmark 录入）</Text>
+                    <Text class="text-[11px] text-foreground" style={{ fontWeight: 600 }}>{t("evolution.manualEvalSamples")}</Text>
                     <View style={{ flex: 1 }} />
                     <Btn
                       variant="pill"
@@ -317,14 +318,14 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                       onPress={() => void s.createEvolutionExperiment(proposal().id)}
                       testID={"create-exp-" + proposal().id}
                     >
-                      <Text class="text-[11.5px]">新建实验记录</Text>
+                      <Text class="text-[11.5px]">{t("lab.newExperiment")}</Text>
                     </Btn>
                   </View>
                   <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16.5 }}>
-                    这里只登记你在外部已经跑好的 baseline / candidate 样本并做统计对比，点击按钮不会在你的代码上执行测试。对比通过（≥ 配对样本阈值）后上方按钮变为「通过并生效」。
+                    {t("evolution.externalSamplesNote")}
                   </Text>
                   <If when={experimentsFor(proposal().id).length === 0}>
-                    <Text class="text-[11.5px] text-muted-foreground">还没有样本记录。</Text>
+                    <Text class="text-[11.5px] text-muted-foreground">{t("lab.noSampleRecords")}</Text>
                   </If>
                   <Each of={experimentsFor(proposal().id)} key={(exp) => exp.id}>
                     {(exp) => (
@@ -332,7 +333,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                         <View class="flex-row items-center gap-2">
                           <Chip label={statusLabel(exp().status)} tone={statusTone(exp().status)} />
                           <Text class="text-[11.5px] text-muted-foreground flex-1 truncate">
-                            实验 {exp().id.slice(0, 8)} · 样本 {samplesFor(exp().id).length}
+                            {t("lab.experimentLabel", { id: exp().id.slice(0, 8), n: samplesFor(exp().id).length })}
                           </Text>
                           <Btn
                             variant="pill"
@@ -340,7 +341,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                             onPress={() => s.beginEvolutionSample(exp().id)}
                             testID={"record-sample-" + exp().id}
                           >
-                            <Text class="text-[11.5px]">记录样本</Text>
+                            <Text class="text-[11.5px]">{t("evolution.recordSample")}</Text>
                           </Btn>
                           <Btn
                             variant="pill"
@@ -348,14 +349,14 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                             onPress={() => void s.compareEvolutionExperiment(exp().id)}
                             testID={"compare-exp-" + exp().id}
                           >
-                            <Text class="text-[11.5px]">对比样本</Text>
+                            <Text class="text-[11.5px]">{t("evolution.compareSamples")}</Text>
                           </Btn>
                         </View>
                         <Each of={samplesFor(exp().id)} key={(sample) => sample.id}>
                           {(sample) => (
                             <Text class="font-mono text-[11px] text-muted-foreground">
                               {sample().fixture_id} · {sample().variant_id} ·{" "}
-                              {sample().task_success && sample().checks_passed ? "通过" : "失败"} · {sample().duration_ms} ms
+                              {sample().task_success && sample().checks_passed ? t("status.passedLabel") : t("status.failedTitle")} · {sample().duration_ms} ms
                             </Text>
                           )}
                         </Each>
@@ -395,12 +396,12 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                               onPress={() => s.updateEvolutionSampleDraft({ passed: !s.evolutionSampleDraft()!.passed })}
                               testID="evolution-sample-passed"
                             >
-                              <Text class="text-[11.5px]">{s.evolutionSampleDraft()!.passed ? "通过" : "失败"}</Text>
+                              <Text class="text-[11.5px]">{s.evolutionSampleDraft()!.passed ? t("status.passedLabel") : t("status.failedTitle")}</Text>
                             </Btn>
                             <Input
                               class="h-[28px] w-[84px]"
                               value={s.evolutionSampleDraft()!.durationMs}
-                              placeholder="耗时 ms"
+                              placeholder={t("common.durationMs")}
                               testID="evolution-sample-duration"
                               onChange={(e) => s.updateEvolutionSampleDraft({ durationMs: e.value })}
                             />
@@ -410,10 +411,10 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                               onPress={() => void s.recordEvolutionSample()}
                               testID="evolution-sample-save"
                             >
-                              <Text class="text-[11.5px] text-primary-foreground">保存样本</Text>
+                              <Text class="text-[11.5px] text-primary-foreground">{t("action.saveSample")}</Text>
                             </Btn>
                             <Btn variant="pill" onPress={() => s.cancelEvolutionSample()} testID="evolution-sample-cancel">
-                              <Text class="text-[11.5px]">取消</Text>
+                              <Text class="text-[11.5px]">{t("action.cancel")}</Text>
                             </Btn>
                           </View>
                         </If>

@@ -1,0 +1,17 @@
+export const onboardingZh = {
+  "onboarding.addFeatureOption": "增加一个功能",
+  "onboarding.connectTitle": "连接工作区与运行时",
+  "onboarding.fixBugOption": "修复一个 Bug",
+  "onboarding.forgeIntroDesc": "Forge 是本地优先的软件工程 Agent 平台：选择项目并描述任务，它会阅读代码、修改文件、运行验证，并把每一步展示给你。",
+  "onboarding.getStarted": "开始使用",
+  "onboarding.pickProjectDesc": "选择项目并描述任务。Forge 会阅读代码、修改文件、运行验证，并把每一步都展示给你。",
+  "onboarding.readyChecklistHint": "确认下面几项就绪后就可以开始；未配置模型也可以在设置里稍后添加。",
+  "onboarding.reviewIntroDesc": "重新查看核心能力介绍、工作区检查与第一个任务建议。",
+  "onboarding.rightPanelHint": "右侧任务面板会展示任务状态、需要处理的事项、验收与修改文件；各页面都有自己的右侧详情。",
+  "onboarding.sidebarGuide": "侧栏「工程」里有 Git、技能、成本、代码图和工作区；「设置」里可配置模型、MCP 与命令沙箱。",
+  "onboarding.skipTour": "跳过引导",
+  "onboarding.tipsTitle": "几个能立刻提升效率的小技巧：",
+  "onboarding.title": "新手引导",
+  "onboarding.welcomeTitle": "欢迎使用 Forge",
+  "onboarding.workspaceReady": "工作区已就绪：{name}。关闭引导后直接描述任务即可。",
+};

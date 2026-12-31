@@ -1,6 +1,7 @@
 import { cleanup, Clipboard, signal, Text } from "nsh";
 import { Btn } from "./primitives";
 import { AnimatedIcon } from "./MotionView";
+import { t } from "../i18n";
 
 /** Small explicit copy affordance for a message or block of text. */
 export function CopyButton(props: { text: () => string; label?: string; testID?: string }) {
@@ -25,12 +26,12 @@ export function CopyButton(props: { text: () => string; label?: string; testID?:
     <Btn
       variant="pill"
       onPress={() => void copy()}
-      accessibilityLabel={props.label || "复制"}
+      accessibilityLabel={props.label ? props.label : t("action.copy")}
       testID={props.testID}
       style={{ height: 24, paddingLeft: 7, paddingRight: 7, gap: 4 }}
     >
       <AnimatedIcon name={copied() ? "check" : "copy"} identity={copied()} size={11} />
-      <Text class="text-[10.5px] text-muted-foreground">{copied() ? "已复制" : props.label || "复制"}</Text>
+      <Text class="text-[10.5px] text-muted-foreground">{copied() ? t("common.copied") : props.label ? props.label : t("action.copy")}</Text>
     </Btn>
   );
 }
