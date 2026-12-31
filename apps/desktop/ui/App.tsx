@@ -15,7 +15,7 @@ import { GitView } from "./src/components/GitView";
 import { ExportDialog } from "./src/components/ExportDialog";
 import { OnboardingDialog } from "./src/components/OnboardingDialog";
 import { ProjectDialog } from "./src/components/project/ProjectDialog";
-import { GraphView } from "./src/components/GraphView";
+import { CodeMapView } from "./src/components/CodeMapView";
 import { RightPanelHost } from "./src/components/rightpanel/RightPanelHost";
 
 function App() {
@@ -33,8 +33,8 @@ function App() {
     verify: { render: () => <VerifyView state={state} /> },
     git: { render: () => <GitView state={state} />, load: state.loadGitStatus, reloadOn: state.project },
     graph: {
-      render: () => <GraphView state={state} />,
-      load: () => state.loadGraphSymbols(graphPublication()),
+      render: () => <CodeMapView state={state} />,
+      load: () => state.loadCodeMap(graphPublication()),
       reloadOn: graphPublication,
     },
   };

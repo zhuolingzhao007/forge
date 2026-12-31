@@ -1,3 +1,4 @@
+use super::imports;
 use super::*;
 use std::collections::{btree_map::Entry, HashMap};
 use std::sync::Mutex;
@@ -408,6 +409,77 @@ impl LocalCodeGraphProvider {
         let snapshot = Arc::new(Snapshot { files, symbols });
         *self.cache.lock().unwrap() = Some((fingerprint, snapshot.clone()));
         Ok(snapshot)
+    }
+}
+
+pub trait CodeGraphProvider: Send + Sync {
+    fn descriptor(&self) -> GraphDescriptor;
+    fn capabilities(&self) -> GraphCapabilities;
+    fn metadata(&self) -> QueryMetadata {
+        QueryMetadata {
+            source_snapshot: None,
+            graph_revision: 0,
+            providers: vec![self.descriptor().id],
+            freshness: GraphFreshness::Unknown,
+            incomplete_reasons: vec![],
+        }
+    }
+    fn invalidate(&self, _paths: &[String]) {}
+    fn workspace_files(&self, root: &Path) -> Result<Vec<String>, ForgeError> {
+        workspace_files(root)
+    }
+    fn workspace_generation(&self, _root: &Path) -> Result<Option<u64>, ForgeError> {
+        Ok(None)
+    }
+    fn search(&self, root: &Path, query: &str, limit: usize)
+        -> Result<Vec<SymbolInfo>, ForgeError>;
+    fn context(
+        &self,
+        root: &Path,
+        request: &GraphContextRequest,
+    ) -> Result<GraphContext, ForgeError>;
+    fn impact(&self, root: &Path, symbol: &str, depth: usize) -> Result<ImpactReport, ForgeError>;
+    fn context_at(
+        &self,
+        root: &Path,
+        request: &GraphContextRequest,
+        location: &SymbolInfo,
+    ) -> Result<GraphContext, ForgeError> {
+        let context = self.context(root, request)?;
+        verify_location(&context.symbol, location)?;
+        Ok(context)
+    }
+    fn impact_at(
+        &self,
+        root: &Path,
+        location: &SymbolInfo,
+        depth: usize,
+    ) -> Result<ImpactReport, ForgeError> {
+        let impact = self.impact(root, &location.name, depth)?;
+        verify_location(&impact.symbol, location)?;
+        Ok(impact)
+    }
+    fn impacts_at(
+        &self,
+        root: &Path,
+        locations: &[SymbolInfo],
+        depth: usize,
+    ) -> Result<Vec<ImpactReport>, ForgeError> {
+        locations
+            .iter()
+            .map(|s| self.impact_at(root, s, depth))
+            .collect()
+    }
+    /// Symbols defined in a single file (optional provider capability; default
+    /// returns an empty list so older/external providers remain compatible).
+    fn symbols_in_file(&self, _root: &Path, _path: &str) -> Result<Vec<SymbolInfo>, ForgeError> {
+        Ok(Vec::new())
+    }
+    /// Source-level file import edges (`src_path`, `line`, `spec` with language prefix).
+    /// Default implementation parses workspace source files directly so external
+    /// providers share the same dependency evidence without new CLI verbs.
+    fn file_imports(&self, root: &Path) -> Result<Vec<imports::FileImport>, ForgeError> {
+        imports::default_file_imports(self, root)
     }
 }
 

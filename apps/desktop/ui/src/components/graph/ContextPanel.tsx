@@ -30,7 +30,7 @@ function RefSection(props: {
             class="flex-col gap-[1px] rounded-[7px] px-2 py-[5px] transition duration-150 hover:bg-surface-2"
             role="button"
             accessibilityLabel={t("common.viewFileLine", { path: ref().path, line: ref().line })}
-            onPress={() => void props.s.openFileReview(ref().path)}
+            onPress={() => void props.s.openFileReview(ref().path, { line: ref().line })}
           >
             <View class="flex-row items-center gap-1.5" style={{ minWidth: 0 }}>
               <Text class="font-mono text-[11.5px] text-accent truncate flex-1">{ref().path}:{ref().line}</Text>

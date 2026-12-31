@@ -6,7 +6,7 @@ import type { StoreCore } from "./core";
 export function createFiles(core: StoreCore) {
   const {
     project, inspectorTab, inspectorTabChosen, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
-    reviewPath, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, setNotice,
+    reviewPath, reviewTarget, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, setNotice,
   } = core;
   let treeRequest = 0;
   let fileRequest = 0;
@@ -51,12 +51,13 @@ export function createFiles(core: StoreCore) {
     if (tab === "tree") void loadProjectTree();
   };
 
-  /** Opens the in-app review overlay for a workspace-relative file and loads its text. */
-  const openFileReview = async (relPath: string): Promise<void> => {
+  /** Opens the in-app review overlay for a workspace-relative file and loads its text, optionally jumping to a line. */
+  const openFileReview = async (relPath: string, target?: { line: number; endLine?: number }): Promise<void> => {
     const p = project();
     if (!p || !relPath) return;
     const request = ++fileRequest;
     reviewPath.set(relPath);
+    reviewTarget.set(target ? { line: Math.max(1, Math.floor(target.line)), endLine: target.endLine } : null);
     reviewContent.set(null);
     reviewBinary.set(false);
     reviewTruncated.set(false);
@@ -79,6 +80,7 @@ export function createFiles(core: StoreCore) {
   const closeFileReview = () => {
     fileRequest += 1;
     reviewPath.set(null);
+    reviewTarget.set(null);
     reviewContent.set(null);
     reviewError.set("");
     reviewLoading.set(false);

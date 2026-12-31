@@ -71,7 +71,7 @@ controls instead of creating its own animation objects.
 | Runs/cost | Stable task and ranking cards enter with short stagger; selected details change | Delete controls and existing filtering |
 | Git | Changes/branches/history, selected diff/commit details, AI review and restore confirmation | Diff/editor state and unsubmitted commit text |
 | Verification | Level explanation, execution/result state, check glyphs, failed-command log reveal | Commands, cancellation and complete log text |
-| Code graph | Result set, selected symbol/context/impact detail transitions | Search text, source editor and request ordering |
+| Code map | Map node selection and module/file/symbol inspector detail transitions (map positions stay static, no layout animation on refresh or selection) | Search text, map scope/breadcrumb, selected node, source editor and request ordering |
 | Fabric | Layer selection, snapshot and pointer results | Existing materialization actions |
 | Knowledge/skills | Scope/selection, memory cards, import preview and save/error feedback | Editors, identifiers and search drafts |
 | Evolution/lab | Level/selection, proposal details, bootstrap stages, patch/build logs, replay/experiment results | Output text, forms and evidence |

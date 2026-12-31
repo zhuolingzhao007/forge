@@ -64,37 +64,50 @@ async function openShell(routes: MockRoutes = {}, bootstrap: BootstrapOverrides 
 }
 
 describe("App shell and navigation", () => {
-  test("cancel preserves graph state and switching projects resets the query and reloads symbols", async () => {
+  test("cancel preserves code map state and switching projects resets the query and reloads the map", async () => {
     const first = { id: "a", name: "Alpha", root: "/tmp/alpha" };
     const second = { id: "b", name: "Beta", root: "/tmp/beta" };
-    const symbol = { kind: "class", path: "app.ts", line: 7, end_line: 9, signature: "class", stable_key: "app.ts::class" };
     const { app, mock } = await openShell({
-      "/graph/search": ({ workspace }) => ({
+      "/graph/map": ({ workspace }) => {
+        const isFirst = workspace === first.root;
+        return {
+          metadata: { source_snapshot: null, graph_revision: 1, providers: ["local"], freshness: "current", incomplete_reasons: [] },
+          scope: "", unresolved_imports: 0, truncated: false, edges: [],
+          nodes: [{
+            id: isFirst ? "node-alpha" : "node-beta", kind: "module", label: isFirst ? first.name : second.name,
+            path: "app.ts", summary: null, summary_source: null, layer: 0, file_count: 1, test_file_count: 0,
+            cyclic: false, top_files: [], external_deps: [], commands: [],
+          }],
+        };
+      },
+      "/graph/search": () => ({
         metadata: { source_snapshot: null, graph_revision: 1, providers: [], freshness: "current", incomplete_reasons: [] },
         truncated: false,
-        symbols: [{ ...symbol, name: workspace === first.root ? first.name : second.name }],
+        symbols: [],
       }),
       "/pick_project": { path: null },
       "/open_project": second,
     }, { projects: [first, second] });
     await app.press("id:nav-graph");
-    await app.waitFor("id:graph-symbol-app.ts-Alpha-7");
-    expect(mock.count("/graph/search")).toBe(1);
+    await app.waitFor("id:code-map-node-node-alpha");
+    const mapCalls = mock.count("/graph/map");
     await app.type("id:graph-search", "Alpha");
+    expect(mock.count("/graph/map")).toBe(mapCalls);
     await app.press("id:settings-open");
     await app.press("id:settings-switch-project");
     await app.waitUntil(() => mock.count("/pick_project") === 1);
     await app.press("id:settings-close");
     expect(app.value("id:graph-search")).toBe("Alpha");
+    expect(app.shows("id:code-map-node-node-alpha")).toBe(true);
 
     mock.set("/pick_project", { path: second.root });
     await app.press("id:settings-open");
     await app.press("id:settings-switch-project");
-    await app.waitUntil(() => mock.last("/graph/search")?.body.workspace === second.root);
+    await app.waitUntil(() => mock.last("/graph/map")?.body.workspace === second.root);
     await app.press("id:settings-close");
-    await app.waitFor("id:graph-symbol-app.ts-Beta-7");
+    await app.waitFor("id:code-map-node-node-beta");
     expect(app.value("id:graph-search")).toBe("");
-    expect(app.shows("id:graph-symbol-app.ts-Alpha-7")).toBe(false);
+    expect(app.shows("id:code-map-node-node-alpha")).toBe(false);
   });
 
   test("renders the workbench with sidebar groups and chat empty state", async () => {
@@ -103,7 +116,7 @@ describe("App shell and navigation", () => {
     expect(textIncludes(app, "工作台")).toBe(true);
     expect(textIncludes(app, "今天想让 Forge 做什么？")).toBe(true);
     expect(textIncludes(app, "还没有对话任务，发送一个任务开始使用。")).toBe(true);
-    for (const label of ["新任务", "对话", "团队", "工程", "Git", "验证", "代码图", "最近任务", "设置", "MCP"]) {
+    for (const label of ["新任务", "对话", "团队", "工程", "Git", "验证", "代码地图", "最近任务", "设置", "MCP"]) {
       expect(textIncludes(app, label)).toBe(true);
     }
     // Config, memory, metrics and governance destinations moved into Settings.
@@ -135,7 +148,7 @@ describe("App shell and navigation", () => {
       ["team", "还没有团队任务"],
       ["verify", "在顶部选择项目后即可运行验证"],
       ["git", "先在对话页选择项目，再查看该项目的 Git 状态"],
-      ["graph", "符号搜索"],
+      ["graph", "代码地图"],
       ["chat", "今天想让 Forge 做什么？"],
     ];
     for (const [nav, marker] of steps) {
