@@ -1,14 +1,13 @@
-import { effect, Scroll, signal, Text, View } from "nsh";
+import { effect, signal, Text, View } from "nsh";
 import type { InputRef } from "nsh";
 import { NativeInput as Input } from "../ui/input";
-import { Popover } from "../ui/overlays";
 import { Icon } from "ui-native";
 import { modelValue } from "../lib/models";
 import type { AppState } from "../store";
 import type { ModelInfo } from "../types";
 import { modelLabel } from "../ui/format";
-import { Btn } from "../ui/primitives";
-import { CONTROL_MOTION_CLASS } from "../ui/motion";
+import { ChoicePopover, OptionRow } from "../ui/choice";
+import { COLOR_MOTION_CLASS } from "../ui/motion";
 import { t } from "../i18n";
 
 /** Per-conversation model picker shown inside the composer. */
@@ -70,52 +69,24 @@ export function ModelPopover(props: {
     return () => clearTimeout(timer);
   });
   return (
-    <Popover
+    <ChoicePopover
       open={props.open()}
-      onOpenChange={(e) => {
-        if (props.disabled && e.open) return;
-        props.setOpen(e.open);
-        if (!e.open) search.set("");
+      onOpenChange={(open) => {
+        if (props.disabled && open) return;
+        props.setOpen(open);
+        if (!open) search.set("");
       }}
       onOpen={() => {
         setTimeout(() => searchRef()?.focus(), 80);
       }}
       placement="top"
       align="start"
-      offset={6}
-      popupClass="bg-surface border border-border rounded-[10px] p-1.5"
-      popupStyle={{ boxShadow: "0 8px 24px rgba(16,24,40,0.12), 0 2px 6px rgba(16,24,40,0.06)" }}
-      trigger={
-        <View
-          class={
-            "flex-row items-center gap-1 h-[28px] rounded-[8px] px-[5px] " + (props.disabled ? "" : CONTROL_MOTION_CLASS + " ") +
-            (props.disabled
-              ? "opacity-55"
-              : "hover:bg-surface hover:shadow-[0_1px_2px_rgba(16,24,40,0.06)]")
-          }
-          role="button"
-          accessibilityLabel={t("chat.selectModelLabel", { label: label() })}
-          testID="composer-model-trigger"
-          style={{ flexShrink: 1, minWidth: 0, overflow: "hidden" }}
-        >
-          <View class="text-faint shrink-0">
-            <Icon name="cpu" size={12} />
-          </View>
-          <Text class="text-[11.5px] text-foreground truncate" style={{ fontWeight: 600, maxWidth: 140, minWidth: 0, flexShrink: 1, overflow: "hidden" }}>
-            {compactLabel()}
-          </Text>
-          <View class="text-faint shrink-0">
-            <Icon name="chevron-down" size={11} />
-          </View>
-        </View>
-      }
-    >
-      <View class="flex-col" style={{ width: 320 }}>
-        <Text class="text-faint uppercase tracking-[0.05em] px-2 pt-[5px] pb-[3px]" style={{ fontSize: 11, fontWeight: 600 }}>
-          {t("chat.currentModel")}
-        </Text>
-        <If when={s.models().length > 10}>
-          <View class="px-1 pb-1.5">
+      width={320}
+      listMaxHeight={256}
+      title={t("chat.currentModel")}
+      headerExtra={
+        <View class="flex-col gap-1.5">
+          <If when={s.models().length > 10}>
             <Input
               ref={searchRef}
               value={search()}
@@ -123,49 +94,57 @@ export function ModelPopover(props: {
               placeholder={t("settings.searchModels")}
               accessibilityLabel={t("settings.models.searchModels")}
               testID="model-search"
-              class="rounded-[7px] border border-border bg-surface-2 px-2 py-1.5 text-[12px] text-foreground placeholder:text-faint"
-              style={{ height: 30 }}
+              class="bg-surface-2 text-xs"
             />
-          </View>
-        </If>
-        <Btn variant="item" active={props.value() === "auto" || !props.value()} onPress={() => pick("auto")} testID="model-auto">
-          <Text class="flex-1 text-[13px] text-foreground">{t("settings.autoFirstAvailable")}</Text>
-          <Text class="text-[11px] text-muted-foreground">Pi</Text>
-        </Btn>
-        <Scroll style={{ maxHeight: 290 }} contentStyle={{ width: "100%" }}>
-          <View class="flex-col">
-            <Each of={groups()} key={(g) => g.provider}>
-              {(group) => (
-                <View class="flex-col">
-                  <Text class="text-faint uppercase tracking-[0.05em] px-2 pt-[5px] pb-[3px]" style={{ fontSize: 11, fontWeight: 600 }}>
-                    {group().provider}
-                  </Text>
-                  <Each of={group().models} key={(m) => modelValue(m)}>
-                    {(m) => (
-                      <Btn
-                        variant="item"
-                        active={props.value() === modelValue(m())}
-                        onPress={() => pick(modelValue(m()))}
-                      >
-                        <Text class="flex-1 text-[13px] text-foreground truncate">{m().id}</Text>
-                        <Text class="text-[11px] text-muted-foreground truncate" style={{ maxWidth: 120 }}>
-                          {m().name}
-                        </Text>
-                      </Btn>
-                    )}
-                  </Each>
-                </View>
+          </If>
+          <OptionRow
+            title={t("settings.autoFirstAvailable")}
+            meta="Pi"
+            selected={props.value() === "auto" || !props.value()}
+            testID="model-auto"
+            onPress={() => pick("auto")}
+          />
+        </View>
+      }
+      footerNote={t("chat.modelScopeNote")}
+      trigger={
+        <View
+          class={"flex-row items-center gap-1.5 rounded-lg px-2 h-7 " + (props.disabled ? "opacity-50" : "hover:bg-surface " + COLOR_MOTION_CLASS)}
+          role="button"
+          accessibilityLabel={t("chat.selectModelLabel", { label: label() })}
+          testID="composer-model-trigger"
+          style={{ flexShrink: 1, minWidth: 0, overflow: "hidden" }}
+        >
+          <View class="text-faint shrink-0"><Icon name="cpu" size={12} /></View>
+          <Text class="text-xs text-foreground font-medium truncate" style={{ maxWidth: 140, minWidth: 0, flexShrink: 1, overflow: "hidden" }}>
+            {compactLabel()}
+          </Text>
+          <View class="text-faint shrink-0"><Icon name="chevron-down" size={11} /></View>
+        </View>
+      }
+    >
+      <Each of={groups()} key={(g) => g.provider}>
+        {(group) => (
+          <View class="w-full flex-col">
+            <Text class="text-xs text-faint font-semibold px-2 pt-2 pb-1">{group().provider}</Text>
+            <Each of={group().models} key={(m) => modelValue(m)}>
+              {(m) => (
+                <OptionRow
+                  title={m().id}
+                  description={m().name && m().name !== m().id ? m().name : undefined}
+                  truncateDescription
+                  selected={props.value() === modelValue(m())}
+                  testID={"model-option-" + modelValue(m())}
+                  onPress={() => pick(modelValue(m()))}
+                />
               )}
             </Each>
-            <If when={groups().length === 0}>
-              <Text class="text-[12px] text-muted-foreground px-2 py-3">{t("settings.models.noMatchingModels")}</Text>
-            </If>
           </View>
-        </Scroll>
-        <Text class="text-[10.5px] text-faint px-2 pt-1.5 pb-0.5" style={{ lineHeight: 15 }}>
-          {t("chat.modelScopeNote")}
-        </Text>
-      </View>
-    </Popover>
+        )}
+      </Each>
+      <If when={groups().length === 0}>
+        <Text class="text-xs text-muted-foreground px-2 py-3" style={{ width: "100%" }}>{t("settings.models.noMatchingModels")}</Text>
+      </If>
+    </ChoicePopover>
   );
 }

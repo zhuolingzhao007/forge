@@ -69,11 +69,11 @@ export function ProjectCard(props: { state: ProjectSetup & Pick<StoreCore, "proj
   const collapsed = () => !!data()?.collapsed;
   const summary = () => data()?.modules.slice(0, 4).map((m) => m.name).join(" · ") || s.project()?.root;
   return (
-    <EntryView preset={CARD_IN} class="pt-4" style={{ width: "100%" }}>
-      <SurfaceCard compact testID="project-card">
-        <View class="flex-col gap-2">
+    <EntryView preset={CARD_IN} style={{ width: "100%" }}>
+      <SurfaceCard compact flush testID="project-card" class="flex-col rounded-xl border border-border bg-surface overflow-hidden">
+        <View class="flex-col px-4 py-3 gap-2">
           <View class="flex-row items-center gap-2 flex-wrap">
-            <Text class="text-[14px] text-foreground flex-1 truncate" style={{ fontWeight: 600 }}>{s.project()?.name}</Text>
+            <Text class="text-sm text-foreground flex-1 truncate font-semibold">{s.project()?.name}</Text>
             <If when={!!data()}>
               <If when={!s.projectPanel()}><ProjectStatus state={s} /></If>
               <If when={data()?.phase !== "unavailable"}>
@@ -93,7 +93,7 @@ export function ProjectCard(props: { state: ProjectSetup & Pick<StoreCore, "proj
           </If>
           <Disclosure open={!!data() && !collapsed() && data()?.phase !== "unavailable"} content={
             <View class="flex-col gap-2">
-            <Text class="text-[12px] text-muted-foreground truncate">{summary()}</Text>
+            <Text class="text-xs text-muted-foreground truncate">{summary()}</Text>
             <If when={!!data()?.currentPath}>
               <Text class="font-mono text-[11px] text-muted-foreground truncate">{t("status.analyzingPath", { path: data()?.currentPath || "" })}</Text>
             </If>

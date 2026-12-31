@@ -185,7 +185,7 @@ describe("page-scoped right panels", () => {
     expect(app.shows("id:right-panel-task")).toBe(false);
     expect(app.shows("id:right-panel-close")).toBe(false);
     await app.press("id:execution-team");
-    await app.waitFor("id:mission-pipeline-guide");
+    await app.waitFor("id:mission-pipeline-cycle");
     expect(app.shows("id:right-panel-close")).toBe(false);
     for (const nav of ["verify", "graph"]) {
       await app.press("id:nav-" + nav);
@@ -419,16 +419,17 @@ describe("page-scoped right panels", () => {
     await app.waitFor("id:settings-tab-skills");
     await app.press("id:settings-tab-skills");
     await app.waitFor("id:skill-detail-review-changes");
-    expect(textIncludes(app, "阶段：review")).toBe(true);
-    expect(textIncludes(app, "依赖工具：read_file")).toBe(true);
+    expect(app.texts("id:skill-detail-phase-values").join(" ")).toContain("review · 评审");
+    expect(app.texts("id:skill-detail-review-changes").join(" ")).toContain("read_file");
     expect(textIncludes(app, "上下文上限：500 tokens")).toBe(true);
     expect(textIncludes(app, "完整内容")).toBe(true);
     expect(app.shows("id:right-panel-skills")).toBe(false);
 
     await app.press("id:skill-select-my-overlay");
     await app.waitFor("id:skill-detail-my-overlay");
-    await waitText(app, "阶段：所有阶段");
-    expect(textIncludes(app, "依赖工具：无")).toBe(true);
+    await app.waitUntil(() => app.texts("id:skill-detail-phase-values").join(" ").includes("所有阶段"));
+    expect(app.shows("id:skill-tools-none")).toBe(true);
+    expect(textIncludes(app, "read_file")).toBe(false);
     expect(textIncludes(app, "上下文上限：600 tokens")).toBe(true);
     expect(textIncludes(app, "上下文上限：500 tokens")).toBe(false);
   });

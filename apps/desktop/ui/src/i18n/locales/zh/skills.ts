@@ -25,7 +25,6 @@ export const skillsZh = {
   "skills.loading": "正在读取技能…",
   "skills.manifestBudgetHint": "manifest 预算参考值（注入时按整体上下文预算组装，不截断正文）",
   "skills.manifestToolsHint": "manifest 声明的依赖工具（元数据记录）",
-  "skills.manualOnlyTrigger": "仅手动 · /{id}",
   "skills.manualTriggerLabel": "仅手动（输入 / 选择触发）",
   "skills.manualTriggerOnly": "仅手动触发",
   "skills.modelDraftingOn": "模型提炼：开",

@@ -29,7 +29,7 @@ function missionSummary(overrides: Partial<MissionSummary> = {}): MissionSummary
 }
 
 describe("Team concept descriptions and glossary", () => {
-  test("single supervision toggle cycles cleanly and Verify page level guide remains accessible", async () => {
+  test("team execution dropdowns select and persist supervision and pipeline choices and Verify guide stays accessible", async () => {
     const row = missionSummary();
     const mock = createForgeMock({
       bootstrap: { projects: [PROJECT], missions: [row], settings: { projectId: "proj-1", missionConfirmMode: "auto" } },
@@ -38,14 +38,25 @@ describe("Team concept descriptions and glossary", () => {
     const app = await openForge(mock, { platform: "macos" });
     await waitText(app, "今天想让 Forge 做什么？");
     await app.press("id:execution-team");
-    await app.waitFor("id:mission-pipeline-guide");
+    await app.waitFor("id:mission-pipeline-cycle");
 
-    expect(textIncludes(app, "监管：自动执行")).toBe(true);
+    expect(textIncludes(app, "监管：全自动执行")).toBe(true);
     await app.press("id:mission-supervision-cycle");
-    await app.waitFor("id:mission-supervision-cycle");
+    await app.waitFor("id:supervision-option-key");
+    await app.press("id:supervision-option-key");
+    await app.waitUntil(() => textIncludes(app, "监管：关键节点确认") && mock.count("/settings") >= 1);
+    expect(mock.last("/settings")?.body.missionConfirmMode).toBe("key");
+
     await app.press("id:mission-supervision-cycle");
-    await app.press("id:mission-supervision-cycle");
-    expect(textIncludes(app, "自治 L3")).toBe(true);
+    await app.waitFor("id:supervision-option-strict");
+    await app.press("id:supervision-option-strict");
+    await app.waitUntil(() => textIncludes(app, "监管：逐步确认"));
+    expect(mock.last("/settings")?.body.missionConfirmMode).toBe("strict");
+
+    await app.press("id:mission-pipeline-cycle");
+    await app.waitFor("id:pipeline-option-bugfix");
+    await app.press("id:pipeline-option-bugfix");
+    await app.waitUntil(() => textIncludes(app, "模式：修复"));
 
     await app.press("id:nav-verify");
     await app.waitFor("id:verify-level-guide-list");

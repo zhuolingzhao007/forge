@@ -65,8 +65,9 @@ describe("Skills settings master-detail", () => {
 
     // First skill selected by default: detail pane shows its metadata and content.
     expect(textIncludes(app, "Review code changes")).toBe(true);
-    expect(textIncludes(app, "阶段：review")).toBe(true);
-    expect(textIncludes(app, "依赖工具：read_file")).toBe(true);
+    expect(app.texts("id:skill-detail-phase-values").join(" ")).toContain("review · 评审");
+    expect(app.texts("id:skill-detail-review-changes").join(" ")).toContain("read_file");
+    expect(app.texts("id:skill-detail-review-changes").join(" ")).not.toContain("手动");
     expect(textIncludes(app, "上下文上限：500 tokens")).toBe(true);
     expect(textIncludes(app, "# Review\nCheck behavior")).toBe(true);
     expect(app.shows("id:skill-edit-review-changes")).toBe(true);
@@ -75,11 +76,12 @@ describe("Skills settings master-detail", () => {
 
     await app.press("id:skill-select-my-overlay");
     await app.waitFor("id:skill-detail-my-overlay");
-    expect(textIncludes(app, "阶段：所有阶段")).toBe(true);
-    expect(textIncludes(app, "依赖工具：无")).toBe(true);
+    expect(app.texts("id:skill-detail-phase-values").join(" ")).toContain("所有阶段");
+    expect(app.shows("id:skill-tools-none")).toBe(true);
+    expect(app.texts("id:skill-detail-my-overlay").join(" ")).not.toContain("read_file");
     expect(textIncludes(app, "上下文上限：600 tokens")).toBe(true);
     expect(textIncludes(app, "上下文上限：500 tokens")).toBe(false);
-    expect(textIncludes(app, "仅手动 · /my-overlay")).toBe(true);
+    expect(app.texts("id:skill-detail-my-overlay").join(" ")).toContain("手动");
     expect(app.shows("id:skill-delete-my-overlay")).toBe(true);
 
     // Search narrows left list without losing right-pane selection.
