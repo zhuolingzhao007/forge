@@ -1,3 +1,4 @@
+import { msgKey } from "../i18n";
 /** Code (syntax highlighting) theme presets for NSH's TextView code blocks, Editor and DiffView. */
 
 export type SyntaxKey = "comment" | "keyword" | "string" | "number" | "title" | "attribute" | "type" | "operator";
@@ -38,8 +39,8 @@ export const DEFAULT_CODE_THEME_ID = "default";
 export const CODE_THEMES: CodeTheme[] = [
   {
     id: DEFAULT_CODE_THEME_ID,
-    label: "默认",
-    description: "NSH 内置语法配色",
+    label: msgKey("common.default"),
+    description: msgKey("settings.nshSyntaxColors"),
     light: {},
     dark: {},
   },
@@ -146,7 +147,7 @@ export const CODE_THEMES: CodeTheme[] = [
   {
     id: "monokai",
     label: "Monokai",
-    description: "Monokai 经典配色",
+    description: msgKey("settings.monokaiTheme"),
     light: {
       comment: { color: "#7a7570", font_style: "italic" },
       keyword: { color: "#d63384" },
@@ -196,7 +197,7 @@ export const CODE_THEMES: CodeTheme[] = [
   {
     id: "nord",
     label: "Nord",
-    description: "Nord 极地配色",
+    description: msgKey("settings.appearance.nordThemeDesc"),
     light: {
       comment: { color: "#7b88a1", font_style: "italic" },
       keyword: { color: "#5e81ac" },
@@ -252,7 +253,7 @@ export function buildThemedAppTheme(base: AppThemeJson, theme: CodeTheme): AppTh
 /** Fenced Markdown snippet exercising comment / keyword / string / number / title / attribute / type / operator. */
 export const CODE_PREVIEW_MARKDOWN = [
   "```ts",
-  "// Forge 代码主题预览：注释、关键字、字符串与类型",
+  "// Forge code theme preview: comments, keywords, strings, and types",
   "interface Task {",
   "  id: string;",
   "  retries: number;",

@@ -1,3 +1,4 @@
+import { t } from "../../src/i18n";
 import { describe, expect, test } from "nsh/test";
 import {
   APPROVAL_POLICY_OPTIONS,
@@ -14,7 +15,8 @@ describe("option lists", () => {
   test("thinking levels cover off..xhigh with matching select options", () => {
     expect(THINKING_LEVELS.map((t) => t.value)).toEqual(["off", "minimal", "low", "medium", "high", "xhigh"]);
     expect(THINKING_LEVEL_OPTIONS).toHaveLength(THINKING_LEVELS.length);
-    expect(THINKING_LEVEL_OPTIONS.find((o) => o.value === "medium")?.title).toBe("中（默认 · medium）");
+    const medium = THINKING_LEVEL_OPTIONS.find((o) => o.value === "medium");
+    expect(medium ? t(medium.title) : "").toBe("中（默认 · medium）");
   });
 
   test("approval policies offer allow, ask and readonly", () => {

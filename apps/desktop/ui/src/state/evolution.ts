@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { t } from "../i18n";
 import { api } from "../api";
 import type { CodePatchFile } from "../api/evolution";
 import { DEFAULT_OVERRIDE_REASON, LOCAL_APPROVER, parseCodePatch, summarizeSkipReasons } from "../lib/evolutionPlan";
@@ -108,7 +109,7 @@ export function createEvolution(core: ProjectContext) {
       experimentSamples.set(sampleMap);
       await loadCodeBootstrap();
     } catch (err) {
-      if (isCurrent()) core.setNotice("读取进化中心失败: " + String(err));
+      if (isCurrent()) core.setNotice(t("error.evolutionLoadFailed") + String(err));
     }
   };
 
@@ -141,12 +142,12 @@ export function createEvolution(core: ProjectContext) {
     evolutionBusy.set(true);
     try {
       const res = await api("/evolution/scan", viewScopeQuery());
-      core.setNotice("已扫描 " + String((res.opportunities || []).length) + " 个改进机会");
+      core.setNotice(t("evolution.scannedOpportunitiesNotice", { n: (res.opportunities || []).length }));
       // Scanning rewrites opportunities, so proposals/experiments read after it
       // must come from the same pass instead of a stale list.
       await loadEvolution();
     } catch (err) {
-      core.setNotice("扫描失败: " + String(err));
+      core.setNotice(t("error.scanFailed") + String(err));
     } finally {
       evolutionBusy.set(false);
     }
@@ -159,16 +160,16 @@ export function createEvolution(core: ProjectContext) {
       const res = await api("/evolution/auto_evolve", { use_model: evolutionUseModel(), ...viewScopeQuery() });
       const created = res.report?.created_proposals?.length ?? 0;
       const byModel = res.drafted_by === "llm";
-      const fallback = res.model_error ? "（模型回退：规则）" : "";
+      const fallback = res.model_error ? t("lab.modelFallbackRules") : "";
       const skipNote = summarizeSkipReasons(res.report);
       core.setNotice(
         created > 0
-          ? `生成 ${created} 个待审提案${byModel ? "（模型提炼）" : fallback || "（规则提炼）"}${skipNote}`
-          : `本次没有生成新提案${fallback}${skipNote || "（同类已有活跃提案、冷却期内或信号未达阈值）"}`,
+          ? t("evolution.generatedProposalsSummary", { n: created, mode: byModel ? t("common.modelDraftedTag") : fallback || t("evolution.ruleBased"), skip: skipNote })
+          : t("evolution.noNewProposals", { mode: fallback, skip: skipNote || t("evolution.skipReasonHint") }),
       );
       await loadEvolution();
     } catch (err) {
-      core.setNotice("自动进化失败: " + String(err));
+      core.setNotice(t("error.autoEvolutionFailed") + String(err));
     } finally {
       evolutionBusy.set(false);
     }
@@ -194,11 +195,11 @@ export function createEvolution(core: ProjectContext) {
       insightScopeOverrides.set({});
       core.setNotice(
         (res.findings || []).length > 0
-          ? `AI 分析了${scope === "project" ? "当前项目" : "全部项目"}历史任务，给出 ${(res.findings || []).length} 条优化建议`
-          : "AI 分析完成，但没有给出具体建议",
+          ? t("evolution.aiSuggestionsSummary", { scope: scope === "project" ? t("project.currentProject") : t("project.allProjects"), n: (res.findings || []).length })
+          : t("graph.aiNoSuggestions"),
       );
     } catch (err) {
-      core.setNotice("AI 分析历史任务失败: " + String(err));
+      core.setNotice(t("error.aiAnalysisFailed") + String(err));
     } finally {
       evolutionInsightsBusy.set(false);
     }
@@ -219,14 +220,14 @@ export function createEvolution(core: ProjectContext) {
       if (created.length > 0) {
         const first = created[0];
         evolutionInsightsApplied.update((m) => ({ ...m, [index]: first.id }));
-        core.setNotice("已生成待审提案：" + (first.title || finding.title));
+        core.setNotice(t("evolution.draftProposalPrefix") + (first.title || finding.title));
         selectEvolutionProposal(first.id);
         await loadEvolution();
       } else {
-        core.setNotice("未生成提案：" + (skipped[0] ? skipped[0].reason : "未知原因"));
+        core.setNotice(t("evolution.noProposalPrefix") + (skipped[0] ? skipped[0].reason : t("common.unknownReason")));
       }
     } catch (err) {
-      core.setNotice("生成提案失败: " + String(err));
+      core.setNotice(t("error.proposalGenerateFailed") + String(err));
     } finally {
       evolutionInsightsBusy.set(false);
     }
@@ -256,12 +257,12 @@ export function createEvolution(core: ProjectContext) {
         });
         return next;
       });
-      const skipNote = skipped.length > 0 ? `，${skipped.length} 条跳过（${skipped[0].reason}）` : "";
-      core.setNotice(`已生成 ${created.length} 个待审提案${skipNote}`);
+      const skipNote = skipped.length > 0 ? t("skills.skippedItemsNote", { n: skipped.length, reason: skipped[0].reason }) : "";
+      core.setNotice(t("evolution.draftProposalsGenerated", { n: created.length, skip: skipNote }));
       if (created.length > 0) selectEvolutionProposal(created[0].id);
       await loadEvolution();
     } catch (err) {
-      core.setNotice("生成提案失败: " + String(err));
+      core.setNotice(t("error.proposalGenerateFailed") + String(err));
     } finally {
       evolutionInsightsBusy.set(false);
     }
@@ -295,10 +296,10 @@ export function createEvolution(core: ProjectContext) {
         ...(force ? { force: true, override_reason: reason || evolutionOverrideReason() } : {}),
       });
       const record = res.promotion;
-      const scopeText = res.active?.scope_kind === "project" ? " · 作用域：本项目" : " · 作用域：全局";
+      const scopeText = res.active?.scope_kind === "project" ? t("mission.projectScopeTag") : t("evolution.globalScope");
       core.setNotice(
-        "已采纳生效（" + String(record.target_kind || "proposal") + " " + proposalId.slice(0, 8) + "）" +
-          (force ? " · 人工审阅采纳，下一次运行开始应用" : " · 下一次运行开始应用") +
+        t("evolution.promotionApplied", { kind: String(record.target_kind || "proposal"), id: proposalId.slice(0, 8) }) +
+          (force ? t("evolution.manualApprovedNote") : t("evolution.appliesNextRun")) +
           scopeText,
       );
       evolutionOverrideTarget.set(null);
@@ -309,9 +310,9 @@ export function createEvolution(core: ProjectContext) {
       if (message.includes("PROPOSAL_NOT_VALIDATED")) {
         evolutionOverrideTarget.set(proposalId);
         evolutionOverrideReason.set(evolutionOverrideReason() || DEFAULT_OVERRIDE_REASON);
-        core.setNotice("该提案尚无对照实验证据：可直接在审阅确认框中采纳（记录原因）");
+        core.setNotice(t("evolution.noExperimentEvidenceHint"));
       } else {
-        core.setNotice("晋升失败: " + message);
+        core.setNotice(t("error.promotionFailed") + message);
       }
     } finally {
       evolutionBusy.set(false);
@@ -331,7 +332,7 @@ export function createEvolution(core: ProjectContext) {
     if (evolutionBusy()) return;
     const project = core.project();
     if (!project) {
-      core.setNotice("先在对话页选择项目，再把候选送入实验室");
+      core.setNotice(t("lab.selectProjectFirstHint"));
       return;
     }
     evolutionBusy.set(true);
@@ -341,10 +342,10 @@ export function createEvolution(core: ProjectContext) {
         workspace: project.root,
       });
       const candidateId = String(res.candidate?.id || "");
-      core.setNotice("已创建 Lab 候选 " + candidateId.slice(0, 8) + "，可在「实验发布」中构建并打包");
+      core.setNotice(t("lab.candidateCreatedMessage", { id: candidateId.slice(0, 8) }));
       await loadEvolution();
     } catch (err) {
-      core.setNotice("送入实验室失败: " + String(err));
+      core.setNotice(t("error.sendToLabFailed") + String(err));
     } finally {
       evolutionBusy.set(false);
     }
@@ -356,7 +357,7 @@ export function createEvolution(core: ProjectContext) {
     try {
       const res = await api("/evolution/experiment/create", { proposal_id: proposalId, specification: {} });
       const experimentId = res.experiment?.id;
-      core.setNotice("已创建实验 " + String(experimentId || "").slice(0, 8));
+      core.setNotice(t("evolution.experimentCreated") + String(experimentId || "").slice(0, 8));
       if (experimentId) {
         evolutionSampleDraft.set({
           experimentId,
@@ -368,7 +369,7 @@ export function createEvolution(core: ProjectContext) {
       }
       await loadEvolution();
     } catch (err) {
-      core.setNotice("创建实验失败: " + String(err));
+      core.setNotice(t("error.createExperimentFailed") + String(err));
     } finally {
       evolutionBusy.set(false);
     }
@@ -407,11 +408,11 @@ export function createEvolution(core: ProjectContext) {
         task_success: passed,
         duration_ms: Number(draft.durationMs) > 0 ? Number(draft.durationMs) : 0,
       });
-      core.setNotice("已记录 " + draft.variant + " 样本");
+      core.setNotice(t("lab.sampleRecorded", { variant: draft.variant }));
       evolutionSampleDraft.set(null);
       await loadEvolution();
     } catch (err) {
-      core.setNotice("记录样本失败: " + String(err));
+      core.setNotice(t("error.recordSampleFailed") + String(err));
     } finally {
       evolutionBusy.set(false);
     }
@@ -429,10 +430,10 @@ export function createEvolution(core: ProjectContext) {
         requires_approval: false,
       });
       const decision = res.comparison?.decision || "unknown";
-      core.setNotice("实验结果: " + String(decision));
+      core.setNotice(t("lab.experimentResult") + String(decision));
       await loadEvolution();
     } catch (err) {
-      core.setNotice("对比实验失败: " + String(err));
+      core.setNotice(t("error.comparisonFailed") + String(err));
     } finally {
       evolutionBusy.set(false);
     }
@@ -443,10 +444,10 @@ export function createEvolution(core: ProjectContext) {
     evolutionBusy.set(true);
     try {
       await api("/evolution/reject", { proposal_id: proposalId });
-      core.setNotice("已拒绝 proposal " + proposalId.slice(0, 8));
+      core.setNotice(t("evolution.proposalRejectedNotice") + proposalId.slice(0, 8));
       await loadEvolution();
     } catch (err) {
-      core.setNotice("拒绝失败: " + String(err));
+      core.setNotice(t("error.rejectFailed") + String(err));
     } finally {
       evolutionBusy.set(false);
     }
@@ -463,10 +464,10 @@ export function createEvolution(core: ProjectContext) {
         scope_mode: scopeMode,
         project_id: projectId(),
       });
-      core.setNotice("已回滚 " + targetKind + ":" + targetId);
+      core.setNotice(t("git.rolledBack") + targetKind + ":" + targetId);
       await loadEvolution();
     } catch (err) {
-      core.setNotice("回滚失败: " + String(err));
+      core.setNotice(t("error.rollbackFailedTitle") + String(err));
     } finally {
       evolutionBusy.set(false);
     }
@@ -517,9 +518,9 @@ export function createEvolution(core: ProjectContext) {
             evolutionSelectedId.set(createdPid);
           }
           if (job.status === "completed") {
-            core.setNotice(label + " 完成");
+            core.setNotice(label + t("status.completedSuffix"));
           } else {
-            core.setNotice(label + " 失败：" + String(job.error || "").slice(0, 200));
+            core.setNotice(label + t("error.failedPrefixLabel") + String(job.error || "").slice(0, 200));
           }
         }
       } catch {
@@ -528,8 +529,8 @@ export function createEvolution(core: ProjectContext) {
       }
     };
     void poll();
-    const t = setInterval(() => void poll(), 1500);
-    jobTimers.set(jobId, t);
+    const timer = setInterval(() => void poll(), 1500);
+    jobTimers.set(jobId, timer);
   };
 
   const startReplayExperiment = async (proposalId: string, fixtureDir?: string, repetitions?: number) => {
@@ -539,10 +540,10 @@ export function createEvolution(core: ProjectContext) {
         fixtureDir: fixtureDir && fixtureDir.trim() ? fixtureDir.trim() : undefined,
         repetitions: repetitions || 1,
       });
-      core.setNotice("已启动真实回放对照实验（后台执行，结果自动写入样本账本）");
-      trackEvolutionJob(String(res.jobId || ""), "真实回放对照实验");
+      core.setNotice(t("evolution.replayExperimentStarted"));
+      trackEvolutionJob(String(res.jobId || ""), t("evolution.replayExperimentTitle"));
     } catch (err) {
-      core.setNotice("启动回放实验失败：" + String(err));
+      core.setNotice(t("error.replayStartFailed") + String(err));
     }
   };
 
@@ -561,10 +562,10 @@ export function createEvolution(core: ProjectContext) {
         forgeRepo: input.forgeRepo || undefined,
         modelRef: input.modelRef || undefined,
       });
-      codeNotice.set("代码补丁草稿已启动：模型将先选文件、读取真实源码后生成完整替换补丁");
-      trackEvolutionJob(String(res.jobId || ""), "生成代码补丁");
+      codeNotice.set(t("mission.codePatchStartedHint"));
+      trackEvolutionJob(String(res.jobId || ""), t("action.generatePatch"));
     } catch (err) {
-      codeNotice.set("启动代码补丁草稿失败：" + String(err));
+      codeNotice.set(t("error.patchDraftStartFailed") + String(err));
     }
   };
 
@@ -584,11 +585,11 @@ export function createEvolution(core: ProjectContext) {
       });
       const pid = String(res.proposalId || "");
       if (pid) evolutionSelectedId.set(pid);
-      codeNotice.set("已创建代码补丁提案，可在下方查看 diff 并执行沙箱构建与评测");
+      codeNotice.set(t("lab.patchProposalCreated"));
       await loadEvolution();
       return pid;
     } catch (err) {
-      codeNotice.set("创建代码补丁提案失败：" + String(err));
+      codeNotice.set(t("git.patchProposalFailed") + String(err));
       return null;
     }
   };
@@ -599,9 +600,9 @@ export function createEvolution(core: ProjectContext) {
         proposalId,
         forgeRepo: forgeRepo || undefined,
       });
-      trackEvolutionJob(String(res.jobId || ""), "沙箱构建与自举评测");
+      trackEvolutionJob(String(res.jobId || ""), t("lab.sandboxBootstrapTitle"));
     } catch (err) {
-      codeNotice.set("启动沙箱构建失败：" + String(err));
+      codeNotice.set(t("error.sandboxBuildStartFailed") + String(err));
     }
   };
 
@@ -611,9 +612,9 @@ export function createEvolution(core: ProjectContext) {
         proposalId,
         fixtureDir: fixtureDir || undefined,
       });
-      trackEvolutionJob(String(res.jobId || ""), "真实编程任务回放");
+      trackEvolutionJob(String(res.jobId || ""), t("lab.taskReplay"));
     } catch (err) {
-      codeNotice.set("启动编程回放失败：" + String(err));
+      codeNotice.set(t("error.codingReplayFailed") + String(err));
     }
   };
 
@@ -624,12 +625,12 @@ export function createEvolution(core: ProjectContext) {
         approvedBy: approvedBy || LOCAL_APPROVER,
         overrideReason: overrideReason || undefined,
       });
-      const notice = String(res.activationNotice || "已激活 bundle");
+      const notice = String(res.activationNotice || t("evolution.bundleActivated"));
       codeNotice.set(notice);
-      core.setNotice("Forge 自举运行时包已激活");
+      core.setNotice(t("evolution.runtimeBundleActivated"));
       await loadEvolution();
     } catch (err) {
-      codeNotice.set("激活失败：" + String(err));
+      codeNotice.set(t("error.activationFailed") + String(err));
     }
   };
 
@@ -638,11 +639,11 @@ export function createEvolution(core: ProjectContext) {
       const res = proposalId
         ? await api("/evolution/code/rollback", { proposalId, approvedBy: LOCAL_APPROVER })
         : await api("/evolution/code/bundle/rollback", { approvedBy: LOCAL_APPROVER });
-      codeNotice.set(String(res.activationNotice || "已回滚到上一个 Forge bundle"));
-      core.setNotice("已回滚 Forge bundle 指针");
+      codeNotice.set(String(res.activationNotice || t("evolution.rolledBackBundle")));
+      core.setNotice(t("lab.bundleRolledBack"));
       await loadEvolution();
     } catch (err) {
-      codeNotice.set("回滚失败：" + String(err));
+      codeNotice.set(t("error.rollbackFailedLabel") + String(err));
     }
   };
 
@@ -655,14 +656,14 @@ export function createEvolution(core: ProjectContext) {
       const res = await api("/evolution/propose_config", {
         target_kind: input.targetKind,
         target_id: input.targetKind === "runtime_component" ? "runtime" : "global",
-        hypothesis: input.hypothesis || "人工提出的运行时配置改进",
+        hypothesis: input.hypothesis || t("evolution.manualConfigImprovement"),
         config: input.config,
       });
       if (res.proposalId) evolutionSelectedId.set(String(res.proposalId));
-      core.setNotice("已创建配置提案，可审阅 diff 后采纳生效");
+      core.setNotice(t("evolution.configProposalCreated"));
       await loadEvolution();
     } catch (err) {
-      core.setNotice("创建配置提案失败：" + String(err));
+      core.setNotice(t("error.configProposalCreateFailed") + String(err));
     }
   };
 

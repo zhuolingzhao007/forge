@@ -15,6 +15,7 @@ import {
 import type { ButtonProps, SidebarMenuButtonProps } from "nsh-shadcn";
 import { Icon } from "ui-native";
 import { COLOR_MOTION_CLASS, CONTROL_MOTION_CLASS } from "./motion";
+import { t } from "../i18n";
 
 /** The shared shadcn action surface; semantic button variants build on this. */
 export function Button(props: ButtonProps) {

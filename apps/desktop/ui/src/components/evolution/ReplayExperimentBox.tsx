@@ -6,6 +6,7 @@ import type { EvolutionState } from "../../state/evolution";
 import type { EvolutionProposal } from "../../types";
 import { bestComparisonForProposal } from "../../lib/evolutionLevels";
 import { Btn, Chip } from "../../ui/primitives";
+import { t } from "../../i18n";
 
 export function ReplayExperimentBox(props: { state: EvolutionState; proposal: () => EvolutionProposal }) {
   const s = props.state;
@@ -24,19 +25,19 @@ export function ReplayExperimentBox(props: { state: EvolutionState; proposal: ()
     <View class="flex-col gap-1.5 rounded-[8px] border border-border bg-surface px-2.5 py-2" testID={"replay-box-" + pid()}>
       <View class="flex-row items-center gap-2">
         <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 600 }}>
-          真实回放对照实验（自动产样本）
+          {t("evolution.realReplayExperimentTitle")}
         </Text>
-        <Text class="text-[10.5px] text-faint flex-1 truncate">真实 Pi 会话 + 独立检查脚本，不手填数字</Text>
+        <Text class="text-[10.5px] text-faint flex-1 truncate">{t("lab.realPiSessionsDesc")}</Text>
       </View>
 
       <If when={comparison() !== null}>
         <SwitchView identity={comparison()!.status} preset={DETAIL_IN} class="flex-row items-center gap-2 flex-wrap">
-          <Chip label={"样本实验 " + comparison()!.status} tone={comparison()!.status === "evaluated" ? "success" : "accent"} />
+          <Chip label={t("lab.sampleExperimentStatus", { status: comparison()!.status })} tone={comparison()!.status === "evaluated" ? "success" : "accent"} />
           <Text class="text-[11px] text-foreground">
-            基线 {comparison()!.baseline.passed}/{comparison()!.baseline.runs} 通过（{comparison()!.baseline.avgDurationMs}ms）
+            {t("verify.baselinePassed", { passed: comparison()!.baseline.passed, runs: comparison()!.baseline.runs, ms: comparison()!.baseline.avgDurationMs })}
           </Text>
           <Text class="text-[11px] text-foreground">
-            候选 {comparison()!.candidate.passed}/{comparison()!.candidate.runs} 通过（{comparison()!.candidate.avgDurationMs}ms）
+            {t("lab.candidatePassSummary", { passed: comparison()!.candidate.passed, runs: comparison()!.candidate.runs, ms: comparison()!.candidate.avgDurationMs })}
           </Text>
         </SwitchView>
       </If>
@@ -45,15 +46,15 @@ export function ReplayExperimentBox(props: { state: EvolutionState; proposal: ()
         <Input
           class="h-[26px] flex-1 min-w-[180px]"
           value={fixtureDir()}
-          placeholder={s.defaultReplayFixtureDir() ? "fixture 目录（默认 " + s.defaultReplayFixtureDir().split("/").pop() + "）" : "fixture 目录（留空用默认）"}
+          placeholder={s.defaultReplayFixtureDir() ? t("lab.fixtureDirLabelDefault", { name: s.defaultReplayFixtureDir().split("/").pop() || "" }) : t("lab.fixtureDirLabelDirectory")}
           testID={"replay-fixture-" + pid()}
           onChange={(e) => fixtureDir.set(e.value)}
         />
         <Btn variant="pill" active={reps() === 1} style={{ height: 26 }} onPress={() => reps.set(1)}>
-          <Text class="text-[10.5px]">1 轮</Text>
+          <Text class="text-[10.5px]">{t("common.oneRound")}</Text>
         </Btn>
         <Btn variant="pill" active={reps() === 2} style={{ height: 26 }} onPress={() => reps.set(2)}>
-          <Text class="text-[10.5px]">2 轮</Text>
+          <Text class="text-[10.5px]">{t("chat.twoRounds")}</Text>
         </Btn>
         <Btn
           variant="primary"
@@ -68,7 +69,7 @@ export function ReplayExperimentBox(props: { state: EvolutionState; proposal: ()
           testID={"replay-run-" + pid()}
         >
           <Text class="text-[11px] text-primary-foreground" style={{ fontWeight: 550 }}>
-            {runningJob() ? "回放执行中…" : "运行真实回放对照"}
+            {runningJob() ? t("status.replayRunning") : t("action.runRealReplay")}
           </Text>
         </Btn>
       </View>

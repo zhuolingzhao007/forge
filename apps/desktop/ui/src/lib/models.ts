@@ -1,4 +1,5 @@
 import type { ModelInfo, ProviderInfo } from "../types";
+import { t } from "../i18n";
 
 /** Stable option value for a model: `provider::id`. */
 export function modelValue(m: ModelInfo): string {
@@ -66,7 +67,7 @@ export function buildDefaultModelSelectItems(
   models: readonly ModelInfo[],
 ): { value: string; title: string; group: string }[] {
   const items: { value: string; title: string; group: string }[] = [
-    { value: "auto", title: "Auto（按路由自动选择）", group: "自动选择" },
+    { value: "auto", title: t("settings.autoModelOption"), group: t("common.autoSelect") },
   ];
   const emitted = new Set<string>();
   const appendProvider = (pid: string, label: string) => {

@@ -12,6 +12,7 @@ import { Disclosure } from "../../ui/Disclosure";
 import { AnimatedIcon, EntryView, SwitchView } from "../../ui/MotionView";
 import { CARD_IN } from "../../ui/motion";
 import { createEntryTracker } from "../../ui/motionEntry";
+import { t } from "../../i18n";
 
 const AVATAR_CLASSES = [
   "bg-accent-weak text-accent",
@@ -62,7 +63,7 @@ export function WorkerPanel(props: {
     const s = taskSummary(e.task, e.attempt);
     if (s) return s;
     if (e.attempt) {
-      return currentActivity(e.attempt.id, props.trace()) || "正在执行…";
+      return currentActivity(e.attempt.id, props.trace()) || t("status.executing");
     }
     return "";
   };
@@ -85,9 +86,9 @@ export function WorkerPanel(props: {
           const isDone = () => st() === "accepted" || st() === "merged";
           const taskFailed = () => st() === "rejected" || st() === "failed" || e().task.status === "failed";
           const chipLabel = () => {
-            if (isDone()) return "已完成";
-            if (taskFailed()) return "失败";
-            if (isRunning()) return "进行中";
+            if (isDone()) return t("status.completed");
+            if (taskFailed()) return t("status.failedTitle");
+            if (isRunning()) return t("status.inProgress");
             return statusLabel(st());
           };
           const chipTone = (): Tone => {
@@ -132,7 +133,7 @@ export function WorkerPanel(props: {
               <View
                 class="flex-row items-start gap-2.5"
                 role="button"
-                accessibilityLabel={(isOpen(e()) ? "收起任务 " : "展开任务 ") + e().task.id}
+                accessibilityLabel={(isOpen(e()) ? t("action.collapseTask") : t("action.expandTask")) + e().task.id}
                 testID={(props.testIDPrefix || "worker") + "-" + e().task.id}
                 onPress={() => toggle(e())}
               >
@@ -150,11 +151,11 @@ export function WorkerPanel(props: {
                   </Text>
                   <View class="flex-row flex-wrap items-center gap-x-2.5 gap-y-1">
                     <Text class="font-mono text-[11px] text-muted-foreground">
-                      {e().task.card.writeScope.join("  ") || "验证 / 只读"}
+                      {e().task.card.writeScope.join("  ") || t("verify.readOnlyLabel")}
                     </Text>
                     <If when={e().task.card.dependsOn.length > 0}>
                       <Text class="text-[11px] text-faint">
-                        {"依赖 " + e().task.card.dependsOn.join(", ")}
+                        {t("common.dependsOn", { deps: e().task.card.dependsOn.join(", ") })}
                       </Text>
                     </If>
                     <If when={!!e().attempt?.verification}>
@@ -168,7 +169,7 @@ export function WorkerPanel(props: {
                     <If when={isDone()}>
                       <If when={!!e().attempt && e().attempt!.tokens > 0}>
                         <Text class="text-[10.5px] text-faint">
-                          {(e().attempt!.tokens / 10000).toFixed(1) + "万 tokens"}
+                          {t("cost.tokensWan", { n: (e().attempt!.tokens / 10000).toFixed(1) })}
                         </Text>
                       </If>
                     </If>
@@ -179,7 +180,7 @@ export function WorkerPanel(props: {
                         <Icon name="loader-circle" size={11} />
                       </View>
                       <Text class="text-[11.5px] text-accent flex-1 truncate" style={{ minWidth: 0 }}>
-                        {currentActivity(attId(), props.trace()) || "正在处理…"}
+                        {currentActivity(attId(), props.trace()) || t("status.workingTitle")}
                       </Text>
                     </View>
                   </If>
@@ -199,7 +200,7 @@ export function WorkerPanel(props: {
                     <StatusBadge label={chipLabel()} tone={chipTone()} dot={isRunning()} />
                   </SwitchView>
                   <View class="flex-row items-center gap-1 text-faint">
-                    <Text class="text-[10.5px] text-faint">{isOpen(e()) ? "收起" : "详情"}</Text>
+                    <Text class="text-[10.5px] text-faint">{isOpen(e()) ? t("action.collapse") : t("common.details")}</Text>
                     <AnimatedIcon name={isOpen(e()) ? "chevron-up" : "chevron-down"} identity={isOpen(e())} size={11} />
                   </View>
                 </View>
@@ -228,7 +229,7 @@ function VerificationCard(props: { v: MissionAttemptVerification }) {
           {v().summary}
         </Text>
         <Text class="text-[10.5px] text-faint" style={{ flexShrink: 0 }}>
-          {v().skipped ? "未执行" : formatVerifyDuration(v().durationMs)}
+          {v().skipped ? t("status.notRunLabel") : formatVerifyDuration(v().durationMs)}
         </Text>
       </View>
       <Each of={v().checks || []} key={(c) => c.id}>
@@ -239,7 +240,7 @@ function VerificationCard(props: { v: MissionAttemptVerification }) {
             </View>
             <Text class="font-mono text-[11px] text-foreground flex-1 truncate" style={{ minWidth: 0 }}>{c().command}</Text>
             <Text class="text-[10.5px] text-muted-foreground" style={{ flexShrink: 0 }}>
-              {(c().outcome === "passed" ? "通过" : c().outcome) +
+              {(c().outcome === "passed" ? t("status.passedLabel") : c().outcome) +
                 (c().exitCode !== undefined && c().exitCode !== null && c().exitCode !== 0 ? ` (exit ${c().exitCode})` : "") +
                 (formatVerifyDuration(c().durationMs) ? ` · ${formatVerifyDuration(c().durationMs)}` : "")}
             </Text>
@@ -301,8 +302,8 @@ function WorkerControls(props: {
         <Input
           value={props.draft()}
           onChange={(e) => props.setDraft(e.value)}
-          placeholder="给这位成员单独补充指令…"
-          accessibilityLabel={"单独指令 " + props.attemptId()}
+          placeholder={t("chat.memberInstructionPlaceholder")}
+          accessibilityLabel={t("mission.individualInstruction") + " " + props.attemptId()}
           testID={"steer-input-" + props.attemptId()}
           class="text-[11.5px] text-foreground"
           style={{ height: 30 }}
@@ -320,10 +321,10 @@ function WorkerControls(props: {
           }}
           testID={"steer-send-" + props.attemptId()}
         >
-          <Text class="text-[11px] text-foreground" style={{ fontWeight: 550 }}>发送</Text>
+          <Text class="text-[11px] text-foreground" style={{ fontWeight: 550 }}>{t("action.send")}</Text>
         </Btn>
         <Btn variant="pill" onPress={() => props.onTakeover(props.attemptId())} testID={"takeover-" + props.attemptId()}>
-          <Text class="text-[11px] text-foreground">接管</Text>
+          <Text class="text-[11px] text-foreground">{t("action.takeOver")}</Text>
         </Btn>
       </If>
       <If when={props.status() === "takeover"}>
@@ -335,7 +336,7 @@ function WorkerControls(props: {
           }}
           testID={"handback-" + props.attemptId()}
         >
-          <Text class="text-[11px] text-primary-foreground" style={{ fontWeight: 550 }}>交还</Text>
+          <Text class="text-[11px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("action.handBack")}</Text>
         </Btn>
       </If>
     </SwitchView>

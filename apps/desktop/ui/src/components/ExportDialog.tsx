@@ -3,6 +3,7 @@ import { Dialog } from "../ui/overlays";
 import type { AppState } from "../store";
 import { CopyButton } from "../ui/copy";
 import { Btn } from "../ui/primitives";
+import { t } from "../i18n";
 
 /** Export a task as Markdown or JSON with copy and save-to-data-dir actions. */
 export function ExportDialog(props: { state: AppState }) {
@@ -13,7 +14,7 @@ export function ExportDialog(props: { state: AppState }) {
     <Dialog
       open={s.exportOpen()}
       role="dialog"
-      accessibilityLabel="导出任务"
+      accessibilityLabel={t("action.exportTask")}
       style={{ flex: 1 }}
       onOpenChange={(e) => {
         if (!e.open) s.closeExport();
@@ -37,7 +38,7 @@ export function ExportDialog(props: { state: AppState }) {
           }}
         >
           <View class="flex-row items-center gap-2 border-b border-border px-4 py-3" style={{ flexShrink: 0 }}>
-            <Text class="text-[13.5px] text-foreground" style={{ fontWeight: 600 }}>导出任务</Text>
+            <Text class="text-[13.5px] text-foreground" style={{ fontWeight: 600 }}>{t("action.exportTask")}</Text>
             <Text class="text-[11px] text-faint flex-1 truncate">{data()?.filename || ""}</Text>
             <View class="flex-row items-center gap-1">
               <Btn
@@ -58,12 +59,12 @@ export function ExportDialog(props: { state: AppState }) {
               </Btn>
             </View>
             <Btn onPress={() => s.closeExport()} testID="export-close">
-              <Text class="text-[12px] text-foreground">关闭</Text>
+              <Text class="text-[12px] text-foreground">{t("common.close")}</Text>
             </Btn>
           </View>
           <View class="flex-row items-center gap-2 border-b border-border bg-surface-2 px-4 py-2" style={{ flexShrink: 0 }}>
             <If when={!!data()}>
-              <CopyButton text={() => data()?.content || ""} label="复制内容" testID="export-copy" />
+              <CopyButton text={() => data()?.content || ""} label={t("action.copyContent")} testID="export-copy" />
               <Btn
                 variant="pill"
                 disabled={s.exportBusy()}
@@ -71,7 +72,7 @@ export function ExportDialog(props: { state: AppState }) {
                 testID="export-save"
               >
                 <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>
-                  {s.exportBusy() ? "保存中…" : "保存到数据目录"}
+                  {s.exportBusy() ? t("status.savingLabel") : t("skills.saveToDataDir")}
                 </Text>
               </Btn>
               <If when={!!data()?.path}>
@@ -82,7 +83,7 @@ export function ExportDialog(props: { state: AppState }) {
           <Scroll class="flex-1" style={{ minHeight: 0 }}>
             <View class="p-4">
               <If when={s.exportBusy() && !data()}>
-                <Text class="text-[12px] text-muted-foreground">正在生成导出内容…</Text>
+                <Text class="text-[12px] text-muted-foreground">{t("common.generatingExport")}</Text>
               </If>
               <If when={!!data()}>
                 <View selectable={true}>

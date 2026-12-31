@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS: UiSettings = {
   projectId: null,
   theme: null,
   codeTheme: "default",
+  language: "zh",
   contextMode: false,
   showShortcutHints: false,
   thinkingLevel: "medium",

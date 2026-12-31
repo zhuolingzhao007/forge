@@ -9,6 +9,7 @@ import { MOTION } from "../../ui/motion";
 import { EntryView } from "../../ui/MotionView";
 import { Disclosure } from "../../ui/Disclosure";
 import { createEntryTracker } from "../../ui/motionEntry";
+import { t } from "../../i18n";
 
 type TextBlock = Extract<ChatBlock, { kind: "text" }>;
 type ThinkBlock = Extract<ChatBlock, { kind: "thinking" }>;
@@ -72,7 +73,7 @@ export function FlowBlocks(props: {
                     class="flex-row items-center gap-2 px-2 py-1.5 rounded-[6px] hover:bg-surface-2 transition-colors duration-150 motion-reduce:transition-none"
                     role="button"
                     accessibilityState={{ expanded: thinkOpen() }}
-                    accessibilityLabel={thinkOpen() ? "收起思考过程" : "展开思考过程"}
+                    accessibilityLabel={thinkOpen() ? t("action.collapseReasoning") : t("action.expandReasoning")}
                     testID={"thinking-" + props.scope() + "-" + index()}
                     onPress={() => props.onExpandedChange(key() + ":think", !thinkOpen())}
                   >
@@ -80,7 +81,7 @@ export function FlowBlocks(props: {
                       <Icon name="sparkles" size={13} />
                     </View>
                     <Text class="text-[12px] text-muted-foreground" style={{ fontWeight: 550 }}>
-                      {streaming() ? "正在思考" : "思考过程"}
+                      {streaming() ? t("status.thinkingTitle") : t("chat.reasoningProcess")}
                     </Text>
                     <If when={streaming()}>
                       <ActivityDots />

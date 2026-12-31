@@ -1,4 +1,5 @@
 import { api as forgeApi } from "../api";
+import { t } from "../i18n";
 import { batch, signal } from "nsh";
 import type { MissionDetail, MissionSummary, UiTool } from "../types";
 import { autonomyForMode, type ConfirmMode } from "../lib/timeline";
@@ -190,18 +191,18 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
       const res = await api("/mission/list", {});
       if (seq === listSeq) missions.set(res.missions || []);
     } catch (err) {
-      if (seq === listSeq) setNotice("读取团队任务失败: " + String(err));
+      if (seq === listSeq) setNotice(t("error.loadTeamTasksFailed") + String(err));
     }
   };
 
   const createMission = async (objective: string, pipeline?: string, autonomy?: number, confirmMode?: ConfirmMode) => {
     const p = project();
     if (!p) {
-      setNotice("请先在对话框或顶部选择项目");
+      setNotice(t("project.selectFirstHint"));
       return;
     }
     if (!objective.trim()) {
-      setNotice("请描述团队任务的目标");
+      setNotice(t("mission.goalPlaceholder"));
       return;
     }
     const selection = selectedAt;
@@ -244,7 +245,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
       void saveConfirmMode(mode);
       return m;
     } catch (err) {
-      if (selection === selectedAt && project()?.id === p.id && nav() === origin) setNotice("创建团队任务失败: " + String(err));
+      if (selection === selectedAt && project()?.id === p.id && nav() === origin) setNotice(t("error.createTeamTaskFailed") + String(err));
     }
   };
 
@@ -254,13 +255,13 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     try {
       const res = await api("/mission/detail", { id });
       if (request !== selectedAt) return;
-      if (res.changed === false || res.mission?.id !== id) throw new Error("任务详情与选择不一致");
+      if (res.changed === false || res.mission?.id !== id) throw new Error(t("mission.taskMismatch"));
       const mission = res.mission;
       const findProject = () => core.projects().find((p) => p.id === mission.projectId);
       if (!findProject()) await deps.refreshRunLists();
       if (request !== selectedAt) return;
       const owner = findProject();
-      if (!owner) throw new Error("找不到团队任务所属项目，请刷新项目列表");
+      if (!owner) throw new Error(t("mission.projectNotFound"));
       if (nav() !== "team") {
         selectMission(null);
         return;
@@ -274,7 +275,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     } catch (err) {
       if (request !== selectedAt) return;
       selectMission(null);
-      setNotice("读取团队任务失败: " + String(err));
+      setNotice(t("error.loadTeamTasksFailed") + String(err));
     }
   };
 
@@ -320,7 +321,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     await loadFeeds(current, readTrace);
   };
 
-  const action = async (send: (id: string) => Promise<{ mission: MissionDetail }>, failure = "操作失败") => {
+  const action = async (send: (id: string) => Promise<{ mission: MissionDetail }>, failure = t("error.operationFailedLabel")) => {
     const id = missionDetail()?.id;
     if (!id || id !== selectedMissionId()) return;
     const request = ++requestSeq;
@@ -341,23 +342,23 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
   const cancelMission = () => action((id) => api("/mission/cancel", { id, reason: "user" }));
 
   const sendMessage = async (text: string) => {
-    const t = text.trim();
+    const trimmed = text.trim();
     const current = missionDetail();
-    if (!current || !t) return;
+    if (!current || !trimmed) return;
     const isDraftPlan = current.status === "draft" || (current.status === "running" && current.stages.some((s) => s.kind === "plan" && s.status === "gating"));
     const after = await action((id) => api("/mission/message", {
       id,
-      text: t,
+      text: trimmed,
       model: model(),
       thinkingLevel: thinkingLevel(),
       approvalPolicy: approvalPolicy(),
-    }), "发送指令失败");
+    }), t("error.sendInstructionFailed"));
     if (!after) return;
     setNotice(isDraftPlan
-      ? "已带着你的修改意见重新调整计划"
+      ? t("mission.planRevisedNote")
       : current.status === "running"
-      ? "已发送给正在执行的成员，他们会在当前步骤结束后立即调整"
-      : "已按你的新要求规划增量任务（已完成的任务保持不变）");
+      ? t("mission.followUpSentToMembers")
+      : t("mission.incrementalPlannedNote"));
     return after;
   };
 
@@ -378,7 +379,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     void saveConfirmMode(mode);
     if (missionDetail()) {
       const m = await action((id) => api("/mission/confirm-mode", { id, mode }));
-      if (m) setNotice("已切换确认频率：" + (mode === "auto" ? "全自动执行" : mode === "strict" ? "逐步确认" : "关键节点确认"));
+      if (m) setNotice(t("settings.confirmationFrequencySwitched") + (mode === "auto" ? t("settings.fullAuto") : mode === "strict" ? t("common.stepByStep") : t("mission.keyCheckpoints")));
     }
   };
 
@@ -425,9 +426,9 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
       const res = await api("/mission/fork", { id, variant, reason: "what-if" });
       if (selection !== selectedAt) return;
       showMission(res.mission);
-      setNotice("已创建分叉任务（what-if）");
+      setNotice(t("mission.forkCreated"));
     } catch (err) {
-      if (selection === selectedAt) setNotice("分叉失败: " + String(err));
+      if (selection === selectedAt) setNotice(t("error.forkFailed") + String(err));
     }
   };
 
@@ -441,9 +442,9 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
       missions.update((list) => list.filter((item) => item.id !== id));
       if (selection !== selectedAt) return;
       showMission(res.mission);
-      setNotice("已采纳分叉结果，原分叉已归档");
+      setNotice(t("mission.forkAdopted"));
     } catch (err) {
-      if (selection === selectedAt) setNotice("采纳分叉失败: " + String(err));
+      if (selection === selectedAt) setNotice(t("error.adoptForkFailed") + String(err));
     }
   };
 
@@ -457,9 +458,9 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
       missions.update((list) => list.filter((x) => x.id !== id));
       if (selection !== selectedAt) return;
       selectMission(null);
-      setNotice("团队任务已归档");
+      setNotice(t("status.teamTaskArchived"));
     } catch (err) {
-      if (selection === selectedAt) setNotice("归档失败: " + String(err));
+      if (selection === selectedAt) setNotice(t("error.archiveFailed") + String(err));
     }
   };
 
@@ -469,7 +470,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
   };
 
   const createMissionFromPlan = (objective: string) => {
-    void createMission(objective || "来自对话计划的团队任务");
+    void createMission(objective || t("mission.teamTaskFromChat"));
   };
 
   const askDeleteMission = (m: { id: string; title?: string; objective?: string; status?: string }) => {
@@ -478,7 +479,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
       id: m.id,
       projectId: project()?.id || "",
       parentId: null,
-      title: m.title || m.objective || "团队任务",
+      title: m.title || m.objective || t("mission.teamTask"),
       objective: m.objective || "",
       pipeline: "quick",
       autonomy: 1,
@@ -517,7 +518,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
         newMission();
       }
       pendingDeleteMission.set(null);
-      setNotice("团队任务已删除");
+      setNotice(t("mission.teamTaskDeleted"));
     } catch (err) {
       deleteError.set(String(err));
     } finally {

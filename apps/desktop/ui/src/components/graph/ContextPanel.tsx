@@ -5,6 +5,7 @@ import type { FilesState } from "../../state/files";
 import type { GraphState } from "../../state/graph";
 import type { GraphContextItem, GraphReference } from "../../types";
 import { Btn, Chip } from "../../ui/primitives";
+import { t } from "../../i18n";
 
 function RefSection(props: {
   s: Pick<FilesState, "openFileReview">;
@@ -28,7 +29,7 @@ function RefSection(props: {
           <View
             class="flex-col gap-[1px] rounded-[7px] px-2 py-[5px] transition duration-150 hover:bg-surface-2"
             role="button"
-            accessibilityLabel={`查看文件 ${ref().path} 第 ${ref().line} 行`}
+            accessibilityLabel={t("common.viewFileLine", { path: ref().path, line: ref().line })}
             onPress={() => void props.s.openFileReview(ref().path)}
           >
             <View class="flex-row items-center gap-1.5" style={{ minWidth: 0 }}>
@@ -65,22 +66,23 @@ export function ContextPanel(props: {
     return Math.max(1, end - start + 1);
   };
   const isExcerpt = () => defLines().length > 0 && defLines().length < symbolLines();
+  const lineRange = () => `${item().symbol.line}${item().symbol.end_line ? `–${item().symbol.end_line}` : ""}`;
   return (
     <EntryView preset={DETAIL_IN} class="flex-col gap-3">
       <View class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden">
         <View class="flex-row items-center gap-2 border-b border-border bg-surface-2 px-3 py-2">
-          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>定义</Text>
+          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{t("graph.definition")}</Text>
           <Text class="text-[11px] text-faint">
-            第 {item().symbol.line}{item().symbol.end_line ? `–${item().symbol.end_line}` : ""} 行
-            {isExcerpt() ? ` · 仅显示前 ${defLines().length} 行` : ""}
+            {t("common.lineRange", { range: lineRange() })}
+            {isExcerpt() ? " · " + t("common.firstNLines", { n: defLines().length }) : ""}
           </Text>
           <View style={{ flex: 1 }} />
           <If when={!!item().truncated}>
-            <Chip label="已截断" tone="warning" />
+            <Chip label={t("status.truncated")} tone="warning" />
           </If>
         </View>
         <If when={defLines().length === 0}>
-          <Text class="text-[12px] text-muted-foreground px-3 py-2.5">没有可显示的定义片段。</Text>
+          <Text class="text-[12px] text-muted-foreground px-3 py-2.5">{t("graph.noDefinitionExcerpt")}</Text>
         </If>
         <If when={defLines().length > 0}>
           <View class="flex-col gap-[1px] px-3 py-2">
@@ -106,9 +108,9 @@ export function ContextPanel(props: {
       <If when={related().length > 0}>
         <View class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3 py-3">
           <View class="flex-row items-center gap-1.5">
-            <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>同文件其他符号</Text>
+            <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{t("graph.otherFileSymbols")}</Text>
             <Chip label={`${related().length}`} />
-            <Text class="text-[11px] text-faint">点击继续查看</Text>
+            <Text class="text-[11px] text-faint">{t("action.clickToInspect")}</Text>
           </View>
           <View class="flex-row flex-wrap gap-1.5">
             <Each of={related()} key={(name) => name}>
@@ -128,13 +130,13 @@ export function ContextPanel(props: {
 
       <RefSection
         s={s}
-        title="消费者（按标识符推断的引用）"
-        empty="未发现其他文件引用该符号。"
+        title={t("graph.consumersLabel")}
+        empty={t("graph.noReferences")}
         refs={() => item().consumers || []}
         showRelation={true}
       />
-      <RefSection s={s} title="相关测试" empty="未发现引用该符号的测试文件。" refs={() => item().tests || []} />
-      <RefSection s={s} title="依赖导入" empty="未发现导入该文件的依赖。" refs={() => item().dependencies || []} />
+      <RefSection s={s} title={t("graph.relatedTests")} empty={t("graph.noReferencingTests")} refs={() => item().tests || []} />
+      <RefSection s={s} title={t("graph.importsLabel")} empty={t("graph.noImportersFound")} refs={() => item().dependencies || []} />
     </EntryView>
   );
 }

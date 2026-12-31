@@ -1,4 +1,5 @@
 import { api } from "../api";
+import { t } from "../i18n";
 import type { StoreCore } from "./core";
 
 /** Project tree loading and the in-app read-only file review overlay. */
@@ -25,7 +26,7 @@ export function createFiles(core: StoreCore) {
       projectTree.set(res.files || []);
       projectTreeTruncated.set(!!res.truncated);
     } catch (err) {
-      if (request === treeRequest) projectTreeError.set("读取项目目录失败: " + String(err));
+      if (request === treeRequest) projectTreeError.set(t("error.loadProjectDirFailed") + String(err));
     } finally {
       if (request === treeRequest) projectTreeBusy.set(false);
     }
@@ -69,7 +70,7 @@ export function createFiles(core: StoreCore) {
       reviewContent.set(typeof res.content === "string" ? res.content : "");
     } catch (err) {
       if (request !== fileRequest) return;
-      reviewError.set("读取文件失败: " + String(err));
+      reviewError.set(t("error.fileLoadFailed") + String(err));
     } finally {
       if (request === fileRequest) reviewLoading.set(false);
     }
@@ -94,7 +95,7 @@ export function createFiles(core: StoreCore) {
         return String(e);
       }
     })();
-    if (err) setNotice("打开文件失败: " + err);
+    if (err) setNotice(t("error.openFileFailed") + err);
   };
 
   return {

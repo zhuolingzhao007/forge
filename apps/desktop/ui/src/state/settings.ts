@@ -14,12 +14,14 @@ import type {
 import { buildThemedAppTheme, codeThemeById, DEFAULT_CODE_THEME_ID } from "../lib/codeThemes";
 import type { McpImportConfig, McpScope, SettingsSectionId } from "../lib/settings";
 import { DEFAULT_SETTINGS, type StoreCore } from "./core";
+import { t, setLocale } from "../i18n";
 import themeJson from "../../theme.json";
 
 export type SettingsPatch = {
   model?: string;
   theme?: string;
   codeTheme?: string;
+  language?: string;
   projectId?: string;
   contextMode?: boolean;
   showShortcutHints?: boolean;
@@ -216,6 +218,7 @@ export function createSettings(core: StoreCore, deps: {
         if (isMissionConfirmMode(nextSettings.missionConfirmMode)) missionConfirmMode.set(nextSettings.missionConfirmMode);
         applyThemeScheme(nextSettings.theme);
         applyCodeTheme(nextSettings.codeTheme);
+        setLocale(nextSettings.language);
         const saved = nextProjects.find((p) => p.id === nextSettings.projectId);
         if (!project() && nextProjects.length) activateProject(saved || nextProjects[0]);
         const initial = data.live || {};
@@ -233,7 +236,7 @@ export function createSettings(core: StoreCore, deps: {
     } catch (err) {
       if (request !== bootstrapSeq) return;
       backendOk.set(false);
-      setNotice("连接后端失败: " + String(err));
+      setNotice(t("error.connectBackendFailed") + String(err));
     }
   };
 
@@ -244,6 +247,7 @@ export function createSettings(core: StoreCore, deps: {
   const applySideEffects = (patch: SettingsPatch) => {
     if (patch.theme !== undefined) applyThemeScheme(patch.theme);
     if (patch.codeTheme !== undefined) applyCodeTheme(patch.codeTheme);
+    if (patch.language !== undefined) setLocale(patch.language);
     if (patch.missionConfirmMode && isMissionConfirmMode(patch.missionConfirmMode)) {
       missionConfirmMode.set(patch.missionConfirmMode);
     }
@@ -277,6 +281,7 @@ export function createSettings(core: StoreCore, deps: {
         settings.set(next);
         if (next.theme === "light" || next.theme === "dark" || next.theme === "system") applyThemeScheme(next.theme);
         applyCodeTheme(next.codeTheme);
+        setLocale(next.language);
         if (isMissionConfirmMode(next.missionConfirmMode)) missionConfirmMode.set(next.missionConfirmMode);
       }
       return true;
@@ -285,6 +290,7 @@ export function createSettings(core: StoreCore, deps: {
         settings.set(prevSettings);
         applyThemeScheme(prevSettings.theme);
         applyCodeTheme(prevSettings.codeTheme);
+        setLocale(prevSettings.language);
         if (isMissionConfirmMode(prevSettings.missionConfirmMode)) missionConfirmMode.set(prevSettings.missionConfirmMode);
         approvalPolicy.set(prevApproval);
         model.set(prevModel);
@@ -314,7 +320,7 @@ export function createSettings(core: StoreCore, deps: {
   const mcpLocation = (scope: McpScope): McpLocation => {
     if (scope === "global") return { scope };
     const workspace = project()?.root;
-    if (!workspace) throw new Error("请先打开项目，再操作项目 MCP 配置");
+    if (!workspace) throw new Error(t("settings.openProjectMcpFirst"));
     return { scope, workspace };
   };
 
@@ -394,7 +400,7 @@ export function createSettings(core: StoreCore, deps: {
       if (input.useSavedEnvFor) body.useSavedEnvFor = input.useSavedEnvFor;
       const res = await api("/mcp/test", body);
       if (res.ok === false) {
-        return { ok: false, tools: [], error: typeof res.error === "string" ? res.error : "连接失败" };
+        return { ok: false, tools: [], error: typeof res.error === "string" ? res.error : t("status.connectionFailed") };
       }
       const tools = Array.isArray(res.tools) ? res.tools.filter((t: unknown): t is string => typeof t === "string") : [];
       return { ok: true, tools };
@@ -490,7 +496,7 @@ export function createSettings(core: StoreCore, deps: {
   };
 
   const openPath = async (path: string): Promise<string | null> => {
-    if (!path) return "路径为空";
+    if (!path) return t("error.pathEmpty");
     try {
       await api("/open_path", { path });
       return null;
@@ -504,7 +510,7 @@ export function createSettings(core: StoreCore, deps: {
     const root = project() ? project()!.root : "";
     if (!root || !relPath) return;
     const err = await openPath(root.replace(/\/+$/, "") + "/" + relPath.replace(/^\/+/, ""));
-    if (err) setNotice("打开文件失败: " + err);
+    if (err) setNotice(t("error.openFileFailed") + err);
   };
 
   const saveProvider = async (input: ProviderInput): Promise<ProviderActionResult> => {
@@ -524,8 +530,8 @@ export function createSettings(core: StoreCore, deps: {
       if (data.settings && typeof data.settings === "object") {
         settings.set({ ...DEFAULT_SETTINGS, ...data.settings });
       }
-      setNotice(`已保存 Provider ${input.id}`);
-      return { ok: true, message: `已保存 Provider ${input.id}` };
+      setNotice(t("settings.providerSavedTitle", { id: input.id }));
+      return { ok: true, message: t("settings.providerSavedTitle", { id: input.id }) };
     } catch (err) {
       return { ok: false, error: String(err) };
     }
@@ -538,8 +544,8 @@ export function createSettings(core: StoreCore, deps: {
       if (data.settings && typeof data.settings === "object") {
         settings.set({ ...DEFAULT_SETTINGS, ...data.settings });
       }
-      setNotice(`已删除 Provider ${id}`);
-      return { ok: true, message: `已删除 Provider ${id}` };
+      setNotice(t("settings.providerDeleted", { id }));
+      return { ok: true, message: t("settings.providerDeleted", { id }) };
     } catch (err) {
       return { ok: false, error: String(err) };
     }
@@ -552,8 +558,8 @@ export function createSettings(core: StoreCore, deps: {
       const imported = Number(data.imported || 0);
       const skipped = Number(data.skipped || 0);
       const message = skipped > 0
-        ? `已导入 ${imported} 个 Provider，跳过已存在的 ${skipped} 个`
-        : `已导入 ${imported} 个 Provider`;
+        ? t("settings.mcp.importedProvidersNotice", { imported, skipped })
+        : t("settings.providersImported", { imported });
       setNotice(message);
       return { ok: true, message, imported, skipped };
     } catch (err) {
@@ -606,9 +612,9 @@ export function createSettings(core: StoreCore, deps: {
       activateProject(p, true);
       await refreshBootstrap();
       if (choice !== projectChoice) return;
-      setNotice(`已打开项目 ${p.name}`);
+      setNotice(t("project.opened", { name: p.name }));
     } catch (err) {
-      if (choice === projectChoice) setNotice("打开项目失败: " + String(err));
+      if (choice === projectChoice) setNotice(t("error.openProjectFailed") + String(err));
     }
   };
 

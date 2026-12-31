@@ -10,6 +10,7 @@ import type {
   TurnSegment,
   UiTool,
 } from "../types";
+import { t } from "../i18n";
 
 export function emptyTurn(id: string, prompt: string, attachments: AttachmentMeta[] = []): ChatTurn {
   return {
@@ -21,7 +22,7 @@ export function emptyTurn(id: string, prompt: string, attachments: AttachmentMet
     tools: [],
     blocks: [],
     running: true,
-    status: "正在启动 Agent…",
+    status: t("status.startingAgent"),
     error: null,
     usage: null,
     elapsedMs: 0,
@@ -187,7 +188,7 @@ export function turnFromDetail(detail: RunDetail, promptFallback: string): ChatT
   const elapsedMs = run && run.updatedAt && run.createdAt
     ? Math.max(0, run.updatedAt - run.createdAt)
     : (detail.report ? detail.report.wall_time_ms : 0);
-  const error = run?.transcriptError || (run?.status === "failed" ? "运行失败，请检查模型与项目配置" : null);
+  const error = run?.transcriptError || (run?.status === "failed" ? t("error.runFailedConfig") : null);
   return {
     id: "run-" + (run?.id || Date.now()),
     prompt: run?.request || promptFallback,

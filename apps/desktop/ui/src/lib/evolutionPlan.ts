@@ -1,5 +1,6 @@
 import type { CodePatch, CodePatchFile } from "../api/evolution";
 import type { EvolutionProposal, JsonValue } from "../types";
+import { t, msgKey, type MessageKey } from "../i18n";
 
 /** Pure presentation/decision helpers for the Evolution Center closed loop. */
 
@@ -12,10 +13,10 @@ function patchFile(value: JsonValue): CodePatchFile {
   if (!value || typeof value !== "object" || Array.isArray(value)
     || typeof value.path !== "string" || !value.path.trim()
     || typeof value.content !== "string" || !value.content.trim()) {
-    throw new Error("补丁中的每个文件都需要非空的 path 和 content");
+    throw new Error(t("error.patchFileFieldsRequired"));
   }
   const hash = value.expected_blake3 ?? value.expectedBlake3;
-  if (hash != null && typeof hash !== "string") throw new Error("expected_blake3 必须是字符串");
+  if (hash != null && typeof hash !== "string") throw new Error(t("error.blake3TypeError"));
   return { path: value.path, content: value.content, expected_blake3: hash ?? undefined };
 }
 
@@ -33,9 +34,9 @@ export function parseCodePatch(input: { summary?: string; codePatchText?: string
       files = parsed.files ?? (patch && typeof patch === "object" && !Array.isArray(patch) ? patch.files : undefined);
     }
   }
-  if (!Array.isArray(files) || !files.length) throw new Error("补丁需要至少一个文件，请检查 files 数组");
+  if (!Array.isArray(files) || !files.length) throw new Error(t("error.patchNeedsFile"));
   const [first, ...rest] = files.map(patchFile);
-  return { summary: summary || "手动提交的 Forge 源码补丁", files: [first, ...rest] };
+  return { summary: summary || t("lab.manualPatchDesc"), files: [first, ...rest] };
 }
 
 export type ProposalActionMode = "direct" | "review" | "none";
@@ -48,12 +49,12 @@ export function proposalActionState(
     return { mode: "none", label: "" };
   }
   if ((status === "eligible" || status === "awaiting_approval") && hasEvaluatedExperiment) {
-    return { mode: "direct", label: "通过并生效" };
+    return { mode: "direct", label: t("action.approveAndApply") };
   }
   if (status === "inconclusive") {
-    return { mode: "review", label: "实验无定论 · 审阅后采纳" };
+    return { mode: "review", label: t("evolution.inconclusiveAdoptTag") };
   }
-  return { mode: "review", label: "审阅后采纳" };
+  return { mode: "review", label: t("action.reviewAndAdopt") };
 }
 
 export type PromotionImpact = {
@@ -70,10 +71,10 @@ export function promotionImpact(
 ): PromotionImpact {
   if (proposal.proposed_change?.code_patch) {
     return {
-      consumer: "Forge 自举代码补丁（promote_bundle 切换）",
-      where: "隔离层编译产物与激活的 Forge RuntimeBundle（不是普通配置指针）",
+      consumer: t("evolution.bootstrapPatchLabel"),
+      where: t("graph.runtimeBundleNote"),
       detail:
-        "在隔离层应用源码补丁 → macOS Seatbelt 沙箱离线编译 → LabHarness 对照评测 → 人工确认激活 bundle。开发宿主会重新加载桌面源码，Rust 核心改动需重新构建客户端。",
+        t("evolution.labPipelineDesc"),
       live: true,
     };
   }
@@ -82,86 +83,88 @@ export function promotionImpact(
       const pid = proposal.proposed_change?.scope?.projectId;
       const isGlobal = pid === "global" || proposal.proposed_change?.scope?.scope === "global";
       return {
-        consumer: "项目记忆 / 经验",
-        where: isGlobal ? "全局所有项目（按提问相关性注入）" : `项目内（按提问相关性注入）`,
-        detail: `写入或复用 1 条启用经验（相同规则自动去重，不重复堆叠）。按与当前提问的相关性参与注入，不是无视上下文的硬编码。`,
+        consumer: t("knowledge.projectMemoryLabel"),
+        where: isGlobal ? t("knowledge.globalScopeDesc") : t("knowledge.scopeProjectRelevant"),
+        detail: t("knowledge.experienceWriteNote"),
         live: true,
       };
     }
     case "skill":
       return {
-        consumer: "技能覆盖（skills 目录）",
-        where: "后续对话 / 团队对应阶段（非手动技能按 phases 自动注入）",
-        detail: "把提案正文写入数据目录的同名技能覆盖；内置原文件不改，回滚会恢复原覆盖或内置。显式阶段技能优先于通配技能，不挤占默认技能。",
+        consumer: t("skills.skillOverrideLabel"),
+        where: t("skills.injectScopeDesc"),
+        detail: t("evolution.skillOverrideDesc"),
         live: true,
       };
     case "context_policy": {
       const budget = proposal.proposed_change?.config?.max_total_tokens;
       return {
-        consumer: "上下文组装预算",
-        where: "后续对话、团队规划与执行的上下文组装",
-        detail: `将 max_total_tokens ${budget ? `调整为 ${budget}` : "按提案值调整"}（限制在 1500–32000 安全区间；只调上下文预算，不放宽审批或沙箱权限）。`,
+        consumer: t("evolution.contextBudget"),
+        where: t("knowledge.contextAssemblyDesc"),
+        detail: budget
+          ? t("evolution.tokenBudgetAdjustDesc", { budget })
+          : t("evolution.contextBudgetProposalDesc"),
         live: true,
       };
     }
     case "playbook":
       return {
-        consumer: "项目记忆手册（Playbook）",
-        where: "该项目的后续上下文组装（优先于零散经验）",
-        detail: "把该项目激活的 Playbook 切到提案修订版；合并同类经验为结构化手册注入，回滚切回上一版。",
+        consumer: t("knowledge.projectPlaybook"),
+        where: t("knowledge.projectContextDesc"),
+        detail: t("evolution.playbookSwitchDesc"),
         live: true,
       };
     case "agent":
       return {
-        consumer: "Agent 预设激活版本",
-        where: `仅在使用 Agent「${proposal.target_id || "builtin:general"}」预设的运行中`,
-        detail: "把该 Agent 的激活修订版切到候选版（instructions / skills / model_policy 随修订版生效）；未选该预设的对话不受影响。",
+        consumer: t("evolution.agentActiveRevision"),
+        where: t("evolution.presetScopeOnly", { target: proposal.target_id || "builtin:general" }),
+        detail: t("evolution.activateRevisionDescSwitches"),
         live: true,
       };
     case "team":
       return {
-        consumer: "团队模板激活版本",
-        where: `按团队模板「${proposal.target_id || "-"}」实例化的运行`,
-        detail: "激活团队模板的候选修订版（成员、角色与团队级策略参数随之生效）。",
+        consumer: t("evolution.teamActiveRevision"),
+        where: t("mission.templateRunNote", { target: proposal.target_id || "-" }),
+        detail: t("evolution.activateTeamRevisionDesc"),
         live: true,
       };
     case "workflow":
       return {
-        consumer: "团队 Mission 流程模板与验证等级",
-        where: "新建团队任务未指定 pipeline 时的默认流程模板；合并前验证等级门禁",
+        consumer: t("mission.teamPipelineTemplateLabel"),
+        where: t("settings.defaultPipelineDescTemplate"),
         detail:
-          "pipeline 作为团队任务默认流程模板生效（显式指定仍优先）；min_verify_level 作用于合并前验证等级，只能升高不能降低。",
+          t("settings.pipelineNote"),
         live: true,
       };
     case "tool":
       return {
-        consumer: "ToolGateway 工具参数",
-        where: "普通对话与团队成员新会话的 ToolGateway",
+        consumer: t("settings.toolGatewayParams"),
+        where: t("settings.toolGatewayScopeLabel"),
         detail:
-          "max_read_chars 调整 read_file 字符上限（2k–32k）；default_command_timeout_secs 调整命令默认超时（10–300s）。不改动 WritePolicy / 沙箱 / 审批策略。",
+          t("settings.runtimeLimitsNote"),
         live: true,
       };
     case "provider":
       return {
-        consumer: "默认模型路由偏好",
-        where: "未显式指定模型的对话与 Mission 执行选模型逻辑",
+        consumer: t("settings.modelRoutingLabel"),
+        where: t("settings.defaultModelScopeDesc"),
         detail:
-          "preferred_model（provider::model）仅在属于设置中已配置模型时生效；显式选择的模型与 Agent model_policy 仍然优先。",
+          t("settings.preferredModelNote"),
         live: true,
       };
     case "runtime_component":
       return {
-        consumer: "团队并发执行参数",
-        where: "Mission 调度与团队执行器",
+        consumer: t("settings.teamConcurrency"),
+        where: t("settings.missionRunnerDesc"),
         detail:
-          "max_concurrency 收紧同时运行的子 agent 数量（限制在 1–16 且不超过团队 maxAgents 上限），只能收紧不放宽。",
+          t("mission.maxConcurrencyDesc"),
         live: true,
       };
     default:
       return {
         consumer: proposal.target_kind,
-        where: "未知",
-        detail: "未知目标类型。",
+        where: t("status.unknown"),
+        detail: t("error.unknownTargetType"),
         live: false,
       };
   }
@@ -176,23 +179,23 @@ export function summarizeSkipReasons(report: { skip_reasons?: { kind: string; re
     counts[key] = (counts[key] || 0) + 1;
   }
   const parts: string[] = [];
-  if (counts.active_proposal) parts.push(`已有活跃提案 ${counts.active_proposal} 类`);
-  if (counts.cooldown) parts.push(`冷却期/无新观测 ${counts.cooldown} 类`);
-  if (counts.below_threshold) parts.push(`观测未达阈值 ${counts.below_threshold} 类`);
-  if (counts.batch_limit) parts.push(`超单轮上限 ${counts.batch_limit} 类`);
+  if (counts.active_proposal) parts.push(t("evolution.activeProposalsCount", { n: counts.active_proposal }));
+  if (counts.cooldown) parts.push(t("evolution.cooldownCount", { n: counts.cooldown }));
+  if (counts.below_threshold) parts.push(t("evolution.belowThreshold", { n: counts.below_threshold }));
+  if (counts.batch_limit) parts.push(t("verify.overLimitTypes", { n: counts.batch_limit }));
   const other = reasons.length - parts.reduce((n, s) => n + (Number(s.match(/\d+/)?.[0] || 0)), 0);
-  if (other > 0) parts.push(`其他 ${other} 类`);
-  return parts.length > 0 ? ` · 跳过原因：${parts.join("、")}` : "";
+  if (other > 0) parts.push(t("common.otherCategories", { n: other }));
+  return parts.length > 0 ? t("evolution.skipReasons", { parts: parts.join("、") }) : "";
 }
 
 export function experienceStatusLabel(status?: string | null): string {
   if (!status) return "";
-  const map: Record<string, string> = {
-    active: "已启用注入",
-    promoted: "已启用注入",
-    candidate: "候选未注入",
-    validated: "已验证未启用",
-    deprecated: "已停用注入",
+  const map: Record<string, MessageKey> = {
+    active: msgKey("knowledge.injectionEnabled"),
+    promoted: msgKey("knowledge.injectionEnabled"),
+    candidate: msgKey("lab.candidateNotInjected"),
+    validated: msgKey("status.validatedNotEnabled"),
+    deprecated: msgKey("status.injectionDisabled"),
   };
-  return map[status] || status;
+  return map[status] ? t(map[status]) : status;
 }

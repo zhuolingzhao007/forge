@@ -10,6 +10,7 @@ pub(crate) struct UiSettings {
     pub(crate) project_id: Option<String>,
     pub(crate) theme: Option<String>,
     pub(crate) code_theme: Option<String>,
+    pub(crate) language: Option<String>,
     pub(crate) context_mode: Option<bool>,
     pub(crate) show_shortcut_hints: Option<bool>,
     pub(crate) thinking_level: Option<String>,
@@ -41,6 +42,10 @@ pub(crate) fn valid_thinking_level(v: &str) -> bool {
     matches!(v, "off" | "minimal" | "low" | "medium" | "high" | "xhigh")
 }
 
+pub(crate) fn valid_language(v: &str) -> bool {
+    matches!(v, "zh" | "en")
+}
+
 pub(crate) fn valid_sandbox_tier(v: &str) -> bool {
     matches!(v, "off" | "workspace" | "strict")
 }
@@ -49,7 +54,8 @@ pub(crate) fn valid_sandbox_tier(v: &str) -> bool {
 pub(crate) fn valid_code_theme(v: &str) -> bool {
     !v.is_empty()
         && v.len() <= 32
-        && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
@@ -74,6 +80,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
         s("missionConfirmMode").filter(|m| matches!(m.as_str(), "auto" | "key" | "strict"));
     let theme = s("theme").filter(|t| matches!(t.as_str(), "light" | "dark" | "system"));
     let code_theme = s("codeTheme").filter(|t| valid_code_theme(t));
+    let language = s("language").filter(|v| valid_language(v));
     let default_approval_policy = s("defaultApprovalPolicy").filter(|p| valid_approval_policy(p));
     let default_max_agents = v
         .get("defaultMaxAgents")
@@ -85,6 +92,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
         project_id: s("projectId"),
         theme,
         code_theme,
+        language,
         context_mode,
         show_shortcut_hints,
         thinking_level,
@@ -109,8 +117,15 @@ pub(crate) fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result
     if let Some(theme) = &settings.theme {
         obj.insert("theme".into(), Value::String(theme.clone()));
     }
-    if let Some(code_theme) = settings.code_theme.as_deref().filter(|t| valid_code_theme(t)) {
+    if let Some(code_theme) = settings
+        .code_theme
+        .as_deref()
+        .filter(|t| valid_code_theme(t))
+    {
         obj.insert("codeTheme".into(), Value::String(code_theme.to_string()));
+    }
+    if let Some(language) = settings.language.as_deref().filter(|v| valid_language(v)) {
+        obj.insert("language".into(), Value::String(language.to_string()));
     }
     if let Some(context_mode) = settings.context_mode {
         obj.insert("contextMode".into(), json!(context_mode));
@@ -158,6 +173,7 @@ pub(crate) fn settings_json(settings: &UiSettings) -> Value {
         "projectId": settings.project_id,
         "theme": settings.theme.clone().filter(|t| matches!(t.as_str(), "light" | "dark" | "system")),
         "codeTheme": settings.code_theme.clone().filter(|t| valid_code_theme(t)).unwrap_or_else(|| "default".into()),
+        "language": settings.language.clone().filter(|v| valid_language(v)).unwrap_or_else(|| "zh".into()),
         "contextMode": settings.context_mode.unwrap_or(false),
         "showShortcutHints": settings.show_shortcut_hints.unwrap_or(false),
         "thinkingLevel": settings.thinking_level.clone().filter(|v| valid_thinking_level(v)).unwrap_or_else(|| "medium".into()),

@@ -12,6 +12,7 @@ import type { UiTool } from "../../types";
 import { formatDuration } from "../../ui/format";
 import { Chip } from "../../ui/primitives";
 import { ToolRow } from "./ToolRow";
+import { t } from "../../i18n";
 
 function traceKey(scope: string): string {
   return scope + ":trace";
@@ -46,11 +47,11 @@ export function ToolStrip(props: {
     return undefined;
   };
   const title = () => {
-    if (!props.running()) return "执行过程";
+    if (!props.running()) return t("mission.executionTrace");
     const tool = runningTool();
-    if (!tool) return "模型正在思考…";
+    if (!tool) return t("chat.modelThinking");
     const subject = shortSubject(tool.arg);
-    return "正在" + toolAction(tool.name) + (subject ? " " + subject : "");
+    return t("status.runningAction", { action: toolAction(tool.name), subject: subject ? " " + subject : "" });
   };
 
   return (
@@ -59,7 +60,7 @@ export function ToolStrip(props: {
         <View
           class="flex-row items-center gap-2 px-3 py-[8px] transition duration-150 hover:bg-surface-2"
           role="button"
-          accessibilityLabel={open() ? "收起执行过程" : "展开执行过程"}
+          accessibilityLabel={open() ? t("action.collapseExecutionTrace") : t("action.expandTrace")}
           testID={"tool-strip-" + props.scope()}
           onPress={toggle}
         >
@@ -90,7 +91,7 @@ export function ToolStrip(props: {
                 {title()}
               </Text>
               <If when={failedCount() > 0}>
-                <Chip label={`${failedCount()} 失败`} tone="danger" />
+                <Chip label={t("status.failedCount", { count: failedCount() })} tone="danger" />
               </If>
               <If when={!props.running() && totalMs() > 0}>
                 <Text class="font-mono text-[11px] text-faint" style={{ flexShrink: 0 }}>
@@ -109,7 +110,7 @@ export function ToolStrip(props: {
                 {doneCount()}/{props.tools().length}
               </Text>
             </If>
-            <Text class="text-[11.5px] text-muted-foreground">{open() ? "收起" : "展开"}</Text>
+            <Text class="text-[11.5px] text-muted-foreground">{open() ? t("action.collapse") : t("action.expand")}</Text>
             <View class="text-muted-foreground">
               <Icon name={open() ? "chevron-up" : "chevron-down"} size={14} />
             </View>
@@ -132,7 +133,7 @@ export function ToolStrip(props: {
                     <View
                       class="flex-row items-center gap-2 border-b border-border bg-surface-2 px-3 py-[6px] transition duration-150 hover:bg-surface"
                       role="button"
-                      accessibilityLabel={(isOpen() ? "收起" : "展开") + g().label + "步骤"}
+                      accessibilityLabel={(isOpen() ? t("action.collapse") : t("action.expand")) + g().label}
                       onPress={() =>
                         props.onExpandedChange(groupKey(props.scope(), g().kind), !isOpen())
                       }

@@ -6,6 +6,7 @@ import { APPROVAL_POLICY_OPTIONS } from "../lib/options";
 import { approvalPolicyLabel } from "../ui/format";
 import { Btn, Chip } from "../ui/primitives";
 import { CONTROL_MOTION_CLASS } from "../ui/motion";
+import { t } from "../i18n";
 
 function policyTone(policy: string): string {
   if (policy === "ask") return "text-warning";
@@ -14,9 +15,9 @@ function policyTone(policy: string): string {
 }
 
 function policyShort(policy: string): string {
-  if (policy === "ask") return "每次询问";
-  if (policy === "readonly") return "只读";
-  return "自动允许";
+  if (policy === "ask") return t("settings.approval.askEveryTime");
+  if (policy === "readonly") return t("common.readOnlyTitle");
+  return t("action.autoAllow");
 }
 
 /** Clickable, conversation-scoped approval policy chip used in the composer and team setup. */
@@ -68,12 +69,12 @@ export function ApprovalPolicyPopover(props: {
             policyTone(props.value)
           }
           role="button"
-          accessibilityLabel={`审批策略：${approvalPolicyLabel(props.value)}，点击切换`}
+          accessibilityLabel={t("settings.approvalPolicyLabel", { label: approvalPolicyLabel(props.value) })}
           testID={props.testID || "approval-policy-trigger"}
           style={{ flexShrink: 0 }}
         >
           <Icon name="shield-check" size={12} />
-          <Text class="text-[10.5px] text-faint">审批</Text>
+          <Text class="text-[10.5px] text-faint">{t("common.approval")}</Text>
           <Text class="text-[11.5px] whitespace-nowrap" style={{ fontWeight: 600 }}>
             {policyShort(props.value)}
           </Text>
@@ -83,7 +84,7 @@ export function ApprovalPolicyPopover(props: {
     >
       <View class="flex-col" style={{ width: 280 }}>
         <Text class="text-faint uppercase tracking-[0.05em] px-2 pt-[5px] pb-[3px]" style={{ fontSize: 10.5, fontWeight: 600 }}>
-          本次对话审批策略
+          {t("chat.approvalPolicyLabel")}
         </Text>
         <Each of={APPROVAL_POLICY_OPTIONS} key={(o) => o.value}>
           {(option) => (
@@ -94,8 +95,8 @@ export function ApprovalPolicyPopover(props: {
               testID={"approval-policy-option-" + option().value}
             >
               <View class="flex-col flex-1" style={{ minWidth: 0 }}>
-                <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>{option().label}</Text>
-                <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{option().description}</Text>
+                <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>{t(option().label)}</Text>
+                <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{t(option().description)}</Text>
               </View>
               <If when={props.value === option().value}>
                 <View class="text-accent">
@@ -106,30 +107,30 @@ export function ApprovalPolicyPopover(props: {
           )}
         </Each>
         <Text class="text-[10.5px] text-faint px-2 pt-1 pb-0.5" style={{ lineHeight: 15 }}>
-          仅保存在当前对话，不影响其他对话或新任务。
+          {t("chat.chatOnlyNote")}
         </Text>
         <If when={!!props.state}>
           <View class="flex-col gap-1 border-t border-border mt-1 pt-1.5 px-2 pb-1">
             <View class="flex-row items-center gap-2">
-              <Text class="text-[10.5px] text-faint flex-1">本对话已记住的审批</Text>
+              <Text class="text-[10.5px] text-faint flex-1">{t("chat.rememberedApprovals")}</Text>
               <If when={ruleCount() > 0}>
                 <Btn
                   variant="pill"
                   onPress={() => props.state && void props.state.clearApprovalRules()}
                   testID="approval-rules-clear"
                 >
-                  <Text class="text-[11px] text-danger" style={{ fontWeight: 550 }}>清除记忆</Text>
+                  <Text class="text-[11px] text-danger" style={{ fontWeight: 550 }}>{t("action.clearMemory")}</Text>
                 </Btn>
               </If>
             </View>
             <If when={ruleCount() === 0}>
               <Text class="text-[10.5px] text-faint" style={{ lineHeight: 15 }}>
-                在审批卡片点「总是允许」可记住命令前缀或写入动作，本次对话后续同类操作自动通过。
+                {t("chat.alwaysAllowHint")}
               </Text>
             </If>
             <View class="flex-row flex-wrap gap-1">
               <Each of={rules().commandPrefixes} key={(r) => "cmd:" + r}>
-                {(rule) => <Chip label={"命令 " + rule()} tone="accent" />}
+                {(rule) => <Chip label={t("common.command") + " " + rule()} tone="accent" />}
               </Each>
               <Each of={rules().actions} key={(r) => "act:" + r}>
                 {(rule) => <Chip label={rule()} />}

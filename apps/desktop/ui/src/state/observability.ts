@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { t } from "../i18n";
 import { api } from "../api";
 import type { ObservabilityResponse } from "../types";
 import type { StoreCore } from "./core";
@@ -20,7 +21,7 @@ export function createObservability(core: StoreCore) {
       observability.set(res);
     } catch (err) {
       if (my !== seq) return;
-      core.setNotice("读取成本与可观测数据失败: " + String(err));
+      core.setNotice(t("error.costLoadFailed") + String(err));
     } finally {
       if (my === seq) observabilityBusy.set(false);
     }

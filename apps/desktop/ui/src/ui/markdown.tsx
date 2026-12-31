@@ -1,5 +1,6 @@
 import { openUrl, reduceMotion, View } from "nsh";
 import { TextView } from "nsh/base";
+import { t } from "../i18n";
 
 /** Forge-token styling for NSH's native Markdown renderer (`TextView`). */
 const MARKDOWN_CLASSES = {
@@ -61,7 +62,7 @@ export function MarkdownText(props: { text: () => string; streaming?: () => bool
       class={"gap-2.5 text-[13px] text-foreground " + (props.class || "")}
       classes={MARKDOWN_CLASSES}
       styles={{ root: { lineHeight: 21.5 } }}
-      codeBlockActions={[{ id: "copy", label: "复制代码" }]}
+      codeBlockActions={[{ id: "copy", label: t("action.copyCode") }]}
       onLinkPress={(event) => {
         if (/^https?:\/\//i.test(event.url)) void openUrl(event.url).catch(() => {});
       }}

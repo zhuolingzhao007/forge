@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { t } from "../i18n";
 import { api as desktopApi } from "../api";
 import type {
   ProjectAnalysis, ProjectOverview, ProjectPrepareRequest, ProjectRulePreview, ProjectRuleTarget,
@@ -50,7 +51,7 @@ export function createProjectSetup(
         : await api("/project/status", { projectId });
       if (!isCurrent(version) || request !== requestSeq) return;
       if (data.projectId !== projectId || data.root !== active.root) {
-        throw new Error("项目目录已变化，请重新选择项目");
+        throw new Error(t("error.projectDirChanged"));
       }
       const previous = projectOverview();
       if (!needsBaseline && previous && previous.phase !== "unavailable") {
@@ -133,7 +134,7 @@ export function createProjectSetup(
         deps.selectProject(project);
       }
     } catch (err) {
-      if (isCurrent(version)) projectError.set("重新定位失败，" + String(err));
+      if (isCurrent(version)) projectError.set(t("error.relocateFailed") + String(err));
     } finally {
       if (isCurrent(version)) projectBusy.set(false);
     }
@@ -164,7 +165,7 @@ export function createProjectSetup(
     try {
       await action(active.id, version);
     } catch (err) {
-      if (isCurrent(version)) projectFeedback.set("操作失败，" + String(err));
+      if (isCurrent(version)) projectFeedback.set(t("error.operationFailedTitle") + String(err));
     } finally {
       if (isCurrent(version)) projectSaving.set(false);
     }
@@ -175,7 +176,7 @@ export function createProjectSetup(
     const analysis = await api("/project/analyze", { projectId, model: core.modelSpec(), thinkingLevel: core.thinkingLevel() });
     if (!isCurrent(version) || analysis.projectId !== projectId) return;
     if (analysis.revision !== projectOverview()?.revision || before !== projectDraft()) {
-      projectFeedback.set("分析期间代码图或草稿已变化，请重新解读");
+      projectFeedback.set(t("error.graphOrDraftChanged"));
       return;
     }
     projectAnalysis.set(analysis);
@@ -188,7 +189,7 @@ export function createProjectSetup(
     const result = await api("/knowledge_add", {
       project_id: projectId, kind: "note", title: title.trim(), content: projectDraft().trim(),
     });
-    if (isCurrent(version)) projectFeedback.set(result.item.projectId === projectId ? "已保存到项目知识" : "保存失败，请重试");
+    if (isCurrent(version)) projectFeedback.set(result.item.projectId === projectId ? t("knowledge.savedToProjectKnowledge") : t("error.saveFailedRetry"));
   });
 
   const previewProjectRule = (target: ProjectRuleTarget) => runProjectAction(async (projectId, version) => {
@@ -198,7 +199,7 @@ export function createProjectSetup(
     rulePreview.set(null);
     const preview = await api("/project/rules/preview", { projectId, target, content });
     if (!isCurrent(version) || content !== draft()) return;
-    if (!preview.diff) projectFeedback.set("与现有内容相同");
+    if (!preview.diff) projectFeedback.set(t("status.identicalContent"));
     else rulePreview.set({ ...preview, target, content });
   });
 
@@ -210,9 +211,9 @@ export function createProjectSetup(
     if (content !== (target === "AGENTS.md" ? projectDraft() : configDraft())) return;
     const result = await api("/project/rules/apply", { projectId, target, content, expectedHash });
     if (!isCurrent(version)) return;
-    if (!result.ok) throw new Error("请重新预览差异后再确认");
+    if (!result.ok) throw new Error(t("git.previewAgainHint"));
     if (target === ".agent/project.toml" && configDraft() === content) configEdited = false;
-    projectFeedback.set("已写入 " + target);
+    projectFeedback.set(t("common.wrotePrefix") + target);
     await prepareProject({ action: "check" });
   });
 

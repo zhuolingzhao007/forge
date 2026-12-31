@@ -17,6 +17,7 @@ import { MissionDetailView } from "./MissionDetailView";
 import { MissionHome } from "./MissionHome";
 import { SwitchView } from "../../ui/MotionView";
 import { NAV_IN } from "../../ui/motion";
+import { t } from "../../i18n";
 
 export function MissionView(props: { state: AppState }) {
   const s = props.state;
@@ -34,7 +35,7 @@ export function MissionView(props: { state: AppState }) {
             <BreadcrumbList class="flex-row items-center gap-1.5 flex-1 min-w-0">
               <BreadcrumbItem>
                 <BreadcrumbLink
-                  label="全部团队"
+                  label={t("mission.allTeams")}
                   onPress={() => {
                     diagOpen.set(false);
                     s.newMission();
@@ -45,7 +46,7 @@ export function MissionView(props: { state: AppState }) {
               </BreadcrumbItem>
               <BreadcrumbSeparator class="text-faint" />
               <BreadcrumbItem>
-                <BreadcrumbPage label={(detail()!.title || detail()!.objective || "团队任务").trim()} class="text-[12.5px] text-foreground truncate max-w-[560px]" />
+                <BreadcrumbPage label={(detail()!.title || detail()!.objective || t("mission.teamTask")).trim()} class="text-[12.5px] text-foreground truncate max-w-[560px]" />
               </BreadcrumbItem>
             </BreadcrumbList>
           </Breadcrumb>
@@ -60,7 +61,7 @@ export function MissionView(props: { state: AppState }) {
               testID="mission-pause"
               class="rounded-[7px]"
             >
-              <Text class="text-[12px] text-foreground">暂停</Text>
+              <Text class="text-[12px] text-foreground">{t("action.pause")}</Text>
             </Button>
           </If>
           <If when={detail()!.status === "paused" || detail()!.status === "cancelled"}>
@@ -71,7 +72,7 @@ export function MissionView(props: { state: AppState }) {
               testID="mission-resume"
               class="rounded-[7px]"
             >
-              <Text class="text-[12px] text-primary-foreground">继续</Text>
+              <Text class="text-[12px] text-primary-foreground">{t("action.continue")}</Text>
             </Button>
           </If>
           <If when={detail()!.status === "draft"}>
@@ -82,7 +83,7 @@ export function MissionView(props: { state: AppState }) {
               testID="mission-start"
               class="rounded-[7px]"
             >
-              <Text class="text-[12px] text-primary-foreground">启动执行</Text>
+              <Text class="text-[12px] text-primary-foreground">{t("action.startExecution")}</Text>
             </Button>
           </If>
           <If when={detail()!.status === "running" || detail()!.status === "paused"}>
@@ -93,23 +94,23 @@ export function MissionView(props: { state: AppState }) {
               testID="mission-cancel"
               class="rounded-[7px] text-danger hover:bg-danger-weak"
             >
-              <Text class="text-[12px] text-danger">停止</Text>
+              <Text class="text-[12px] text-danger">{t("action.stop")}</Text>
             </Button>
           </If>
           <Button
             variant="ghost"
             size="sm"
-            accessibilityLabel="删除团队任务"
+            accessibilityLabel={t("mission.deleteTeamTask")}
             testID="mission-delete-header"
             onPress={() => void s.askDeleteMission(detail()!)}
             class="rounded-[7px] text-danger hover:bg-danger-weak px-2"
           >
-            <Text class="text-[12px] text-danger">删除</Text>
+            <Text class="text-[12px] text-danger">{t("action.delete")}</Text>
           </Button>
           <Button
             variant={diagOpen() ? "secondary" : "ghost"}
             size="icon-sm"
-            accessibilityLabel="详情与诊断"
+            accessibilityLabel={t("common.detailsDiagnostics")}
             testID="mission-diagnostics"
             onPress={() => diagOpen.update((v) => !v)}
             class="rounded-[7px] text-muted-foreground"
@@ -118,7 +119,7 @@ export function MissionView(props: { state: AppState }) {
           </Button>
         </If>
         <If when={detail() === null}>
-          <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>团队任务</Text>
+          <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>{t("mission.teamTask")}</Text>
           <View class="flex-1" />
         </If>
       </View>
@@ -133,7 +134,7 @@ export function MissionView(props: { state: AppState }) {
         />
       </If>
       <If when={detail() === null && s.selectedMissionId() !== null}>
-        <Text class="text-[12px] text-muted-foreground p-3">正在读取团队任务…</Text>
+        <Text class="text-[12px] text-muted-foreground p-3">{t("mission.loadingTeamTask")}</Text>
       </If>
       <If when={s.selectedMissionId() === null}>
         <MissionHome s={s} />

@@ -7,18 +7,19 @@ import type { AppState } from "../store";
 import { missionStatusLabel, missionStatusTone, relativeTime, statusLabel, statusTone, strategyLabel } from "../ui/format";
 import { NoticeBar, PageHeader, PageScroll, PageView } from "../ui/page";
 import { Chip, IconBtn, StatusDot } from "../ui/primitives";
+import { t } from "../i18n";
 
 export function RunsView(props: { state: AppState }) {
   const s = props.state;
   return (
     <PageView>
-      <PageHeader title="任务记录" sub={`${s.filteredTasks().length} 个任务`} />
+      <PageHeader title={t("mission.runHistoryTitle")} sub={t("mission.taskCountTitle", { n: s.filteredTasks().length })} />
       <NoticeBar message={() => s.notice()} />
       <PageScroll gap={10}>
         <If when={s.filteredTasks().length === 0 && s.missions().length === 0}>
           <EntryView preset={CARD_IN} class="items-center pt-16">
-            <Text class="text-[15px] text-foreground" style={{ fontWeight: 600 }}>还没有任务记录</Text>
-            <Text class="text-[13px] text-muted-foreground pt-1.5">回到对话页或团队任务页创建第一个任务，记录会出现在这里。</Text>
+            <Text class="text-[15px] text-foreground" style={{ fontWeight: 600 }}>{t("mission.noTaskHistory")}</Text>
+            <Text class="text-[13px] text-muted-foreground pt-1.5">{t("mission.emptyRecordsHint")}</Text>
           </EntryView>
         </If>
         <Each of={s.missions()} key={(m) => m.id}>
@@ -34,7 +35,7 @@ export function RunsView(props: { state: AppState }) {
                 <Text class="text-[13px] text-foreground truncate" style={{ fontWeight: 550 }}>{m().title}</Text>
                 <Text class="text-[11.5px] text-muted-foreground truncate">{m().objective}</Text>
               </View>
-              <Chip label="团队" tone="accent" />
+              <Chip label={t("common.team")} tone="accent" />
               <Chip label={missionStatusLabel(m())} tone={missionStatusTone(m())} />
               <Text class="text-[11.5px] text-muted-foreground">{relativeTime(m().updatedAt)}</Text>
             </Button></EntryView>
@@ -64,7 +65,7 @@ export function RunsView(props: { state: AppState }) {
                   <Text class="text-[11.5px] text-muted-foreground">{relativeTime(task().updatedAt)}</Text>
                   <If when={task().runCount > 1}>
                     <Text class="text-[11.5px] text-faint">·</Text>
-                    <Text class="text-[11.5px] text-muted-foreground">{task().runCount} 轮对话</Text>
+                    <Text class="text-[11.5px] text-muted-foreground">{t("chat.dialogTurnCount", { n: task().runCount })}</Text>
                   </If>
                   <Text class="text-[11.5px] text-faint">·</Text>
                   <Text class="font-mono text-[11px] text-faint">{task().latestRunId.slice(0, 8)}</Text>
@@ -74,7 +75,7 @@ export function RunsView(props: { state: AppState }) {
                 <IconBtn
                   variant="icon-danger"
                   name="trash-2"
-                  label={`删除任务 ${task().title}`}
+                  label={t("mission.deleteTaskLabel", { title: task().title })}
                   size={14}
                   onPress={() => s.askDeleteTask(task())}
                   testID={"runs-delete-" + task().id}

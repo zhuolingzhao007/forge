@@ -1,3 +1,4 @@
+import { t } from "../../src/i18n";
 import { describe, expect, test } from "nsh/test";
 import { VERIFY_LEVELS } from "../../src/lib/options";
 import {
@@ -32,7 +33,7 @@ describe("team concept guides match kernel semantics", () => {
     }
     const settingsOpts = MISSION_CONFIRM_MODE_OPTIONS.map((o) => o.value);
     expect(settingsOpts).toEqual(["key", "auto", "strict"]);
-    expect(MISSION_CONFIRM_MODE_OPTIONS[0].description).toBe(CONFIRM_MODE_GUIDE[0].desc);
+    expect(t(MISSION_CONFIRM_MODE_OPTIONS[0].description)).toBe(t(CONFIRM_MODE_GUIDE[0].desc));
   });
 
   test("autonomy guide covers L0..L4 and formats non-ambiguous chip label", () => {
@@ -42,16 +43,17 @@ describe("team concept guides match kernel semantics", () => {
     expect(autonomyGuide(3).title).toContain("L3");
     expect(autonomyGuide(2).summary).toContain("最严格");
     expect(autonomyGuide(2).summary).not.toContain("默认映射为「全自动」");
-    expect(CONFIRM_MODE_GUIDE.find((c) => c.value === "auto")!.desc).toContain("自动通过所有人工门禁");
+    const autoItem = CONFIRM_MODE_GUIDE.find((c) => c.value === "auto");
+    expect(autoItem ? t(autoItem.desc) : "").toContain("自动通过所有人工门禁");
   });
 
   test("verification notes accurately describe pre-merge engine checks and redteam handling", () => {
-    expect(TASK_VERIFY_NOTE_SHORT).toContain("合并前");
-    expect(TASK_VERIFY_NOTE_SHORT).toContain("拒绝合并");
-    expect(TASK_VERIFY_NOTE_SHORT).not.toContain("不会自动跑测试");
-    expect(GATE_FLOW_NOTE).toContain("合并前验证");
-    expect(REDTEAM_GATE_NOTE).toContain("uncertain");
-    expect(REDTEAM_GATE_NOTE).toContain("绝不静默放行");
+    expect(t(TASK_VERIFY_NOTE_SHORT)).toContain("合并前");
+    expect(t(TASK_VERIFY_NOTE_SHORT)).toContain("拒绝合并");
+    expect(t(TASK_VERIFY_NOTE_SHORT)).not.toContain("不会自动跑测试");
+    expect(t(GATE_FLOW_NOTE)).toContain("合并前验证");
+    expect(t(REDTEAM_GATE_NOTE)).toContain("uncertain");
+    expect(t(REDTEAM_GATE_NOTE)).toContain("绝不静默放行");
     expect(gateNameLabel("redteam")).toBe("红队评审");
   });
 

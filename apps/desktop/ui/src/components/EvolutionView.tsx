@@ -21,6 +21,7 @@ import {
 } from "./evolution/labels";
 import type { EvolutionOpportunity } from "../types";
 import { pointerScopeLabel } from "../lib/evolutionScope";
+import { t } from "../i18n";
 
 type KindGroup = {
   kind: string;
@@ -100,13 +101,13 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
 
   return (
     <SettingsPage
-      title="进化中心"
-      description={`${openOpportunities()} 条待处理机会 · ${pendingProposals()} 个待验证候选 · ${s.activeRevisions().length} 个激活指针`}
+      title={t("evolution.centerTitle")}
+      description={t("evolution.opportunitiesSummary", { open: openOpportunities(), pending: pendingProposals(), active: s.activeRevisions().length })}
     >
       <InlineNotice message={() => s.notice()} />
       <SwitchView identity={s.evolutionViewScope()} preset={DETAIL_IN} testID="evolution-scope-motion" class="flex-col gap-3.5">
         <View class="flex-row items-center gap-1.5 flex-wrap">
-          <Text class="text-[11.5px] text-muted-foreground">进化作用域</Text>
+          <Text class="text-[11.5px] text-muted-foreground">{t("evolution.scopeLabel")}</Text>
           <Btn
             variant="pill"
             active={s.evolutionViewScope() === "project" && !!s.project()}
@@ -114,7 +115,7 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
             onPress={() => s.setEvolutionViewScope("project")}
             testID="evolution-view-scope-project"
           >
-            <Text class="text-[11.5px]">{s.project() ? `当前项目（${s.project()!.name}）` : "当前项目（未选择）"}</Text>
+            <Text class="text-[11.5px]">{s.project() ? t("project.currentLabel", { name: s.project()!.name }) : t("project.currentNoneSelected")}</Text>
           </Btn>
           <Btn
             variant="pill"
@@ -122,39 +123,39 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
             onPress={() => s.setEvolutionViewScope("all")}
             testID="evolution-view-scope-all"
           >
-            <Text class="text-[11.5px]">全部项目</Text>
+            <Text class="text-[11.5px]">{t("project.allProjects")}</Text>
           </Btn>
           <Text class="text-[11px] text-faint flex-1">
             {s.evolutionViewScope() === "project" && s.project()
-              ? "扫描/提炼针对本项目；列表展示本项目 + 全局项（不混入其他项目提案）。经验、技能、流程、预算、Agent 默认仅本项目生效。"
-              : "跨项目汇总全部观测与提案。采纳时仍可在每张提案卡上选择「仅本项目」或「全局」。"}
+              ? t("knowledge.scopeNote")
+              : t("evolution.crossProjectDesc")}
           </Text>
         </View>
       <View class="flex-row gap-2.5">
         <View class="flex-1 flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3 py-2.5">
-          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>① 自动记忆飞轮（后台持续运行）</Text>
+          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{t("knowledge.memoryFlywheelTitle")}</Text>
           <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
-            每次对话结束自动复盘经验、按成败与浪费复发调置信度，并按提问相关性注入后续对话——无需在这里审批。也可在「项目记忆」里直接固定或停用经验。
+            {t("knowledge.autoExperienceDesc")}
           </Text>
           <View class="flex-row">
             <Btn variant="pill" onPress={() => s.settingsSection.set("memory")} testID="evolution-goto-memory">
-              <Text class="text-[11.5px] text-foreground">查看项目记忆</Text>
+              <Text class="text-[11.5px] text-foreground">{t("knowledge.viewProjectMemory")}</Text>
             </Btn>
           </View>
         </View>
         <View class="flex-1 flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3 py-2.5">
-          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>② 配置与代码提案（当前页 · 人工采纳）</Text>
+          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{t("evolution.configProposalsStep")}</Text>
           <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
-            运行结束自动采集真实信号并生成提案 → 在此看清「采纳后改什么、在哪里生效」后审阅采纳（或跑对照评测）→ 下一次运行生效，下方跟踪实际注入次数与效果，可一键回滚。
+            {t("evolution.loopOverviewDesc")}
           </Text>
           <View class="flex-row items-center gap-2">
             <Switch
               checked={s.settings().autoEvolve !== false}
               onChange={(v) => void s.saveSettings({ autoEvolve: v })}
-              label="运行后自动提炼提案"
+              label={t("settings.autoDraftProposalsLabel")}
               testID="evolution-auto-draft-enabled"
             />
-            <Text class="text-[11px] text-muted-foreground">运行后自动提炼提案（模型起草）</Text>
+            <Text class="text-[11px] text-muted-foreground">{t("evolution.autoDraftDesc")}</Text>
           </View>
         </View>
       </View>
@@ -166,7 +167,7 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
           onPress={() => s.setEvolutionUseModel(!s.evolutionUseModel())}
           testID="evolution-use-model"
         >
-          <Text class="text-[11.5px]">{s.evolutionUseModel() ? "模型提炼：开" : "模型提炼：关"}</Text>
+          <Text class="text-[11.5px]">{s.evolutionUseModel() ? t("skills.modelDraftingOn") : t("knowledge.modelDraftOff")}</Text>
         </Btn>
         <Btn
           variant="pill"
@@ -175,7 +176,7 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
           testID="evolution-scan"
         >
           <Icon name="refresh-cw" size={13} />
-          <Text class="text-[12px]">扫描机会</Text>
+          <Text class="text-[12px]">{t("evolution.scanOpportunities")}</Text>
         </Btn>
         <Btn
           variant="primary"
@@ -184,34 +185,34 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
           testID="evolution-auto"
         >
           <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>
-            {s.evolutionBusy() ? "提炼中…" : "提炼待审提案"}
+            {s.evolutionBusy() ? t("status.drafting") : t("evolution.draftProposals")}
           </Text>
         </Btn>
       </View>
         <InsightsPanel state={s} />
         <View class="flex-row gap-2">
           <KpiCard
-            label="待处理机会"
+            label={t("evolution.openOpportunities")}
             value={() => String(openOpportunities())}
-            hint={() => `共 ${s.opportunities().length} 条 · ${kindGroups().length} 类`}
+            hint={() => t("common.totalKindsCount", { total: s.opportunities().length, kinds: kindGroups().length })}
           />
           <KpiCard
-            label="预计可省"
+            label={t("common.estTimeSaved")}
             value={() => formatMs(avoidedMsTotal())}
-            hint={() => "按观测估算的避免耗时"}
+            hint={() => t("evolution.estimatedTimeSaved")}
           />
           <KpiCard
-            label="待验证候选"
+            label={t("evolution.pendingCandidates")}
             value={() => String(pendingProposals())}
-            hint={() => `已晋升 ${s.proposals().filter((p) => p.status === "promoted").length} 个`}
+            hint={() => t("evolution.promotedCount", { n: s.proposals().filter((p) => p.status === "promoted").length })}
           />
           <KpiCard
-            label="晋升效果"
+            label={t("evolution.promotionImpact")}
             value={() => `${effectSummary().improved}/${effectSummary().total}`}
             hint={() =>
               effectSummary().regressed > 0
-                ? `${effectSummary().regressed} 项变差，建议回滚`
-                : "改善数 / 有记录晋升数"
+                ? t("evolution.regressionHint", { n: effectSummary().regressed })
+                : t("evolution.improvedPromotions")
             }
           />
         </View>
@@ -223,11 +224,11 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
 
         <View class="flex-col gap-2">
           <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>
-            改进机会 (Opportunities)
+            {t("evolution.improvementOpportunities")}
           </Text>
           <If when={s.opportunities().length === 0}>
             <Text class="text-[12.5px] text-muted-foreground">
-              还没有改进机会。完成运行后会自动分析观测；也可以点击「扫描机会」重新分析历史运行。
+              {t("evolution.emptyOpportunitiesHint")}
             </Text>
           </If>
           <Each of={kindGroups()} key={(g) => g.kind}>
@@ -237,9 +238,8 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
                   {kindLabel(group().kind)}
                 </Text>
                 <Text class="text-[11.5px] text-muted-foreground flex-1 truncate">
-                  {group().groups} 组 · 累计 {group().occurrences} 次 · {group().runs} 次运行 · 置信{" "}
-                  {Math.round(group().confidence * 100)}%
-                  {group().avoidedMs > 0 ? ` · 预计可省 ${formatMs(group().avoidedMs)}` : ""}
+                  {t("evolution.candidateStats", { groups: group().groups, occ: group().occurrences, runs: group().runs, conf: Math.round(group().confidence * 100) })}
+                  {group().avoidedMs > 0 ? t("evolution.estSavings", { time: formatMs(group().avoidedMs) }) : ""}
                 </Text>
                 <Chip label={statusLabel(group().status)} tone={statusTone(group().status)} />
               </EntryView>
@@ -249,10 +249,10 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
 
         <View class="flex-col gap-2">
           <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>
-            生效中的版本与回滚 (Active Revisions)
+            {t("evolution.activeRevisionsTitle")}
           </Text>
           <If when={s.activeRevisions().length === 0}>
-            <Text class="text-[12.5px] text-muted-foreground">没有生效中的版本指针。</Text>
+            <Text class="text-[12.5px] text-muted-foreground">{t("lab.noActivePointers")}</Text>
           </If>
           <Each
             of={s.activeRevisions()}
@@ -262,8 +262,8 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
               <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-2.5">
                 <Chip label={targetLabel(ptr().target_kind)} tone="accent" />
                 <Text class="text-[12px] text-foreground flex-1 truncate">
-                  {pointerTitle(ptr().target_kind, ptr().target_id)} · 当前 rev {ptr().active_revision}（上一版{" "}
-                  {ptr().previous_revision ?? "-"}）· 第 {ptr().generation} 代 ·{" "}
+                  {pointerTitle(ptr().target_kind, ptr().target_id)} ·{" "}
+                  {t("evolution.currentRevLabel", { cur: ptr().active_revision, prev: ptr().previous_revision ?? "-", gen: ptr().generation })} ·{" "}
                   {pointerScopeLabel(ptr().scope_kind, ptr().scope_id, s.project()?.id, s.projects())}
                 </Text>
                 <Btn
@@ -287,7 +287,7 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
                   }}
                   testID={"rollback-" + ptr().target_id}
                 >
-                  <Text class="text-[12px]">回滚</Text>
+                  <Text class="text-[12px]">{t("action.rollback")}</Text>
                 </Btn>
               </EntryView>
             )}
@@ -296,16 +296,16 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
 
         <View class="flex-col gap-2">
           <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 11, fontWeight: 650 }}>
-            晋升记录 (Promotions)
+            {t("evolution.promotionsTitle")}
           </Text>
           <If when={s.promotions().length === 0}>
-            <Text class="text-[12.5px] text-muted-foreground">暂无晋升记录。</Text>
+            <Text class="text-[12.5px] text-muted-foreground">{t("evolution.noPromotions")}</Text>
           </If>
           <Each of={s.promotions()} key={(p) => p.id}>
             {(promo, index) => (
               <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-row items-center gap-2 rounded-[10px] border border-border bg-surface px-3.5 py-2.5">
                 <Chip
-                  label={promo().decision === "promoted" ? "已晋升" : "已回滚"}
+                  label={promo().decision === "promoted" ? t("status.promoted") : t("status.rolledBack")}
                   tone={promo().decision === "promoted" ? "success" : "warning"}
                 />
                 <Text class="text-[12px] text-foreground flex-1 truncate">
@@ -313,11 +313,11 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
                   {pointerTitle(promo().target_kind, promo().target_id)} ·{" "}
                   {promo().old_revision ?? "-"} → {promo().new_revision ?? "-"} ·{" "}
                   {promo().approved_by || "-"}
-                  {promo().evidence_json?.samples ? ` · 实验样本 ${promo().evidence_json?.samples}` : ""}
-                  {promo().rolled_back_at ? " · 已回滚" : ""}
+                  {promo().evidence_json?.samples ? t("evolution.sampleCount", { n: String(promo().evidence_json?.samples) }) : ""}
+                  {promo().rolled_back_at ? " · " + t("status.rolledBack") : ""}
                 </Text>
                 <If when={!!promo().override_reason}>
-                  <Chip label="跳过验证" tone="warning" />
+                  <Chip label={t("status.verificationSkipped")} tone="warning" />
                 </If>
                 <Text class="text-[11px] text-faint">{relativeTime(promo().created_at)}</Text>
               </EntryView>

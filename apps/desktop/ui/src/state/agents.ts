@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { t } from "../i18n";
 import { api } from "../api";
 import type { AgentInfo } from "../types";
 import type { StoreCore } from "./core";
@@ -14,7 +15,7 @@ export function createAgents(core: StoreCore) {
       agents.set(res.agents || []);
       agentsLoaded.set(true);
     } catch (err) {
-      core.setNotice("读取 Agent 预设失败: " + String(err));
+      core.setNotice(t("error.loadAgentPresetsFailed") + String(err));
     }
   };
 

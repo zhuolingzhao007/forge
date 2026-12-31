@@ -11,6 +11,7 @@ import { PageHeader, PageScroll, PageView } from "../ui/page";
 import { Disclosure } from "../ui/Disclosure";
 import { Btn, Chip } from "../ui/primitives";
 import { TeamConceptsPopover } from "./mission/TeamConceptsPopover";
+import { t } from "../i18n";
 
 function ResultCard(props: { item: () => VerificationItem }) {
   const checks = () => props.item().result?.checks ?? [];
@@ -32,11 +33,11 @@ function ResultCard(props: { item: () => VerificationItem }) {
           <AnimatedIcon identity={props.item().outcome} name={props.item().outcome === "passed" ? "circle-check" : props.item().outcome === "failed" ? "circle-alert" : "clock"} size={15} />
         </View>
         <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>
-          {props.item().level} 验证{outcomeLabel(props.item().outcome)}
+          {t("verify.levelLabelLabel", { level: props.item().level })}{outcomeLabel(props.item().outcome)}
         </Text>
         <View class="flex-1" />
         <If when={props.item().result?.cached === true}>
-          <Chip label="缓存命中" />
+          <Chip label={t("status.cacheHit")} />
         </If>
         <Text class="text-[11.5px] text-muted-foreground">
           {props.item().result ? formatDuration(props.item().result?.duration_ms || 0) : ""}
@@ -68,11 +69,11 @@ function ResultCard(props: { item: () => VerificationItem }) {
           )}
         </Each>
         <If when={checks().length === 0}>
-          <Text class="text-[12px] text-muted-foreground">{props.item().result ? "没有发现可执行的验证命令" : "验证详情不可用"}</Text>
+          <Text class="text-[12px] text-muted-foreground">{props.item().result ? t("verify.noCommandsFoundExecutable") : t("verify.detailsUnavailable")}</Text>
         </If>
         <If when={missing().length > 0}>
           <View class="flex-row items-center justify-between gap-2 pt-1">
-            <Text class="text-[12px] text-muted-foreground">未执行</Text>
+            <Text class="text-[12px] text-muted-foreground">{t("status.notRunLabel")}</Text>
             <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>
               {missing().join(", ")}
             </Text>
@@ -88,11 +89,11 @@ export function VerifyView(props: { state: Pick<AppState, "project" | "runVerify
   const level = signal("L2");
   const levelShortTitle = () => {
     const found = VERIFY_LEVELS.find((l) => l.value === level());
-    return found ? found.shortTitle : "";
+    return found ? t(found.shortTitle) : "";
   };
   return (
     <PageView>
-      <PageHeader title="验证">
+      <PageHeader title={t("verify.title")}>
         <If when={s.selectedRun() !== null}>
           <Text class="text-[11.5px] text-muted-foreground">Run {s.selectedRun()!.slice(0, 8)}</Text>
         </If>
@@ -100,8 +101,8 @@ export function VerifyView(props: { state: Pick<AppState, "project" | "runVerify
       <PageScroll gap={12}>
           <If when={s.project() === null}>
             <View class="items-center pt-16">
-              <Text class="text-[15px] text-foreground" style={{ fontWeight: 600 }}>还没有打开项目</Text>
-              <Text class="text-[13px] text-muted-foreground pt-1.5">在顶部选择项目后即可运行验证。</Text>
+              <Text class="text-[15px] text-foreground" style={{ fontWeight: 600 }}>{t("project.noProjectOpenTitle")}</Text>
+              <Text class="text-[13px] text-muted-foreground pt-1.5">{t("verify.selectProjectHint")}</Text>
             </View>
           </If>
           <If when={s.project() !== null}>
@@ -109,14 +110,14 @@ export function VerifyView(props: { state: Pick<AppState, "project" | "runVerify
               <View class="flex-row items-center justify-between gap-3">
                 <View class="flex-col gap-0.5 flex-1" style={{ minWidth: 0 }}>
                   <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>
-                    项目 {s.project()!.name}
+                    {t("common.project")} {s.project()!.name}
                   </Text>
                   <Text class="text-[11.5px] text-muted-foreground truncate">
-                    {level()} · {levelShortTitle()} · 优先使用 .agent/project.toml 声明的命令
+                    {level()} · {levelShortTitle()} · {t("verify.tomlCommandsHintUses")}
                   </Text>
                 </View>
                 <View class="flex-row items-center gap-2" style={{ flexShrink: 0 }}>
-                  <TeamConceptsPopover triggerTestID="verify-guide-trigger" triggerLabel="图例" initialTab="verify" />
+                  <TeamConceptsPopover triggerTestID="verify-guide-trigger" triggerLabel={t("graph.legend")} initialTab="verify" />
                   <Btn
                     variant="primary"
                     disabled={s.verifyBusy()}
@@ -130,7 +131,7 @@ export function VerifyView(props: { state: Pick<AppState, "project" | "runVerify
                       </View>
                     </If>
                     <Text class="text-[12.5px] text-primary-foreground" style={{ fontWeight: 550 }}>
-                      {s.verifyBusy() ? "验证中…" : "运行验证"}
+                      {s.verifyBusy() ? t("status.verifyingTitle") : t("action.runVerification")}
                     </Text>
                   </Btn>
                 </View>
@@ -142,7 +143,7 @@ export function VerifyView(props: { state: Pick<AppState, "project" | "runVerify
                       variant="pill"
                       class={level() === l().value ? "bg-accent-weak border-accent-weak text-accent" : ""}
                       onPress={() => level.set(l().value)}
-                      accessibilityLabel={`验证级别 ${l().value}`}
+                      accessibilityLabel={t("verify.levelLabelVerification", { v: l().value })}
                       testID={"verify-level-pill-" + l().value}
                     >
                       <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{l().value}</Text>
@@ -157,7 +158,7 @@ export function VerifyView(props: { state: Pick<AppState, "project" | "runVerify
                       variant="item"
                       active={level() === l().value}
                       onPress={() => level.set(l().value)}
-                      accessibilityLabel={"选择验证级别 " + l().value}
+                      accessibilityLabel={t("verify.selectLevelAria", { v: l().value })}
                       testID={"verify-level-row-" + l().value}
                       class="h-auto items-start justify-start gap-2.5 rounded-[8px] px-2.5 py-2"
                     >
@@ -169,15 +170,15 @@ export function VerifyView(props: { state: Pick<AppState, "project" | "runVerify
                       </View>
                       <View class="flex-1 flex-col gap-[2px]" style={{ minWidth: 0 }}>
                         <View class="flex-row items-center gap-2 flex-wrap">
-                          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{l().shortTitle}</Text>
+                          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{t(l().shortTitle)}</Text>
                           <Text class="font-mono text-[10.5px] text-faint">{l().cap}</Text>
                         </View>
-                        <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{l().desc}</Text>
+                        <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{t(l().desc)}</Text>
                       </View>
                     </Btn>
                   )}
                 </Each>
-                <Text class="text-[11px] text-muted-foreground px-2.5 pt-2" style={{ lineHeight: 17 }}>{VERIFY_RULES_NOTE}</Text>
+                <Text class="text-[11px] text-muted-foreground px-2.5 pt-2" style={{ lineHeight: 17 }}>{t(VERIFY_RULES_NOTE)}</Text>
               </SwitchView>
             </View>
 
@@ -187,7 +188,7 @@ export function VerifyView(props: { state: Pick<AppState, "project" | "runVerify
                   <Icon name="circle-check" size={28} />
                 </View>
                 <Text class="text-[13px] text-muted-foreground text-center" style={{ lineHeight: 21 }}>
-                  还没有验证结果。选择级别后点击「运行验证」，结果会记录到当前运行。
+                  {t("verify.noResultsHint")}
                 </Text>
               </EntryView>
             </If>

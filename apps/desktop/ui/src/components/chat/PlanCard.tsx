@@ -4,6 +4,7 @@ import type { RunPlan } from "../../types";
 import { Btn, Chip } from "../../ui/primitives";
 import { Disclosure } from "../../ui/Disclosure";
 import { AnimatedIcon, SwitchView } from "../../ui/MotionView";
+import { t } from "../../i18n";
 
 /** Execution plan submitted by the agent via submit_plan; can be handed off to a Mission. */
 export function PlanCard(props: { plan: () => RunPlan; onRunTeam: () => void }) {
@@ -29,7 +30,7 @@ export function PlanCard(props: { plan: () => RunPlan; onRunTeam: () => void }) 
           )}
         </Each>
         <If when={tasks().length === 0}>
-          <Text class="text-[12px] text-muted-foreground">计划里没有任务</Text>
+          <Text class="text-[12px] text-muted-foreground">{t("mission.noTasksInPlan")}</Text>
         </If>
       </View>
     }>
@@ -37,15 +38,15 @@ export function PlanCard(props: { plan: () => RunPlan; onRunTeam: () => void }) 
         <View class="text-accent">
           <Icon name="list" size={14} />
         </View>
-        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>执行计划</Text>
-        <SwitchView identity={tasks().length}><Chip label={`Mission · ${tasks().length} 个任务`} tone="accent" /></SwitchView>
+        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>{t("mission.executionPlan")}</Text>
+        <SwitchView identity={tasks().length}><Chip label={t("mission.taskCountLabel", { count: tasks().length })} tone="accent" /></SwitchView>
         <View class="flex-1" />
-        <Btn variant="icon-sm" onPress={() => open.update((value) => !value)} accessibilityLabel={open() ? "收起执行计划" : "展开执行计划"} testID="plan-card-toggle">
+        <Btn variant="icon-sm" onPress={() => open.update((value) => !value)} accessibilityLabel={open() ? t("action.collapsePlan") : t("action.expandExecutionPlan")} testID="plan-card-toggle">
           <AnimatedIcon name={open() ? "chevron-up" : "chevron-down"} identity={open()} size={13} />
         </Btn>
         <Btn variant="primary" onPress={() => props.onRunTeam()} testID="plan-run-team">
           <Icon name="play" size={11} />
-          <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>创建团队任务</Text>
+          <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("action.createTeamTask")}</Text>
         </Btn>
       </View>
 

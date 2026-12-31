@@ -1,18 +1,20 @@
 import type { SkillInfo } from "../types";
+import { t, msgKey, type MessageKey } from "../i18n";
 
 export type SkillSourceFilter = "all" | "builtin" | "overlay";
 
 /** Real phases consumed by SkillRegistry::select_for_phase / task_skill_ids / default_chat_skill_ids. */
-export const SKILL_PHASE_OPTIONS: { value: string; label: string; hint: string }[] = [
-  { value: "chat", label: "对话", hint: "普通对话阶段" },
-  { value: "plan", label: "规划", hint: "团队规划阶段" },
-  { value: "implement", label: "实现", hint: "编码执行阶段" },
-  { value: "review", label: "评审", hint: "代码评审阶段" },
-  { value: "verify", label: "验证", hint: "验证检查阶段" },
+export const SKILL_PHASE_OPTIONS: { value: string; label: MessageKey; hint: MessageKey }[] = [
+  { value: "chat", label: msgKey("nav.chat"), hint: msgKey("chat.regularPhase") },
+  { value: "plan", label: msgKey("status.planningTitle"), hint: msgKey("mission.teamPlanningPhase") },
+  { value: "implement", label: msgKey("mission.implementPhase"), hint: msgKey("mission.codingPhase") },
+  { value: "review", label: msgKey("action.review"), hint: msgKey("mission.codeReviewPhase") },
+  { value: "verify", label: msgKey("verify.title"), hint: msgKey("verify.checkPhase") },
 ];
 
 export function phaseLabel(value: string): string {
-  return SKILL_PHASE_OPTIONS.find((p) => p.value === value)?.label || value;
+  const found = SKILL_PHASE_OPTIONS.find((p) => p.value === value);
+  return found ? t(found.label) : value;
 }
 
 /** Multi-token AND over id/description/phases; source filter on effective origin. */
@@ -29,11 +31,11 @@ export function filterSkills(skills: SkillInfo[], query: string, filter: SkillSo
 
 export function validateSkillDraft(input: { id: string; content: string }): string | null {
   const id = input.id.trim();
-  if (!id) return "请填写技能 id";
+  if (!id) return t("error.skillIdRequired");
   if (id.length > 64 || !/^[A-Za-z0-9_-]+$/.test(id)) {
-    return "技能 id 只能包含字母、数字、-、_，长度 1–64";
+    return t("error.invalidSkillId");
   }
-  if (!input.content.trim()) return "请填写技能正文内容";
+  if (!input.content.trim()) return t("error.skillContentRequired");
   return null;
 }
 

@@ -14,6 +14,7 @@ import { Btn } from "../../ui/primitives";
 import { Disclosure } from "../../ui/Disclosure";
 import { AnimatedIcon, SwitchView } from "../../ui/MotionView";
 import { DETAIL_IN } from "../../ui/motion";
+import { t } from "../../i18n";
 
 /**
  * Bottom bar overlay covering the Composer.
@@ -110,7 +111,7 @@ export function ApprovalReviewPanel(props: {
     failure.set("");
     try {
       await action();
-      if (key === interactionKey()) failure.set(props.s.notice() !== previousNotice ? props.s.notice() : "提交未完成，请稍后重试");
+      if (key === interactionKey()) failure.set(props.s.notice() !== previousNotice ? props.s.notice() : t("error.submitIncomplete"));
     } catch (error) {
       if (key === interactionKey()) failure.set(String(error));
     } finally {
@@ -126,12 +127,12 @@ export function ApprovalReviewPanel(props: {
 
   const headerTitle = () => {
     if (isChat()) {
-      if (props.chatPlan && props.chatPlan()) return "计划待审批";
-      if (props.chatApproval && props.chatApproval()) return "操作待审批";
-      return "AI 在等你回答";
+      if (props.chatPlan && props.chatPlan()) return t("status.planAwaitingApprovalLabel");
+      if (props.chatApproval && props.chatApproval()) return t("status.awaitingApprovalAction");
+      return t("chat.aiWaitingReply");
     }
-    if (hasOpenPlanInbox()) return `计划待确认 · ${planTaskCount()} 个任务`;
-    return `需要你处理 · ${items().length} 项`;
+    if (hasOpenPlanInbox()) return t("mission.planConfirmBadge", { count: planTaskCount() });
+    return t("status.needsAttentionCount", { count: items().length });
   };
 
   const numLabel = (it: ReviewItem) => {
@@ -159,13 +160,13 @@ export function ApprovalReviewPanel(props: {
           <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 650 }}>{headerTitle()}</Text>
         </SwitchView>
         <Text class="text-[11px] text-muted-foreground flex-1">
-          点击条目，右侧查看完整详情后再决定
+          {t("evolution.reviewItemHint")}
         </Text>
         <Btn variant="pill" onPress={() => { props.s.approvalSideDismissed.set(false); syncDetail(activeItem()); }} testID="approval-open-side-detail" style={{ height: 26 }}>
-          <Text class="text-[11px] text-accent">在右侧查看详情</Text>
+          <Text class="text-[11px] text-accent">{t("action.viewDetailsRight")}</Text>
         </Btn>
-        <Btn variant="pill" onPress={props.onClose} accessibilityLabel="收起审批面板" testID="approval-panel-collapse" style={{ height: 26 }}>
-          <Text class="text-[11px] text-foreground">暂时收起</Text>
+        <Btn variant="pill" onPress={props.onClose} accessibilityLabel={t("action.collapseApprovalPanel")} testID="approval-panel-collapse" style={{ height: 26 }}>
+          <Text class="text-[11px] text-foreground">{t("action.collapseForNow")}</Text>
         </Btn>
       </View>
 
@@ -184,7 +185,7 @@ export function ApprovalReviewPanel(props: {
                       (isSelected() ? "bg-accent-weak border border-primary" : "border border-transparent hover:bg-surface-2")
                     }
                     role="button"
-                    accessibilityLabel={"查看详情 " + item().shortTitle}
+                    accessibilityLabel={t("action.viewDetailsTitle", { title: item().shortTitle })}
                     testID={"approval-select-" + item().key.replace(/[^A-Za-z0-9_-]/g, "-")}
                     onPress={() => selectItem(item())}
                   >
@@ -215,7 +216,7 @@ export function ApprovalReviewPanel(props: {
             <View class={busy() ? "animate-spin motion-reduce:animate-none text-accent" : "text-danger"}>
               <Icon name={busy() ? "loader-circle" : "circle-alert"} size={13} />
             </View>
-            <Text class={busy() ? "text-[11.5px] text-accent" : "text-[11.5px] text-danger"}>{busy() ? "正在提交，请稍候…" : failure()}</Text>
+            <Text class={busy() ? "text-[11.5px] text-accent" : "text-[11.5px] text-danger"}>{busy() ? t("status.submitting") : failure()}</Text>
           </SwitchView>
         } />
         <Input
@@ -225,8 +226,8 @@ export function ApprovalReviewPanel(props: {
             if (isChatQuestion()) answerDraft.set(e.value);
             else feedback.set(e.value);
           }}
-          placeholder={failureActions() ? "给重试的补充说明（可选）…" : isChatQuestion() ? "输入自定义回答…" : isChat() ? "修改意见或拒绝理由（可选）…" : "修改意见（打回计划时作为反馈重新规划）…"}
-          accessibilityLabel="审批修改意见"
+          placeholder={failureActions() ? t("mission.retryNotesPlaceholder") : isChatQuestion() ? t("chat.customAnswerPlaceholderLabel") : isChat() ? t("mission.approvalNotePlaceholder") : t("mission.replanFeedbackPlaceholder")}
+          accessibilityLabel={t("mission.approvalFeedback")}
           class="rounded-[8px] border border-border-strong bg-surface px-3 text-[12.5px] text-foreground placeholder:text-faint"
           testID={isChatQuestion() ? "question-input" : "approval-panel-feedback"}
           style={{ width: "100%", height: 36 }}
@@ -245,7 +246,7 @@ export function ApprovalReviewPanel(props: {
               }}
               testID="question-answer"
             >
-              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>发送回答</Text>
+              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>{t("action.sendAnswer")}</Text>
             </Btn>
             <Each of={(props.chatQuestion && props.chatQuestion()?.options) || []} key={(opt) => opt}>
               {(opt) => {
@@ -271,24 +272,24 @@ export function ApprovalReviewPanel(props: {
           <If when={isChat() && !isChatQuestion()}>
             <Btn variant="primary" disabled={busy()} onPress={decideChatApprove} testID={props.chatApproval && props.chatApproval() ? "approve-allow" : "plan-approve"}>
               <Icon name="check" size={12} />
-              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>批准并执行</Text>
+              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>{t("action.approveAndExecute")}</Text>
             </Btn>
             <Btn disabled={busy()} onPress={decideChatReject} testID={props.chatApproval && props.chatApproval() ? "approve-deny" : "plan-reject"}>
-              <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>拒绝{feedback().trim() ? "并反馈" : ""}</Text>
+              <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{feedback().trim() ? t("action.rejectWithFeedback") : t("action.reject")}</Text>
             </Btn>
           </If>
 
           <If when={!!failureActions()}>
             <Btn variant="primary" disabled={busy()} onPress={() => answerFailure("retry")} testID="inbox-retry">
-              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>重试</Text>
+              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>{t("action.retry")}</Text>
             </Btn>
             <If when={failureActions()?.includes("skip") === true}>
               <Btn disabled={busy()} onPress={() => answerFailure("skip")} testID="inbox-skip">
-                <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>跳过此任务</Text>
+                <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{t("action.skipTask")}</Text>
               </Btn>
             </If>
             <Btn disabled={busy()} onPress={() => void submit(() => props.s.cancelMission())} testID="inbox-stop">
-              <Text class="text-[12px] text-danger" style={{ fontWeight: 550 }}>停止团队任务</Text>
+              <Text class="text-[12px] text-danger" style={{ fontWeight: 550 }}>{t("action.stopTeamTask")}</Text>
             </Btn>
           </If>
 
@@ -299,7 +300,7 @@ export function ApprovalReviewPanel(props: {
                 if (id) void submit(() => props.s.answerInbox(id, "pass"));
               }} testID="mission-plan-approve">
                 <Icon name="check" size={12} />
-                <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>批准并开始执行</Text>
+                <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>{t("action.approveStart")}</Text>
               </Btn>
             </If>
             <If when={activeItem() && !activeItem()!.isPlanApproval && activeItem()!.inboxId}>
@@ -309,16 +310,16 @@ export function ApprovalReviewPanel(props: {
                   void submit(() => props.s.answerInbox(id, "pass"));
                 }
               }} testID={"inbox-pass-" + activeItem()!.inboxId}>
-                <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>批准此项</Text>
+                <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>{t("action.approveItem")}</Text>
               </Btn>
             </If>
             <Btn disabled={busy()} onPress={rejectSelected} testID={!hasOpenPlanInbox() && activeItem()?.inboxId ? "inbox-fail-" + activeItem()!.inboxId : "mission-plan-reject"}>
               <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>
-                {hasOpenPlanInbox() ? "打回调整计划" : "拒绝"}
+                {hasOpenPlanInbox() ? t("action.rejectPlanRevision") : t("action.reject")}
               </Text>
             </Btn>
             <Btn variant="pill" onPress={() => props.onSetConfirmMode("auto")} testID="mission-plan-auto">
-              <Text class="text-[11.5px] text-muted-foreground">切为全自动</Text>
+              <Text class="text-[11.5px] text-muted-foreground">{t("action.switchFullAuto")}</Text>
             </Btn>
           </If>
         </View>

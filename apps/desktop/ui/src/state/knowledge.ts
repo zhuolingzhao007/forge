@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { t } from "../i18n";
 import { api as desktopApi } from "../api";
 import type { ContextManifest, MemoryInstruction, MemoryPlaybook } from "../types";
 import type { StoreCore } from "./core";
@@ -35,7 +36,7 @@ export function createKnowledge(core: StoreCore, api = desktopApi) {
       knowledgeManifest.set(data.lastManifest || null);
       memoryPlaybook.set(data.playbook || null);
     } catch (err) {
-      if (current()) core.setNotice("读取记忆失败: " + String(err));
+      if (current()) core.setNotice(t("error.loadMemoryFailed") + String(err));
     }
   };
 
@@ -66,7 +67,7 @@ export function createKnowledge(core: StoreCore, api = desktopApi) {
     scope: "project" | "global",
   ): Promise<boolean> => {
     if (!title.trim() || !content.trim()) {
-      core.setNotice("标题和内容不能为空");
+      core.setNotice(t("error.titleContentRequired"));
       return false;
     }
     const project_id = scope === "project" ? core.project()?.id ?? null : null;
@@ -74,8 +75,8 @@ export function createKnowledge(core: StoreCore, api = desktopApi) {
     return mutate(async () => {
       if (id === null) await api("/knowledge_add", fields);
       else await api("/knowledge_update", { id, ...fields });
-      return id === null ? "已保存知识" : "已更新知识";
-    }, id === null ? "保存知识失败" : "更新知识失败", true);
+      return id === null ? t("knowledge.saved") : t("knowledge.updated");
+    }, id === null ? t("knowledge.saveFailed") : t("knowledge.updateFailed"), true);
   };
 
   const addKnowledge = (kind: string, title: string, content: string, scope: "project" | "global" = "project") =>
@@ -87,28 +88,28 @@ export function createKnowledge(core: StoreCore, api = desktopApi) {
   const deleteKnowledge = async (id: string): Promise<void> => {
     await mutate(async () => {
       await api("/knowledge_delete", { id });
-      return "已删除知识";
-    }, "删除知识失败");
+      return t("status.knowledgeDeleted");
+    }, t("error.knowledgeDeleteFailed"));
   };
 
   const toggleKnowledge = async (id: string, enabled: boolean): Promise<void> => {
     await mutate(async () => {
       await api("/knowledge_toggle", { id, enabled });
-      return enabled ? "已启用知识" : "已停用知识";
-    }, "切换知识状态失败");
+      return enabled ? t("status.knowledgeEnabled") : t("knowledge.disabled");
+    }, t("knowledge.toggleFailed"));
   };
 
   const setExperienceStatus = async (id: string, status: "active" | "deprecated"): Promise<void> => {
     await mutate(async () => {
       await api("/experience_status", { id, status });
-      return status === "active" ? "已启用经验" : "已停用经验";
-    }, "切换经验状态失败");
+      return status === "active" ? t("knowledge.experienceEnabled") : t("status.experienceDisabled");
+    }, t("error.toggleExperienceFailed"));
   };
 
   const curateMemory = async (): Promise<void> => {
     const p = core.project();
     if (!p) {
-      core.setNotice("请先在对话页选择项目，再整理记忆");
+      core.setNotice(t("knowledge.selectProjectFirst"));
       return;
     }
     await mutate(async () => {
@@ -117,9 +118,9 @@ export function createKnowledge(core: StoreCore, api = desktopApi) {
         use_model: true,
       });
       const proposalId = String(res.proposal?.id || "");
-      const fallback = res.used_model ? "（模型整理）" : res.model_error ? "（模型回退：规则整理）" : "（规则整理）";
-      return "已生成记忆手册候选 " + proposalId.slice(0, 8) + fallback + "，可在「进化中心」审批";
-    }, "整理记忆失败", true);
+      const fallback = res.used_model ? t("evolution.modelOrganized") : res.model_error ? t("knowledge.ruleFallbackBadge") : t("evolution.ruleOrganized");
+      return t("knowledge.playbookCandidateGenerated") + proposalId.slice(0, 8) + fallback + t("evolution.reviewInCenter");
+    }, t("knowledge.organizeFailed"), true);
   };
 
   const knowledgeFromExperience = async (id: string): Promise<void> => {
@@ -132,10 +133,10 @@ export function createKnowledge(core: StoreCore, api = desktopApi) {
       });
       if (version !== selection) return;
       core.setNotice(
-        "已生成知识候选 " + String(res.proposal?.id || "").slice(0, 8) + "，可在「进化中心」审批",
+        t("evolution.knowledgeCandidateGenerated") + String(res.proposal?.id || "").slice(0, 8) + t("evolution.reviewInCenter"),
       );
     } catch (err) {
-      if (version === selection) core.setNotice("生成知识候选失败: " + String(err));
+      if (version === selection) core.setNotice(t("knowledge.generateCandidateFailed") + String(err));
     }
   };
 

@@ -4,6 +4,7 @@ import { Icon } from "ui-native";
 import type { AppState } from "../store";
 import { Btn } from "../ui/primitives";
 import { CONTROL_MOTION_CLASS } from "../ui/motion";
+import { t } from "../i18n";
 
 /** Per-conversation agent preset picker shown in the composer footer. */
 export function AgentPopover(props: {
@@ -20,7 +21,7 @@ export function AgentPopover(props: {
   const label = () => {
     const a = current();
     if (a) return a.name;
-    if (props.value() === "auto") return "自动";
+    if (props.value() === "auto") return t("common.auto");
     return props.value();
   };
   const pick = (value: string) => {
@@ -56,7 +57,7 @@ export function AgentPopover(props: {
               : "hover:bg-surface hover:shadow-[0_1px_2px_rgba(16,24,40,0.06)]")
           }
           role="button"
-          accessibilityLabel={`选择 Agent 预设：${label()}`}
+          accessibilityLabel={t("chat.selectAgentPreset", { label: label() })}
           testID="composer-agent-trigger"
           style={{ flexShrink: 0 }}
         >
@@ -75,13 +76,13 @@ export function AgentPopover(props: {
     >
       <View class="flex-col" style={{ width: 300 }}>
         <Text class="text-faint uppercase tracking-[0.05em] px-2 pt-[5px] pb-[3px]" style={{ fontSize: 11, fontWeight: 600 }}>
-          本次对话 Agent 预设
+          {t("chat.sessionAgentPreset")}
         </Text>
         <Scroll class="flex-col" style={{ maxHeight: 300 }}>
           <Btn variant="item" active={props.value() === "auto"} onPress={() => pick("auto")} testID="agent-option-auto">
             <View class="flex-col flex-1" style={{ minWidth: 0 }}>
-              <Text class="text-[12.5px] text-foreground">自动（默认）</Text>
-              <Text class="text-[11px] text-muted-foreground">使用通用编码代理与默认技能</Text>
+              <Text class="text-[12.5px] text-foreground">{t("common.autoDefault")}</Text>
+              <Text class="text-[11px] text-muted-foreground">{t("settings.generalAgentDefaultDesc")}</Text>
             </View>
             <If when={props.value() === "auto"}>
               <View class="text-accent">
@@ -103,7 +104,7 @@ export function AgentPopover(props: {
                       {agent().name}
                     </Text>
                     <If when={agent().builtin}>
-                      <Text class="text-[10px] text-faint">内置</Text>
+                      <Text class="text-[10px] text-faint">{t("common.builtIn")}</Text>
                     </If>
                   </View>
                   <Text class="text-[11px] text-muted-foreground truncate">

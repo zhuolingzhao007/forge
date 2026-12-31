@@ -31,6 +31,7 @@ import { Disclosure } from "../../ui/Disclosure";
 import { AnimatedIcon, EntryView, SwitchView } from "../../ui/MotionView";
 import { CARD_IN, PANEL_IN } from "../../ui/motion";
 import { createEntryTracker } from "../../ui/motionEntry";
+import { t } from "../../i18n";
 
 export function MissionDetailView(props: { s: AppState; mission: MissionDetail; onCloseDiagnostics?: () => void; diagnosticsOpen?: boolean }) {
   const s = props.s;
@@ -111,15 +112,15 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
   const composerPlaceholder = () => {
     if (status() === "running") {
       if (m().stages.some((st) => st.kind === "plan" && st.status === "gating")) {
-        return "修改计划直接输入意见发送；输入「批准」或点上方按钮开始执行…";
+        return t("chat.revisePlanPlaceholder");
       }
-      return "补充要求会立即发给正在执行的成员…（Enter 发送）";
+      return t("mission.followUpPlaceholder");
     }
     if (status() === "completed" || status() === "failed" || status() === "cancelled") {
-      return "基于已有成果继续提新要求（只增量修改，不重做已完成的任务）…";
+      return t("chat.incrementalRequestPlaceholder");
     }
-    if (status() === "paused") return "输入调整要求发送，或点上方「继续」恢复执行…";
-    return "描述团队目标，自动拆分并行任务…";
+    if (status() === "paused") return t("chat.adjustmentPlaceholder");
+    return t("mission.teamGoalPlaceholder");
   };
 
   const hasPendingApprovals = () => status() === "running" && missionApprovalItems(m()).length > 0;
@@ -153,14 +154,14 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
       .filter(Boolean)
       .slice(-3);
     if (status() === "completed") {
-      return files.length > 0 ? `${files.length} 个文件已就绪。\n${lines.join("\n")}`.trim() : `所有任务已合并完成。`;
+      return files.length > 0 ? (t("project.filesReady", { count: files.length }) + "\n" + lines.join("\n")).trim() : t("status.allTasksMerged");
     }
     if (status() === "failed") {
       const lastEventReason = m().gates.find((g) => g.status === "failed" && g.result);
       const triage = (m().triage || []).slice(-1)[0];
-      return triage?.action || m().pauseReason || (lastEventReason ? gateFailureText(lastEventReason.result) : "请查看执行记录中的失败原因，或直接补充要求继续。");
+      return triage?.action || m().pauseReason || (lastEventReason ? gateFailureText(lastEventReason.result) : t("mission.failureRecoveryHint"));
     }
-    if (status() === "cancelled") return "任务已停止。已写入的文件保留在目录中，可在下方继续发指令接着做。";
+    if (status() === "cancelled") return t("mission.taskStoppedHint");
     return m().pauseReason || "";
   };
 
@@ -198,7 +199,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
         <View class="flex-1" />
         <SwitchView identity={status() + ":" + mergedCount() + ":" + totalTasks()} testID="mission-stats-motion">
         <Text class="text-[11px] text-muted-foreground whitespace-nowrap" style={{ flexShrink: 0 }}>
-          {status() === "completed" ? "用时 " + elapsedText() : elapsedText()}
+          {status() === "completed" ? t("time.elapsedValue", { time: elapsedText() }) : elapsedText()}
           {spentTokens() > 0 ? " · " + formatTokens(spentTokens()) : ""}
           {spentCost() > 0 ? " · " + formatCostUsd(spentCost()) : ""}
         </Text>
@@ -211,9 +212,9 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
           <View class="flex-col gap-5" style={{ width: "100%", maxWidth: 840, alignSelf: "center", paddingLeft: 20, paddingRight: 20, paddingTop: 20, paddingBottom: 24 }}>
             <If when={!!m().forkVariant && !!m().parentId}>
               <View class="flex-row items-center gap-2 flex-wrap">
-                <Chip label={`分叉变体：${m().forkVariant}`} tone="accent" />
+                <Chip label={t("lab.forkVariant", { variant: m().forkVariant || "" })} tone="accent" />
                 <Btn variant="pill" onPress={() => void s.adoptFork(m().id)} testID="mission-adopt-fork">
-                  <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>采纳回父任务</Text>
+                  <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>{t("mission.adoptToParent")}</Text>
                 </Btn>
               </View>
             </If>
@@ -227,7 +228,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
               <EntryView enabled={newlyFinished()} preset={CARD_IN}>
               <OutcomeCard
                 status={status() === "cancelled" ? "cancelled" : "paused"}
-                title={() => (status() === "cancelled" ? "已取消" : "已暂停")}
+                title={() => (status() === "cancelled" ? t("status.cancelled") : t("status.paused"))}
                 summary={outcomeSummary}
                 files={() => []}
               />
@@ -238,7 +239,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
               <EntryView enabled={newlyFinished()} preset={CARD_IN}>
               <OutcomeCard
                 status="failed"
-                title={() => "任务未能完成"}
+                title={() => t("status.taskNotCompleted")}
                 summary={outcomeSummary}
                 files={() => []}
               />
@@ -249,12 +250,12 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
               <EntryView enabled={newlyFinished()} preset={CARD_IN}>
               <OutcomeCard
                 status="completed"
-                title={() => "已完成交付"}
+                title={() => t("status.delivered")}
                 summary={outcomeSummary}
                 files={() => changedFilesOf(m().attempts, activeTasks(m()))}
                 onOpenFile={(path) => void s.openFileReview(path)}
                 extraAction={() => {}}
-                extraActionLabel="继续提要求"
+                extraActionLabel={t("action.sendMoreRequests")}
                 testID="mission-outcome"
               />
               </EntryView>
@@ -270,7 +271,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
           draft={messageDraft}
           inputRef={messageInputRef}
           placeholder={composerPlaceholder()}
-          submitLabel="发送"
+          submitLabel={t("action.send")}
           submitIcon="send"
           busy={() => false}
           onSend={sendMessage}
@@ -300,7 +301,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
               <Btn variant="primary" onPress={() => approvalCollapsed.set(false)} testID="mission-approval-reopen">
                 <Icon name="shield-check" size={13} />
                 <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 600 }}>
-                  有 {pendingCount()} 项{m().attention === "failure" ? "需要处理" : "待你确认"} · 点击展开
+                  {t("common.expandItemsHint", { count: pendingCount(), label: m().attention === "failure" ? t("status.needsAttention") : t("status.awaitingConfirmationTitle") })}
                 </Text>
               </Btn>
             </View>
@@ -337,35 +338,35 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
           style={{ position: "absolute", top: 0, bottom: 0, right: 0, width: 360, zIndex: 30 }}
         >
           <View class="flex-row items-center justify-between px-4 py-3 border-b border-border" style={{ flexShrink: 0 }}>
-            <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>详情与诊断</Text>
-            <Btn variant="icon-sm" onPress={() => props.onCloseDiagnostics && props.onCloseDiagnostics()} accessibilityLabel="关闭详情与诊断">
+            <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>{t("common.detailsDiagnostics")}</Text>
+            <Btn variant="icon-sm" onPress={() => props.onCloseDiagnostics && props.onCloseDiagnostics()} accessibilityLabel={t("action.closeDetails")}>
               <Icon name="x" size={14} />
             </Btn>
           </View>
           <Scroll class="flex-1" style={{ minHeight: 0 }}>
             <View class="flex-col gap-4 p-4">
               <View class="flex-col gap-2">
-                <Text class="text-[11.5px] text-faint" style={{ fontWeight: 600 }}>常用操作</Text>
+                <Text class="text-[11.5px] text-faint" style={{ fontWeight: 600 }}>{t("common.commonActions")}</Text>
                 <View class="flex-row flex-wrap gap-2">
                   <Btn variant="pill" onPress={() => void s.refreshActiveMission()} testID="mission-refresh">
-                    <Text class="text-[11.5px] text-foreground">刷新</Text>
+                    <Text class="text-[11.5px] text-foreground">{t("action.refresh")}</Text>
                   </Btn>
                   <Btn variant="pill" onPress={() => void s.forkMission()} testID="mission-fork">
-                    <Text class="text-[11.5px] text-foreground">分叉对比</Text>
+                    <Text class="text-[11.5px] text-foreground">{t("mission.forkCompare")}</Text>
                   </Btn>
                   <Btn variant="pill" onPress={() => void s.askDeleteMission(m())} testID="mission-delete-drawer">
-                    <Text class="text-[11.5px] text-danger">删除任务</Text>
+                    <Text class="text-[11.5px] text-danger">{t("action.deleteTask")}</Text>
                   </Btn>
                   <If when={status() === "completed" || status() === "failed" || status() === "cancelled"}>
                     <Btn variant="pill" onPress={() => void s.archiveMission()} testID="mission-archive">
-                      <Text class="text-[11.5px] text-foreground">归档任务</Text>
+                      <Text class="text-[11.5px] text-foreground">{t("action.archiveTask")}</Text>
                     </Btn>
                   </If>
                 </View>
               </View>
 
               <View class="flex-col gap-2">
-                <Text class="text-[11.5px] text-faint" style={{ fontWeight: 600 }}>阶段与回滚（仅当前轮次）</Text>
+                <Text class="text-[11.5px] text-faint" style={{ fontWeight: 600 }}>{t("mission.stagesRollbackTitle")}</Text>
                 <Each of={m().stages} key={(st) => st.id}>
                   {(st) => (
                     <View class="flex-row items-center gap-2 py-1">
@@ -373,7 +374,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
                       <Chip label={statusLabel(st().status)} />
                       <If when={st().status === "passed"}>
                         <Btn variant="pill" onPress={() => void s.rollbackMission(st().id)} testID={"mission-rollback-" + st().id} style={{ height: 26 }}>
-                          <Text class="text-[11px] text-muted-foreground">回滚到此</Text>
+                          <Text class="text-[11px] text-muted-foreground">{t("action.rollbackToHere")}</Text>
                         </Btn>
                       </If>
                     </View>
@@ -383,7 +384,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
 
               <If when={(m().blackboard || []).length > 0}>
                 <View class="flex-col gap-1.5">
-                  <Text class="text-[11.5px] text-faint" style={{ fontWeight: 600 }}>团队共享约定</Text>
+                  <Text class="text-[11.5px] text-faint" style={{ fontWeight: 600 }}>{t("mission.sharedConventions")}</Text>
                   <Each of={(m().blackboard || []).slice(-6)} key={(b) => b.id}>
                     {(b) => (
                       <View class="rounded-[8px] border border-border bg-surface-2 px-2.5 py-2">
@@ -399,10 +400,10 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
 
               <View class="flex-row items-center gap-2">
                 <Btn variant="pill" active={diagnosticsTab() === "events"} onPress={() => diagnosticsTab.set("events")}>
-                  <Text class="text-[11.5px] text-foreground">原始事件（{s.missionEvents().length}）</Text>
+                  <Text class="text-[11.5px] text-foreground">{t("chat.rawEvents", { count: s.missionEvents().length })}</Text>
                 </Btn>
                 <Btn variant="pill" active={diagnosticsTab() === "gates"} onPress={() => diagnosticsTab.set("gates")}>
-                  <Text class="text-[11.5px] text-foreground">历史门禁</Text>
+                  <Text class="text-[11.5px] text-foreground">{t("verify.gateHistory")}</Text>
                 </Btn>
               </View>
 
@@ -435,7 +436,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
               </SwitchView>
 
               <Text class="text-[10.5px] text-faint" style={{ lineHeight: 16 }}>
-                {`任务 ID：${m().id}\n计划 v${m().planVersion || 0} · 模板 ${pipelineLabel(m().pipeline)} · ${confirmModeLabel(confirmModeOf(m(), s.missionConfirmMode()))}`}
+                {t("mission.taskMetaSummary", { id: m().id, version: m().planVersion || 0, pipeline: pipelineLabel(m().pipeline), mode: confirmModeLabel(confirmModeOf(m(), s.missionConfirmMode())) })}
               </Text>
             </View>
           </Scroll>
@@ -472,7 +473,7 @@ function gateFailureText(result: unknown): string {
   const r = result as Record<string, unknown>;
   if (Array.isArray(r.errors) && r.errors.length > 0) {
     const first = r.errors[0] as Record<string, unknown>;
-    return String(first.message || "计划检查未通过");
+    return String(first.message || t("mission.planCheckFailed"));
   }
   return "";
 }
@@ -480,7 +481,7 @@ function gateFailureText(result: unknown): string {
 function UserBubble(props: { text: string }) {
   return (
     <View class="flex-col items-end gap-1" style={{ minWidth: 0 }}>
-      <Text class="text-[11px] text-faint pr-1">你</Text>
+      <Text class="text-[11px] text-faint pr-1">{t("common.you")}</Text>
       <View
         class="rounded-[14px] border border-border bg-surface px-3.5 py-2.5"
         style={{ maxWidth: "85%", minWidth: 0 }}
@@ -548,7 +549,7 @@ function PlannerBlock(props: {
       <View
         class="flex-row items-center gap-2"
         role="button"
-        accessibilityLabel={open() ? "收起规划过程" : "展开规划过程"}
+        accessibilityLabel={open() ? t("action.collapsePlanning") : t("action.expandPlanning")}
         onPress={() => props.setExpanded(props.seg.key + ":open", !open())}
       >
         <View class={props.seg.running ? "animate-spin motion-reduce:animate-none text-accent" : "text-muted-foreground"}>
@@ -556,13 +557,13 @@ function PlannerBlock(props: {
         </View>
         <Text class="text-[12px] text-foreground flex-1" style={{ fontWeight: 550 }}>
           {props.seg.running
-            ? "规划成员正在阅读项目并拆分任务…"
+            ? t("mission.plannerReadingHint")
             : activeTasks(props.m()).length > 0
-            ? `已生成 ${activeTasks(props.m()).length} 个任务`
-            : "规划过程"}
+            ? t("mission.tasksGenerated", { count: activeTasks(props.m()).length })
+            : t("mission.planningProcess")}
         </Text>
         <SwitchView identity={props.seg.running} class="flex-row items-center gap-1">
-          <Text class="text-[11px] text-muted-foreground">{open() ? "收起详情" : "查看详情"}</Text>
+          <Text class="text-[11px] text-muted-foreground">{open() ? t("action.hideDetails") : t("action.viewDetails")}</Text>
           <AnimatedIcon name={open() ? "chevron-up" : "chevron-down"} identity={open()} size={12} />
         </SwitchView>
       </View>

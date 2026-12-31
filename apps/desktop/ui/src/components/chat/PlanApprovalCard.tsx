@@ -3,6 +3,7 @@ import { Input } from "../../ui/input";
 import { Icon } from "ui-native";
 import type { PendingPlan } from "../../types";
 import { Btn, Chip } from "../../ui/primitives";
+import { t } from "../../i18n";
 
 /** Approval gate for a submitted plan: approve to let the agent start, or reject with feedback. */
 export function PlanApprovalCard(props: {
@@ -20,8 +21,8 @@ export function PlanApprovalCard(props: {
         <View class="text-accent">
           <Icon name="list" size={14} />
         </View>
-        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>计划待审批</Text>
-        <Chip label="等待确认" tone="accent" />
+        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>{t("status.planAwaitingApprovalLabel")}</Text>
+        <Chip label={t("status.awaitingConfirmationLabel")} tone="accent" />
       </View>
       <View class="flex-col gap-2 px-3 py-2.5">
         <If when={!!plan().objective}>
@@ -31,7 +32,7 @@ export function PlanApprovalCard(props: {
         </If>
         <View class="flex-col gap-1">
           <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 10.5, fontWeight: 650 }}>
-            执行步骤（{tasks().length}）
+            {t("mission.executionStepsCount", { count: tasks().length })}
           </Text>
           <Scroll class="flex-col" style={{ maxHeight: 220 }}>
             <View class="flex-col gap-1">
@@ -61,7 +62,7 @@ export function PlanApprovalCard(props: {
         <If when={criteria().length > 0}>
           <View class="flex-col gap-[2px]">
             <Text class="text-faint uppercase tracking-[0.05em]" style={{ fontSize: 10.5, fontWeight: 650 }}>
-              验收标准
+              {t("mission.acceptanceCriteria")}
             </Text>
             <Each of={criteria()} key={(ac) => ac.id}>
               {(ac) => (
@@ -75,8 +76,8 @@ export function PlanApprovalCard(props: {
             <Input
               value={feedback()}
               onChange={(e) => feedback.set(e.value)}
-              placeholder="拒绝时可填写修改意见（可选）…"
-              accessibilityLabel="计划修改意见"
+              placeholder={t("chat.rejectFeedbackPlaceholder")}
+              accessibilityLabel={t("chat.planFeedback")}
               class="text-[12.5px] text-foreground"
               style={{ height: 32 }}
             />
@@ -87,10 +88,10 @@ export function PlanApprovalCard(props: {
               onPress={() => props.onDecide(p().id, true, "")}
               testID="plan-approve"
             >
-              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>批准并执行</Text>
+              <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("action.approveAndExecute")}</Text>
             </Btn>
             <Btn onPress={() => props.onDecide(p().id, false, feedback())} testID="plan-reject">
-              <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>拒绝并反馈</Text>
+              <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{t("action.rejectWithFeedback")}</Text>
             </Btn>
           </View>
         </View>

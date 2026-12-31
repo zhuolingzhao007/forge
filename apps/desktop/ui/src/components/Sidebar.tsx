@@ -22,6 +22,7 @@ import type { AppState } from "../store";
 import { missionStatusLabel, pipelineLabel, relativeTime, statusLabel } from "../ui/format";
 import { COLOR_MOTION_CLASS, DETAIL_IN } from "../ui/motion";
 import { SwitchView } from "../ui/MotionView";
+import { t } from "../i18n";
 
 export function Sidebar(props: { state: AppState }) {
   const s = props.state;
@@ -47,13 +48,13 @@ export function Sidebar(props: { state: AppState }) {
         <Button
           variant="default"
           size="sm"
-          accessibilityLabel="新任务"
+          accessibilityLabel={t("action.newTask")}
           testID="new-task"
           onPress={() => s.newTask()}
           class="w-full justify-start rounded-[8px] px-3 font-medium"
         >
           <Icon name="square-pen" size={14} />
-          <Text class="text-[12.5px] text-primary-foreground flex-1 text-left ml-2" style={{ fontWeight: 550 }}>新任务</Text>
+          <Text class="text-[12.5px] text-primary-foreground flex-1 text-left ml-2" style={{ fontWeight: 550 }}>{t("action.newTask")}</Text>
         </Button>
       </SidebarHeader>
 
@@ -61,7 +62,7 @@ export function Sidebar(props: { state: AppState }) {
         <Each of={NAV_GROUPS} key={(g) => g.label}>
           {(group) => (
             <SidebarGroup class="py-1 px-2">
-              <SidebarGroupLabel label={group().label} class="px-2 text-[11px] text-faint" />
+              <SidebarGroupLabel label={t(group().label)} class="px-2 text-[11px] text-faint" />
               <SidebarGroupContent>
                 <SidebarMenu class="gap-[2px]">
                   <Each<NavItem> of={group().items} key={(item) => item.id}>
@@ -69,11 +70,11 @@ export function Sidebar(props: { state: AppState }) {
                       <SidebarMenuItem class="relative">
                         <View class={"absolute left-0 top-[7px] h-[16px] w-[3px] rounded-full bg-accent transition duration-[240ms] motion-reduce:transition-none " + (s.nav() === item().id ? "scale-y-100 translate-x-0" : "scale-y-0 -translate-x-1")} style={{ pointerEvents: "none", zIndex: 1 }} />
                         <SidebarMenuButton
-                          label={item().label}
+                          label={t(item().label)}
                           icon={item().icon}
                           isActive={s.nav() === item().id}
                           onPress={() => s.selectNav(item().id)}
-                          accessibilityLabel={item().label}
+                          accessibilityLabel={t(item().label)}
                           testID={"nav-" + item().id}
                         />
                       </SidebarMenuItem>
@@ -90,26 +91,26 @@ export function Sidebar(props: { state: AppState }) {
         <SidebarGroup class="py-0 px-2 flex-1" style={{ minHeight: 0 }}>
           <View class="flex-row items-center justify-between px-2 pb-1.5">
             <View class="flex-row items-center gap-1.5">
-              <Text class="text-[11px] text-faint" style={{ fontWeight: 550 }}>最近任务</Text>
+              <Text class="text-[11px] text-faint" style={{ fontWeight: 550 }}>{t("mission.recentTasks")}</Text>
               <Text class="text-[11px] text-faint">{String(visibleTasks().length)}</Text>
             </View>
             <Button
               variant="ghost"
               size="xs"
               testID="runs-open-all"
-              accessibilityLabel="查看全部任务记录"
+              accessibilityLabel={t("action.viewAllTaskHistory")}
               onPress={() => s.selectNav("runs")}
               class="h-[22px] px-1.5 text-[11px] text-muted-foreground"
             >
-              <Text class="text-[11px] text-muted-foreground">全部</Text>
+              <Text class="text-[11px] text-muted-foreground">{t("common.all")}</Text>
             </Button>
           </View>
           <View class="px-1 pb-2">
             <Input
               value={query()}
               onChange={(e) => query.set(e.value)}
-              placeholder="搜索任务…"
-              accessibilityLabel="搜索任务"
+              placeholder={t("mission.searchTasksPlaceholder")}
+              accessibilityLabel={t("mission.searchTasks")}
               testID="task-search"
               class="rounded-[7px] border border-border bg-surface-2 px-2.5 text-[12px] text-foreground placeholder:text-faint"
               style={{ height: 28 }}
@@ -120,7 +121,7 @@ export function Sidebar(props: { state: AppState }) {
             <View class="flex-col gap-[2px]">
               <If when={visibleTasks().length === 0}>
                 <Text class="text-[12px] text-muted-foreground p-2">
-                  {query().trim() !== "" ? "没有匹配的任务。" : "还没有对话任务，发送一个任务开始使用。"}
+                  {query().trim() !== "" ? t("mission.noMatchingTasks") : t("chat.emptyTasks")}
                 </Text>
               </If>
               <Each of={visibleTasks()} key={(u) => u.kind + ":" + u.id}>
@@ -136,8 +137,8 @@ export function Sidebar(props: { state: AppState }) {
                   };
                   const subtitle = () =>
                     isMission()
-                      ? `${u().mission ? pipelineLabel(u().mission!.pipeline) : "团队"} · ${missionStatusLabel(u().mission ?? u())} · ${relativeTime(u().updatedAt)}`
-                      : `${u().project} · ${statusLabel(u().status)}${(u().chat?.runCount || 1) > 1 ? ` · ${u().chat!.runCount} 轮` : ""} · ${relativeTime(u().updatedAt)}`;
+                      ? `${u().mission ? pipelineLabel(u().mission!.pipeline) : t("common.team")} · ${missionStatusLabel(u().mission ?? u())} · ${relativeTime(u().updatedAt)}`
+                      : `${u().project} · ${statusLabel(u().status)}${(u().chat?.runCount || 1) > 1 ? t("mission.turnsCount", { n: u().chat!.runCount }) : ""} · ${relativeTime(u().updatedAt)}`;
                   const onDelete = () => {
                     if (u().kind === "mission") {
                       s.askDeleteMission(
@@ -167,7 +168,7 @@ export function Sidebar(props: { state: AppState }) {
                         <View class="flex-row items-center gap-1.5">
                           <SwitchView identity={u().status} preset={DETAIL_IN}>
                           {isMission() ? (
-                            <Badge variant="secondary" label="团队" class="px-1.5 py-0 text-[10px] h-[18px] rounded-[4px]" />
+                            <Badge variant="secondary" label={t("common.team")} class="px-1.5 py-0 text-[10px] h-[18px] rounded-[4px]" />
                           ) : (
                             <View class="rounded-full" style={{ width: 6, height: 6, backgroundColor: dotColor(u().status), flexShrink: 0 }} />
                           )}
@@ -183,7 +184,7 @@ export function Sidebar(props: { state: AppState }) {
                       <Button
                         variant="ghost"
                         size="icon-xs"
-                        accessibilityLabel={isMission() ? `删除团队任务 ${u().title}` : `删除任务 ${u().title}`}
+                        accessibilityLabel={isMission() ? t("action.deleteTeamTask", { title: u().title }) : t("mission.deleteTaskLabel", { title: u().title })}
                         testID={deleteID()}
                         onPress={onDelete}
                         class="ml-1 rounded-[5px] text-faint hover:text-danger"
@@ -206,18 +207,18 @@ export function Sidebar(props: { state: AppState }) {
             size="sm"
             onPress={() => s.openSettings()}
             testID="sidebar-settings"
-            accessibilityLabel="打开设置"
+            accessibilityLabel={t("action.openSettings")}
             class="flex-1 justify-start rounded-[7px] px-2 text-muted-foreground hover:text-foreground"
           >
             <Icon name="settings" size={14} />
-            <Text class="text-[12.5px] text-muted-foreground ml-2 flex-1 text-left">设置</Text>
+            <Text class="text-[12.5px] text-muted-foreground ml-2 flex-1 text-left">{t("common.settings")}</Text>
           </Button>
           <Button
             variant="ghost"
             size="sm"
             onPress={() => s.openSettings("mcp")}
             testID="sidebar-mcp"
-            accessibilityLabel="MCP 服务器配置"
+            accessibilityLabel={t("settings.mcpServerConfig")}
             class="rounded-[7px] px-2 text-muted-foreground hover:text-foreground"
           >
             <Icon name="terminal" size={13} />

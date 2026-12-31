@@ -12,6 +12,7 @@ import {
   insightPriorityTone,
   targetLabel,
 } from "./labels";
+import { t } from "../../i18n";
 
 /** Evolution Center panel: AI analysis over historical runs and missions. */
 export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "project"> }) {
@@ -32,14 +33,14 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
           <Icon name="sparkles" size={14} />
         </View>
         <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 600 }}>
-          AI 分析历史任务
+          {t("action.aiAnalyzePastTasks")}
         </Text>
         <Text class="text-[11.5px] text-muted-foreground flex-1 truncate">
-          汇总最近运行的耗时、成本、重复读、失败工具、验证结果与 Mission 任务，由模型给出性能与流程优化建议；生成的是待审提案，采纳后才会更新 Forge。
+          {t("evolution.optimizationReportDesc")}
         </Text>
         <If when={!!result()}>
           <Btn variant="pill" onPress={() => s.clearEvolutionInsights()} testID="evolution-insights-clear">
-            <Text class="text-[11.5px] text-foreground">清除</Text>
+            <Text class="text-[11.5px] text-foreground">{t("action.clear")}</Text>
           </Btn>
         </If>
         <If when={!!result() && pendingCount() > 0}>
@@ -50,7 +51,7 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
             testID="evolution-insights-apply-all"
           >
             <Text class="text-[11.5px] text-foreground">
-              全部生成待审提案 ({pendingCount()})
+              {t("evolution.createAllProposals", { count: pendingCount() })}
             </Text>
           </Btn>
         </If>
@@ -61,13 +62,13 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
           testID="evolution-insights-analyze"
         >
           <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>
-            {s.evolutionInsightsBusy() ? "分析中…" : result() ? "重新分析" : "分析历史任务"}
+            {s.evolutionInsightsBusy() ? t("status.analyzingTitle") : result() ? t("action.reanalyze") : t("action.analyzeHistory")}
           </Text>
         </Btn>
       </View>
 
       <View class="flex-row items-center gap-1.5 flex-wrap">
-        <Text class="text-[11px] text-muted-foreground">分析范围</Text>
+        <Text class="text-[11px] text-muted-foreground">{t("common.analysisScope")}</Text>
         <Btn
           variant="pill"
           style={{ height: 24 }}
@@ -76,7 +77,7 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
           onPress={() => s.setInsightsScope("project")}
           testID="insights-scope-project"
         >
-          <Text class="text-[11px]">{s.project() ? `本项目（${s.project()!.name}）` : "本项目（未选择）"}</Text>
+          <Text class="text-[11px]">{s.project() ? t("project.thisProjectName", { name: s.project()!.name }) : t("project.thisProjectNoneSelected")}</Text>
         </Btn>
         <Btn
           variant="pill"
@@ -86,31 +87,30 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
           onPress={() => s.setInsightsScope("global")}
           testID="insights-scope-global"
         >
-          <Text class="text-[11px]">全部项目</Text>
+          <Text class="text-[11px]">{t("project.allProjects")}</Text>
         </Btn>
         <Text class="text-[11px] text-faint">
           {s.insightsScope() === "project" && s.project()
-            ? "只汇总本项目的运行与 Mission；切换范围后点「分析/重新分析」生效"
-            : "跨项目汇总所有运行；切换范围后点「分析/重新分析」生效"}
+            ? t("cost.projectScopeHint")
+            : t("evolution.crossProjectHint")}
         </Text>
       </View>
 
       <If when={s.evolutionInsightsBusy() && !result()}>
         <Text class="text-[11.5px] text-muted-foreground">
-          AI 正在读取历史任务数据并整理建议（可能需要几十秒）…
+          {t("evolution.aiAnalyzingHistoryHint")}
         </Text>
       </If>
 
       <If when={!!result()}>
         <View class="flex-col gap-2">
           <Text class="text-[11px] text-faint">
-            已分析 {result()!.analyzed.runs} 个运行 · {result()!.analyzed.missions} 个 Mission ·{" "}
-            {result()!.analyzed.observations} 类观测
+            {t("lab.analyzedSummary", { runs: result()!.analyzed.runs, missions: result()!.analyzed.missions, obs: result()!.analyzed.observations })}
             {result()!.analyzed.scope
-              ? ` · 范围：${result()!.analyzed.scope === "project" ? "本项目" : "全部项目"}`
+              ? t("git.diffScope", { scope: result()!.analyzed.scope === "project" ? t("project.thisProjectLabel") : t("project.allProjects") })
               : ""}
             {result()!.generatedAt > 0 ? " · " + relativeTime(result()!.generatedAt) : ""}
-            {result()!.analyzed.truncated ? " · 数据已截断" : ""}
+            {result()!.analyzed.truncated ? t("common.dataTruncated") : ""}
           </Text>
           <View class="rounded-[8px] border border-border bg-background px-2.5 py-2">
             <Text class="text-[12px] text-foreground" style={{ lineHeight: 18 }}>
@@ -119,7 +119,7 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
           </View>
           <If when={result()!.findings.length === 0}>
             <Text class="text-[11.5px] text-muted-foreground">
-              模型没有给出具体建议；可以再试一次或先积累更多运行记录。
+              {t("evolution.noSuggestionsHint")}
             </Text>
           </If>
           <Each of={rows()} key={(row) => String(row.index)}>
@@ -138,23 +138,23 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
                     {row().finding.title}
                   </Text>
                   <Text class="text-[11px] text-faint">
-                    将生成：{targetLabel(row().finding.targetKind)}
+                    {t("common.willGenerate")}{targetLabel(row().finding.targetKind)}
                   </Text>
                 </View>
                 <If when={row().finding.evidence !== ""}>
                   <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
-                    证据：{row().finding.evidence}
+                    {t("common.evidenceLabel")}{row().finding.evidence}
                   </Text>
                 </If>
                 <If when={row().finding.suggestion !== ""}>
                   <Text class="text-[12px] text-foreground" style={{ lineHeight: 18 }}>
-                    建议：{row().finding.suggestion}
+                    {t("common.suggestionLabel")}{row().finding.suggestion}
                   </Text>
                 </If>
                 <View class="flex-row items-center gap-1.5">
                   <If when={appliedId(row().index) === ""}>
                     <If when={row().finding.targetKind === "team"}>
-                      <Text class="text-[11px] text-faint">作用域：全局（团队策略）</Text>
+                      <Text class="text-[11px] text-faint">{t("mission.scopeGlobal")}</Text>
                     </If>
                     <If when={row().finding.targetKind !== "team"}>
                       <View class="flex-row items-center gap-1">
@@ -166,7 +166,7 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
                           onPress={() => s.setInsightScope(row().index, "project")}
                           testID={"insight-scope-project-" + row().index}
                         >
-                          <Text class="text-[11px]">本项目</Text>
+                          <Text class="text-[11px]">{t("project.thisProjectLabel")}</Text>
                         </Btn>
                         <Btn
                           variant="pill"
@@ -176,7 +176,7 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
                           onPress={() => s.setInsightScope(row().index, "global")}
                           testID={"insight-scope-global-" + row().index}
                         >
-                          <Text class="text-[11px]">全局</Text>
+                          <Text class="text-[11px]">{t("common.global")}</Text>
                         </Btn>
                       </View>
                     </If>
@@ -188,11 +188,11 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
                       onPress={() => void s.applyEvolutionInsight(row().index)}
                       testID={"insight-apply-" + row().index}
                     >
-                      <Text class="text-[11.5px] text-foreground">生成待审提案</Text>
+                      <Text class="text-[11.5px] text-foreground">{t("action.createProposal")}</Text>
                     </Btn>
                   </If>
                   <If when={appliedId(row().index) !== ""}>
-                    <Chip label="已生成待审提案" tone="success" />
+                    <Chip label={t("evolution.proposalCreated")} tone="success" />
                     <Text class="text-[11px] text-faint font-mono truncate">
                       {appliedId(row().index).slice(0, 8)}
                     </Text>

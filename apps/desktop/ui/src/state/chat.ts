@@ -1,4 +1,5 @@
 import { api } from "../api";
+import { t } from "../i18n";
 import { attachmentMetaOf, attachmentPayloadOf } from "../lib/attachments";
 import { emptyTurn, liveBlocks, turnFromDetail } from "../lib/turns";
 import type { ChatAttachment, ChatTurn, LiveRun, Project, QueuedFollowUp, RunDetail, TaskRow } from "../types";
@@ -30,8 +31,8 @@ function unsavedTurn(turn: ChatTurn, run: LiveRun): ChatTurn {
     ...turn,
     live: false,
     running: false,
-    status: "保存失败（待恢复）",
-    error: run.error || "结果保存失败",
+    status: t("status.saveFailedRecovery"),
+    error: run.error || t("error.saveResultFailed"),
     text: run.text || "",
     blocks: liveBlocks(run),
   };
@@ -240,7 +241,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       const failures = (syncFailures.get(rid) || 0) + 1;
       syncFailures.set(rid, failures);
       if (failures >= 5 && view === viewSeq && currentRun() === rid && busy()) {
-        setNotice("运行状态同步异常：持续无法读取结果，请重启后继续该任务");
+        setNotice(t("error.runSyncStalled"));
       }
     } finally {
       finishingRuns.delete(rid);
@@ -268,7 +269,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   async function startBackgroundTurn(thread: string, item: QueuedFollowUp) {
     const cfg = threadConfigs.get(thread);
     if (!cfg) {
-      setNotice("后台追问发送失败：找不到任务配置");
+      setNotice(t("error.followUpConfigMissing"));
       return;
     }
     try {
@@ -301,7 +302,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         ...list,
       ]);
     } catch (err) {
-      setNotice("后台追问发送失败: " + String(err));
+      setNotice(t("error.followUpFailed") + String(err));
       const rest = followUpQueues.get(thread) || [];
       followUpQueues.set(thread, [item, ...rest]);
     }
@@ -361,7 +362,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
             entry.detail.attachments || [],
           );
           liveTurn.runId = entry.id;
-          liveTurn.status = liveMap[entry.id]?.status || "正在执行…";
+          liveTurn.status = liveMap[entry.id]?.status || t("status.executing");
           return liveTurn;
         }
         const saved = turnFromDetail(entry.detail, "");
@@ -423,7 +424,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       }
       setNotice("");
     } catch (err) {
-      if (view === viewSeq) setNotice("读取运行失败: " + String(err));
+      if (view === viewSeq) setNotice(t("error.runLoadFailed") + String(err));
     }
   };
 
@@ -437,7 +438,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   ): Promise<boolean> {
     const p = project();
     if (!p) {
-      setNotice("请先在对话框中选择项目");
+      setNotice(t("composer.selectProjectFirst"));
       return false;
     }
     const tid = threadId();
@@ -503,15 +504,16 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       return true;
     } catch (err) {
       if (view !== viewSeq) {
-        setNotice("启动失败: " + String(err));
+        setNotice(t("error.startFailed") + String(err));
         return false;
       }
       live.set(null);
       busy.set(false);
       if (restoreText) draft.set(restoreText);
+      const failMsg = t("error.startFailed") + String(err);
       turns.update((list) =>
         list.map((t) =>
-          t.id === turnId ? { ...t, live: false, running: false, status: "failed", error: "启动失败: " + String(err) } : t
+          t.id === turnId ? { ...t, live: false, running: false, status: "failed", error: failMsg } : t
         )
       );
       dispatchFollowUps();
@@ -551,12 +553,12 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     if (idx < 0) return false;
     const target = list[idx];
     if (target.live) {
-      setNotice("当前任务仍在执行，等待结束后再编辑或重新生成");
+      setNotice(t("chat.taskRunningEditHint"));
       return false;
     }
     const prompt = (editedPrompt !== undefined ? editedPrompt : target.prompt).trim();
     if (!prompt) {
-      setNotice("消息内容不能为空");
+      setNotice(t("chat.emptyMessageError"));
       return false;
     }
     const context = buildForkContext(idx);
@@ -572,7 +574,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     draft.set("");
     nav.set("chat");
     const ok = await startTurn(prompt, [], undefined, context);
-    if (ok) setNotice(editedPrompt !== undefined ? "已在新分支中运行编辑后的消息" : "已在新分支中重新生成");
+    if (ok) setNotice(editedPrompt !== undefined ? t("chat.editedMessageBranchNote") : t("status.regeneratedNewBranch"));
     return ok;
   }
 
@@ -588,7 +590,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       : "上次任务在执行中被中断。请检查工作区和已有进度并继续完成任务。";
     draft.set("");
     const ok = await startTurn(prompt, []);
-    if (!ok) setNotice("继续任务失败");
+    if (!ok) setNotice(t("error.resumeTaskFailed"));
   };
 
   /** Runs L1 verification automatically after a chat turn that modified files. */
@@ -598,10 +600,10 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       const item = await verifyRun(workspace, rid, "L1");
       if (view !== viewSeq) return;
       turns.update((list) => list.map((t) => (t.id === turnId || t.runId === rid ? { ...t, verification: item } : t)));
-      const label = item.outcome === "passed" ? "通过" : item.outcome === "failed" ? "失败" : "未得出结论";
-      setNotice(`自动验证 ${label}（${item.level}）`);
+      const label = item.outcome === "passed" ? t("status.passedLabel") : item.outcome === "failed" ? t("status.failedTitle") : t("status.inconclusiveLabel");
+      setNotice(t("verify.autoVerifyLabel", { label, level: item.level }));
     } catch (err) {
-      if (view === viewSeq) setNotice("自动验证失败: " + String(err));
+      if (view === viewSeq) setNotice(t("verify.autoFailed") + String(err));
     }
   }
 
@@ -621,7 +623,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     const prompt = text || (pendingAtts.length > 0 ? "请查看并处理我上传的附件" : "");
     if (!prompt || busy()) return;
     if (!project()) {
-      setNotice("请先在对话框中选择项目");
+      setNotice(t("composer.selectProjectFirst"));
       return;
     }
     draft.set("");
@@ -649,7 +651,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     if (queueThread !== null) saveQueueFor(queueThread, followUps());
     draft.set("");
     deps.clearAttachments();
-    setNotice(`已加入追问队列（${followUps().length} 条），当前回复结束后自动发送`);
+    setNotice(t("chat.followUpQueued", { n: followUps().length }));
   };
 
   const removeFollowUp = (id: string) => {
@@ -664,11 +666,11 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   const cancel = async () => {
     const rid = currentRun();
     if (!busy() || !rid) return;
-    setNotice("正在取消…");
+    setNotice(t("status.cancelling"));
     try {
       await api("/cancel", { run_id: rid });
     } catch (err) {
-      setNotice("取消失败: " + String(err));
+      setNotice(t("error.cancelFailed") + String(err));
     }
   };
 
@@ -676,7 +678,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     resetChat();
     draft.set("");
     nav.set("chat");
-    setNotice("描述你要完成的任务，发送即可开始");
+    setNotice(t("chat.taskInputHint"));
   };
 
   const askDeleteTask = (task: TaskRow) => {
@@ -728,7 +730,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       }
       await deps.refreshRunLists();
       pendingDelete.set(null);
-      setNotice("已删除任务");
+      setNotice(t("mission.taskDeleted"));
     } catch (err) {
       deleteError.set(String(err));
     } finally {
@@ -740,15 +742,15 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   const compactContext = async () => {
     const tid = threadId();
     if (!tid) {
-      setNotice("请先打开一个任务");
+      setNotice(t("mission.openTaskFirst"));
       return;
     }
     if (busy()) {
-      setNotice("请等待当前任务完成后再压缩上下文");
+      setNotice(t("chat.compactWaitHint"));
       return;
     }
     const view = viewSeq;
-    setNotice("正在压缩上下文…");
+    setNotice(t("status.compactingContext"));
     try {
       const res = await api("/thread/compact", { threadId: tid });
       if (view !== viewSeq) return;
@@ -766,10 +768,10 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         });
         applyDetail(detail);
       }
-      const before = res.tokensBefore ? `（压缩前 ${res.tokensBefore} tokens）` : "";
-      setNotice(`上下文已压缩${before}`);
+      const before = res.tokensBefore ? t("chat.preCompactTokens", { n: res.tokensBefore }) : "";
+      setNotice(t("status.contextCompacted", { before }));
     } catch (err) {
-      if (view === viewSeq) setNotice("压缩上下文失败: " + String(err));
+      if (view === viewSeq) setNotice(t("error.compactContextFailed") + String(err));
     }
   };
 
@@ -782,11 +784,11 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     try {
       if (tid) await api("/thread/policy", { threadId: tid, policy });
       if (seq !== policySeq || threadId() !== tid) return;
-      setNotice(`审批策略已切换为「${approvalPolicyLabel(policy)}」（仅本次对话）`);
+      setNotice(t("chat.approvalPolicySwitched", { label: approvalPolicyLabel(policy) }));
     } catch (err) {
       if (seq !== policySeq || threadId() !== tid || approvalPolicy() !== policy) return;
       approvalPolicy.set(prev);
-      setNotice("保存审批策略失败: " + String(err));
+      setNotice(t("error.saveApprovalPolicyFailed") + String(err));
     }
   };
 

@@ -2,6 +2,7 @@ import { Text, View } from "nsh";
 import { Dialog } from "../ui/overlays";
 import type { AppState } from "../store";
 import { Btn } from "../ui/primitives";
+import { t } from "../i18n";
 
 /** Confirmation dialog for deleting a conversation task and all its runs. */
 export function DeleteTaskDialog(props: { state: AppState }) {
@@ -16,7 +17,7 @@ export function DeleteTaskDialog(props: { state: AppState }) {
     <Dialog
       open={task() !== null || mtask() !== null}
       role="dialog"
-      accessibilityLabel="删除任务"
+      accessibilityLabel={t("action.deleteTask")}
       style={{ flex: 1 }}
       onOpenChange={(e) => {
         if (!e.open) { s.cancelDeleteTask(); s.cancelDeleteMission(); }
@@ -38,11 +39,11 @@ export function DeleteTaskDialog(props: { state: AppState }) {
           }}
         >
           <View class="flex-col gap-1.5 px-4 pt-4 pb-3">
-            <Text class="text-[13.5px] text-foreground" style={{ fontWeight: 600 }}>删除任务</Text>
+            <Text class="text-[13.5px] text-foreground" style={{ fontWeight: 600 }}>{t("action.deleteTask")}</Text>
             <Text class="text-[12.5px] text-muted-foreground" style={{ lineHeight: 19 }}>
               {task() !== null
-                ? `将删除「${task()!.title}」的全部对话记录、运行记录与会话文件${isRunning() ? "（正在执行的任务会先自动停止）" : ""}，无法恢复。`
-                : `将删除团队任务「${(mtask()?.title || "").slice(0, 60)}」的全部执行记录、事件与会话文件（不删除工作目录里已生成的文件）${isRunning() ? "；正在执行的任务会先自动停止" : ""}，无法恢复。`}
+                ? t("chat.deleteConfirm", { title: task()!.title, running: isRunning() ? t("mission.stopRunningNote") : "" })
+                : t("mission.deleteTaskConfirmDesc", { title: (mtask()?.title || "").slice(0, 60), running: isRunning() ? t("mission.runningTaskStopHint") : "" })}
             </Text>
             <If when={s.deleteError() !== ""}>
               <View class="mt-1 rounded-[8px] border border-danger bg-danger-weak px-2.5 py-2">
@@ -52,11 +53,11 @@ export function DeleteTaskDialog(props: { state: AppState }) {
           </View>
           <View class="flex-row items-center justify-end gap-2 border-t border-border px-4 py-3">
             <Btn onPress={() => { s.cancelDeleteTask(); s.cancelDeleteMission(); }} disabled={s.deleteBusy()} testID="delete-cancel">
-              <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>取消</Text>
+              <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>{t("action.cancel")}</Text>
             </Btn>
             <Btn variant="danger" onPress={() => { if (task()) void s.confirmDeleteTask(); else void s.confirmDeleteMission(); }} disabled={s.deleteBusy()} testID="delete-confirm">
               <Text class="text-[12.5px] text-primary-foreground" style={{ fontWeight: 550 }}>
-                {s.deleteBusy() ? "删除中…" : "删除任务"}
+                {s.deleteBusy() ? t("status.deleting") : t("action.deleteTask")}
               </Text>
             </Btn>
           </View>

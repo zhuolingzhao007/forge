@@ -9,6 +9,7 @@ import { mergeChanges, uiToolsFromCalls } from "../../lib/turns";
 import type { AppState } from "../../store";
 import { Btn, Chip, IconBtn } from "../../ui/primitives";
 import type { ChangeItem } from "../../types";
+import { t } from "../../i18n";
 
 /** The changed-file record for a path across the task's turns (last edit wins for diff). */
 function findChange(s: AppState, path: string): ChangeItem | null {
@@ -112,7 +113,7 @@ export function FileReview(props: { s: AppState }) {
     <Dialog
       open={path() !== null}
       role="dialog"
-      accessibilityLabel="文件审查"
+      accessibilityLabel={t("git.fileReview")}
       style={{ flex: 1 }}
       onOpenChange={(e) => {
         if (!e.open) close();
@@ -158,7 +159,7 @@ export function FileReview(props: { s: AppState }) {
               </View>
             </If>
             <If when={isNew()}>
-              <Chip label="新文件" tone="success" />
+              <Chip label={t("git.newFile")} tone="success" />
             </If>
             <View class="flex-1" />
             <If when={hasDiff() && !isNew()}>
@@ -171,7 +172,7 @@ export function FileReview(props: { s: AppState }) {
                   style={{ paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 4 }}
                 >
                   <Icon name="list" size={12} />
-                  <Text class="text-[11.5px]">差异</Text>
+                  <Text class="text-[11.5px]">{t("git.diff")}</Text>
                 </Btn>
                 <Btn
                   variant="item"
@@ -181,7 +182,7 @@ export function FileReview(props: { s: AppState }) {
                   style={{ paddingLeft: 8, paddingRight: 8, paddingTop: 4, paddingBottom: 4 }}
                 >
                   <Icon name="file" size={12} />
-                  <Text class="text-[11.5px]">全文</Text>
+                  <Text class="text-[11.5px]">{t("common.fullText")}</Text>
                 </Btn>
               </View>
             </If>
@@ -190,7 +191,7 @@ export function FileReview(props: { s: AppState }) {
                 <IconBtn
                   variant="icon-sm"
                   name="chevron-up"
-                  label="上一处改动"
+                  label={t("action.previousChange")}
                   size={14}
                   onPress={() => goHunk(-1)}
                   testID="review-prev-hunk"
@@ -201,7 +202,7 @@ export function FileReview(props: { s: AppState }) {
                 <IconBtn
                   variant="icon-sm"
                   name="chevron-down"
-                  label="下一处改动"
+                  label={t("action.nextChange")}
                   size={14}
                   onPress={() => goHunk(1)}
                   testID="review-next-hunk"
@@ -211,7 +212,7 @@ export function FileReview(props: { s: AppState }) {
             <IconBtn
               variant="icon-sm"
               name="square-pen"
-              label="在默认编辑器中打开"
+              label={t("action.openInDefaultEditorLabel")}
               size={14}
               onPress={openExt}
               testID="review-open-editor"
@@ -219,7 +220,7 @@ export function FileReview(props: { s: AppState }) {
             <IconBtn
               variant="icon-sm"
               name="x"
-              label="关闭"
+              label={t("common.close")}
               size={14}
               onPress={close}
               testID="review-close"
@@ -229,20 +230,20 @@ export function FileReview(props: { s: AppState }) {
             <View class="flex-row items-center gap-2 border-b border-border bg-warning-weak px-3 py-[7px]" style={{ flexShrink: 0 }}>
               <Text class="text-[11.5px] text-warning flex-1">
                 {s.reviewTruncated()
-                  ? "文件过大，只显示前 1MB 内容；完整内容请在默认编辑器中打开。"
+                  ? t("project.fileTooLargeHint")
                   : change()?.diffTruncated
-                    ? "差异过大（超过 4000 字符），这里只显示当前文件内容；完整改动请在默认编辑器中查看。"
-                    : "该文件的差异记录不可用，这里只显示当前文件内容。"}
+                    ? t("git.diffTooLargeDesc")
+                    : t("git.diffUnavailableNote")}
               </Text>
               <Btn variant="pill" onPress={openExt} testID="review-banner-open">
-                <Text class="text-[11px] text-foreground" style={{ fontWeight: 550 }}>在默认编辑器中打开</Text>
+                <Text class="text-[11px] text-foreground" style={{ fontWeight: 550 }}>{t("action.openInDefaultEditorLabel")}</Text>
               </Btn>
             </View>
           </If>
           <View class="flex-1" style={{ minHeight: 0 }}>
             <If when={s.reviewLoading()}>
               <View class="flex-1 items-center justify-center">
-                <Text class="text-[12px] text-muted-foreground">正在读取文件…</Text>
+                <Text class="text-[12px] text-muted-foreground">{t("status.readingFile")}</Text>
               </View>
             </If>
             <If when={!s.reviewLoading() && errorText() !== ""}>
@@ -250,19 +251,19 @@ export function FileReview(props: { s: AppState }) {
                 <Text class="text-[12.5px] text-danger text-center">{errorText()}</Text>
                 <View class="flex-row gap-2">
                   <Btn variant="pill" onPress={() => { const p = path(); if (p) void s.openFileReview(p); }}>
-                    <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>重试</Text>
+                    <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{t("action.retry")}</Text>
                   </Btn>
                   <Btn variant="pill" onPress={openExt}>
-                    <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>在默认编辑器中打开</Text>
+                    <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{t("action.openInDefaultEditorLabel")}</Text>
                   </Btn>
                 </View>
               </View>
             </If>
             <If when={!s.reviewLoading() && errorText() === "" && s.reviewBinary()}>
               <View class="flex-1 items-center justify-center gap-2 px-4">
-                <Text class="text-[12.5px] text-muted-foreground">二进制文件，无法在文本视图中预览。</Text>
+                <Text class="text-[12.5px] text-muted-foreground">{t("common.binaryPreviewNote")}</Text>
                 <Btn variant="pill" onPress={openExt}>
-                  <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>在默认编辑器中打开</Text>
+                  <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{t("action.openInDefaultEditorLabel")}</Text>
                 </Btn>
               </View>
             </If>
@@ -300,27 +301,27 @@ export function FileReview(props: { s: AppState }) {
             <If when={hasDiff() && view() === "diff"}>
               <View class="flex-row items-center gap-1.5">
                 <View class="bg-success" style={{ width: 8, height: 8, borderRadius: 2 }} />
-                <Text class="text-[11px] text-muted-foreground">新增</Text>
+                <Text class="text-[11px] text-muted-foreground">{t("status.added")}</Text>
               </View>
               <View class="flex-row items-center gap-1.5">
                 <View class="bg-danger" style={{ width: 8, height: 8, borderRadius: 2 }} />
-                <Text class="text-[11px] text-muted-foreground">删除</Text>
+                <Text class="text-[11px] text-muted-foreground">{t("action.delete")}</Text>
               </View>
             </If>
             <If when={!(hasDiff() && view() === "diff")}>
               <If when={isPlain()}>
-                <Text class="text-[11px] text-muted-foreground">未修改文件</Text>
+                <Text class="text-[11px] text-muted-foreground">{t("git.unmodifiedFile")}</Text>
               </If>
               <If when={!isPlain()}>
                 <View class="flex-row items-center gap-1.5">
                   <View class="bg-success-weak border border-success" style={{ width: 8, height: 8, borderRadius: 2 }} />
-                  <Text class="text-[11px] text-muted-foreground">新增行</Text>
+                  <Text class="text-[11px] text-muted-foreground">{t("git.addedLines")}</Text>
                 </View>
               </If>
             </If>
             <View class="flex-1" />
             <Text class="text-[11px] text-faint">
-              {`只读 · ${content() ? content()!.split("\n").length : 0} 行`}
+              {t("common.readOnlyLines", { count: content() ? content()!.split("\n").length : 0 })}
             </Text>
           </View>
         </View>

@@ -8,6 +8,7 @@ import { Btn, Chip } from "./primitives";
 import { Disclosure } from "./Disclosure";
 import { AnimatedIcon, SwitchView } from "./MotionView";
 import { COLOR_MOTION_CLASS } from "./motion";
+import { t } from "../i18n";
 
 /** Per-file change summary; every file can be opened to its complete diff. */
 export function DiffCard(props: {
@@ -79,14 +80,14 @@ export function DiffCard(props: {
       <View
         class="flex-row items-center gap-2 px-3 py-[9px] transition duration-150 hover:bg-surface-2"
         role="button"
-        accessibilityLabel={open() ? "收起变更文件" : "展开变更文件"}
+        accessibilityLabel={open() ? t("action.collapseChangedFiles") : t("action.expandChangedFiles")}
         onPress={() => props.onExpandedChange(cardKey(), !open())}
       >
         <View class="text-accent">
           <Icon name="square-pen" size={14} />
         </View>
-        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>变更</Text>
-        <Chip label={`${props.changes().length} 个文件`} />
+        <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>{t("common.change")}</Text>
+        <Chip label={t("common.fileCountFiles", { n: props.changes().length })} />
         <View class="flex-1" />
         <If when={totals().add > 0}>
           <Text class="font-mono text-[11.5px] text-success">+{totals().add}</Text>
@@ -94,7 +95,7 @@ export function DiffCard(props: {
         <If when={totals().del > 0}>
           <Text class="font-mono text-[11.5px] text-danger">−{totals().del}</Text>
         </If>
-        <Text class="text-[11.5px] text-muted-foreground">{open() ? "收起" : "展开"}</Text>
+        <Text class="text-[11.5px] text-muted-foreground">{open() ? t("action.collapse") : t("action.expand")}</Text>
         <View class={"text-muted-foreground transition-transform duration-200 ease-out motion-reduce:transition-none"} style={{ transform: [{ rotate: open() ? 180 : 0 }] }}>
           <Icon name="chevron-down" size={14} />
         </View>
@@ -105,18 +106,18 @@ export function DiffCard(props: {
           <If when={!!props.onUndo || !!props.onLoadSteps}>
             <View class="flex-row items-center gap-2 border-b border-border bg-surface-2 px-3 py-1.5">
               <Text class="text-[11px] text-muted-foreground flex-1">
-                撤销将把这些文件恢复为本次运行前的内容
+                {t("git.undoRestoreHint")}
               </Text>
               <If when={!!props.onLoadSteps}>
                 <Btn variant="pill" onPress={toggleHistory} testID="run-steps-toggle">
                   <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>
-                    {historyOpen() ? "收起步骤历史" : "步骤历史"}
+                    {historyOpen() ? t("action.hideStepHistory") : t("mission.stepHistory")}
                   </Text>
                 </Btn>
               </If>
               <If when={!!props.onUndo}>
                 <Btn variant="pill" onPress={() => props.onUndo && props.onUndo()} testID="undo-run">
-                  <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>撤销本轮修改</Text>
+                  <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>{t("action.undoRunChanges")}</Text>
                 </Btn>
               </If>
             </View>
@@ -124,42 +125,42 @@ export function DiffCard(props: {
           <Disclosure open={historyOpen()}>
             <View class="flex-col gap-1 border-b border-border bg-surface px-3 py-2">
               <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>
-                回滚会恢复所选步骤之后修改过的文件；更晚的编辑记录会被丢弃，无法再向前恢复。
+                {t("chat.rollbackWarningDesc")}
               </Text>
               <If when={!!(props.stepsLoading && props.stepsLoading())}>
-                <Text class="text-[11.5px] text-muted-foreground">正在读取步骤历史…</Text>
+                <Text class="text-[11.5px] text-muted-foreground">{t("status.loadingSteps")}</Text>
               </If>
               <If when={!(props.stepsLoading && props.stepsLoading())}>
                 <View class="flex-row items-center gap-2 rounded-[6px] border border-border bg-surface-2 px-2 py-1">
-                  <Text class="font-mono text-[11px] text-foreground flex-1">步骤 0 · 运行前</Text>
+                  <Text class="font-mono text-[11px] text-foreground flex-1">{t("mission.beforeRunStep")}</Text>
                   <Btn
                     variant="pill"
                     onPress={() => void props.onRollbackStep?.(0)}
                     testID="rollback-step-0"
                   >
-                    <Text class="text-[11px] text-foreground" style={{ fontWeight: 550 }}>回滚到此步</Text>
+                    <Text class="text-[11px] text-foreground" style={{ fontWeight: 550 }}>{t("action.rollbackToStep")}</Text>
                   </Btn>
                 </View>
                 <Each of={props.steps ? props.steps() : []} key={(s) => String(s.step)}>
                   {(step) => (
                     <View class="flex-row items-center gap-2 rounded-[6px] border border-border bg-surface-2 px-2 py-1">
                       <Text class="font-mono text-[11px] text-faint" style={{ width: 48, flexShrink: 0 }}>
-                        步骤 {step().step}
+                        {t("mission.stepN", { n: step().step })}
                       </Text>
-                      <Chip label={step().tool || (step().existed ? "编辑" : "新建")} />
+                      <Chip label={step().tool || step().existed ? t("action.editTitle") : t("action.new")} />
                       <Text class="font-mono text-[11px] text-foreground flex-1 truncate">{step().path}</Text>
                       <Btn
                         variant="pill"
                         onPress={() => void props.onRollbackStep?.(step().step)}
                         testID={"rollback-step-" + step().step}
                       >
-                        <Text class="text-[11px] text-foreground" style={{ fontWeight: 550 }}>回滚到此步</Text>
+                        <Text class="text-[11px] text-foreground" style={{ fontWeight: 550 }}>{t("action.rollbackToStep")}</Text>
                       </Btn>
                     </View>
                   )}
                 </Each>
                 <If when={(props.steps ? props.steps().length : 0) === 0}>
-                  <Text class="text-[11.5px] text-muted-foreground">没有步骤记录（旧版本运行或尚未发生写入）。</Text>
+                  <Text class="text-[11.5px] text-muted-foreground">{t("mission.noStepRecords")}</Text>
                 </If>
               </If>
             </View>
@@ -174,7 +175,7 @@ export function DiffCard(props: {
                   <View
                     class="flex-row items-center gap-2 px-3 py-[6px] transition duration-150 hover:bg-surface-2"
                     role="button"
-                    accessibilityLabel={(isFileOpen(c().path) ? "收起" : "展开") + "文件 " + c().path}
+                    accessibilityLabel={isFileOpen(c().path) ? t("action.collapse") : t("action.expand") + " " + t("common.file") + " " + c().path}
                     onPress={() => toggleFile(c().path)}
                   >
                     <View
@@ -214,17 +215,17 @@ export function DiffCard(props: {
                             onPress={() => props.onUndoFile && props.onUndoFile(c().path)}
                             testID={"undo-file:" + c().path}
                           >
-                            <Text class="text-[11px] text-foreground" style={{ fontWeight: 550 }}>撤销此文件</Text>
+                            <Text class="text-[11px] text-foreground" style={{ fontWeight: 550 }}>{t("git.undoFile")}</Text>
                           </Btn>
                         </View>
                       </If>
                       <If when={!!st()?.available}>
                         <View class="flex-col">
                           <If when={!!st()?.loading && (st()?.hunks.length || 0) === 0}>
-                            <Text class="text-[11.5px] text-muted-foreground">正在计算逐块差异…</Text>
+                            <Text class="text-[11.5px] text-muted-foreground">{t("git.computingDiffs")}</Text>
                           </If>
                           <If when={!!st()?.available && !st()?.loading && (st()?.hunks.length || 0) === 0}>
-                            <Text class="text-[11.5px] text-muted-foreground">没有可显示的差异内容</Text>
+                            <Text class="text-[11.5px] text-muted-foreground">{t("git.noDiffContent")}</Text>
                           </If>
                           <Each of={st()?.hunks || []} key={(h) => String(h.index)}>
                             {(hunk) => {
@@ -234,7 +235,7 @@ export function DiffCard(props: {
                                   <View class="flex-row items-center gap-1.5 border-b border-border bg-surface-2 px-2 py-1">
                                     <Text class="font-mono text-[10.5px] text-accent flex-1 truncate">{h().header}</Text>
                                     <If when={isAccepted(c().path, h().index)}>
-                                      <Chip label="已接受" tone="success" />
+                                      <Chip label={t("status.accepted")} tone="success" />
                                     </If>
                                     <If when={!isAccepted(c().path, h().index)}>
                                       <Btn
@@ -243,7 +244,7 @@ export function DiffCard(props: {
                                         onPress={() => acceptHunk(c().path, h().index)}
                                         testID={"hunk-accept:" + c().path + ":" + h().index}
                                       >
-                                        <Text class="text-[11px] text-success" style={{ fontWeight: 550 }}>接受</Text>
+                                        <Text class="text-[11px] text-success" style={{ fontWeight: 550 }}>{t("action.accept")}</Text>
                                       </Btn>
                                       <Btn
                                         variant="pill"
@@ -251,7 +252,7 @@ export function DiffCard(props: {
                                         onPress={() => void rejectHunk(c().path, h().index)}
                                         testID={"hunk-reject:" + c().path + ":" + h().index}
                                       >
-                                        <Text class="text-[11px] text-danger" style={{ fontWeight: 550 }}>拒绝</Text>
+                                        <Text class="text-[11px] text-danger" style={{ fontWeight: 550 }}>{t("action.reject")}</Text>
                                       </Btn>
                                     </If>
                                   </View>
@@ -275,7 +276,7 @@ export function DiffCard(props: {
                       </If>
                       <If when={!st()?.available}>
                         <If when={!!st()?.error}>
-                          <Text class="text-[10.5px] text-faint pb-1">逐块审阅不可用，显示完整差异</Text>
+                          <Text class="text-[10.5px] text-faint pb-1">{t("git.hunkReviewUnavailable")}</Text>
                         </If>
                         <If when={c().diff !== ""}>
                           <Each of={parseDiffLines(c().diff)} key="index">
@@ -290,7 +291,7 @@ export function DiffCard(props: {
                           </Each>
                         </If>
                         <If when={c().diff === ""}>
-                          <Text class="text-[11.5px] text-muted-foreground">没有可显示的差异内容</Text>
+                          <Text class="text-[11.5px] text-muted-foreground">{t("git.noDiffContent")}</Text>
                         </If>
                       </If>
                     </View>
@@ -328,7 +329,7 @@ export function VerificationCard(props: { item: () => VerificationItem }) {
       <View class="flex-row items-center gap-2 border-b border-border px-3 py-[9px]">
         <AnimatedIcon class={colorCls() + " " + COLOR_MOTION_CLASS} identity={props.item().outcome} name={icon()} size={14} />
         <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>
-          {props.item().level || "L2"} 验证{outcomeLabel(props.item().outcome)}
+          {props.item().level || "L2"} {t("verify.title")}{outcomeLabel(props.item().outcome)}
         </Text>
         <View class="flex-1" />
         <Text class="text-[11px] text-muted-foreground">
@@ -354,11 +355,11 @@ export function VerificationCard(props: { item: () => VerificationItem }) {
           )}
         </Each>
         <If when={checks().length === 0}>
-          <Text class="text-[12px] text-muted-foreground">{props.item().result ? "没有可执行的验证命令" : "验证详情不可用"}</Text>
+          <Text class="text-[12px] text-muted-foreground">{props.item().result ? t("verify.noCommands") : t("verify.detailsUnavailable")}</Text>
         </If>
         <If when={missing().length > 0}>
           <View class="flex-row justify-between py-[3px] gap-2">
-            <Text class="text-[12px] text-muted-foreground">未执行</Text>
+            <Text class="text-[12px] text-muted-foreground">{t("status.notRunLabel")}</Text>
             <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>
               {missing().join(", ")}
             </Text>

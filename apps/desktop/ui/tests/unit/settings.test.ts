@@ -1,3 +1,4 @@
+import { t } from "../../src/i18n";
 import { describe, expect, test } from "nsh/test";
 import {
   DEFAULT_APPROVAL_POLICY_OPTIONS,
@@ -39,7 +40,7 @@ describe("settings section metadata and search", () => {
     expect(filterSettingsSections("syntax")[0].id).toBe("general");
     expect(filterSettingsSections("skills").some((s) => s.id === "skills")).toBe(true);
     expect(filterSettingsSections("不存在的设置词xyz")).toEqual([]);
-    expect(groupSettingsSections(filterSettingsSections("沙箱")).map((g) => g.group)).toEqual(["基础"]);
+    expect(groupSettingsSections(filterSettingsSections("沙箱")).map((g) => t(g.group))).toEqual(["基础"]);
     expect(isSettingsSectionId("mcp")).toBe(true);
     expect(isSettingsSectionId("bogus")).toBe(false);
   });

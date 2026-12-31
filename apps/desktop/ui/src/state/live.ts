@@ -1,4 +1,5 @@
 import { api as desktopApi } from "../api";
+import { t, msgKey } from "../i18n";
 import type { Success } from "../api/routes";
 import type { LiveRun } from "../types";
 import type { createChat } from "./chat";
@@ -10,9 +11,9 @@ function hasPendingInput(run?: LiveRun | null) {
 }
 
 const inputMessages = {
-  pendingApproval: { expired: "审批请求已过期", failure: "审批失败" },
-  pendingPlan: { expired: "计划审批已过期", failure: "提交计划审批失败" },
-  pendingQuestion: { expired: "问题已过期", failure: "回答失败" },
+  pendingApproval: { expired: msgKey("status.approvalExpired"), failure: msgKey("error.approvalFailed") },
+  pendingPlan: { expired: msgKey("status.planApprovalExpired"), failure: msgKey("error.submitPlanFailed") },
+  pendingQuestion: { expired: msgKey("status.questionExpired"), failure: msgKey("error.submitAnswerFailed") },
 };
 
 export function createLiveRuns(
@@ -144,7 +145,7 @@ export function createLiveRuns(
       const { ok } = await send();
       if (!stillSelected()) return;
       if (!ok) {
-        core.setNotice(inputMessages[field].expired + "，正在刷新对话");
+        core.setNotice(t(inputMessages[field].expired) + t("chat.refreshingConversation"));
         await pollLive();
         return;
       }
@@ -154,13 +155,13 @@ export function createLiveRuns(
       core.live.set({ ...live, [field]: null });
       syncChatApprovalSidePanel();
     } catch (err) {
-      if (stillSelected()) core.setNotice(inputMessages[field].failure + ": " + String(err));
+      if (stillSelected()) core.setNotice(t(inputMessages[field].failure) + ": " + String(err));
     }
   };
 
   const approve = (id: string, allow: boolean, remember = false) =>
     submitInput("pendingApproval", id, () => api("/approve", { id, allow, remember }),
-      allow && remember ? "已批准并记住，本次对话后续同类操作将自动允许" : undefined);
+      allow && remember ? t("chat.approvedRemembered") : undefined);
 
   const decidePlan = (id: string, approved: boolean, feedback: string) =>
     submitInput("pendingPlan", id, () => api("/plan/decide", { id, approved, feedback }));

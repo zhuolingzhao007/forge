@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import { t } from "../i18n";
 import { api } from "../api";
 import type { ApprovalRules } from "../types";
 import type { StoreCore } from "./core";
@@ -33,9 +34,9 @@ export function createApprovals(core: StoreCore) {
     try {
       await api("/thread/approvals", { threadId: tid, clear: true });
       if (core.threadId() === tid) approvalRules.set({ commandPrefixes: [], actions: [] });
-      core.setNotice("已清除本对话记住的审批规则");
+      core.setNotice(t("chat.approvalRulesCleared"));
     } catch (err) {
-      core.setNotice("清除审批记忆失败: " + String(err));
+      core.setNotice(t("error.clearApprovalMemoryFailed") + String(err));
     } finally {
       approvalRulesBusy.set(false);
     }

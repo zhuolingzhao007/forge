@@ -3,22 +3,23 @@ import { titleBar } from "nsh/desktop";
 import { Button, Separator } from "../ui/shadcn";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
+import { t } from "../i18n";
 
 /** Clean desktop titlebar shell built on nsh-shadcn buttons and semantic tokens. */
 export function TopBar(props: { state: AppState }) {
   const s = props.state;
   const activeTaskCount = () => s.activeRuns().length;
   const statusTone = () => {
-    if (!s.backendOk()) return { bg: token("danger-weak"), dot: token("danger"), fg: token("danger"), text: "后端未连接" };
+    if (!s.backendOk()) return { bg: token("danger-weak"), dot: token("danger"), fg: token("danger"), text: t("status.backendDisconnected") };
     if (s.anyBusy()) {
       return {
         bg: token("accent-weak"),
         dot: token("primary"),
         fg: token("accent"),
-        text: activeTaskCount() > 1 ? `执行中 · ${activeTaskCount()} 个任务` : "执行中",
+        text: activeTaskCount() > 1 ? t("mission.runningTasks", { n: activeTaskCount() }) : t("status.runningTitle"),
       };
     }
-    return { bg: token("success-weak"), dot: token("success"), fg: token("success"), text: "Runtime 就绪" };
+    return { bg: token("success-weak"), dot: token("success"), fg: token("success"), text: t("status.runtimeReady") };
   };
 
   return (
@@ -47,7 +48,7 @@ export function TopBar(props: { state: AppState }) {
       </View>
 
       <Separator orientation="vertical" class="mx-2.5" style={{ height: 14 }} />
-      <Text class="text-[12px] text-muted-foreground">工作台</Text>
+      <Text class="text-[12px] text-muted-foreground">{t("nav.workspace")}</Text>
 
       <View class="flex-1" />
 
@@ -65,7 +66,7 @@ export function TopBar(props: { state: AppState }) {
         <Button
           variant="ghost"
           size="icon-sm"
-          accessibilityLabel="新手引导"
+          accessibilityLabel={t("onboarding.title")}
           testID="onboarding-open"
           onPress={() => s.openOnboarding()}
           class="rounded-[7px] text-muted-foreground hover:text-foreground"
@@ -75,7 +76,7 @@ export function TopBar(props: { state: AppState }) {
         <Button
           variant="ghost"
           size="icon-sm"
-          accessibilityLabel="切换主题"
+          accessibilityLabel={t("action.toggleTheme")}
           testID="theme-toggle"
           onPress={() => s.toggleTheme()}
           class="rounded-[7px] text-muted-foreground hover:text-foreground"
@@ -85,7 +86,7 @@ export function TopBar(props: { state: AppState }) {
         <Button
           variant="ghost"
           size="icon-sm"
-          accessibilityLabel="设置"
+          accessibilityLabel={t("common.settings")}
           testID="settings-open"
           onPress={() => s.openSettings("general")}
           class="rounded-[7px] text-muted-foreground hover:text-foreground"

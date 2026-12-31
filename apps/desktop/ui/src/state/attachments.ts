@@ -1,4 +1,5 @@
 import { Clipboard, Picker } from "nsh";
+import { t } from "../i18n";
 import type { Signal } from "nsh";
 import type { AttachmentKind, ChatAttachment } from "../types";
 import type { StoreCore } from "./core";
@@ -77,23 +78,23 @@ export function createAttachments(
   };
   const limitMessage = (hit: Exclude<LimitHit, "ok">, tooLarge: string): string => {
     if (hit === "size") return tooLarge;
-    if (hit === "count") return `最多添加 ${MAX_ATTACHMENTS} 个附件`;
-    return "附件总大小不能超过 8 MB";
+    if (hit === "count") return t("composer.maxAttachmentsHint", { n: MAX_ATTACHMENTS });
+    return t("chat.attachmentSizeLimit");
   };
 
   /** Validates limits before reading bytes and again before appending, so overlapping picks/pastes cannot exceed caps. */
   const addPickedFile = async (file: File, rawName: string, mime: string, kind: AttachmentKind): Promise<"ok" | "skip" | "stop"> => {
     const hit = limitHit(file.size);
     if (hit !== "ok") {
-      const label = rawName || (kind === "image" ? "图片" : "文件");
-      setNotice(limitMessage(hit, `${label} 超过 4 MB，已跳过`));
+      const label = rawName || (kind === "image" ? t("common.image") : t("common.file"));
+      setNotice(limitMessage(hit, t("lab.fileTooLargeSkipped", { label })));
       return hit === "size" ? "skip" : "stop";
     }
     const dataBase64 = await fileToBase64(file);
     const lateHit = limitHit(file.size);
     if (lateHit !== "ok") {
-      const label = rawName || (kind === "image" ? "图片" : "文件");
-      setNotice(limitMessage(lateHit, `${label} 超过 4 MB，已跳过`));
+      const label = rawName || (kind === "image" ? t("common.image") : t("common.file"));
+      setNotice(limitMessage(lateHit, t("lab.fileTooLargeSkipped", { label })));
       return lateHit === "size" ? "skip" : "stop";
     }
     const previewUrl = kind === "image" ? URL.createObjectURL(file) : undefined;
@@ -118,7 +119,7 @@ export function createAttachments(
     const bytes = Buffer.byteLength(text, "utf8");
     const hit = limitHit(bytes);
     if (hit !== "ok") {
-      setNotice(limitMessage(hit, "粘贴文本超过 4 MB，无法添加"));
+      setNotice(limitMessage(hit, t("chat.pasteTooLarge")));
       return false;
     }
     const id = ++attachmentSeq;
@@ -148,7 +149,7 @@ export function createAttachments(
       if (result === "stop") break;
       if (result === "ok") added += 1;
     }
-    if (added > 0) setNotice(`已粘贴 ${added} 个附件`);
+    if (added > 0) setNotice(t("chat.attachmentsPasted", { n: added }));
   };
 
   /** Native paste handler: files/images become attachments; large text becomes a text attachment. */
@@ -165,7 +166,7 @@ export function createAttachments(
       return;
     }
     if (anyBusy()) {
-      setNotice("任务执行中，暂不能添加附件或大文本");
+      setNotice(t("composer.attachmentsDisabledRunning"));
       return;
     }
     if (files.length > 0) {
@@ -173,16 +174,16 @@ export function createAttachments(
       return;
     }
     if (uris.length > 0) {
-      setNotice("暂不支持直接粘贴本地文件，请点击回形针添加");
+      setNotice(t("chat.pasteFileUnsupported"));
       return;
     }
     if (tooLarge.length > 0) {
-      setNotice(`${tooLarge[0].name} 超过 4 MB，无法添加`);
+      setNotice(t("chat.fileTooLarge", { name: tooLarge[0].name }));
       return;
     }
     if (text) {
       if (isLargePastedText(text)) {
-        if (addTextAttachment(text)) setNotice(`已把粘贴的大文本添加为文本附件（${text.length} 字）`);
+        if (addTextAttachment(text)) setNotice(t("composer.pastedTextAttached", { n: text.length }));
         return;
       }
       insertText(text);
@@ -195,7 +196,7 @@ export function createAttachments(
       const picked = await Picker.pickFiles({ multiple: true, limit: MAX_ATTACHMENTS, maxSize: MAX_ATTACHMENT_BYTES });
       for (const p of picked) {
         if (p.status !== "read" || !p.file) {
-          setNotice(`${p.name} 过大（超过 4 MB），已跳过`);
+          setNotice(t("common.fileTooLargeSkipped", { name: p.name }));
           continue;
         }
         const mime = p.type || "application/octet-stream";
@@ -204,7 +205,7 @@ export function createAttachments(
         if (result === "stop") break;
       }
     } catch (err) {
-      setNotice("选择文件失败: " + String(err));
+      setNotice(t("error.pickFileFailed") + String(err));
     }
   };
 
@@ -218,7 +219,7 @@ export function createAttachments(
         if (result === "stop") break;
       }
     } catch (err) {
-      setNotice("选择图片失败: " + String(err));
+      setNotice(t("error.pickImageFailed") + String(err));
     }
   };
 
@@ -228,14 +229,14 @@ export function createAttachments(
       const img = await Clipboard.readImage();
       if (img) {
         if (attachments().length >= MAX_ATTACHMENTS) {
-          setNotice(`最多添加 ${MAX_ATTACHMENTS} 个附件`);
+          setNotice(t("composer.maxAttachmentsHint", { n: MAX_ATTACHMENTS }));
           return;
         }
         const res = await fetch(img.url);
         const bytes = new Uint8Array(await res.arrayBuffer());
         const hit = limitHit(bytes.byteLength);
         if (hit !== "ok") {
-          setNotice(limitMessage(hit, "剪贴板图片超过 4 MB，无法添加"));
+          setNotice(limitMessage(hit, t("composer.imageTooLarge")));
           return;
         }
         const mime = res.headers.get("content-type") || "image/png";
@@ -252,26 +253,26 @@ export function createAttachments(
             previewUrl: img.url,
           },
         ]);
-        setNotice("已粘贴剪贴板图片");
+        setNotice(t("chat.clipboardImagePasted"));
         return;
       }
     } catch (err) {
-      setNotice("读取剪贴板图片失败: " + String(err));
+      setNotice(t("error.clipboardImageFailed") + String(err));
       return;
     }
     try {
       const text = await Clipboard.readText();
       if (!text) {
-        setNotice("剪贴板里没有图片或文本");
+        setNotice(t("chat.clipboardEmpty"));
         return;
       }
       if (isLargePastedText(text)) {
-        if (addTextAttachment(text)) setNotice(`已把剪贴板大文本添加为文本附件（${text.length} 字）`);
+        if (addTextAttachment(text)) setNotice(t("composer.clipboardTextAdded", { n: text.length }));
       } else {
         insertText(text);
       }
     } catch (err) {
-      setNotice("读取剪贴板文本失败: " + String(err));
+      setNotice(t("error.readClipboardFailed") + String(err));
     }
   };
 

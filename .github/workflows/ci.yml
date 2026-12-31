@@ -21,8 +21,68 @@ env:
   NSH_VERSION: v0.12.0
 
 jobs:
+  changes:
+    name: Classify changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: classify
+        name: Detect docs-only diff
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          REF_NAME: ${{ github.ref }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+
+          def output_flag(value):
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+                  fh.write(f"code={value}\n")
+
+          event = os.environ["EVENT_NAME"]
+          files = None
+          if event == "pull_request":
+              pair = [os.environ["BASE_SHA"], os.environ["HEAD_SHA"]]
+          elif event == "push" and not os.environ["REF_NAME"].startswith("refs/tags/"):
+              before = os.environ.get("BEFORE_SHA", "")
+              if before and set(before) != {"0"}:
+                  pair = [before, "HEAD"]
+              else:
+                  pair = None
+          else:
+              pair = None
+
+          if pair is not None:
+              try:
+                  diff = subprocess.run(
+                      ["git", "diff", "--name-only", f"{pair[0]}..{pair[1]}"],
+                      check=True, capture_output=True, text=True,
+                  )
+                  files = [line.strip() for line in diff.stdout.splitlines() if line.strip()]
+              except subprocess.CalledProcessError:
+                  files = None
+
+          docs_only = bool(files) and all(
+              f.lower().endswith((".md", ".markdown")) and not f.startswith(".github/")
+              for f in files
+          )
+          print(f"changed files: {files}\ndocs_only: {docs_only}")
+          output_flag("false" if docs_only else "true")
+          PY
+
   rust:
     name: Rust workspace
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -53,6 +113,8 @@ jobs:
 
   runtime:
     name: Pi runtime
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -76,6 +138,8 @@ jobs:
 
   ui:
     name: Desktop UI
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -126,15 +190,22 @@ jobs:
   gate:
     name: CI gate
     if: ${{ always() }}
-    needs: [rust, runtime, ui]
+    needs: [changes, rust, runtime, ui]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every check to succeed
+      - name: Evaluate checks (docs-only skips test jobs)
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CODE_CHANGED: ${{ needs.changes.outputs.code }}
           RUST_RESULT: ${{ needs.rust.result }}
           RUNTIME_RESULT: ${{ needs.runtime.result }}
           UI_RESULT: ${{ needs.ui.result }}
         run: |
-          printf 'Rust: %s\nPi runtime: %s\nDesktop UI: %s\n' "$RUST_RESULT" "$RUNTIME_RESULT" "$UI_RESULT"
+          printf 'Changes: %s (code=%s)\nRust: %s\nPi runtime: %s\nDesktop UI: %s\n' "$CHANGES_RESULT" "$CODE_CHANGED" "$RUST_RESULT" "$RUNTIME_RESULT" "$UI_RESULT"
+          [[ "$CHANGES_RESULT" == success ]] || exit 1
+          if [[ "$CODE_CHANGED" == "false" ]]; then
+            echo "Docs-only change: test jobs skipped; manual review applies."
+            exit 0
+          fi
           [[ "$RUST_RESULT" == success && "$RUNTIME_RESULT" == success && "$UI_RESULT" == success ]]

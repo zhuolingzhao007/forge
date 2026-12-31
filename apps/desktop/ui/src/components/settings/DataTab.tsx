@@ -5,6 +5,7 @@ import { projectPathLabel } from "../../ui/format";
 import { Btn, Chip } from "../../ui/primitives";
 import { Icon } from "ui-native";
 import { GroupSection, InlineAlert, PathRow, SettingRow, SettingsPage, ShortcutRow } from "./parts";
+import { t } from "../../i18n";
 
 export function DataTab(props: { s: AppState }) {
   const s = props.s;
@@ -13,7 +14,7 @@ export function DataTab(props: { s: AppState }) {
   const openFolder = async (path: string) => {
     openErr.set("");
     const err = await s.openPath(path);
-    if (err) openErr.set("打开失败: " + err);
+    if (err) openErr.set(t("error.openFailed", { err }));
   };
 
   const totalDirBadge = () => {
@@ -27,7 +28,7 @@ export function DataTab(props: { s: AppState }) {
   const dbBadgeNote = () => {
     const si = s.systemInfo();
     if (!si) return undefined;
-    return `合计占用包含数据库（${formatBytes(Number(si.dbBytes) || 0)}）以及 sessions / attachments / checkpoints / objects / exports 子目录。`;
+    return t("settings.storageTotalHint", { size: formatBytes(Number(si.dbBytes) || 0) });
   };
 
   const diagRows = () => {
@@ -37,39 +38,39 @@ export function DataTab(props: { s: AppState }) {
     const modelErr = s.modelConfigError() || si?.modelConfigError || null;
     return [
       {
-        name: "后端与数据库",
-        detail: s.backendOk() ? "已连接" : "后端未连接",
+        name: t("common.backendDatabase"),
+        detail: s.backendOk() ? t("status.connected") : t("status.backendDisconnected"),
         ok: s.backendOk(),
         warnOnly: false,
-        chip: s.backendOk() ? "正常" : "未连接",
+        chip: s.backendOk() ? t("status.ok") : t("status.offline"),
       },
       {
-        name: "Pi 运行时",
-        detail: !si ? "读取中…" : si.piRuntimeOk ? "dist/main.js 已构建" : "未找到 dist/main.js，需运行 pnpm build:runtime",
+        name: t("settings.piRuntime"),
+        detail: !si ? t("status.checkingLoading") : si.piRuntimeOk ? t("evolution.mainJsBuilt") : t("error.distMainMissing"),
         ok: !!si?.piRuntimeOk,
         warnOnly: false,
-        chip: !si ? "读取中" : si.piRuntimeOk ? "正常" : "未构建",
+        chip: !si ? t("status.reading") : si.piRuntimeOk ? t("status.ok") : t("status.notBuilt"),
       },
       {
-        name: "Node 运行时",
-        detail: !si ? "读取中…" : si.nodeDetail || (si.nodeOk ? "可用" : "未找到 node"),
+        name: t("settings.nodeRuntime"),
+        detail: !si ? t("status.checkingLoading") : si.nodeDetail || (si.nodeOk ? t("status.availableLabel") : t("settings.nodeNotFound")),
         ok: !!si?.nodeOk,
         warnOnly: false,
-        chip: !si ? "读取中" : si.nodeOk ? "正常" : "未找到",
+        chip: !si ? t("status.reading") : si.nodeOk ? t("status.ok") : t("common.notFound"),
       },
       {
-        name: "模型与凭据",
-        detail: modelErr ? "模型配置文件读取失败" : `${provCount} 个供应商 · ${okProvCount} 个已配置凭据`,
+        name: t("settings.modelsCredentials"),
+        detail: modelErr ? t("error.modelConfigReadFailed") : t("settings.models.providerCredSummary", { provCount, okProvCount }),
         ok: !modelErr,
         warnOnly: false,
-        chip: modelErr ? "需处理" : "正常",
+        chip: modelErr ? t("status.actionNeeded") : t("status.ok"),
       },
       {
-        name: "LayerFS 工作区隔离",
-        detail: !si ? "读取中…" : si.layerfsDetail || (si.layerfsOk ? "已找到 layerfs" : "未找到 layerfs"),
+        name: t("settings.layerfsIsolation"),
+        detail: !si ? t("status.checkingLoading") : si.layerfsDetail || (si.layerfsOk ? t("status.layerfsFound") : t("error.layerfsNotFound")),
         ok: !!si?.layerfsOk,
         warnOnly: true,
-        chip: !si ? "读取中" : si.layerfsOk ? "正常" : "未找到",
+        chip: !si ? t("status.reading") : si.layerfsOk ? t("status.ok") : t("common.notFound"),
       },
     ];
   };
@@ -85,12 +86,12 @@ export function DataTab(props: { s: AppState }) {
 
   return (
     <SettingsPage
-      title="数据与诊断"
-      description="存储位置与占用、运行环境检查和键盘快捷键。"
+      title={t("settings.dataDiagnostics")}
+      description={t("settings.storageRuntimeDesc")}
     >
-      <GroupSection title="存储位置" icon="hard-drive" footnote={dbBadgeNote()}>
+      <GroupSection title={t("settings.storageLocations")} icon="hard-drive" footnote={dbBadgeNote()}>
         <PathRow
-          label="数据目录"
+          label={t("settings.dataDirectory")}
           path={() => s.systemInfo()?.dataDir || s.dataDir()}
           badge={totalDirBadge}
           onOpen={() => void openFolder(s.systemInfo()?.dataDir || s.dataDir())}
@@ -98,14 +99,14 @@ export function DataTab(props: { s: AppState }) {
         />
         <View class="border-t border-border">
           <PathRow
-            label="Pi 配置目录"
+            label={t("settings.piConfigDir")}
             path={() => s.systemInfo()?.piDir || s.piDir()}
             onOpen={() => void openFolder(s.systemInfo()?.piDir || s.piDir())}
           />
         </View>
         <View class="border-t border-border">
           <PathRow
-            label="当前项目目录"
+            label={t("project.currentDirectory")}
             path={() => projectPathLabel(s.project()?.root || "")}
             onOpen={s.project() && s.projectOverview()?.phase !== "unavailable" ? () => void openFolder(s.project()!.root) : undefined}
             openTestID="settings-open-project"
@@ -113,10 +114,10 @@ export function DataTab(props: { s: AppState }) {
         </View>
         <View class="border-t border-border">
           <PathRow
-            label="界面设置文件"
+            label={t("settings.uiSettingsFile")}
             path={() => s.systemInfo()?.uiSettingsPath || ((s.dataDir() || "~/.forge") + "/ui-settings.json")}
             onOpen={() => void openFolder(s.systemInfo()?.uiSettingsPath || ((s.dataDir() || "") + "/ui-settings.json"))}
-            openLabel="用默认编辑器打开"
+            openLabel={t("action.openInDefaultEditor")}
             openTestID="settings-open-settings-file"
           />
         </View>
@@ -126,14 +127,14 @@ export function DataTab(props: { s: AppState }) {
       </If>
 
       <GroupSection
-        title="运行环境与诊断"
+        title={t("settings.runtimeDiagnostics")}
         icon="circle-check"
         action={
           <View class="flex-row items-center gap-2">
-            <Text class="text-[11.5px] text-faint">{s.systemInfoBusy() ? "正在检查…" : s.systemInfo() ? "已完成本地检查" : "尚未检查"}</Text>
+            <Text class="text-[11.5px] text-faint">{s.systemInfoBusy() ? t("status.checkingLabel") : s.systemInfo() ? t("status.localCheckComplete") : t("status.notCheckedYet")}</Text>
             <Btn variant="pill" disabled={s.systemInfoBusy()} onPress={() => void s.loadSystemInfo()} testID="settings-refresh-diag">
               <Icon name="refresh-cw" size={12} />
-              <Text class="text-[11.5px] text-foreground">重新检查</Text>
+              <Text class="text-[11.5px] text-foreground">{t("action.recheck")}</Text>
             </Btn>
           </View>
         }
@@ -141,7 +142,7 @@ export function DataTab(props: { s: AppState }) {
         <View class="flex-row items-center gap-2 px-3.5 py-2.5 bg-surface-2">
           <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>Forge Desktop</Text>
           <Chip label={`v${s.appVersion() || "0.1.0"}`} />
-          <Text class="text-[11.5px] text-muted-foreground">Pi Node 子进程运行时</Text>
+          <Text class="text-[11.5px] text-muted-foreground">{t("mission.piNodeRuntime")}</Text>
         </View>
         <Each of={diagRows()} key={(r) => r.name}>
           {(r) => (
@@ -159,28 +160,28 @@ export function DataTab(props: { s: AppState }) {
       <If when={s.systemInfoError() !== ""}>
         <InlineAlert tone="danger" text={s.systemInfoError()}>
           <Btn variant="pill" style={{ height: 26 }} onPress={() => void s.loadSystemInfo()} testID="settings-diag-retry">
-            <Text class="text-[11.5px] text-foreground">重试检查</Text>
+            <Text class="text-[11.5px] text-foreground">{t("action.retryCheck")}</Text>
           </Btn>
         </InlineAlert>
       </If>
       <If when={!!(s.modelConfigError() || s.systemInfo()?.modelConfigError)}>
         <InlineAlert
           tone="danger"
-          text={`模型配置错误：${s.modelConfigError() || s.systemInfo()?.modelConfigError || ""}`}
+          text={t("error.modelConfig", { err: s.modelConfigError() || s.systemInfo()?.modelConfigError || "" })}
         >
           <Btn variant="pill" style={{ height: 26 }} onPress={() => void openFolder(s.piDir())} testID="settings-diag-open-pi">
-            <Text class="text-[11.5px] text-foreground">打开 Pi 配置目录</Text>
+            <Text class="text-[11.5px] text-foreground">{t("action.openPiConfigDir")}</Text>
           </Btn>
         </InlineAlert>
       </If>
 
-      <GroupSection title="键盘快捷键" icon="terminal">
-        <ShortcutRow label="打开设置" keys={settingsShortcutKeys()} />
-        <ShortcutRow label="发送消息" keys={["Enter"]} divided />
-        <ShortcutRow label="输入框换行" keys={["Shift", "Enter"]} divided />
-        <ShortcutRow label="切换 / 技能与 @ 引用候选" keys={["↑", "↓"]} divided />
-        <ShortcutRow label="插入选中的候选" keys={["Tab"]} divided />
-        <ShortcutRow label="关闭弹窗 / 收起候选面板" keys={["Esc"]} divided />
+      <GroupSection title={t("settings.keyboardShortcuts")} icon="terminal">
+        <ShortcutRow label={t("action.openSettings")} keys={settingsShortcutKeys()} />
+        <ShortcutRow label={t("action.sendMessage")} keys={["Enter"]} divided />
+        <ShortcutRow label={t("settings.composerNewline")} keys={["Shift", "Enter"]} divided />
+        <ShortcutRow label={t("composer.cycleSuggestionsHint")} keys={["↑", "↓"]} divided />
+        <ShortcutRow label={t("action.insertSelectedCandidate")} keys={["Tab"]} divided />
+        <ShortcutRow label={t("action.closeDialogOrPanel")} keys={["Esc"]} divided />
       </GroupSection>
     </SettingsPage>
   );

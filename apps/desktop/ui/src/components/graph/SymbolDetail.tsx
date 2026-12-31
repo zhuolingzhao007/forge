@@ -9,6 +9,7 @@ import { graphFreshnessLabel } from "../../ui/format";
 import { Btn, Chip } from "../../ui/primitives";
 import { ContextPanel } from "./ContextPanel";
 import { ImpactPanel } from "./ImpactPanel";
+import { t } from "../../i18n";
 
 export type GraphPanelState = GraphState & Pick<FilesState, "openFileReview">;
 
@@ -19,16 +20,16 @@ function EmptyGuide() {
         <View class="text-accent">
           <Icon name="git-branch" size={15} />
         </View>
-        <Text class="text-[13.5px] text-foreground" style={{ fontWeight: 600 }}>怎么使用代码图</Text>
+        <Text class="text-[13.5px] text-foreground" style={{ fontWeight: 600 }}>{t("graph.usageGuideTitle")}</Text>
       </View>
       <Text class="text-[12.5px] text-muted-foreground" style={{ lineHeight: 21 }}>
-        1. 在左侧搜索符号名（如 GraphView、run_agent_background），或直接浏览项目符号列表。{"\n"}
-        2. 点击符号查看定义、签名、消费者（引用）、相关测试与依赖导入。{"\n"}
-        3. 点击文件路径可在应用内打开文件内容；点击「同文件其他符号」继续追踪。{"\n"}
-        4. 切到「影响范围」查看修改该符号会波及哪些文件（按依赖距离）和测试。
+        {t("graph.searchSymbolStep")}{"\n"}
+        {t("graph.symbolClickHint")}{"\n"}
+        {t("graph.openFileStep")}{"\n"}
+        {t("graph.impactGuideStep")}
       </Text>
       <Text class="text-[11.5px] text-faint" style={{ lineHeight: 18 }}>
-        文件修改后可重新搜索，查看最新发布的代码图版本。
+        {t("graph.researchAfterEditHint")}
       </Text>
     </EntryView>
   );
@@ -57,7 +58,7 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
             />
             <Btn variant="pill" onPress={() => void s.openFileReview(item()!.symbol.path)} testID="graph-open-file">
               <Icon name="file" size={11} />
-              <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>查看文件</Text>
+              <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>{t("action.viewFile")}</Text>
             </Btn>
           </View>
           <Text class="font-mono text-[11.5px] text-muted-foreground truncate">
@@ -73,7 +74,7 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
               testID="graph-tab-context"
               style={{ height: 28 }}
             >
-              <Text class={tabClass("context")} style={{ fontWeight: 550 }}>符号详情</Text>
+              <Text class={tabClass("context")} style={{ fontWeight: 550 }}>{t("graph.symbolDetails")}</Text>
             </Btn>
             <Btn
               variant={s.graphTab() === "impact" ? "primary" : "pill"}
@@ -81,7 +82,7 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
               testID="graph-tab-impact"
               style={{ height: 28 }}
             >
-              <Text class={tabClass("impact")} style={{ fontWeight: 550 }}>影响范围</Text>
+              <Text class={tabClass("impact")} style={{ fontWeight: 550 }}>{t("graph.impactTab")}</Text>
             </Btn>
             <View style={{ flex: 1 }} />
             <If when={s.graphBusy()}>
@@ -101,7 +102,7 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
 
         <View class="rounded-[10px] border border-border bg-surface-2 px-3 py-2.5">
           <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 17 }}>
-            内置代码图按标识符推断引用。遇到同名定义时，请按文件路径和行号核对调用关系。
+            {t("graph.referenceInferenceNote")}
           </Text>
         </View>
       </If>
@@ -111,15 +112,15 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
           <View class="animate-spin text-accent motion-reduce:animate-none">
             <Icon name="loader-circle" size={13} />
           </View>
-          <Text class="text-[12px] text-muted-foreground">正在查询符号…</Text>
+          <Text class="text-[12px] text-muted-foreground">{t("status.queryingSymbol")}</Text>
         </View>
       </If>
 
       <If when={item() === null && !s.graphBusy() && ctx() !== null}>
         <View class="flex-col gap-1.5 rounded-[10px] border border-warning bg-warning-weak px-3.5 py-3">
-          <Text class="text-[12.5px] text-warning" style={{ fontWeight: 600 }}>未找到符号</Text>
+          <Text class="text-[12.5px] text-warning" style={{ fontWeight: 600 }}>{t("graph.symbolNotFound")}</Text>
           <Text class="text-[12px] text-warning">
-            {(ctx()?.symbols_not_found || []).join(", ") || "请检查拼写，或从左侧列表选择。"}
+            {(ctx()?.symbols_not_found || []).join(", ") || t("common.checkSpellingHint")}
           </Text>
         </View>
       </If>

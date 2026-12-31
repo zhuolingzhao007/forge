@@ -1,5 +1,6 @@
 import type { UiTool } from "../types";
 import { parseDiffLines } from "./diff";
+import { t, msgKey, type MessageKey } from "../i18n";
 
 export type ToolKind = "edit" | "command" | "read" | "search" | "context" | "plan" | "other";
 
@@ -33,44 +34,44 @@ const TOOL_KINDS: Record<string, ToolKind> = {
   get_project_info: "plan",
 };
 
-const KIND_META: Record<ToolKind, { label: string; icon: string }> = {
-  edit: { label: "修改", icon: "square-pen" },
-  command: { label: "运行", icon: "terminal" },
-  read: { label: "读取", icon: "file" },
-  search: { label: "搜索", icon: "search" },
-  context: { label: "索引", icon: "database" },
-  plan: { label: "计划", icon: "list" },
-  other: { label: "其他", icon: "terminal" },
+const KIND_META: Record<ToolKind, { label: MessageKey; icon: string }> = {
+  edit: { label: msgKey("action.editLabel"), icon: "square-pen" },
+  command: { label: msgKey("action.run"), icon: "terminal" },
+  read: { label: msgKey("common.read"), icon: "file" },
+  search: { label: msgKey("action.search"), icon: "search" },
+  context: { label: msgKey("common.index"), icon: "database" },
+  plan: { label: msgKey("common.plan"), icon: "list" },
+  other: { label: msgKey("common.other"), icon: "terminal" },
 };
 
-const TOOL_ACTIONS: Record<string, string> = {
-  read_file: "读取",
-  read_files: "读取",
-  read_ranges: "读取片段",
-  inspect_file: "读取",
-  read_reference: "参考",
-  read_symbols: "读取符号",
-  get_file_outline: "大纲",
-  get_public_api: "公共 API",
-  query_json: "查询",
-  list_files: "浏览",
-  search_code: "搜索",
-  write_file: "写入",
-  edit_file: "编辑",
-  replace_symbol_body: "替换符号",
-  run_command: "运行",
-  ctx_execute: "运行",
-  ctx_batch: "批量运行",
-  ctx_index: "索引",
-  ctx_search: "搜索索引",
-  ctx_stats: "索引统计",
-  ctx_purge: "清理索引",
-  submit_plan: "提交计划",
-  submit_result: "提交结果",
-  get_project_info: "项目信息",
-  codegraph_context: "代码图",
-  codegraph_impact: "影响分析",
-  engineering_context: "工程上下文",
+const TOOL_ACTIONS: Record<string, MessageKey> = {
+  read_file: msgKey("common.read"),
+  read_files: msgKey("common.read"),
+  read_ranges: msgKey("graph.readRanges"),
+  inspect_file: msgKey("common.read"),
+  read_reference: msgKey("common.reference"),
+  read_symbols: msgKey("action.readSymbols"),
+  get_file_outline: msgKey("common.outline"),
+  get_public_api: msgKey("common.publicApi"),
+  query_json: msgKey("action.query"),
+  list_files: msgKey("action.browse"),
+  search_code: msgKey("action.search"),
+  write_file: msgKey("common.write"),
+  edit_file: msgKey("action.editTitle"),
+  replace_symbol_body: msgKey("action.replaceSymbol"),
+  run_command: msgKey("action.run"),
+  ctx_execute: msgKey("action.run"),
+  ctx_batch: msgKey("action.batchRun"),
+  ctx_index: msgKey("common.index"),
+  ctx_search: msgKey("settings.searchIndex"),
+  ctx_stats: msgKey("settings.indexStats"),
+  ctx_purge: msgKey("action.purgeIndex"),
+  submit_plan: msgKey("action.submitPlan"),
+  submit_result: msgKey("action.submitResult"),
+  get_project_info: msgKey("project.infoTitle"),
+  codegraph_context: msgKey("graph.title"),
+  codegraph_impact: msgKey("common.impactAnalysis"),
+  engineering_context: msgKey("mission.engineeringContext"),
 };
 
 const GROUP_ORDER: ToolKind[] = ["edit", "command", "search", "read", "context", "plan", "other"];
@@ -80,11 +81,12 @@ export function toolKind(name: string): ToolKind {
 }
 
 export function kindMeta(kind: ToolKind): { label: string; icon: string } {
-  return KIND_META[kind];
+  const meta = KIND_META[kind];
+  return { ...meta, label: t(meta.label) };
 }
 
 export function toolAction(name: string): string {
-  return TOOL_ACTIONS[name] || name;
+  return TOOL_ACTIONS[name] ? t(TOOL_ACTIONS[name]) : name;
 }
 
 /** Primary subject of a tool call: the arg summary minus the edit-count suffix. */
@@ -113,7 +115,7 @@ export function toolNote(tool: UiTool): string {
   }
   const output = (tool.output || "").trim();
   if (!output) return "";
-  if (toolKind(tool.name) === "read") return `${output.split("\n").length} 行`;
+  if (toolKind(tool.name) === "read") return t("common.linesCount", { n: output.split("\n").length });
   const lines = output.split("\n").filter((line) => line.trim() !== "");
   const last = lines[lines.length - 1] || "";
   return last.length > 72 ? last.slice(0, 71) + "…" : last;
@@ -153,13 +155,13 @@ export function groupSummary(group: ToolGroup): string {
       add += stats.add;
       del += stats.del;
     }
-    const base = group.tools.length + " 个文件";
+    const base = t("common.fileCountFiles", { n: group.tools.length });
     return add + del > 0 ? `${base} · +${add} −${del}` : base;
   }
   if (group.kind === "command") {
-    return group.tools.length + " 条命令" + (failed > 0 ? ` · ${failed} 失败` : "");
+    return t("common.commandsCount", { n: group.tools.length }) + (failed > 0 ? ` · ${t("common.failedCount", { n: failed })}` : "");
   }
-  if (group.kind === "read") return group.tools.length + " 个文件";
-  if (group.kind === "search") return group.tools.length + " 次";
-  return group.tools.length + " 步";
+  if (group.kind === "read") return t("common.fileCountFiles", { n: group.tools.length });
+  if (group.kind === "search") return t("common.timesCount", { n: group.tools.length });
+  return t("mission.stepsCount", { n: group.tools.length });
 }

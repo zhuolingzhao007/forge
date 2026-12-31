@@ -4,6 +4,7 @@ import { Icon } from "ui-native";
 import type { AppState } from "../../store";
 import { Btn } from "../../ui/primitives";
 import { PanelSection, RightPanel } from "./RightPanel";
+import { t } from "../../i18n";
 
 /** Git right panel: staged files summary and the commit composer. */
 export function GitCommitPanel(props: { state: AppState }) {
@@ -13,15 +14,15 @@ export function GitCommitPanel(props: { state: AppState }) {
   return (
     <RightPanel
       testID="right-panel-git"
-      title="提交"
+      title={t("git.commit")}
       subtitle={() => s.gitStatus()?.branch || ""}
       onClose={() => s.toggleRightPanel("git")}
     >
       <View class="flex-col">
-        <PanelSection title="已暂存文件" extra={() => String(staged().length)}>
+        <PanelSection title={t("git.stagedFiles")} extra={() => String(staged().length)}>
           <If when={staged().length === 0}>
             <Text class="text-[11.5px] text-muted-foreground" style={{ lineHeight: 17 }}>
-              还没有暂存的文件。在左侧文件列表点击 + 暂存要提交的改动。
+              {t("git.noStagedFilesHint")}
             </Text>
           </If>
           <Each of={staged()} key={(file) => file.path}>
@@ -37,11 +38,11 @@ export function GitCommitPanel(props: { state: AppState }) {
             )}
           </Each>
           <If when={unstaged().length > 0}>
-            <Text class="text-[11px] text-faint mt-1.5">还有 {unstaged().length} 个未暂存的变更不会进入本次提交。</Text>
+            <Text class="text-[11px] text-faint mt-1.5">{t("git.unstagedExcludedNote", { count: unstaged().length })}</Text>
           </If>
         </PanelSection>
 
-        <PanelSection title="提交信息">
+        <PanelSection title={t("git.commitMessageLabel")}>
           <View class="flex-col gap-2">
             <Btn
               variant="pill"
@@ -51,14 +52,14 @@ export function GitCommitPanel(props: { state: AppState }) {
             >
               <Icon name="sparkles" size={11} />
               <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>
-                {s.gitAiBusy() === "message" ? "生成中…" : "AI 生成提交信息"}
+                {s.gitAiBusy() === "message" ? t("status.generating") : t("git.aiCommitMessage")}
               </Text>
             </Btn>
             <Textarea
               value={s.gitCommitMessage()}
               onChange={(e) => s.gitCommitMessage.set(e.value)}
-              placeholder="提交信息，例如：feat: 更新组件"
-              accessibilityLabel="提交信息"
+              placeholder={t("git.commitMessagePlaceholder")}
+              accessibilityLabel={t("git.commitMessageLabel")}
               testID="git-commit-message"
               style={{ minHeight: 72, maxHeight: 140, paddingVertical: 8 }}
             />
@@ -69,7 +70,7 @@ export function GitCommitPanel(props: { state: AppState }) {
               testID="git-commit"
             >
               <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>
-                {s.gitCommitBusy() ? "提交中…" : `提交已暂存 (${staged().length})`}
+                {s.gitCommitBusy() ? t("status.committing") : t("git.commitStagedCount", { count: staged().length })}
               </Text>
             </Btn>
           </View>

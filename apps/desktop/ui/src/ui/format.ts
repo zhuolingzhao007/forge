@@ -1,26 +1,27 @@
 import { findModel } from "../lib/models";
 import { THINKING_LEVELS } from "../lib/options";
+import { t } from "../i18n";
 import type { MissionAttention, ModelInfo } from "../types";
 
 export function graphFreshnessLabel(freshness?: string): string {
   switch (freshness) {
-    case "current": return "已更新";
-    case "updating": return "更新中";
-    case "partially_stale": return "部分过期";
-    case "stale": return "已过期";
-    default: return "版本待核对";
+    case "current": return t("status.upToDate");
+    case "updating": return t("status.updating");
+    case "partially_stale": return t("status.partiallyStale");
+    case "stale": return t("status.stale");
+    default: return t("verify.revisionUnverified");
   }
 }
 
 export function relativeTime(ts: number): string {
   const diff = Math.max(0, Date.now() - ts);
   const min = Math.floor(diff / 60000);
-  if (min < 1) return "刚刚";
-  if (min < 60) return `${min} 分钟前`;
+  if (min < 1) return t("time.justNow");
+  if (min < 60) return t("time.minutesAgo", { n: min });
   const hours = Math.floor(min / 60);
-  if (hours < 24) return `${hours} 小时前`;
+  if (hours < 24) return t("time.hoursAgo", { n: hours });
   const days = Math.floor(hours / 24);
-  return `${days} 天前`;
+  return t("time.daysAgo", { n: days });
 }
 
 export function formatDuration(ms: number): string {
@@ -56,8 +57,8 @@ type MissionPhase = { status: string; attention?: MissionAttention | null };
 
 /** Mission wording everywhere: what the user has to do wins over "running". */
 export function missionStatusLabel(m: MissionPhase): string {
-  if (m.attention === "failure") return "需要处理";
-  if (m.attention === "approval") return "等你确认";
+  if (m.attention === "failure") return t("status.needsAttention");
+  if (m.attention === "approval") return t("status.awaitingConfirmationApproval");
   return statusLabel(m.status);
 }
 
@@ -69,44 +70,44 @@ export function missionStatusTone(m: MissionPhase): ReturnType<typeof statusTone
 
 export function statusLabel(status: string): string {
   switch (status) {
-    case "completed": return "已完成";
-    case "failed": return "失败";
-    case "cancelled": return "已取消";
+    case "completed": return t("status.completed");
+    case "failed": return t("status.failedTitle");
+    case "cancelled": return t("status.cancelled");
     case "executing":
-    case "running": return "执行中";
-    case "exploring": return "探索中";
-    case "planning": return "规划中";
-    case "verifying": return "验证中";
-    case "integrating": return "集成中";
-    case "reviewing": return "审查中";
-    case "paused": return "已暂停";
-    case "recovering": return "恢复中";
-    case "waiting_approval": return "待审批";
-    case "created": return "等待";
-    case "interrupted": return "已中断";
-    case "draft": return "草稿";
-    case "pending": return "待开始";
-    case "gating": return "门禁检查中";
-    case "passed": return "已通过";
-    case "skipped": return "已跳过";
-    case "ready": return "就绪";
-    case "blocked": return "等待前置";
-    case "merged": return "已合并";
-    case "stale": return "已过期";
-    case "superseded": return "已替代";
-    case "queued": return "排队中";
-    case "submitted": return "已提交";
-    case "accepted": return "已接受";
-    case "rejected": return "已拒绝";
-    case "aborted": return "已中止";
-    case "takeover": return "接管中";
-    case "waiting_human": return "等待确认";
-    case "waiting_review": return "等待评审";
-    case "judged": return "已评判";
-    case "open": return "待处理";
-    case "answered": return "已处理";
-    case "planning": return "规划中";
-    default: return status || "就绪";
+    case "running": return t("status.runningTitle");
+    case "exploring": return t("status.exploring");
+    case "planning": return t("status.planningLabel");
+    case "verifying": return t("status.verifyingLabel");
+    case "integrating": return t("status.integrating");
+    case "reviewing": return t("status.reviewingLabel");
+    case "paused": return t("status.paused");
+    case "recovering": return t("status.recovering");
+    case "waiting_approval": return t("status.awaitingApprovalPending");
+    case "created": return t("status.waiting");
+    case "interrupted": return t("status.interrupted");
+    case "draft": return t("status.draft");
+    case "pending": return t("status.pendingTitle");
+    case "gating": return t("status.gateChecking");
+    case "passed": return t("status.passedTitle");
+    case "skipped": return t("status.skipped");
+    case "ready": return t("status.ready");
+    case "blocked": return t("status.waitingDependenciesLabel");
+    case "merged": return t("status.merged");
+    case "stale": return t("status.stale");
+    case "superseded": return t("status.superseded");
+    case "queued": return t("status.queued");
+    case "submitted": return t("status.committed");
+    case "accepted": return t("status.accepted");
+    case "rejected": return t("status.rejected");
+    case "aborted": return t("status.aborted");
+    case "takeover": return t("status.takingOver");
+    case "waiting_human": return t("status.awaitingConfirmationLabel");
+    case "waiting_review": return t("status.awaitingReview");
+    case "judged": return t("status.judged");
+    case "open": return t("status.pendingLabel");
+    case "answered": return t("status.handled");
+    case "planning": return t("status.planningLabel");
+    default: return status || t("status.ready");
   }
 }
 
@@ -123,12 +124,12 @@ export function statusTone(status: string): "success" | "danger" | "warning" | "
 
 export function outcomeLabel(outcome: string): string {
   switch (outcome) {
-    case "passed": return "通过";
-    case "failed": return "失败";
-    case "inconclusive": return "不确定";
-    case "blocked": return "阻塞";
-    case "cancelled": return "已取消";
-    case "not_run": return "未运行";
+    case "passed": return t("status.passedLabel");
+    case "failed": return t("status.failedTitle");
+    case "inconclusive": return t("status.inconclusiveTitle");
+    case "blocked": return t("status.blockedTitle");
+    case "cancelled": return t("status.cancelled");
+    case "not_run": return t("status.notRunTitle");
     default: return outcome;
   }
 }
@@ -139,48 +140,48 @@ export function toolLabel(name: string): string {
     case "read_files":
     case "read_ranges":
     case "inspect_file":
-      return "读取";
+      return t("common.read");
     case "write_file":
-      return "写入";
+      return t("common.write");
     case "edit_file":
     case "replace_symbol_body":
-      return "编辑";
+      return t("action.editTitle");
     case "search_code":
-      return "搜索";
+      return t("action.search");
     case "list_files":
-      return "列出";
+      return t("common.list");
     case "run_command":
-      return "运行命令";
+      return t("action.runCommand");
     case "query_json":
-      return "查询 JSON";
+      return t("action.queryJson");
     case "get_file_outline":
     case "read_symbols":
     case "get_public_api":
-      return "查看符号";
+      return t("action.viewSymbols");
     case "read_reference":
-      return "读取参考";
+      return t("action.readReference");
     case "codegraph_context":
     case "codegraph_impact":
     case "engineering_context":
-      return "代码图";
+      return t("graph.title");
     case "submit_plan":
-      return "提交计划";
+      return t("action.submitPlan");
     case "submit_result":
-      return "提交结果";
+      return t("action.submitResult");
     case "get_project_info":
-      return "项目信息";
+      return t("project.infoTitle");
     case "ctx_execute":
-      return "运行脚本";
+      return t("action.runScript");
     case "ctx_batch":
-      return "批量命令";
+      return t("common.batchCommands");
     case "ctx_index":
-      return "建立索引";
+      return t("action.buildIndex");
     case "ctx_search":
-      return "搜索索引";
+      return t("settings.searchIndex");
     case "ctx_stats":
-      return "索引统计";
+      return t("settings.indexStats");
     case "ctx_purge":
-      return "清理索引";
+      return t("action.purgeIndex");
     default:
       return "";
   }
@@ -209,16 +210,16 @@ export function toolIcon(name: string): string {
 
 export function kindLabel(kind: string): string {
   switch (kind) {
-    case "fact": return "事实";
-    case "convention": return "约定";
-    case "pitfall": return "坑";
-    case "note": return "笔记";
+    case "fact": return t("knowledge.factLabel");
+    case "convention": return t("knowledge.conventionLabel");
+    case "pitfall": return t("knowledge.pitfallLabel");
+    case "note": return t("common.note");
     default: return kind;
   }
 }
 
 export function projectPathLabel(root: string): string {
-  return root.startsWith("forge:detached:") ? "原目录已解绑" : root;
+  return root.startsWith("forge:detached:") ? t("project.folderUnlinked") : root;
 }
 
 export function shortPath(root: string): string {
@@ -237,20 +238,20 @@ export function strategyLabel(strategy: string): string {
 }
 
 export function modelLabel(value: string, models: ModelInfo[]): string {
-  if (!value || value === "auto") return "Auto · 首个可用";
+  if (!value || value === "auto") return t("settings.models.autoFirstAvailable");
   const found = findModel(models, value);
   return found ? `${found.provider} / ${found.id}` : value.replace("::", " / ");
 }
 
 export function approvalPolicyLabel(policy: string | undefined): string {
-  if (policy === "ask") return "每次写入前询问";
-  if (policy === "readonly") return "只读模式";
-  return "项目内自动允许写入";
+  if (policy === "ask") return t("settings.askEachWrite");
+  if (policy === "readonly") return t("common.readOnlyText");
+  return t("settings.autoAllowProjectWrites");
 }
 
 export function thinkingLevelLabel(level: string | undefined): string {
   const found = THINKING_LEVELS.find((item) => item.value === level);
-  return found ? found.short : "中";
+  return found ? t(found.short) : t("common.medium");
 }
 
 export function isActiveStatus(status: string): boolean {
@@ -270,41 +271,41 @@ export function depTone(status: string | undefined): "success" | "danger" | "war
 
 export function stageKindLabel(kind: string): string {
   switch (kind) {
-    case "spec": return "需求";
-    case "plan": return "计划";
-    case "implement": return "执行";
-    case "verify": return "验证";
-    case "deliver": return "交付";
-    case "retro": return "复盘";
-    case "repro": return "复现";
-    case "baseline": return "基线";
+    case "spec": return t("mission.requirementsLabel");
+    case "plan": return t("common.plan");
+    case "implement": return t("action.execute");
+    case "verify": return t("verify.title");
+    case "deliver": return t("mission.delivery");
+    case "retro": return t("common.retrospective");
+    case "repro": return t("common.repro");
+    case "baseline": return t("common.baseline");
     default: return kind;
   }
 }
 
 export function gateNameLabel(name: string): string {
   switch (name) {
-    case "plan_lint": return "计划检查";
-    case "architect_review": return "架构评审";
-    case "plan_approval": return "计划审批";
-    case "spec_approval": return "需求确认";
-    case "tasks_merged": return "任务完成校验";
-    case "redteam": return "红队评审";
-    case "acceptance": return "验收确认";
+    case "plan_lint": return t("mission.planLint");
+    case "architect_review": return t("mission.architectureReview");
+    case "plan_approval": return t("mission.planApproval");
+    case "spec_approval": return t("mission.specConfirmation");
+    case "tasks_merged": return t("verify.taskCompletionCheck");
+    case "redteam": return t("evolution.redTeamReview");
+    case "acceptance": return t("mission.acceptanceConfirmation");
     default: return name;
   }
 }
 
 export function inboxKindLabel(kind: string): string {
   switch (kind) {
-    case "approval": return "等待审批";
-    case "tool_approval": return "工具操作审批";
-    case "plan_change": return "计划变更审批";
-    case "triage": return "失败需要人工处理";
-    case "env": return "环境问题需要人工处理";
-    case "replan": return "重复失败，需要重新规划";
-    case "redteam": return "红队结果需要确认";
-    case "planner_error": return "规划失败";
+    case "approval": return t("status.awaitingApprovalLabel");
+    case "tool_approval": return t("settings.toolApprovalLabel");
+    case "plan_change": return t("mission.planChangeApproval");
+    case "triage": return t("mission.failureNeedsAttention");
+    case "env": return t("error.envIssueNeedsHuman");
+    case "replan": return t("status.replanningNeeded");
+    case "redteam": return t("status.redTeamNeedsConfirm");
+    case "planner_error": return t("status.planningFailed");
     default: return kind;
   }
 }
@@ -318,11 +319,11 @@ export function timeHM(ts: number): string {
 
 export function pipelineLabel(pipeline: string): string {
   switch (pipeline) {
-    case "quick": return "快速";
-    case "standard": return "标准";
-    case "full": return "完整";
-    case "bugfix": return "修复";
-    case "refactor": return "重构";
+    case "quick": return t("common.quick");
+    case "standard": return t("common.standard");
+    case "full": return t("common.full");
+    case "bugfix": return t("common.bugfix");
+    case "refactor": return t("common.refactor");
     default: return pipeline;
   }
 }
