@@ -61,6 +61,8 @@ CI 失败时，先查看失败日志，在当前分支修复并推送，由新�
 
 [PR CI](.github/workflows/ci.yml) 自动验证功能分支与 `master` 合并后的代码。只有最新提交的 `CI gate` 通过，且其依赖的 Rust、Pi runtime、Desktop UI 检查全部为 `success`，才可合并；失败、取消或跳过均不算通过。
 
+**纯文档改动例外**：当 PR 相对 `master` 的全部变更文件仅为非 `.github/` 目录下的 Markdown（`.md` / `.markdown`）文件时，CI 的 `Classify changes` 判定为纯文档改动，跳过 Rust、Pi runtime 与 Desktop UI 测试任务，`CI gate` 汇总后直接通过。这类 PR 走人工审阅文档差异后合并即可，不要求测试任务绿灯，也不因此放宽代码门禁。混合改动（文档 + 任意代码、工作流或脚本文件）、标签推送、merge queue 与手动触发一律仍要求全部测试通过。
+
 新增提交后重新等待检查。分支落后于 `master` 时，先同步最新 `origin/master`、处理冲突，再等待新的 CI 结果，不能使用旧提交的绿灯。
 
 用户要求合并时，沿 PR 完成上述检查后再合并。遇到失败应修复后重验，不得用 `--admin` 或临时放宽保护绕过门禁。此流程不额外要求审批人数，也不默认开启自动合并。
