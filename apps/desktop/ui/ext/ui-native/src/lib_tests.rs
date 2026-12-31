@@ -752,3 +752,19 @@
         assert!(crate::instructions::workspace_instructions(&dir)[0].1.contains("OLD-FULL-BODY-49"));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn packaged_resources_lookup_finds_contents_resources_layout() {
+        let base = std::env::temp_dir().join(format!("forge-bundle-lookup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let macos_dir = base.join("Forge.app/Contents/MacOS");
+        std::fs::create_dir_all(&macos_dir).unwrap();
+        let pi_dir = base.join("Forge.app/Contents/Resources/runtime/pi");
+        std::fs::create_dir_all(&pi_dir).unwrap();
+        assert_eq!(
+            find_ancestor_dir(&macos_dir, "Resources/runtime/pi", 5).as_deref(),
+            Some(pi_dir.as_path())
+        );
+        assert_eq!(find_ancestor_dir(&macos_dir, "runtime/pi", 5), None);
+        let _ = std::fs::remove_dir_all(&base);
+    }

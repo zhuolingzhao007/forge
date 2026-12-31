@@ -116,7 +116,23 @@ nsh test
 
 ### 运行打包版本
 
-解压桌面 ZIP 时，将 `Forge.app`、`runtime/pi` 和 `resources` 放在同一目录下，并确保 `PATH` 中可以找到 Node.js。需要移动运行时或资源目录时，分别设置 `FORGE_RUNTIME_DIR` 和 `FORGE_RESOURCES_DIR`。[打包工作流](.github/workflows/package.yml)支持手动构建 ZIP，推送 `v*` 标签时会将产物发布到 GitHub Releases。
+从 [GitHub Releases](https://github.com/zhuolingzhao007/forge/releases) 下载 `forge-desktop-<version>-macos-arm64.zip`。压缩包内是一个自包含的 `Forge.app`（生产 Pi 运行时和 `resources/` 已放进 `Contents/Resources/`），解压后单独移动到「应用程序」即可使用，不需要把多个目录放在一起。
+
+运行要求与首次打开：
+
+- 需要 Apple Silicon（arm64）Mac、macOS 14+，以及标准位置安装的 Node.js（`/opt/homebrew/bin/node`、`/usr/local/bin/node`、mise/volta/asdf 或 `PATH` 中，推荐 24）。
+- CI 包没有使用苹果证书，采用 ad-hoc 自签名（未公证）。首次打开请右键 `Forge.app` →「打开」，或执行 `xattr -dr com.apple.quarantine Forge.app`。
+- 可在下载目录执行 `shasum -a 256 -c forge-desktop-<version>-macos-arm64.zip.sha256` 校验完整性。
+- LayerFS 为可选项：机器上未安装 `layerfs` 时，写任务直接在项目目录执行，不做槽位隔离。
+
+通过 GitHub Actions 发版（`.github/workflows/ci.yml`）：先在 `Cargo.toml` 中修改 `[workspace.package] version`，合并到 `master` 后推送一致版本的 Tag：
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+推送 `v*` 标签会自动运行全量测试（`CI gate`），同时并行执行 macOS 打包（ad-hoc 签名、严格签名校验、启动并拉起内置 Pi 运行时的冒烟测试）。只有测试门禁和打包冒烟都通过后才会创建 GitHub Release；Tag 名与 `Cargo.toml` 版本不一致会立即失败。想不发版只测试打包，可在 GitHub 网页 **Actions → CI → Run workflow** 中勾选 **package_macos** 手动运行，完成后下载 `forge-desktop-macos` 构建产物。
 
 ## 架构
 
