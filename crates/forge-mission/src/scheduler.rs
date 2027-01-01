@@ -335,6 +335,8 @@ mod tests {
             risk: "low".into(),
             verify_level: 2,
             profile: "worker".into(),
+            agent_id: None,
+            output_kind: None,
             est: serde_json::json!({}),
         }
     }

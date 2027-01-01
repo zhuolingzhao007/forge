@@ -13,6 +13,7 @@
             updated_at: now,
         };
         let revision = AgentRevision {
+            role_write: None, output_kind: None, thinking_level: None,
             agent_id,
             revision: 1,
             identity: AgentIdentity { name: format!("Agent {id}"), ..Default::default() },

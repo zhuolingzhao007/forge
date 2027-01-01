@@ -238,6 +238,7 @@ mod tests {
             updated_at: now,
         };
         let rev = AgentRevision {
+            role_write: None, output_kind: None, thinking_level: None,
             agent_id,
             revision: 1,
             identity: AgentIdentity {

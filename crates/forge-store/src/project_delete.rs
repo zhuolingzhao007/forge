@@ -12,6 +12,7 @@ use rusqlite::Transaction;
 /// Every non-`projects` table carrying `project_id`. Verified by a unit test against
 /// `PRAGMA table_info` of all migrated tables so new project-scoped tables must register here.
 pub(super) const DIRECT_PROJECT_TABLES: &[&str] = &[
+    "agent_chat_lanes",
     "agent_sessions",
     "conversations",
     "events",

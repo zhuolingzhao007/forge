@@ -1,4 +1,5 @@
 import { actionEn } from "./en/action";
+import { agentLanesEn } from "./en/agentLanes";
 import { chatEn } from "./en/chat";
 import { commonEn } from "./en/common";
 import { composerEn } from "./en/composer";
@@ -23,6 +24,7 @@ import type { zh } from "./zh";
 
 export const en: Record<keyof typeof zh, string> = {
   ...actionEn,
+  ...agentLanesEn,
   ...chatEn,
   ...commonEn,
   ...composerEn,

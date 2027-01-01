@@ -276,6 +276,31 @@ impl Default for EvolutionPolicy {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoleWriteMode {
+    ReadOnly,
+    TaskScope,
+    Workspace,
+    Land,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RoleOutputKind {
+    Patch,
+    Report,
+    Spec,
+    Triage,
+    Review,
+}
+
+impl RoleOutputKind {
+    pub fn is_report(self) -> bool {
+        !matches!(self, Self::Patch)
+    }
+}
+
 /// A frozen, immutable snapshot of an Agent at a revision. `instructions`
 /// holds the resolved instruction text; revisions are never mutated in place.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -305,7 +330,12 @@ pub struct AgentRevision {
     pub context_policy: ContextPolicy,
     #[serde(default)]
     pub evolution: EvolutionPolicy,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_write: Option<RoleWriteMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_kind: Option<RoleOutputKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_level: Option<String>,
     pub content_hash: String,
     #[serde(default)]
     pub created_at: i64,

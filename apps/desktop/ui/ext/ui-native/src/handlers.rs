@@ -35,8 +35,9 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
         }
     }
     let mut model = request.model.map(|m| (m.provider, m.id));
-    let requested_agent = request.agent.as_deref().map(str::trim)
-        .filter(|s| !s.is_empty() && !matches!(*s, "auto" | "default"));
+    let mut requested_agent: Option<String> = request.agent.as_deref().map(str::trim)
+        .filter(|s| !s.is_empty() && !matches!(*s, "auto" | "default"))
+        .map(str::to_string);
     let settings = load_ui_settings(data_dir);
     let context_mode = settings.context_mode.unwrap_or(false);
     if let Some(raw) = request.thinking_level.as_deref() {
@@ -44,9 +45,6 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
             return Err(format!("无效的思考程度: {raw}"));
         }
     }
-    let thinking_level = crate::services::profile::resolve_thinking_with(
-        &settings, None, request.thinking_level.as_deref(),
-    );
     let requested_policy = request.approval_policy;
     if let Some(policy) = &requested_policy {
         if !valid_approval_policy(policy) {
@@ -55,6 +53,19 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
     }
     let forge = forge_for(data_dir)?;
     let project = project::resolve(&forge, request.project_id.as_deref(), Some(&workspace))?;
+    let lane = match &requested_thread {
+        Some(t) => forge
+            .storage
+            .agent_chat_lane_for_thread(t)
+            .map_err(|e| e.to_string())?,
+        None => None,
+    };
+    if let Some(lane) = &lane {
+        if lane.project_id != project.id.to_string() {
+            return Err("该对话角色车道属于另一个项目".into());
+        }
+        requested_agent = Some(lane.agent_id.clone());
+    }
     if !selected_skills.is_empty() {
         let registry =
             skills::load_registry_for_project(data_dir, Some(project.id.as_str())).unwrap_or_default();
@@ -64,7 +75,7 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
             }
         }
     }
-    let agent = match requested_agent {
+    let agent = match requested_agent.as_deref() {
         Some(id) => {
             let registry = forge.agents();
             let def = registry.get(id).map_err(|e| e.to_string())?;
@@ -80,6 +91,13 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
         }
         None => None,
     };
+    let role_thinking_policy = agent
+        .as_ref()
+        .and_then(|rev| rev.thinking_level.as_deref())
+        .map(|lvl| json!({"thinkingLevel": lvl}));
+    let thinking_level = crate::services::profile::resolve_thinking_with(
+        &settings, role_thinking_policy.as_ref(), request.thinking_level.as_deref(),
+    );
     let agent_id_value = agent.as_ref().map(|r| r.agent_id.to_string());
     if model.is_none() {
         if let Some(rev) = &agent {
@@ -110,9 +128,17 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
         .iter().any(|(run, _)| run.project_id != project.id) {
         return Err("该对话属于另一个项目".into());
     }
+    let requested_mode = if lane.is_some() {
+        match request.execution_mode {
+            None | Some(ExecutionMode::Auto) => ExecutionMode::Single,
+            Some(m) => m,
+        }
+    } else {
+        request.execution_mode.unwrap_or(ExecutionMode::Auto)
+    };
     let mode = delegation::validate(
         &forge,
-        request.execution_mode.unwrap_or(ExecutionMode::Auto),
+        requested_mode,
         project.id.as_str(),
         &thread_id,
         request.plan_source.as_ref(),
@@ -126,11 +152,18 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
     if mode != ExecutionMode::Single {
         delegation::configure(&forge, &settings, &mut options)?;
     }
-    let approval_policy = if let Some(policy) = requested_policy {
-        save_thread_policy(data_dir, &thread_id, &policy)?;
-        policy
+    let role_readonly = agent
+        .as_ref()
+        .is_some_and(|rev| rev.role_write == Some(forge_domain::RoleWriteMode::ReadOnly));
+    let approval_policy = if role_readonly {
+        "readonly".to_string()
     } else {
-        default_or_thread_policy(data_dir, &thread_id)
+        if let Some(policy) = &requested_policy {
+            save_thread_policy(data_dir, &thread_id, policy)?;
+            policy.clone()
+        } else {
+            default_or_thread_policy(data_dir, &thread_id)
+        }
     };
     let staged = attachments::stage_attachments(data_dir, &run_id, &incoming).inspect_err(|_| {
         crate::tasks::remove_data_entry(&data_dir.join("attachments"), &run_id);

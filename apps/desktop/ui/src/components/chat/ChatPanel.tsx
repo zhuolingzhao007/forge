@@ -10,6 +10,7 @@ import { MissionApprovalDock, MissionDiagnostics } from "../mission/MissionDetai
 import { MissionControls } from "../mission/MissionView";
 import { ExecutionChoice } from "./ExecutionChoice";
 import { NewTaskWelcome } from "./NewTaskWelcome";
+import { AgentLaneChatHeader, AgentLaneWelcome } from "../role/AgentLaneChatHeader";
 import { ChatTurn } from "./ChatTurn";
 import { CONVERSATION_COLUMN_OUTER_WIDTH } from "../../lib/conversationLayout";
 import { PendingInteractionDock } from "./PendingInteractionDock";
@@ -20,6 +21,12 @@ import { t } from "../../i18n";
 
 export function ChatPanel(props: { state: AppState }) {
   const s = props.state;
+  const lane = () => s.activeLane();
+  const laneRoleName = () => {
+    const current = lane();
+    if (!current) return null;
+    return s.agents().find((a) => a.id === current.agentId)?.name || current.title;
+  };
   const inputRef = signal<InputRef>();
   const diagnostics = signal<string | null>(null);
   const working = () => s.busy() || !!s.activeDelegation();
@@ -271,12 +278,19 @@ export function ChatPanel(props: { state: AppState }) {
         onScrollDragStart={() => autoScroll.set(false)}
       >
         <PageContent maxWidth={CONVERSATION_COLUMN_OUTER_WIDTH} selectable={true}>
-          <If when={s.turns().length === 0 && !s.busy()}>
+          <If when={lane() !== null}>
+            <AgentLaneChatHeader s={s} lane={() => lane()!} />
+          </If>
+
+          <If when={s.turns().length === 0 && !s.busy() && lane() === null}>
             <NewTaskWelcome
               s={s}
               onSuggest={suggest}
               onDescribe={() => suggest(s.draft() || t("project.createPrompt"))}
             />
+          </If>
+          <If when={s.turns().length === 0 && !s.busy() && lane() !== null}>
+            <AgentLaneWelcome s={s} lane={() => lane()!} />
           </If>
 
           <Each of={entries().turns} key={(t) => t.id}>
@@ -294,15 +308,17 @@ export function ChatPanel(props: { state: AppState }) {
       </Scroll>
 
       <View class="relative" style={{ flexShrink: 0, overflow: "visible", zIndex: 15 }}>
-        <If when={!working()}>
+        <If when={!working() && lane() === null}>
           <ExecutionChoice s={s} />
         </If>
         <Composer
           s={s}
           draft={s.draft}
           inputRef={inputRef}
-          placeholder={working() ? t("chat.followUpPlaceholder") : s.executionMode() === "team"
-            ? t("composer.teamGoalPlaceholder") : t("composer.taskPlaceholder")}
+          placeholder={lane() !== null
+            ? t("agentLanes.lanePlaceholder")
+            : working() ? t("chat.followUpPlaceholder") : s.executionMode() === "team"
+              ? t("composer.teamGoalPlaceholder") : t("composer.taskPlaceholder")}
           busy={working}
           canStop={true}
           onSend={() => doSend()}
@@ -319,6 +335,7 @@ export function ChatPanel(props: { state: AppState }) {
           onModelChange={s.setModel}
           agent={s.agent}
           onAgentChange={s.setAgent}
+          fixedAgentLabel={() => laneRoleName()}
           thinking={s.thinkingLevel}
           onThinkingChange={s.setThinkingLevel}
           policy={s.approvalPolicy}

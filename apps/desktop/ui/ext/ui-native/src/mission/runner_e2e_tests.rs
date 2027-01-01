@@ -114,10 +114,10 @@ rl.on('line', (line) => {
 });
 "#;
 
-static E2E_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+pub(crate) static E2E_LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 static UNIQUE: AtomicU64 = AtomicU64::new(1);
 
-fn write_cargo_project(dir: &Path, pkg: &str) {
+pub(crate) fn write_cargo_project(dir: &Path, pkg: &str) {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("Cargo.toml"),

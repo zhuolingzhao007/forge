@@ -132,6 +132,7 @@ impl Forge {
         let dir = data_dir.as_ref();
         let storage = Arc::new(Storage::open(dir.join("forge.db"))?);
         AgentRegistry::new(storage.clone()).ensure_builtins()?;
+        AgentRegistry::new(storage.clone()).ensure_org_builtin_roles()?;
         // Auto-expire transient Context Mode outputs older than 24h on open.
         let cutoff = forge_domain::now_millis().saturating_sub(24 * 60 * 60 * 1000);
         let _ = storage.purge_expired_context_sources(cutoff);

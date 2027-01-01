@@ -22,6 +22,7 @@ import { missionStatusLabel, pipelineLabel, relativeTime, statusLabel } from "..
 import { COLOR_MOTION_CLASS, GLYPH_IN } from "../ui/motion";
 import { SwitchView } from "../ui/MotionView";
 import { Disclosure } from "../ui/Disclosure";
+import { AgentLanesSection } from "./sidebar/AgentLanesSection";
 import { t } from "../i18n";
 
 export function Sidebar(props: { state: AppState }) {
@@ -104,6 +105,8 @@ export function Sidebar(props: { state: AppState }) {
 
         <SidebarSeparator class="mx-3 my-2" />
         </View>
+
+        <AgentLanesSection state={s} />
 
         <View class="flex-1 flex-col px-2 min-h-0">
           <View class="flex-row items-center justify-between px-2 pb-1.5">

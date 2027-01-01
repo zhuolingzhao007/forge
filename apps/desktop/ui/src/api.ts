@@ -9,6 +9,7 @@ import type {
   SyncWaitRequest, SyncWaitResponse,
 } from "./api/generated";
 import type { MissionRoutes } from "./api/mission";
+import type { AgentTeamRoutes } from "./api/agentTeam";
 import type { Query, Route, Success } from "./api/routes";
 import type { Catalog, SettingsRoutes } from "./api/settings";
 import type { FileIconPack } from "./lib/fileIcons";
@@ -112,7 +113,7 @@ type DesktopRoutes = {
   >;
 };
 
-export type Routes = DesktopRoutes & MissionRoutes & EngineeringRoutes & SettingsRoutes & EvolutionRoutes;
+export type Routes = DesktopRoutes & MissionRoutes & EngineeringRoutes & SettingsRoutes & EvolutionRoutes & AgentTeamRoutes;
 export type Path = keyof Routes;
 export type RequestBody<P extends Path> = Routes[P]["args"] extends []
   ? Record<string, never>

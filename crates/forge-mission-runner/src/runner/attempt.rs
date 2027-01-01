@@ -157,12 +157,13 @@ impl Execution {
 
         let profile = self.hooks.resolve_execution(&forge, &state, Some(&task));
         let verification_only = forge_mission::guard::is_verification_only(&task.card);
+        let report_only = profile.report_only || task.card.output_kind.map(|k| k.is_report()).unwrap_or(false);
         // With LayerFS every write is isolated: chat, other missions and later tasks share the tree.
         let acquire = TaskWorkspace::acquire_async(
             profile.isolation,
             &forge.data_dir,
             &project_root,
-            !verification_only,
+            !verification_only && !report_only,
         );
         tokio::pin!(acquire);
         let task_ws = loop {
@@ -199,7 +200,7 @@ impl Execution {
             None,
             &format!("开始执行任务：{}", task.card.objective),
         );
-        if !verification_only && !task_ws.is_isolated() {
+        if !verification_only && !report_only && !task_ws.is_isolated() {
             self.hooks.on_trace(
                 &forge,
                 &mission_id,
@@ -272,13 +273,9 @@ impl Execution {
             } else {
                 format!("\n\n[User conversation / follow-up instructions]\n{convo}")
             };
-            let upstream = upstream_handoffs(&state, &task.card.depends_on);
-            let extra_instr = profile
-                .extra_instructions
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| format!("\n\n[Role instructions]\n{s}"))
-                .unwrap_or_default();
+            let upstream = format!("{}{}", upstream_handoffs(&state, &task.card.depends_on), super::role_report::reports_block(&state));
+            let role_instr = profile.extra_instructions.as_deref().filter(|s| !s.trim().is_empty()).map(|s| format!("\n\n[Role instructions]\n{s}")).unwrap_or_default();
+            let extra_instr = format!("{role_instr}{}", super::role_report::prompt_instruction(report_only));
 
             let (create_spec, user_prompt) = if reusing_warm {
                 let retry_prompt = format!(
@@ -543,7 +540,7 @@ impl Execution {
                 }
                 other => other,
             };
-            if changed.is_empty() && !verification_only {
+            if changed.is_empty() && !verification_only && !report_only {
                 return Err("worker produced no file changes".into());
             }
 
@@ -720,6 +717,9 @@ impl Execution {
             } else {
                 final_turn_text.trim()
             };
+            if report_only {
+                super::role_report::publish(svc, &mission_id, &task, &attempt_id, summary_src)?;
+            }
             let summary: String = summary_src.chars().take(400).collect();
             let submit = Command::SubmitAttempt {
                 attempt_id: attempt_id.clone(),

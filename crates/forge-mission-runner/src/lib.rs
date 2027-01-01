@@ -45,6 +45,7 @@ pub struct ExecutionProfile {
     pub skills: Vec<String>,
     /// Enables Context Mode for this worker (ctx_* tools, large-read rejection, large-output indexing).
     pub context_mode: bool,
+    pub report_only: bool,
 }
 
 impl Default for ExecutionProfile {
@@ -60,6 +61,7 @@ impl Default for ExecutionProfile {
             tools_override: None,
             skills: Vec::new(),
             context_mode: false,
+            report_only: false,
         }
     }
 }

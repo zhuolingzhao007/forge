@@ -5,6 +5,8 @@ use std::sync::Mutex;
 use thiserror::Error;
 
 mod agents;
+mod agent_lanes;
+pub use agent_lanes::AgentChatLane;
 mod artifacts;
 mod collaboration;
 mod context_mode;
@@ -198,6 +200,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0039_context_fts",
         include_str!("../../../migrations/0039_context_fts.sql"),
+    ),
+    (
+        "0040_agent_chat_lanes",
+        include_str!("../../../migrations/0040_agent_chat_lanes.sql"),
     ),
 ];
 
