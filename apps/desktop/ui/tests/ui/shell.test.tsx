@@ -145,7 +145,6 @@ describe("App shell and navigation", () => {
   test("every remaining workbench page and migrated Settings section renders its empty state", async () => {
     const { app } = await openShell();
     const steps: [string, string][] = [
-      ["verify", "在顶部选择项目后即可运行验证"],
       ["git", "先在对话页选择项目，再查看该项目的 Git 状态"],
       ["graph", "代码地图"],
       ["chat", "今天想让 Forge 做什么？"],
@@ -154,6 +153,7 @@ describe("App shell and navigation", () => {
       await app.press("id:nav-" + nav);
       await waitText(app, marker);
     }
+    expect(app.shows("id:nav-verify")).toBe(false);
     // Task history stays reachable from "最近任务 → 全部" without a top-level tab.
     await app.press("id:runs-open-all");
     await waitText(app, "还没有任务记录");

@@ -1,4 +1,5 @@
 import { signal, Text, View } from "nsh";
+import type { JSX } from "nsh";
 import { Icon } from "ui-native";
 import { diffLineClass, parseDiffLines } from "../lib/diff";
 import { diffStats } from "../lib/tools";
@@ -306,7 +307,7 @@ export function DiffCard(props: {
   );
 }
 
-export function VerificationCard(props: { item: () => VerificationItem }) {
+export function VerificationCard(props: { item: () => VerificationItem; actions?: JSX.Element }) {
   const checks = () => props.item().result?.checks ?? [];
   const missing = () => props.item().result?.missing_checks ?? [];
   const tone = () => {
@@ -335,6 +336,7 @@ export function VerificationCard(props: { item: () => VerificationItem }) {
         <Text class="text-[11px] text-muted-foreground">
           {props.item().result ? formatDuration(props.item().result?.duration_ms || 0) : ""}
         </Text>
+        {props.actions}
       </View>
       <View class="flex-col gap-[2px] px-3 py-2.5">
         <Each of={checks()} key={(c) => c.check_id}>
@@ -364,6 +366,9 @@ export function VerificationCard(props: { item: () => VerificationItem }) {
               {missing().join(", ")}
             </Text>
           </View>
+        </If>
+        <If when={!!props.actions}>
+          <Text class="text-[11px] text-muted-foreground pt-1">{t("verify.workspaceScopeNote")}</Text>
         </If>
       </View>
     </View>

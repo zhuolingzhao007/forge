@@ -58,27 +58,9 @@ describe("Team concept descriptions and glossary", () => {
     await app.press("id:pipeline-option-bugfix");
     await app.waitUntil(() => textIncludes(app, "模式：修复"));
 
-    await app.press("id:nav-verify");
-    await app.waitFor("id:verify-level-guide-list");
-    expect(textIncludes(app, "集成 / 形式化验证")).toBe(true);
-  });
-
-  test("Verify page level rows switch level and its 图例 opens directly on verify tab", async () => {
-    const mock = createForgeMock({ bootstrap: { projects: [PROJECT] } });
-    const app = await openForge(mock);
-    await waitText(app, "今天想让 Forge 做什么？");
-    await app.press("id:nav-verify");
-    await app.waitFor("id:verify-level-guide-list");
-
-    expect(textIncludes(app, "L2 · 类型/lint + 测试 · 优先使用")).toBe(true);
-    await app.press("id:verify-level-row-L4");
-    await app.waitUntil(() => textIncludes(app, "L4 · 集成 / 形式化验证 · 优先使用"));
-
-    await app.press("id:verify-guide-trigger");
-    await app.waitFor("id:team-concepts-panel");
-    await waitText(app, "关于任务卡上的「验证要求 L1–L5」：");
-    await app.press("id:team-concepts-close");
-    await app.waitUntil(() => !app.shows("id:team-concepts-panel"));
+    expect(app.shows("id:nav-verify")).toBe(false);
+    await app.press("id:nav-graph");
+    await app.waitFor("id:code-map-refresh", { timeout: 2000 });
   });
 
   test("Settings Team concept popover opens above settings dialog", async () => {
@@ -91,6 +73,8 @@ describe("Team concept descriptions and glossary", () => {
     await app.press("id:settings-team-concepts-trigger");
     await app.waitFor("id:team-concepts-panel");
     expect(app.shows("id:settings-close")).toBe(true);
+    await app.press("id:concepts-tab-verify");
+    await waitText(app, "关于任务卡上的「验证要求 L1–L5」：");
     await app.press("id:team-concepts-close");
     await app.waitUntil(() => !app.shows("id:team-concepts-panel"));
   });

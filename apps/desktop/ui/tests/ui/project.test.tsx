@@ -3,7 +3,7 @@ import type { ProjectOverview, QueryMetadata } from "../../src/api/generated";
 import { createCore } from "../../src/state/core";
 import { symbolMention } from "../../src/state/mentions";
 import { createProjectSetup } from "../../src/state/project";
-import { createForgeMock, openForge, projectOverview, waitText } from "../support/forgeMock";
+import { createForgeMock, openForge, projectOverview, textIncludes, waitText } from "../support/forgeMock";
 
 const first = { id: "one", name: "One", root: "/tmp/one" };
 const second = { id: "two", name: "Two", root: "/tmp/two" };
@@ -272,7 +272,7 @@ describe("Project initialization", () => {
     await app.press("id:nav-graph");
     await app.waitFor("id:code-map-node-map-builtin-4");
     await app.press("id:code-map-node-map-builtin-4");
-    await app.waitFor("id:code-map-go-verify");
+    await app.waitFor("id:code-map-discuss");
     const statusReads = mock.count("/project/status");
     await app.waitUntil(() => mock.count("/project/status") >= statusReads + 2);
     expect(mock.count("/graph/map")).toBe(1);
@@ -322,5 +322,78 @@ describe("Project initialization", () => {
     expect(mock.last("/graph/impact")?.body.selection).toEqual(symbol);
     expect(mock.last("/graph/impact")?.body.revision).toBe(5);
     expect(symbolMention({ ...symbol, path: "src one/two.rs" })).toBe("src%20one/two.rs:2#new");
+  });
+});
+
+describe("Project environment inline verification", () => {
+  const readyData = () =>
+    projectOverview(second, {
+      phase: "ready",
+      commands: [{ program: "cargo", args: ["test"], cwd: ".", source: "Cargo.toml", available: true }],
+    });
+
+  test("EV-1 runs L2 in place inside the dev environment panel and renders the result card inline", async () => {
+    const data = readyData();
+    const mock = createForgeMock({
+      bootstrap,
+      routes: {
+        "/project/prepare": () => data,
+        "/project/status": () => data,
+        "/verify": () => ({
+          ok: true,
+          level: "L2",
+          result: {
+            outcome: "passed",
+            duration_ms: 120,
+            checks: [{ check_id: "cargo test", kind: "test", outcome: "passed", duration_ms: 120 }],
+            missing_checks: [],
+          },
+        }),
+      },
+    });
+    const app = await openForge(mock);
+    await app.waitFor("id:project-commands", { timeout: 3000 });
+    await app.press("id:project-commands");
+    await app.waitFor("id:project-verify", { timeout: 2000 });
+    expect(mock.count("/verify")).toBe(0);
+
+    await app.press("id:project-verify");
+    await app.waitFor("id:project-verify", { timeout: 1500 });
+    await app.waitUntil(() => textIncludes(app, "cargo test") && textIncludes(app, "L2 验证通过"), { timeout: 2500 });
+    expect(mock.count("/verify")).toBe(1);
+    expect(mock.last("/verify")?.body.level).toBe("L2");
+    expect(mock.last("/verify")?.body.run_id).toBe("");
+    expect(mock.last("/verify")?.body.projectId).toBe(second.id);
+    expect(app.shows("id:project-verify")).toBe(true);
+  });
+
+  test("EV-2 keeps verification errors inline and retryable without touching project init recovery state", async () => {
+    const data = readyData();
+    let calls = 0;
+    const mock = createForgeMock({
+      bootstrap,
+      routes: {
+        "/project/prepare": () => data,
+        "/project/status": () => data,
+        "/verify": () => {
+          calls += 1;
+          throw new Error("mock verify boom");
+        },
+      },
+    });
+    const app = await openForge(mock);
+    await app.waitFor("id:project-commands", { timeout: 3000 });
+    await app.press("id:project-commands");
+    await app.waitFor("id:project-verify", { timeout: 2000 });
+
+    await app.press("id:project-verify");
+    await waitText(app, "mock verify boom");
+    await app.wait(200);
+    expect(textIncludes(app, "mock verify boom")).toBe(true);
+
+    // Button is re-enabled (press succeeds again), proving envVerifyBusy was reset.
+    await app.press("id:project-verify");
+    await app.waitUntil(() => calls === 2, { timeout: 2000 });
+    expect(app.shows("id:project-retry")).toBe(false);
   });
 });

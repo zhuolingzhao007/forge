@@ -12,6 +12,7 @@ import { ProjectRecovery, ProjectStatus } from "./ProjectCard";
 import { t, msgKey, type MessageKey } from "../../i18n";
 import { SwitchView } from "../../ui/MotionView";
 import { DETAIL_IN } from "../../ui/motion";
+import { VerificationCard } from "../../ui/cards";
 
 const panels: { id: ProjectPanel; title: MessageKey }[] = [
   { id: "structure", title: msgKey("project.structure") }, { id: "rules", title: msgKey("project.rulesTitle") },
@@ -123,7 +124,7 @@ function Structure(props: { state: ProjectSetup }) {
   );
 }
 
-function Environment(props: { state: ProjectSetup & Pick<AppState, "selectNav"> }) {
+function Environment(props: { state: ProjectSetup }) {
   const s = props.state;
   const data = s.projectOverview;
   return (
@@ -131,8 +132,8 @@ function Environment(props: { state: ProjectSetup & Pick<AppState, "selectNav"> 
       <GroupSection title={t("verify.discoveredCommands") + " · " + (data()?.module || t("common.allModules"))} icon="terminal"
         footnote={t("verify.availabilityNote")}
         action={
-          <Btn variant="pill" testID="project-verify" onPress={() => { s.projectPanel.set(null); s.selectNav("verify"); }}>
-            <Text class="text-[12px] text-foreground">{t("action.goToVerify")}</Text>
+          <Btn variant="pill" size="sm" disabled={s.envVerifyBusy()} testID="project-verify" onPress={() => void s.runEnvironmentVerify("L2")}>
+            <Text class="text-[12px] text-foreground">{s.envVerifyBusy() ? t("status.verifyingTitle") : t("action.runVerification")}</Text>
           </Btn>
         }>
         <If when={!data()?.commands.length}>
@@ -146,6 +147,14 @@ function Environment(props: { state: ProjectSetup & Pick<AppState, "selectNav"> 
             </SettingRow>
           )}
         </Each>
+        <If when={s.envVerifyError()}>
+          <Text class="text-xs text-danger px-2.5">{s.envVerifyError()}</Text>
+        </If>
+        <If when={s.envVerifyResult()}>
+          <View class="px-2.5 pb-2">
+            <VerificationCard item={() => s.envVerifyResult()!} />
+          </View>
+        </If>
       </GroupSection>
       <ProjectEditor state={s} target=".agent/project.toml" />
     </View>

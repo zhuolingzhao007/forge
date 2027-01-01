@@ -187,7 +187,7 @@ describe("page-scoped right panels", () => {
     await app.press("id:execution-team");
     await app.waitFor("id:mission-pipeline-cycle");
     expect(app.shows("id:right-panel-close")).toBe(false);
-    for (const nav of ["verify", "graph"]) {
+    for (const nav of ["git", "graph"]) {
       await app.press("id:nav-" + nav);
       await app.wait(60);
       expect(app.shows("id:right-panel-close")).toBe(false);
@@ -376,9 +376,6 @@ describe("page-scoped right panels", () => {
     expect(textIncludes(app, "1 个工具调用失败")).toBe(true);
     expect(textIncludes(app, "edit_file")).toBe(true);
     expect(textIncludes(app, "验证 失败")).toBe(true);
-    await waitText(app, "验证详情不可用");
-    await app.press("id:nav-verify");
-    await app.waitFor("id:verify-level-guide-list");
     await waitText(app, "验证详情不可用");
   });
 

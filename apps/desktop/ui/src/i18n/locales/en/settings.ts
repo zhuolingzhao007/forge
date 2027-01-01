@@ -276,7 +276,7 @@ export const settingsEn: Record<keyof typeof settingsZh, string> = {
   "settings.toolGatewayScopeLabel": "ToolGateway for regular chats and new team member sessions",
   "settings.toolsRuntimeParams": "Tool / Runtime Parameters",
   "settings.uiSettingsFile": "UI settings file",
-  "settings.verifyScopeDesc": "Controls which check commands run (type/lint, tests, integration, formal). The Verify page and L1–L5 refer to this.",
+  "settings.verifyScopeDesc": "Controls which check commands run (type/lint, tests, integration, formal). Chat verification cards and team merge gates refer to L1–L5.",
   "settings.workspaceProtectionLabel": "Workspace protection (workspace, recommended)",
   "settings.envValueHidden": " (values hidden)",
   "settings.modelsConfigNote": " (models.json and private auth.json); never written to the project repo. OpenAI-compatible and other Pi-supported endpoints are supported.",

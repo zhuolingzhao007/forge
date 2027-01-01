@@ -4,6 +4,7 @@ import type { CodeMapEdge, CodeMapExternalRef, CodeMapNode } from "../../api/gen
 import { OTHER_MAP_NODE_ID, codeMapNodeLabel, relatedMapNodes } from "../../lib/codeMapModel";
 import { t } from "../../i18n";
 import { Btn, Chip } from "../../ui/primitives";
+import { CopyButton } from "../../ui/copy";
 import { CodeMapSection } from "./CodeMapSection";
 import { CodeMapLinkRow } from "./CodeMapLinkRow";
 
@@ -31,7 +32,6 @@ export function CodeMapModulePanel(props: {
   onSelectNode: (id: string) => void;
   onDrill: (path: string) => void;
   onOpenFile: (path: string) => void;
-  onGoVerify: () => void;
   onDiscuss: (node: CodeMapNode) => void;
 }) {
   const upstream = () => relatedMapNodes(props.nodes, props.edges, props.node.id, "upstream");
@@ -112,9 +112,21 @@ export function CodeMapModulePanel(props: {
       <CodeMapSection
         title={t("graph.mapCommandsTitle")}
         action={
-          <Btn variant="pill" onPress={props.onGoVerify} testID="code-map-go-verify">
-            <Text class="text-[11px] text-foreground">{t("graph.mapGoVerify")}</Text>
-          </Btn>
+          props.node.commands.length > 0 ? (
+            <CopyButton
+              text={() =>
+                props.node.commands
+                  .slice(0, 3)
+                  .map((cmd) => {
+                    const runCmd = [cmd.program, ...cmd.args].join(" ");
+                    return cmd.cwd && cmd.cwd !== "." ? `cd ${cmd.cwd} && ${runCmd}` : runCmd;
+                  })
+                  .join("\n")
+              }
+              label={t("action.copy")}
+              testID="code-map-copy-verify"
+            />
+          ) : undefined
         }
       >
         <If when={props.node.commands.length === 0}>

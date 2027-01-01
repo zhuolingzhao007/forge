@@ -85,7 +85,7 @@ See [Contributing](CONTRIBUTING.md) for feature branches, pull requests and the 
 | --- | --- |
 | **Chat** | Mention files or symbols with `@`, inspect tool calls and review edits by hunk. |
 | **Team** | Review a plan, adjust it with feedback and run independent tasks in parallel. With [LayerFS](https://layerfs.ai) installed, each writing task runs on its own branch and is verified and checked for conflicts before merging. Without it, tasks write the project directory directly, with no isolation. |
-| **Engineering** | Explore callers in **Code Graph**, run project checks in **Verify** and inspect changes in **Git**. |
+| **Engineering** | Explore callers in **Code Graph** and inspect changes in **Git**. |
 | **Settings** | Add skills and stdio MCP servers, inspect project memory, or enable Context Mode under **Context & Index** to search large tool outputs locally. |
 
 ### Interface language
@@ -101,7 +101,7 @@ Open a folder, select a recent project or return to an earlier chat. Forge check
 | Goal | In the app |
 | --- | --- |
 | Recover a moved project | Choose **Relocate** and select the original directory. If another repository occupies the old path, confirm **Open as New Project** to give it separate history and knowledge. |
-| Check a module | Select a directory in **Project Structure**. **Dev Environment** shows commands, sources, working directories and missing tools. **Available** means the program is available. Run checks in **Verify** to see results. |
+| Check a module | Select a directory in **Project Structure**. **Dev Environment** shows commands, sources, working directories and missing tools. **Available** means the program is available. Click **运行验证** there to run and see inline results, or re-run checks on a chat turn's verification card. |
 | Find a definition | **Code Graph** shows coverage, skipped files and the published revision. Pause, resume or rebuild there. Choose a definition by path and line in search or with `@`. The built-in graph updates changed files and infers references from source text. |
 | Inspect task context | **Settings → Project Memory → Last Context Injection** lists items included or dropped under the context budget. Mission workers query and verify their own workspace. Incomplete change mappings expand verification to all declared test targets. |
 | Use an external graph | Put `@colbymchenry/codegraph` CLI 1.6.7 on `PATH` and choose **Code Graph → External CodeGraph**. Choose **Initialize** to create `.codegraph/` in this folder. Forge syncs an existing local index and falls back to the built-in graph when unavailable. |

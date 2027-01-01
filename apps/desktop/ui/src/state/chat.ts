@@ -8,7 +8,7 @@ import type { StoreCore } from "./core";
 import type { ProjectSelection } from "./settings";
 import type { PlanSource } from "../api/generated";
 import { createTaskDeletion } from "./taskDeletion";
-import { verifyRun } from "./verification";
+import { isLatestVerifyToken, nextVerifyToken, verifyRun } from "./verification";
 
 type ChatDeps = ProjectSelection & {
   clearAttachments: () => void;
@@ -75,7 +75,6 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     runMeta.set(detail?.run || null);
     core.usage.set(detail?.usage || null);
     core.contextUsage.set(detail?.contextUsage || null);
-    if (!detail) core.verifyResult.set(null);
   };
 
   const resetChat = () => {
@@ -616,9 +615,10 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   /** Runs L1 verification automatically after a chat turn that modified files. */
   async function autoVerifyRun(rid: string, workspace: Project, turnId: string) {
     const view = viewSeq;
+    const token = nextVerifyToken();
     try {
       const item = await verifyRun(workspace, rid, "L1");
-      if (view !== viewSeq) return;
+      if (view !== viewSeq || !isLatestVerifyToken(token)) return;
       turns.update((list) => list.map((t) => (t.id === turnId || t.runId === rid ? { ...t, verification: item } : t)));
       const label = item.outcome === "passed" ? t("status.passedLabel") : item.outcome === "failed" ? t("status.failedTitle") : t("status.inconclusiveLabel");
       setNotice(t("verify.autoVerifyLabel", { label, level: item.level }));

@@ -21,19 +21,16 @@ export type TeamConceptTab = "pipeline" | "confirm" | "verify";
 export function TeamConceptsPopover(props: {
   triggerTestID?: string;
   triggerLabel?: string;
-  initialTab?: TeamConceptTab;
   activePipeline?: () => string;
-  onGoVerify?: () => void;
 }) {
   const open = signal(false);
-  const tab = signal<TeamConceptTab>(props.initialTab || "pipeline");
+  const tab = signal<TeamConceptTab>("pipeline");
   const close = () => open.set(false);
 
   return (
     <Popover
       open={open()}
       onOpenChange={(e) => {
-        if (e.open) tab.set(props.initialTab || tab());
         open.set(e.open);
       }}
       placement="bottom"
@@ -151,18 +148,6 @@ export function TeamConceptsPopover(props: {
                   <View class="rounded-[8px] bg-surface-2 px-3 py-2.5 flex-col gap-2 border border-border">
                     <Text class="text-[11px] text-foreground" style={{ fontWeight: 600, lineHeight: 16 }}>{t("verify.requirementNoteTitle")}</Text>
                     <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{t(TASK_VERIFY_NOTE_SHORT)}</Text>
-                    <If when={!!props.onGoVerify}>
-                      <Btn
-                        variant="pill"
-                        onPress={() => {
-                          close();
-                          if (props.onGoVerify) props.onGoVerify();
-                        }}
-                        testID="concepts-go-verify"
-                      >
-                        <Text class="text-[11.5px] text-foreground">{t("verify.goToVerifyHint")}</Text>
-                      </Btn>
-                    </If>
                   </View>
                   <Text class="text-[11px] text-muted-foreground pt-1">{t("verify.levelsHint")}</Text>
                   <Each of={VERIFY_LEVELS} key={(l) => l.value}>

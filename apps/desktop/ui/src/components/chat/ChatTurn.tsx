@@ -15,6 +15,7 @@ import { DiffCard, VerificationCard } from "../../ui/cards";
 import { CopyButton } from "../../ui/copy";
 import { Btn, Chip } from "../../ui/primitives";
 import { PlanCard } from "./PlanCard";
+import { VerifyActions } from "./VerifyActions";
 import { MissionStatus, MissionTimeline } from "../mission/MissionDetailView";
 import { FlowBlocks } from "../timeline/FlowBlocks";
 import { AnimatedIcon, EntryView, SwitchView } from "../../ui/MotionView";
@@ -272,7 +273,31 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
           </If>
 
           <If when={turn().verification !== null}>
-            <VerificationCard item={() => turn().verification as VerificationItem} />
+            <VerificationCard
+              item={() => turn().verification as VerificationItem}
+              actions={
+                !turn().live && !missionId() ? (
+                  <VerifyActions
+                    busy={() => s.verifyBusy() && s.verifyTurnId() === turn().id}
+                    disabled={() => s.verifyBusy() && s.verifyTurnId() !== turn().id}
+                    onRun={(level) => void s.runTurnVerify(turn().id, level)}
+                    testID={"turn-verify-rerun-" + turn().id}
+                  />
+                ) : undefined
+              }
+            />
+          </If>
+
+          <If when={!running() && !error() && !turn().live && !missionId() && turn().changes.length > 0 && turn().verification === null && !!turn().runId}>
+            <View class="flex-row items-center justify-end pt-1">
+              <VerifyActions
+                busy={() => s.verifyBusy()}
+                disabled={() => s.verifyBusy() && s.verifyTurnId() !== turn().id}
+                onRun={(level) => void s.runTurnVerify(turn().id, level)}
+                label={t("verify.runAction")}
+                testID={"turn-verify-run-" + turn().id}
+              />
+            </View>
           </If>
 
         </View>

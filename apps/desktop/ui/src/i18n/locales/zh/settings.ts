@@ -274,7 +274,7 @@ export const settingsZh = {
   "settings.toolGatewayScopeLabel": "普通对话与团队成员新会话的 ToolGateway",
   "settings.toolsRuntimeParams": "工具 / 运行时参数",
   "settings.uiSettingsFile": "界面设置文件",
-  "settings.verifyScopeDesc": "决定跑哪些检查命令（类型/lint、测试、集成、形式化）。验证页与 L1–L5 指它。",
+  "settings.verifyScopeDesc": "决定跑哪些检查命令（类型/lint、测试、集成、形式化）。对话验证卡片与团队合并门禁的 L1–L5 指它。",
   "settings.workspaceProtectionLabel": "工作区保护（workspace，推荐）",
   "settings.envValueHidden": "（值不在界面展示）",
   "settings.modelsConfigNote": "（models.json 与私有 auth.json），不会写入项目仓库。支持 OpenAI 兼容或 Pi 支持的 API 端点。",

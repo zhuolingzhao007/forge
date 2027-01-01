@@ -3,6 +3,16 @@ import { t } from "../i18n";
 import type { Project, VerificationItem } from "../types";
 import type { StoreCore } from "./core";
 
+let latestVerifyToken = 0;
+
+/** Shared sequence so an older slow check never overwrites a newer one (auto L1 vs manual L2). */
+export const nextVerifyToken = () => {
+  latestVerifyToken += 1;
+  return latestVerifyToken;
+};
+
+export const isLatestVerifyToken = (token: number) => token === latestVerifyToken;
+
 export async function verifyRun(project: Project, runId: string, level: string): Promise<VerificationItem> {
   const res = await api("/verify", { projectId: project.id, workspace: project.root, run_id: runId, level });
   const result = res.result || {};
@@ -13,34 +23,37 @@ export async function verifyRun(project: Project, runId: string, level: string):
   };
 }
 
+/** Manual verification from a turn's own card: updates that turn and the right inspector, never navigates away. */
 export function createVerification(core: StoreCore, viewVersion: () => number) {
   let verifyRequestSeq = 0;
-  const runVerify = async (level: string) => {
+  const runTurnVerify = async (turnId: string, level: string) => {
     const p = core.project();
-    if (!p) return;
-    const runId = core.selectedRun() || "";
+    const turn = core.turns().find((t) => t.id === turnId);
+    const runId = turn?.runId || core.selectedRun() || "";
+    if (!p || !turn || !runId || core.verifyBusy()) return;
     const view = viewVersion();
-    const stillMatches = () =>
-      viewVersion() === view && core.project()?.id === p.id && (core.selectedRun() || "") === runId;
+    const token = nextVerifyToken();
+    const stillMatches = () => viewVersion() === view && core.project()?.id === p.id && isLatestVerifyToken(token);
     const requestId = ++verifyRequestSeq;
     core.verifyBusy.set(true);
+    core.verifyTurnId.set(turnId);
     core.setNotice("");
     try {
       const item = await verifyRun(p, runId, level);
       if (!stillMatches()) return;
+      core.turns.update((list) =>
+        list.map((t) => (t.id === turnId || t.runId === runId ? { ...t, verification: item } : t)),
+      );
       core.verification.update((list) => [...list, item]);
-      core.verifyResult.set(item);
-      if (runId) {
-        core.turns.update((list) =>
-          list.map((t) => (t.runId === runId ? { ...t, verification: item } : t)),
-        );
-      }
     } catch (err) {
       if (stillMatches()) core.setNotice(t("error.verificationFailed") + String(err));
     } finally {
-      if (requestId === verifyRequestSeq) core.verifyBusy.set(false);
+      if (requestId === verifyRequestSeq) {
+        core.verifyBusy.set(false);
+        core.verifyTurnId.set(null);
+      }
     }
   };
 
-  return { runVerify };
+  return { runTurnVerify };
 }

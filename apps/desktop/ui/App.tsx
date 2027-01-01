@@ -10,7 +10,6 @@ import { SettingsDialog } from "./src/components/SettingsDialog";
 import { DeleteTaskDialog } from "./src/components/DeleteTaskDialog";
 import { RunsView } from "./src/components/RunsView";
 import { MissionView } from "./src/components/mission/MissionView";
-import { VerifyView } from "./src/components/VerifyView";
 import { GitView } from "./src/components/GitView";
 import { ExportDialog } from "./src/components/ExportDialog";
 import { OnboardingDialog } from "./src/components/OnboardingDialog";
@@ -34,7 +33,6 @@ function App() {
       </View>
     ) },
     runs: { render: () => <RunsView state={state} /> },
-    verify: { render: () => <VerifyView state={state} /> },
     git: { render: () => <GitView state={state} />, load: state.loadGitStatus, reloadOn: state.project },
     graph: {
       render: () => <CodeMapView state={state} />,

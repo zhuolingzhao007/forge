@@ -83,7 +83,8 @@ describe("Interface language switching and English coverage", () => {
       await app.press("id:execution-team");
       await app.waitFor("id:mission-pipeline-cycle");
       report["execution-team"] = englishIssues(app);
-      for (const id of ["git", "verify", "graph", "chat"]) {
+      expect(app.shows("id:nav-verify")).toBe(false);
+      for (const id of ["git", "graph", "chat"]) {
         await app.press("id:nav-" + id);
         await delay(app, 350);
         report["nav-" + id] = englishIssues(app);
