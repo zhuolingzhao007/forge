@@ -23,6 +23,7 @@ import { createReview } from "./state/review";
 import { createSettings } from "./state/settings";
 import { createSkills } from "./state/skills";
 import { createVerification } from "./state/verification";
+import { createProjectRemoval } from "./state/projectRemoval";
 
 export type { NavPage };
 
@@ -49,7 +50,7 @@ export function createAppState() {
   });
   const projectSelection = { selectProject: settings.selectProject, refreshRunLists };
   const { resetMission, syncMissionId, forgetDelegations, openMission, ...mission } = createMission(core, projectSelection);
-  const { activateProjectOverview, syncProject, watchProject, ...projectSetup } = createProjectSetup(core, projectSelection);
+  const { activateProjectOverview, syncProject, watchProject, resetProjectSetup, ...projectSetup } = createProjectSetup(core, projectSelection);
   const { resetChat, newTask, finishRun, finishSaveFailure, viewVersion, dispatchFollowUps, ...chat } = createChat(core, {
     clearAttachments, resetMission, forgetDelegations, openDelegation: mission.openDelegation,
     ...projectSelection,
@@ -57,6 +58,7 @@ export function createAppState() {
   const { pollLive, ...liveActions } = createLiveRuns(core, { finishRun, finishSaveFailure, viewVersion, openDelegation: mission.openDelegation }, files);
 
   function resetProjectState() {
+    resetProjectSetup();
     resetChat();
     resetKnowledge();
     resetFabric();
@@ -135,6 +137,13 @@ export function createAppState() {
     });
   });
 
+  const projectRemoval = createProjectRemoval(core, {
+    resetProjectState,
+    refreshBootstrap: settings.refreshBootstrap,
+    refreshMissions: mission.refreshMissions,
+    saveSettings: settings.saveSettings,
+  });
+
   return {
     ...core,
     ...agents,
@@ -148,6 +157,7 @@ export function createAppState() {
     ...observability,
     ...settings,
     ...projectSetup,
+    ...projectRemoval,
     ...liveActions,
     ...mission,
     ...createApprovals(core),

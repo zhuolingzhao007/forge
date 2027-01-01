@@ -1,5 +1,5 @@
 use super::*;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{params, OptionalExtension};
 
 impl Storage {
     pub fn insert_run(&self, run: &Run) -> Result<(), StorageError> {
@@ -542,7 +542,7 @@ impl Storage {
         })?;
         let mut projects = Vec::new();
         {
-            let mut stmt = tx.prepare("SELECT id, name, root, created_at, updated_at FROM projects ORDER BY updated_at DESC")?;
+            let mut stmt = tx.prepare("SELECT id, name, root, created_at, updated_at FROM projects WHERE archived_at IS NULL ORDER BY updated_at DESC")?;
             let mut rows = stmt.query([])?;
             while let Some(row) = rows.next()? {
                 projects.push(map_project(row)?);

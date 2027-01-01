@@ -65,6 +65,31 @@ pub struct ProjectRebindRequest {
     pub replacement: Option<bool>,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum ProjectRemovalMode {
+    Archive,
+    Delete,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ProjectRemoveRequest {
+    pub project_id: String,
+    pub mode: ProjectRemovalMode,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct ProjectRemoveResult {
+    pub ok: bool,
+    pub mode: ProjectRemovalMode,
+    pub removed_runs: u64,
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ProjectModule {

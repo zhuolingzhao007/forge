@@ -8,6 +8,7 @@ import { ChatPanel } from "./src/components/chat/ChatPanel";
 import { FileReview } from "./src/components/inspector/FileReview";
 import { SettingsDialog } from "./src/components/SettingsDialog";
 import { DeleteTaskDialog } from "./src/components/DeleteTaskDialog";
+import { ProjectRemoveDialog } from "./src/components/ProjectRemoveDialog";
 import { RunsView } from "./src/components/RunsView";
 import { MissionView } from "./src/components/mission/MissionView";
 import { GitView } from "./src/components/GitView";
@@ -50,6 +51,7 @@ function App() {
       </View>
       <SettingsDialog state={state} />
       <DeleteTaskDialog state={state} />
+      <ProjectRemoveDialog state={state} />
       <FileReview s={state} />
       <ExportDialog state={state} />
       <OnboardingDialog state={state} />

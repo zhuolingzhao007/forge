@@ -4,6 +4,7 @@ import type { AppState } from "../store";
 import type { Project } from "../types";
 import { shortPath } from "../ui/format";
 import { ChoicePopover, OptionRow } from "../ui/choice";
+import { IconBtn } from "../ui/primitives";
 import { COLOR_MOTION_CLASS, DETAIL_IN } from "../ui/motion";
 import { SwitchView } from "../ui/MotionView";
 import { t } from "../i18n";
@@ -98,14 +99,29 @@ export function ProjectPopover(props: {
     >
       <Each of={orderedProjects()} key={(p) => p.id}>
         {(p) => (
-          <OptionRow
-            title={p().name}
-            description={shortPath(p().root)}
-            truncateDescription
-            selected={s.project()?.id === p().id}
-            testID={"project-select-" + p().id}
-            onPress={() => pick(p())}
-          />
+          <View class="w-full flex-row items-center gap-1">
+            <View class="flex-1 min-w-0">
+              <OptionRow
+                title={p().name}
+                description={shortPath(p().root)}
+                truncateDescription
+                selected={s.project()?.id === p().id}
+                testID={"project-select-" + p().id}
+                onPress={() => pick(p())}
+              />
+            </View>
+            <IconBtn
+              name="trash-2"
+              size={13}
+              label={t("project.removeProjectLabel", { name: p().name })}
+              testID={"project-remove-" + p().id}
+              disabled={props.disabled}
+              onPress={() => {
+                props.setOpen(false);
+                s.requestRemoveProject(p());
+              }}
+            />
+          </View>
         )}
       </Each>
       <If when={orderedProjects().length === 0}>

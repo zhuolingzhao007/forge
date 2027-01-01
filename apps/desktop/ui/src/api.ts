@@ -4,6 +4,7 @@ import type { EvolutionRoutes } from "./api/evolution";
 import type {
   AnswerRequest, ApproveRequest, LiveQuery, PlanDecisionRequest, RunIdRequest, RunRequest, RunResponse,
   ProjectAnalysis, ProjectAnalyzeRequest, ProjectOverview, ProjectPrepareRequest, ProjectRebindRequest,
+  ProjectRemoveRequest, ProjectRemoveResult,
   ProjectRuleApplyRequest, ProjectRulePreview, ProjectRuleRequest, ProjectStatusRequest,
   SyncWaitRequest, SyncWaitResponse,
 } from "./api/generated";
@@ -52,6 +53,7 @@ type DesktopRoutes = {
   "/project/prepare": Route<ProjectPrepareRequest, ProjectOverview>;
   "/project/status": Route<ProjectStatusRequest, ProjectOverview>;
   "/project/rebind": Route<ProjectRebindRequest, Project>;
+  "/project/remove": Route<ProjectRemoveRequest, ProjectRemoveResult>;
   "/project/analyze": Route<ProjectAnalyzeRequest, ProjectAnalysis>;
   "/project/rules/preview": Route<ProjectRuleRequest, ProjectRulePreview>;
   "/project/rules/apply": Route<ProjectRuleApplyRequest, Success>;
