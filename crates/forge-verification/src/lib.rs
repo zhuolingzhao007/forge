@@ -914,9 +914,6 @@ fn tail(text: &str) -> String {
     format!("…{}", &text[start..])
 }
 
-#[allow(dead_code)]
-fn _unused(_: PathBuf) {}
-
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
