@@ -1,4 +1,4 @@
-import { Scroll, Text, View } from "nsh";
+import { Scroll, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Icon } from "ui-native";
 import { Popover } from "./overlays";
@@ -97,6 +97,7 @@ export function ChoicePopover(props: {
   footerNote?: string;
   children: JSX.Element;
 }) {
+  const roomHeight = signal<number | undefined>(undefined);
   const hasHeader = () => !!props.title || !!props.headerMeta || props.headerExtra !== undefined;
   const hasFooter = () => props.footer !== undefined || (!!props.footerNote && props.footerNote !== "");
   return (
@@ -107,11 +108,14 @@ export function ChoicePopover(props: {
       placement={props.placement ?? "top"}
       align={props.align ?? "start"}
       offset={6}
+      onPosition={(e) => {
+        roomHeight.set(e.available.height);
+      }}
       popupClass="bg-surface border border-border rounded-xl overflow-hidden"
       popupStyle={{ boxShadow: POPUP_SHADOW }}
       trigger={props.trigger}
     >
-      <View class="flex-col" style={{ width: props.width ?? 300, maxWidth: 560 }}>
+      <View class="flex-col" style={{ width: props.width ?? 300, maxWidth: 560, maxHeight: roomHeight() ? Math.max(96, roomHeight()! - 4) : undefined, minHeight: 0 }}>
         <If when={hasHeader()}>
           <View class="flex-col gap-2 border-b border-border px-3 pt-2.5 pb-2.5 shrink-0">
             <If when={!!props.title || !!props.headerMeta}>
@@ -128,7 +132,7 @@ export function ChoicePopover(props: {
           </View>
         </If>
 
-        <Scroll class="w-full" style={{ maxHeight: props.listMaxHeight ?? 280 }} contentStyle={{ width: "100%" }}>
+        <Scroll class="w-full shrink" style={{ maxHeight: props.listMaxHeight ?? 280, flexShrink: 1, minHeight: 0 }} contentStyle={{ width: "100%" }}>
           <View class="w-full flex-col gap-0.5 p-1.5">{props.children}</View>
         </Scroll>
 
@@ -136,7 +140,7 @@ export function ChoicePopover(props: {
           <View class="flex-col gap-1 border-t border-border px-3 py-2 shrink-0">
             {props.footer}
             <If when={!!props.footerNote}>
-              <Text class="text-xs text-muted-foreground leading-4" style={{ width: "100%" }}>{props.footerNote || ""}</Text>
+              <Text testID="choice-popover-footer-note" class="text-xs text-muted-foreground leading-4">{props.footerNote || ""}</Text>
             </If>
           </View>
         </If>

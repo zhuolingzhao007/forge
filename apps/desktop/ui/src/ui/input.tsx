@@ -22,7 +22,7 @@ export function NativeInput(props: NativeInputProps) {
   return (
     <BaseInput
       {...input}
-      class={(local.variant === "plain" ? "text-[13px] text-foreground placeholder:text-faint " + COLOR_MOTION_CLASS : inputClass) + " " + (props.class ?? "")}
+      class={(local.variant === "plain" ? "text-[13px] text-foreground placeholder:text-faint " + COLOR_MOTION_CLASS : inputClass + " h-8 py-1") + " " + (props.class ?? "")}
     />
   );
 }
