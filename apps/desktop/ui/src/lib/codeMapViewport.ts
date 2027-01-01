@@ -1,9 +1,14 @@
 export const MAP_MIN_ZOOM = 0.3;
 export const MAP_MAX_ZOOM = 2.5;
 
-export function clampMapZoom(z: number): number {
+export function clampMapZoom(z: number, minimum = MAP_MIN_ZOOM): number {
   if (!Number.isFinite(z)) return 1;
-  return Math.min(MAP_MAX_ZOOM, Math.max(MAP_MIN_ZOOM, Math.round(z * 1000) / 1000));
+  return Math.min(MAP_MAX_ZOOM, Math.max(minimum, Math.round(z * 1000) / 1000));
+}
+
+/** A fitted map can be smaller than the usual manual zoom floor on narrow viewports. */
+export function fitMapZoom(contentW: number, viewW: number): number {
+  return contentW <= viewW ? 1 : Math.max(1, viewW - 24) / Math.max(1, contentW);
 }
 
 export type ViewportTransform = {
@@ -58,7 +63,7 @@ export function zoomMapAround(
   viewW: number,
   viewH: number,
 ): ViewportTransform {
-  const zoom = clampMapZoom(nextZoomRaw);
+  const zoom = clampMapZoom(nextZoomRaw, Math.min(MAP_MIN_ZOOM, fitMapZoom(contentW, viewW)));
   const prevOrigin = mapViewportOrigin(contentW, contentH, viewW, viewH, { ...current, zoom: current.zoom });
   const worldX = (anchorX - prevOrigin.left) / current.zoom;
   const worldY = (anchorY - prevOrigin.top) / current.zoom;
