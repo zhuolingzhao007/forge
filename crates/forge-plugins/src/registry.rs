@@ -147,8 +147,7 @@ impl PluginRegistry {
         }
 
         let entries: Vec<PluginEntry> = entries.into_values().collect();
-        let manifests: Vec<PluginManifest> =
-            entries.iter().map(|e| e.manifest.clone()).collect();
+        let manifests: Vec<PluginManifest> = entries.iter().map(|e| e.manifest.clone()).collect();
         errors.extend(validate_manifests(&manifests));
 
         let mut enabled: BTreeMap<String, bool> = entries
@@ -157,12 +156,14 @@ impl PluginRegistry {
             .collect();
 
         let state_path = plugin_state_path(data_dir);
+        let mut saved_ids: BTreeSet<String> = BTreeSet::new();
         match fs::read_to_string(&state_path) {
             Ok(text) => match serde_json::from_str::<PluginState>(&text) {
                 Ok(state) => {
-                    for (id, on) in state.enabled {
-                        if let Some(slot) = enabled.get_mut(&id) {
-                            *slot = on;
+                    for (id, on) in &state.enabled {
+                        saved_ids.insert(id.clone());
+                        if let Some(slot) = enabled.get_mut(id) {
+                            *slot = *on;
                         }
                     }
                 }
@@ -178,12 +179,26 @@ impl PluginRegistry {
             )),
         }
 
-        Self {
+        // Legacy Forge stored Context Mode in `ui-settings.json`; seed the plugin
+        // state from it when `plugins.json` has no explicit entry.
+        let mut migrated_legacy = false;
+        if !saved_ids.contains("context-mode") && enabled.contains_key("context-mode") {
+            if let Some(legacy) = legacy_context_mode(data_dir) {
+                migrated_legacy =
+                    enabled.insert("context-mode".to_string(), legacy) != Some(legacy);
+            }
+        }
+
+        let registry = Self {
             entries,
             enabled,
             errors,
             data_dir: data_dir.to_path_buf(),
+        };
+        if migrated_legacy {
+            let _ = registry.save();
         }
+        registry
     }
 
     /// Builtin manifests only, with explicit enable overrides (no disk state).
@@ -366,13 +381,7 @@ impl PluginRegistry {
         self.entries
             .iter()
             .filter(|entry| self.is_enabled(&entry.manifest.id))
-            .filter_map(|entry| {
-                entry
-                    .manifest
-                    .isolation
-                    .as_ref()
-                    .map(|decl| (entry, decl))
-            })
+            .filter_map(|entry| entry.manifest.isolation.as_ref().map(|decl| (entry, decl)))
             .collect()
     }
 
@@ -395,4 +404,13 @@ pub fn set_plugin_enabled(
     registry.set_enabled(id, enabled)?;
     registry.save()?;
     Ok(registry)
+}
+
+/// Legacy `ui-settings.json` persisted Context Mode as a top-level `contextMode` boolean.
+fn legacy_context_mode(data_dir: &Path) -> Option<bool> {
+    let text = fs::read_to_string(data_dir.join("ui-settings.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value
+        .get("contextMode")
+        .and_then(serde_json::Value::as_bool)
 }

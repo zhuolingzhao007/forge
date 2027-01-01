@@ -8,6 +8,8 @@ import { t } from "../../i18n";
 export function ContextTab(props: { s: AppState }) {
   const s = props.s;
   const confirmPurge = signal(false);
+  const contextPluginEnabled = () =>
+    s.plugins().find((plugin) => plugin.id === "context-mode")?.enabled ?? s.settings().contextMode;
 
   const statCells = () => {
     const st = s.contextIndexStats();
@@ -44,6 +46,16 @@ export function ContextTab(props: { s: AppState }) {
             </SettingRow>
           )}
         </Each>
+        <SettingRow
+          label={t("mission.statusScope")}
+          description={t("common.appliesToChatsMissions")}
+          divided
+        >
+          <Chip
+            label={contextPluginEnabled() ? t("status.enabledLabel") : t("status.disabledLabel")}
+            tone={contextPluginEnabled() ? "accent" : "default"}
+          />
+        </SettingRow>
       </GroupSection>
       <If when={s.pluginsError() !== ""}>
         <InlineAlert tone="danger" text={s.pluginsError()} />

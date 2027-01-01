@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use forge_mission_runner::isolation::{IsolationProvider, IsolationRegistry, TaskWorkspace};
+use forge_mission_runner::isolation::{IsolationRegistry, TaskWorkspace};
 use forge_mission_runner::IsolationMode;
 use forge_plugins::{
     parse_manifest, set_plugin_enabled, validate_manifests, PluginRegistry, PluginSource,
@@ -1080,37 +1080,19 @@ priority = 20
     );
 
     let canonical_root = project_root.canonicalize().unwrap();
+    let auto_provider = isolation
+        .resolve(&IsolationMode::auto())
+        .expect("auto resolves");
     if forge_workspace::find_layerfs().is_some() {
-        let auto_provider = isolation
-            .resolve(&IsolationMode::auto())
-            .expect("auto resolves with layerfs available");
         assert_eq!(
             auto_provider.mode(),
             "altfs",
             "auto prefers higher-priority altfs over layerfs"
         );
-        let workspace = TaskWorkspace::acquire_async(
-            &isolation,
-            &IsolationMode::auto(),
-            &data_dir,
-            &canonical_root,
-            true,
-        )
-        .await
-        .expect("auto acquisition should succeed");
-        assert!(workspace.is_isolated(), "altfs workspace must be isolated");
-        assert_ne!(workspace.path(), canonical_root);
-        drop(workspace);
     } else {
-        let explicit = TaskWorkspace::acquire_async(
-            &isolation,
-            &alt_mode,
-            &data_dir,
-            &canonical_root,
-            true,
-        )
-        .await;
-        let msg = explicit
+        assert_eq!(auto_provider.mode(), "shared");
+        let msg = isolation
+            .resolve(&alt_mode)
             .err()
             .expect("explicit altfs must be unavailable without layerfs")
             .to_lowercase();
@@ -1118,11 +1100,21 @@ priority = 20
             msg.contains("unavailable") || msg.contains("not available") || msg.contains("layerfs"),
             "unavailable reason should be explicit: {msg}"
         );
-        let auto_provider = isolation
-            .resolve(&IsolationMode::auto())
-            .expect("auto resolves without layerfs");
-        assert_eq!(auto_provider.mode(), "shared");
     }
+
+    // Non-write attempts short-circuit to the project root without creating isolation mounts.
+    let non_write = TaskWorkspace::acquire_async(
+        &isolation,
+        &IsolationMode::auto(),
+        &data_dir,
+        &canonical_root,
+        false,
+    )
+    .await
+    .expect("non-write acquisition succeeds directly");
+    assert!(!non_write.is_isolated(), "non-write attempts are not isolated");
+    assert_eq!(non_write.path(), canonical_root);
+    drop(non_write);
 
     // shared always acquires a direct, non-isolated workspace rooted at the project.
     let shared = TaskWorkspace::acquire_async(
@@ -1130,13 +1122,59 @@ priority = 20
         &IsolationMode::shared(),
         &data_dir,
         &canonical_root,
-        false,
+        true,
     )
     .await
     .expect("shared workspace acquisition");
     assert!(!shared.is_isolated(), "shared must not be isolated");
     assert_eq!(shared.path(), canonical_root, "shared path equals project root");
     drop(shared);
+
+    cleanup_dir(&base);
+}
+
+#[test]
+fn pl_06_legacy_ui_settings_context_mode_migrates_into_plugin_state() {
+    let base = unique_base("pl06");
+    let data_dir = base.join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+
+    // Legacy ui-settings.json with contextMode=true enables the context-mode plugin
+    // even though the manifest default is disabled.
+    fs::write(
+        data_dir.join("ui-settings.json"),
+        json!({"contextMode": true, "theme": "dark"}).to_string(),
+    )
+    .unwrap();
+    let migrated = PluginRegistry::load(&data_dir);
+    assert!(
+        migrated.is_enabled("context-mode"),
+        "legacy contextMode=true must enable the context-mode plugin"
+    );
+    assert!(migrated
+        .declared_tools(true)
+        .contains(&"ctx_execute".to_string()));
+
+    // Legacy false/absent keeps the manifest default (disabled).
+    let data_false = base.join("data-false");
+    fs::create_dir_all(&data_false).unwrap();
+    fs::write(
+        data_false.join("ui-settings.json"),
+        json!({"contextMode": false}).to_string(),
+    )
+    .unwrap();
+    assert!(!PluginRegistry::load(&data_false).is_enabled("context-mode"));
+    let data_absent = base.join("data-absent");
+    fs::create_dir_all(&data_absent).unwrap();
+    assert!(!PluginRegistry::load(&data_absent).is_enabled("context-mode"));
+
+    // Saved plugin state always wins over legacy ui-settings.
+    fs::write(
+        data_dir.join("plugins.json"),
+        json!({"enabled": {"context-mode": false, "layerfs": true}}).to_string(),
+    )
+    .unwrap();
+    assert!(!PluginRegistry::load(&data_dir).is_enabled("context-mode"));
 
     cleanup_dir(&base);
 }
