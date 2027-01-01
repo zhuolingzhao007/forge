@@ -36,7 +36,7 @@ export const CONTEXT_TOOL_SCHEMAS = {
   },
   ctx_search: {
     description:
-      "Context Mode: search indexed tool output, files and logs in this workspace. Returns matching line snippets with source labels and line numbers; all terms must match within a chunk.",
+      "Context Mode: search indexed tool output, files and logs in this workspace. Returns the most relevant matching line snippets (BM25 word + trigram ranking) with source labels and line numbers; all terms must match within a chunk.",
     parameters: Type.Object({
       query: Type.String({ description: "Search terms separated by spaces (all must match)" }),
       label: Type.Optional(Type.String({ description: "Only search sources whose label contains this text (or exact source id)" })),

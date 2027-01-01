@@ -9,11 +9,11 @@ use forge_mission::service::MissionService;
 use forge_mission::state::{MissionState, STATUS_RUNNING};
 use forge_tools::{ToolGateway, WriteGuard};
 
-use super::Execution;
 use super::warm::{park_warm_session, pop_warm_session};
-use crate::context::{build_worker_system_prompt, mission_context, task_context_items};
+use super::Execution;
+use crate::context::{mission_context, task_context_items, worker_prompt_and_tools};
 use crate::isolation::TaskWorkspace;
-use crate::runtime::{LoopControl, SessionSpec, record_usage_span, run_prompt_turn_with_failover};
+use crate::runtime::{record_usage_span, run_prompt_turn_with_failover, LoopControl, SessionSpec};
 use crate::verification;
 use crate::{event_field, summarize_tool_detail};
 
@@ -241,6 +241,7 @@ impl Execution {
             .with_mcp_dir(forge.data_dir.clone())
             .with_write_scope(task.card.write_scope.clone())
             .with_storage(forge.storage.clone(), None)
+            .with_context_mode(profile.context_mode)
             .with_write_guard(Arc::new(write_guard));
         let evo = forge_application::EvolutionService::new(forge.storage.clone(), &forge.data_dir);
         let (max_chars, timeout_secs) = evo.tool_runtime_limits();
@@ -309,8 +310,7 @@ impl Execution {
                 } else {
                     String::new()
                 };
-                let system_prompt =
-                    build_worker_system_prompt(auto_verify, &mcp_hint, &ws_context);
+                let (system_prompt, tools) = worker_prompt_and_tools(&profile, auto_verify, &mcp_hint, &ws_context, has_mcp);
                 let prompt = format!(
                     "Execute task {}: {}\nWrite scope: {}\nVerify level: L{}\nTask card: {}{}{}{}{}",
                     task.id,
@@ -323,10 +323,6 @@ impl Execution {
                     convo_block,
                     prior_failures
                 );
-                let tools = profile
-                    .tools_override
-                    .clone()
-                    .unwrap_or_else(|| forge_tools::worker_tool_names(has_mcp, false));
                 let spec = SessionSpec {
                     session_id: session_id.clone(),
                     workspace_id,

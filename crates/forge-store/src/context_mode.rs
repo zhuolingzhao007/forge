@@ -32,6 +32,64 @@ pub struct ContextStats {
     pub returned_bytes: i64,
 }
 
+/// Builds an FTS5 MATCH expression: each term is a quoted phrase, joined by AND.
+fn fts_match_query(terms: &[String]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for term in terms {
+        let trimmed = term.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        parts.push(format!("\"{}\"", trimmed.replace('"', "\"\"")));
+    }
+    parts.join(" AND ")
+}
+
+/// Ranks chunks in one FTS5 index by BM25 and returns chunk ids in rank order.
+fn fts_ranked_chunk_ids(
+    conn: &rusqlite::Connection,
+    table: &str,
+    match_query: &str,
+    scope: &str,
+    label: Option<&str>,
+    source_ids: Option<&[String]>,
+    limit: usize,
+) -> Result<Vec<i64>, rusqlite::Error> {
+    let mut sql = format!(
+        "SELECT c.id FROM {table} JOIN context_chunks c ON c.id = {table}.rowid \
+         JOIN context_sources s ON s.id = c.source_id \
+         WHERE {table} MATCH ?1 AND c.scope = ?2"
+    );
+    let mut bound: Vec<String> = vec![match_query.to_string(), scope.to_string()];
+    if let Some(label) = label.map(str::trim).filter(|s| !s.is_empty()) {
+        let p1 = bound.len() + 1;
+        let p2 = bound.len() + 2;
+        sql.push_str(&format!(
+            " AND (s.id = ?{p1} OR instr(lower(s.label), lower(?{p2})) > 0)"
+        ));
+        bound.push(label.to_string());
+        bound.push(label.to_string());
+    }
+    if let Some(ids) = source_ids {
+        let placeholders: Vec<String> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!("?{}", bound.len() + 1 + i))
+            .collect();
+        sql.push_str(&format!(" AND c.source_id IN ({})", placeholders.join(",")));
+        bound.extend(ids.iter().cloned());
+    }
+    sql.push_str(&format!(
+        " ORDER BY bm25({table}) ASC, c.id ASC LIMIT {}",
+        limit.clamp(1, 1000)
+    ));
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(bound.iter()), |row| {
+        row.get::<_, i64>(0)
+    })?;
+    rows.collect()
+}
+
 impl Storage {
     /// Stores an indexed context source and its chunks in one transaction.
     pub fn insert_context_source(
@@ -93,8 +151,9 @@ impl Storage {
         Ok(())
     }
 
-    /// Chunk-level substring search (all terms must match within one chunk).
-    /// Uses instr(lower(...)) so punctuation, `%`/`_` and CJK substrings work without escaping.
+    /// Chunk-level search (all terms must match within one chunk).
+    /// Ranks matches with SQLite FTS5 (porter + trigram indexes fused by Reciprocal Rank Fusion),
+    /// falling back to substring search for short/CJK/punctuation queries the tokenizer cannot cover.
     pub fn search_context_chunks(
         &self,
         scope: &str,
@@ -112,6 +171,14 @@ impl Storage {
             }
         }
         let conn = self.conn.lock().unwrap();
+        if let Ok(ranked) =
+            Self::search_context_chunks_ranked(&conn, terms, scope, label, source_ids, limit)
+        {
+            if !ranked.is_empty() {
+                return Ok(ranked);
+            }
+        }
+        // Substring fallback: keeps punctuation, `%`/`_` and short CJK substrings searchable.
         let mut sql = String::from(
             "SELECT c.id, c.source_id, s.label, c.scope, c.chunk_index, c.start_line, c.content \
              FROM context_chunks c JOIN context_sources s ON s.id = c.source_id WHERE c.scope = ?1",
@@ -122,7 +189,9 @@ impl Storage {
                 continue;
             }
             let placeholder = bound.len() + 1;
-            sql.push_str(&format!(" AND instr(lower(c.content), lower(?{placeholder})) > 0"));
+            sql.push_str(&format!(
+                " AND instr(lower(c.content), lower(?{placeholder})) > 0"
+            ));
             bound.push(term.trim().to_string());
         }
         if bound.len() == 1 {
@@ -131,7 +200,9 @@ impl Storage {
         if let Some(label) = label.map(str::trim).filter(|s| !s.is_empty()) {
             let p1 = bound.len() + 1;
             let p2 = bound.len() + 2;
-            sql.push_str(&format!(" AND (s.id = ?{p1} OR instr(lower(s.label), lower(?{p2})) > 0)"));
+            sql.push_str(&format!(
+                " AND (s.id = ?{p1} OR instr(lower(s.label), lower(?{p2})) > 0)"
+            ));
             bound.push(label.to_string());
             bound.push(label.to_string());
         }
@@ -163,7 +234,93 @@ impl Storage {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
-    pub fn list_context_sources(&self, scope: &str, limit: usize) -> Result<Vec<ContextSourceRecord>, StorageError> {
+    fn search_context_chunks_ranked(
+        conn: &rusqlite::Connection,
+        terms: &[String],
+        scope: &str,
+        label: Option<&str>,
+        source_ids: Option<&[String]>,
+        limit: usize,
+    ) -> Result<Vec<ContextChunkRecord>, rusqlite::Error> {
+        let query = fts_match_query(terms);
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let limit = limit.clamp(1, 1000);
+        let candidate_limit = limit.saturating_mul(4).max(32).min(1000);
+        let porter = fts_ranked_chunk_ids(
+            conn,
+            "context_chunks_fts",
+            &query,
+            scope,
+            label,
+            source_ids,
+            candidate_limit,
+        )?;
+        let trigram = if terms.iter().all(|term| term.trim().chars().count() >= 3) {
+            fts_ranked_chunk_ids(
+                conn,
+                "context_chunks_trigram",
+                &query,
+                scope,
+                label,
+                source_ids,
+                candidate_limit,
+            )?
+        } else {
+            Vec::new()
+        };
+        if porter.is_empty() && trigram.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Reciprocal Rank Fusion over the porter and trigram BM25 rankings (k = 60).
+        const RRF_K: f64 = 60.0;
+        let mut scores: std::collections::HashMap<i64, f64> = std::collections::HashMap::new();
+        for (rank, id) in porter.iter().enumerate() {
+            *scores.entry(*id).or_insert(0.0) += 1.0 / (RRF_K + (rank + 1) as f64);
+        }
+        for (rank, id) in trigram.iter().enumerate() {
+            *scores.entry(*id).or_insert(0.0) += 1.0 / (RRF_K + (rank + 1) as f64);
+        }
+        let mut ids: Vec<i64> = scores.keys().copied().collect();
+        ids.sort_by(|a, b| {
+            scores[b]
+                .partial_cmp(&scores[a])
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.cmp(b))
+        });
+        ids.truncate(limit);
+        let placeholders: Vec<String> = (0..ids.len()).map(|i| format!("?{}", i + 1)).collect();
+        let sql = format!(
+            "SELECT c.id, c.source_id, s.label, c.scope, c.chunk_index, c.start_line, c.content \
+             FROM context_chunks c JOIN context_sources s ON s.id = c.source_id \
+             WHERE c.id IN ({})",
+            placeholders.join(",")
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(ids.iter()), |row| {
+            Ok(ContextChunkRecord {
+                id: row.get(0)?,
+                source_id: row.get(1)?,
+                label: row.get(2)?,
+                scope: row.get(3)?,
+                chunk_index: row.get(4)?,
+                start_line: row.get(5)?,
+                content: row.get(6)?,
+            })
+        })?;
+        let mut records: Vec<ContextChunkRecord> = rows.collect::<Result<Vec<_>, _>>()?;
+        let order: std::collections::HashMap<i64, usize> =
+            ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+        records.sort_by_key(|record| order.get(&record.id).copied().unwrap_or(usize::MAX));
+        Ok(records)
+    }
+
+    pub fn list_context_sources(
+        &self,
+        scope: &str,
+        limit: usize,
+    ) -> Result<Vec<ContextSourceRecord>, StorageError> {
         if scope.is_empty() {
             return Ok(Vec::new());
         }
@@ -247,8 +404,10 @@ impl Storage {
         let mut chunks_deleted = 0;
         let mut sources_deleted = 0;
         for id in &source_ids {
-            chunks_deleted += tx.execute("DELETE FROM context_chunks WHERE source_id=?1", params![id])?;
-            sources_deleted += tx.execute("DELETE FROM context_sources WHERE id=?1", params![id])?;
+            chunks_deleted +=
+                tx.execute("DELETE FROM context_chunks WHERE source_id=?1", params![id])?;
+            sources_deleted +=
+                tx.execute("DELETE FROM context_sources WHERE id=?1", params![id])?;
         }
         tx.commit()?;
         Ok((sources_deleted, chunks_deleted))
