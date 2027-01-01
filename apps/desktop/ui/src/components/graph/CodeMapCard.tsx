@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { Text, View, reduceMotion } from "nsh";
 import { Icon } from "ui-native";
 import type { CodeMapNode } from "../../api/generated";
 import { CODE_MAP_OTHER_ID, type CodeMapBox } from "../../lib/codeMapLayout";
@@ -12,6 +12,7 @@ import {
 } from "../../lib/codeMapPalette";
 import { t } from "../../i18n";
 import { Btn, Chip } from "../../ui/primitives";
+import { MOTION } from "../../ui/motion";
 
 /** Refined card: layer accent rail, stadium kind badge, fixed 2-line summary window, divided footer. */
 export function CodeMapNodeCard(props: {
@@ -35,6 +36,7 @@ export function CodeMapNodeCard(props: {
 
   return (
     <View
+      testID={"code-map-card-" + props.node.id}
       class="flex-col rounded-[12px] overflow-hidden"
       style={{
         position: "absolute",
@@ -46,6 +48,8 @@ export function CodeMapNodeCard(props: {
         borderWidth: props.selected ? 2 : 1,
         borderColor: cardBorderColor(props.colors, { selected: props.selected, neighbor: props.neighbor }),
         boxShadow: props.selected ? undefined : "0 2px 6px rgba(0, 0, 0, 0.05)",
+        transitionProperty: "border-color",
+        transitionDuration: reduceMotion() ? 0 : MOTION.fast,
       }}
     >
       <View
@@ -91,23 +95,26 @@ export function CodeMapNodeCard(props: {
         >
           {props.node.path}
         </Text>
-        <View class="overflow-hidden" style={{ height: 30, marginTop: 3 }}>
+        <View testID={"code-map-summary-" + props.node.id} class="overflow-hidden" style={{ height: 30, flexShrink: 0, marginTop: 3 }}>
           <Text class="text-muted-foreground" style={{ fontSize: 11, lineHeight: 15 }}>
             {props.summary}
           </Text>
         </View>
       </View>
       <View
+        testID={"code-map-divider-" + props.node.id}
         style={{
           height: 1,
+          flexShrink: 0,
           marginLeft: 11,
           marginRight: 10,
           backgroundColor: cardDividerColor(props.colors),
         }}
       />
       <View
+        testID={"code-map-footer-" + props.node.id}
         class="flex-row items-center justify-between"
-        style={{ height: 31, marginLeft: 11, marginRight: 9 }}
+        style={{ height: 31, flexShrink: 0, marginLeft: 11, marginRight: 9 }}
       >
         <View class="flex-row items-center gap-1 text-muted-foreground">
           <Icon name="file" size={11} />

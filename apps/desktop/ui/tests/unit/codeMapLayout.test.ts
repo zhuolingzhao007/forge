@@ -6,8 +6,8 @@ import {
   type CodeMapBox,
   type CodeMapLayout,
 } from "../../src/lib/codeMapLayout";
-import { alphaHex, mixHex } from "../../src/lib/codeMapPalette";
-import { mapViewportOrigin, zoomMapAround } from "../../src/lib/codeMapViewport";
+import { alphaHex, arrowFillColor, laneFill, lineColor, mixHex, type CodeMapBaseColors } from "../../src/lib/codeMapPalette";
+import { fitMapZoom, mapViewportOrigin, zoomMapAround } from "../../src/lib/codeMapViewport";
 
 function makeNode(id: string, layer: number, path = `${id}.ts`): CodeMapNode {
   return {
@@ -75,6 +75,12 @@ function expectRoutesAvoidCardsAndHeaders(
     expect(layout.boxes[route.to] !== undefined).toBe(true);
     expect(route.from).not.toBe(route.to);
     expect(route.points.length >= 2).toBe(true);
+    for (const point of route.points) {
+      expect(point.x).toBeGreaterThanOrEqual(0);
+      expect(point.y).toBeGreaterThanOrEqual(0);
+      expect(point.x).toBeLessThanOrEqual(layout.width);
+      expect(point.y).toBeLessThanOrEqual(layout.height);
+    }
     for (let i = 1; i < route.points.length; i++) {
       const p = route.points[i - 1];
       const q = route.points[i];
@@ -214,6 +220,27 @@ describe("computeCodeMapLayout", () => {
 });
 
 describe("layout centering and viewport zoom", () => {
+  test("columns with one to three layers are centered once in the viewport", () => {
+    for (const count of [1, 2, 3]) {
+      const nodes = Array.from({ length: count }, (_, i) => makeNode("col-" + i, i));
+      const layout = computeCodeMapLayout({ nodes, edges: [] }, { direction: "columns", availableWidth: 1000 });
+      const origin = mapViewportOrigin(layout.width, layout.height, 1000, 800, { zoom: 1, panX: 0, panY: 0 });
+      const boxes = Object.values(layout.boxes);
+      const center = (Math.min(...boxes.map((b) => b.x)) + Math.max(...boxes.map((b) => b.x + b.w))) / 2;
+      expect(origin.left + center).toBeCloseTo(500, 5);
+    }
+  });
+
+  test("fit width includes eight columns and subsequent zoom out preserves the fitted scale", () => {
+    const nodes = Array.from({ length: 8 }, (_, i) => makeNode("wide-" + i, i));
+    const layout = computeCodeMapLayout({ nodes, edges: [] }, { direction: "columns", availableWidth: 500 });
+    const zoom = fitMapZoom(layout.width, 500);
+    expect(zoom).toBeLessThan(0.3);
+    expect(layout.width * zoom).toBeLessThanOrEqual(500);
+    const next = zoomMapAround({ zoom, panX: 0, panY: 0 }, zoom / 1.25, 250, 300, layout.width, layout.height, 500, 600);
+    expect(next.zoom).toBe(zoom);
+  });
+
   test("rows centers each row of cards inside its band and bands within layout width", () => {
     const nodes = [
       makeNode("only-root", 0),
@@ -259,12 +286,100 @@ describe("layout centering and viewport zoom", () => {
 });
 
 describe("codeMapPalette color derivations", () => {
+  test("default arrows are more distinct from lanes than strokes in both themes", () => {
+    const luminance = (hex: string) => {
+      const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+        .map((v) => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+      return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+    };
+    const contrast = (a: string, b: string) =>
+      (Math.max(luminance(a), luminance(b)) + 0.05) / (Math.min(luminance(a), luminance(b)) + 0.05);
+    for (const [background, foreground] of [["#faf8f9", "#30252b"], ["#241d21", "#eee7eb"], ["#faf8f9ff", "#30252bff"], ["#241d21ff", "#eee7ebff"]]) {
+      const colors: CodeMapBaseColors = { background, foreground, card: background, border: foreground, mutedForeground: foreground, accent: "#8c2b56", series: [] };
+      for (const kind of ["import", "bridge"] as const) {
+        const arrow = arrowFillColor(colors, kind, false);
+        expect(contrast(arrow, laneFill(colors, 0))).toBeGreaterThan(3);
+        expect(contrast(arrow, laneFill(colors, 0))).toBeGreaterThan(contrast(lineColor(colors, kind, false), laneFill(colors, 0)));
+        expect(arrowFillColor(colors, kind, true)).toBe(colors.accent);
+      }
+    }
+  });
   test("mixHex blends hex endpoints and alphaHex clamps opacity", () => {
     expect(mixHex("#000000", "#ffffff", 0)).toBe("#000000");
     expect(mixHex("#000000", "#ffffff", 1)).toBe("#ffffff");
+    expect(mixHex("#000000ff", "#ffffffff", 0.5)).toBe("#808080");
+    expect(mixHex("#000f", "#ffff", 0.5)).toBe("#808080");
     expect(mixHex("#000000", "#ffffff", 0.5)).toBe("#808080");
     expect(mixHex("#abc", "#000000", 1)).toBe("#000000");
     expect(alphaHex("#8c2b56", 0.5)).toBe("rgba(140, 43, 86, 0.500)");
     expect(alphaHex("#8c2b56", 5)).toBe("rgba(140, 43, 86, 1.000)");
+  });
+});
+
+describe("Code Map routing presentation regressions", () => {
+  test("complete three-layer dependencies keep every edge and its visible geometry inside the canvas", () => {
+    const nodes = Array.from({ length: 6 }, (_, i) => makeNode("n" + i, Math.floor(i / 2)));
+    const edges = nodes.flatMap((from) => nodes.filter((to) => from.layer < to.layer).map((to) => makeEdge(from.id, to.id)));
+    for (const direction of ["rows", "columns"] as const) {
+      for (const availableWidth of [340, 648, 1000]) {
+        const layout = computeCodeMapLayout({ nodes, edges }, { direction, availableWidth });
+        expectRoutesAvoidCardsAndHeaders(layout, nodes, edges.map((edge) => edge.from + "->" + edge.to + ":" + edge.kind));
+        expect(computeCodeMapLayout({ nodes: nodes.slice().reverse(), edges: edges.slice().reverse() }, { direction, availableWidth })).toEqual(layout);
+      }
+    }
+  });
+
+  test("parallel import and bridge edges retain distinct straight paths and perpendicular arrow clearance", () => {
+    const nodes = [makeNode("a", 0), makeNode("b", 1)];
+    const edges = [makeEdge("a", "b"), makeEdge("a", "b", "bridge")];
+    for (const direction of ["rows", "columns"] as const) {
+      const layout = computeCodeMapLayout({ nodes, edges }, { direction, availableWidth: 648 });
+      expectRoutesAvoidCardsAndHeaders(layout, nodes, ["a->b:import", "a->b:bridge"]);
+      expect(layout.routes[0].points).not.toEqual(layout.routes[1].points);
+      for (const route of layout.routes) {
+        expect(route.points.length).toBe(2);
+        const [start, end] = route.points;
+        if (direction === "rows") {
+          expect(start.x).toBe(end.x);
+          expect(end.y - start.y).toBeGreaterThanOrEqual(24);
+          expect(end.y).toBe(layout.boxes.b.y);
+        } else {
+          expect(start.y).toBe(end.y);
+          expect(end.x - start.x).toBeGreaterThanOrEqual(24);
+          expect(end.x).toBe(layout.boxes.b.x);
+        }
+      }
+    }
+  });
+
+  test("neighbor ordering removes avoidable crossings in a two-layer matching", () => {
+    const nodes = [makeNode("a", 0), makeNode("b", 0), makeNode("c", 1), makeNode("d", 1)];
+    const edges = [makeEdge("a", "d"), makeEdge("b", "c")];
+    for (const direction of ["rows", "columns"] as const) {
+      const layout = computeCodeMapLayout({ nodes, edges }, { direction, availableWidth: 900 });
+      expect(layout.routes.length).toBe(2);
+      expect(layout.routes.every((route) => route.points.length === 2)).toBe(true);
+    }
+  });
+
+  test("weight labels avoid each other, cards and headers and participate in final bounds", () => {
+    const nodes = [makeNode("a", 0), makeNode("b", 1), makeNode("c", 0)];
+    const edges = [{ ...makeEdge("a", "b"), weight: 2 }, { ...makeEdge("c", "b"), weight: 9 }, { ...makeEdge("a", "b", "bridge"), weight: 123456789 }];
+    for (const direction of ["rows", "columns"] as const) {
+      for (const availableWidth of [340, 700]) {
+        const layout = computeCodeMapLayout({ nodes, edges }, { direction, availableWidth });
+        expect(layout.routes.length).toBe(edges.length);
+        const labels = layout.routes.map((route) => route.label!);
+        expect(labels.map((label) => label.text).sort()).toEqual(["123456789", "2", "9"]);
+        const obstacles = [...Object.values(layout.boxes), ...layout.bands.map(headerPillBox)];
+        labels.forEach((label, index) => {
+          for (const other of [...obstacles, ...labels.slice(index + 1).map((l) => l.box)]) expect(boxesDisjoint(label.box, other)).toBe(true);
+          expect(label.box.x).toBeGreaterThanOrEqual(0);
+          expect(label.box.y).toBeGreaterThanOrEqual(0);
+          expect(label.box.x + label.box.w).toBeLessThanOrEqual(layout.width);
+          expect(label.box.y + label.box.h).toBeLessThanOrEqual(layout.height);
+        });
+      }
+    }
   });
 });
