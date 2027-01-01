@@ -41,9 +41,9 @@ pub enum StorageError {
     Sqlite(#[from] rusqlite::Error),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("invalid stored value: {0}")]
+    #[error("{0}")]
     InvalidValue(String),
-    #[error("invalid stored value: 项目目录已被替换，请重新定位原项目或将此目录作为新项目打开")]
+    #[error("项目目录已被替换，请重新定位原项目或将此目录作为新项目打开")]
     ProjectReplaced,
     #[error("mission {0} changed while applying command")]
     MissionConflict(String),

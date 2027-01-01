@@ -132,9 +132,11 @@ fn by_root(conn: &Connection, root: &str) -> Result<Option<Registration>, Storag
 
 fn ensure_idle(conn: &Connection, id: &str) -> Result<(), StorageError> {
     let active: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND status NOT IN ('completed','failed','cancelled'))
-             OR EXISTS(SELECT 1 FROM missions WHERE project_id=?1 AND status IN ('running','paused'))",
-        [id], |row| row.get(0),
+        "SELECT EXISTS(SELECT 1 FROM runs r JOIN run_leases l ON l.run_id=r.id
+             WHERE r.project_id=?1 AND r.status NOT IN ('completed','failed','cancelled') AND l.expires_at>?2)
+             OR EXISTS(SELECT 1 FROM missions m JOIN mission_leases l ON l.mission_id=m.id
+             WHERE m.project_id=?1 AND m.status IN ('running','paused') AND l.expires_at>?2)",
+        params![id, now_millis()], |row| row.get(0),
     )?;
     if active {
         return Err(StorageError::InvalidValue(
