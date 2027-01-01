@@ -10,7 +10,7 @@ source = "source"
 baseline = "pinned"
 
 [request]
-file = "request.md"
+text = 'Write result.txt containing the contents of notes/a.txt then notes/b.txt, one per line.'
 
 [budget]
 max_duration_seconds = 30

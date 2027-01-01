@@ -23,7 +23,10 @@ pub struct IndependentFixture {
     pub version: String,
     pub category: String,
     pub description: String,
+    #[serde(default)]
     pub request_file: Option<PathBuf>,
+    #[serde(default)]
+    pub request_text: Option<String>,
     pub checks: Vec<EvalCommand>,
     pub timeout_seconds: u64,
     pub max_duration_seconds: Option<u64>,
@@ -42,6 +45,8 @@ struct RawRepo {
 struct RawRequest {
     #[serde(default)]
     file: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -186,6 +191,11 @@ pub fn load_independent_fixture(dir: &Path) -> Result<IndependentFixture, String
         .file
         .map(|f| dir.join(f))
         .filter(|p| p.is_file());
+    let request_text = raw
+        .request
+        .text
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
     let fingerprint = evaluator_fingerprint(&dir, &eval_file.commands);
     Ok(IndependentFixture {
         dir: dir.clone(),
@@ -196,6 +206,7 @@ pub fn load_independent_fixture(dir: &Path) -> Result<IndependentFixture, String
         category: raw.fixture.category,
         description: raw.fixture.description,
         request_file,
+        request_text,
         checks: eval_file.commands,
         timeout_seconds: raw.fixture.timeout_seconds.max(1),
         max_duration_seconds: raw.budget.max_duration_seconds,

@@ -20,21 +20,21 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
      - 先查成熟标准、平台原生能力或现有底层机制，不直接硬编码或逐处打补丁。
      - 先定单一事实源、模块归属、公开签名和边界检查，必要时给用户一页设计确认；**禁止为了“让旧测试少改/不红”而选脆弱方案**。
      - 同一类机械改动重复 ≥ 3 处且非简单单行替换时，先做 1 个样板，再写可复跑脚本/codemod 批量执行与校验。
-2. **确定验收行为与定位实现。** 从用户实际入口写清触发动作、预期结果和要保留的行为，核对受影响的[项目目标](docs/GOALS.md)。先看 `git status --short` 和相关 diff，按下表读领域说明和一个相邻标准样板。改动共享符号前用 `codegraph explore <符号>` 查调用方和测试，索引缺失时用 `rg` 核对。
-3. **沿一条调用链完成改动。** 保持单向依赖（`components → state → api → 原生桥 → service → store`）。每份状态只有一个写入方，规则在拥有它的模块实现一次，再接通调用方；同步类型、序列化、旧数据读取、测试桩和文档。同一绕路出现第 2 次时，停下回到根机制重新设计，并优先固化成会失败的检查。
+2. **确定验收行为与定位实现。** 从用户实际入口写清触发动作、预期结果和要保留的行为，以代码与测试断言为事实来源。先看 `git status --short` 和相关 diff，按下表读相邻实现与测试样板。改动共享符号前用 `codegraph explore <符号>` 查调用方和测试，索引缺失时用 `rg` 核对。
+3. **沿一条调用链完成改动。** 保持单向依赖（`components → state → api → 原生桥 → service → store`）。每份状态只有一个写入方，规则在拥有它的模块实现一次，再接通调用方；同步类型、序列化、旧数据读取和测试桩。同一绕路出现第 2 次时，停下回到根机制重新设计，并优先固化成会失败的检查。
 4. **编写行为测试并在本地验证，再由 CI 复核。** 编写或更新能暴露问题的用例（不删断言、不跳过、不弱化校验），覆盖关键路径与失败分支。重试、取消、乱序、断连或部分失败会改变状态时，覆盖对应分支与持久化结果。本地通过后推送并跟进 PR CI，失败按日志修复、验证再推送。
 5. **复核交付。** 跑通 `git diff --check` 和 `python3 scripts/check-arch.py`，说明行为变化、实际验证和未覆盖项。提交时按任务路径或差异块暂存，检查 `git diff --cached`，沿用 `type(scope): summary`，保留其他在途修改。
 
 ## 从哪里开始
 
-| 改动 | 入口与归属 | 按需阅读 |
+| 改动 | 入口与归属 | 代码与测试入口 |
 |---|---|---|
-| 桌面、设置、原生桥 | `apps/desktop/ui/App.tsx` → `src/store.ts` 组装各领域 → `src/api.ts`（`src/api/`）→ `ext/ui-native/src/lib.rs` | [桌面开发与验证](apps/desktop/ui/README.md) · [交互契约](docs/NSH_UI.md) |
-| 项目初始化与代码图 | `src/state/project.ts` → `ext/ui-native/src/project.rs` → `forge-application/src/workspaces.rs`，发现与建图分别归 `forge-project` 和 `forge-codegraph` | [项目设计与验收](docs/PROJECT_INITIALIZATION.md) |
-| 业务服务 | `crates/forge-application/src/app.rs` 提供 `Forge`，`execution.rs` 管理普通对话执行，领域类型在 `forge-domain` | [状态与执行](docs/ARCHITECTURE.md#state-and-execution) |
-| 对话、团队任务 | 桌面 `src/state/chat.ts`、`live.ts` 对应原生桥 `chat_run.rs` 与 `/live`。`src/state/mission.ts` 对应原生桥 `mission/`，`forge-mission` 决策与调度，`forge-mission-runner` 执行 | [架构与扩展入口](docs/ARCHITECTURE.md) |
-| 工具与 Pi 会话 | `forge-protocol` 定义协议，`forge-tools` 实现网关，`forge-runtime` 管理会话，`runtime/pi/src/` 对接 Pi SDK | [运行时协议](docs/RUNTIME_PROTOCOL.md) |
-| SQLite 与恢复 | `crates/forge-store/src/` 管理读写，`crates/forge-application/src/recovery.rs` 协调恢复 | [状态与恢复](docs/ARCHITECTURE.md#state-and-execution) · [迁移注册](crates/forge-store/src/migrations.rs) |
+| 桌面、设置、原生桥 | `apps/desktop/ui/App.tsx` → `src/store.ts` 组装各领域 → `src/api.ts`（`src/api/`）→ `ext/ui-native/src/lib.rs` | `apps/desktop/ui/tests/` · `apps/desktop/ui/README.md` |
+| 项目初始化与代码图 | `src/state/project.ts` → `ext/ui-native/src/project.rs` → `forge-application/src/workspaces.rs`，发现与建图分别归 `forge-project` 和 `forge-codegraph` | `crates/forge-project/src/` · `crates/forge-codegraph/src/` |
+| 业务服务 | `crates/forge-application/src/app.rs` 提供 `Forge`，`execution.rs` 管理普通对话执行，领域类型在 `forge-domain` | `crates/forge-application/src/` · `crates/forge-domain/src/` |
+| 对话、团队任务 | 桌面 `src/state/chat.ts`、`live.ts` 对应原生桥 `chat_run.rs` 与 `/live`。`src/state/mission.ts` 对应原生桥 `mission/`，`forge-mission` 决策与调度，`forge-mission-runner` 执行 | `apps/desktop/ui/src/state/` · `crates/forge-mission/src/` · `crates/forge-mission-runner/src/` |
+| 工具与 Pi 会话 | `forge-protocol` 定义协议，`forge-tools` 实现网关，`forge-runtime` 管理会话，`runtime/pi/src/` 对接 Pi SDK | `crates/forge-tools/src/` · `crates/forge-runtime/src/` · `runtime/pi/src/` |
+| SQLite 与恢复 | `crates/forge-store/src/` 管理读写，`crates/forge-application/src/recovery.rs` 协调恢复 | `migrations/` · `crates/forge-store/src/migrations.rs` |
 
 ## 实现范式
 
@@ -54,7 +54,7 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
 
 ## 按需研究
 
-引入新依赖、进行高成本迁移，或提出缺少同输入基线的性能优化时，先查当前实现和已有[决策记录](docs/architecture/decisions/README.md)，比较保持现状与成熟替代方案（避免因图省事引入脆弱自造轮子）。仍有关键未知时再做有限实验，在 `docs/research/` 记录问题、环境、命令、结果、结论及重开条件；不得为过实验放宽既有目标或护栏。
+引入新依赖、进行高成本迁移，或提出缺少同输入基线的性能优化时，先查当前实现和测试，比较保持现状与成熟替代方案（避免因图省事引入脆弱自造轮子）。仍有关键未知时再做有限实验，把问题、环境、命令、结果和结论写在 PR 描述中；不得为过实验放宽既有目标或护栏。
 
 ## 架构门禁（规则 → 强制检查）
 
@@ -79,4 +79,4 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
 | Pi、工具或通信协议 | `scripts/agent-test.sh run runtime` | 构建 Pi 并运行 Node 测试，Rust 端同步跑 `rust` |
 | Rust 和桌面 | `scripts/agent-test.sh run full` | `rust` 与 `ui`，涉及 Pi 时另跑 `runtime` |
 
-脚本复用成功缓存，强制重跑加 `--force`。提交排除 `.nsh/`、`target/`、`dist/`、`node_modules/`、密钥和本地数据库；迁移、工具审批、通信协议、宿主鉴权和数据删除须标明人工审核点。公共边界变化同步 [架构图](docs/ARCHITECTURE.md) 与领域规范。
+脚本复用成功缓存，强制重跑加 `--force`。提交排除 `.nsh/`、`target/`、`dist/`、`node_modules/`、密钥和本地数据库；迁移、工具审批、通信协议、宿主鉴权和数据删除须标明人工审核点。公共边界变化同步接口类型、序列化与测试。

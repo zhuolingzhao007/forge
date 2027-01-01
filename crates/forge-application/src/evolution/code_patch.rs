@@ -552,17 +552,13 @@ impl EvolutionService {
         };
         write(
             "fixture.toml",
-            "[fixture]\nid = \"forge-selftest\"\nversion = \"2.0.0\"\ncategory = \"self-bootstrap\"\ndescription = \"Validate desktop bootstrap and project state from the compiled native module\"\ntimeout_seconds = 120\n\n[repository]\nsource = \"source\"\nbaseline = \"pinned\"\n\n[request]\nfile = \"request.md\"\n\n[budget]\nmax_duration_seconds = 120\nmax_model_requests = 1\n\n[evaluation]\nindependent = true\nrequired_checks = [\"selftest\"]\n",
+            "[fixture]\nid = \"forge-selftest\"\nversion = \"2.0.0\"\ncategory = \"self-bootstrap\"\ndescription = \"Validate desktop bootstrap and project state from the compiled native module\"\ntimeout_seconds = 120\n\n[repository]\nsource = \"source\"\nbaseline = \"pinned\"\n\n[request]\ntext = \"Open this project in Forge and verify the desktop bootstrap response.\"\n\n[budget]\nmax_duration_seconds = 120\nmax_model_requests = 1\n\n[evaluation]\nindependent = true\nrequired_checks = [\"selftest\"]\n",
         )?;
         write(
             "source/README.md",
             "# Forge selftest sample workspace\nUsed to verify desktop bootstrap and project state.\n",
         )?;
         write("source/src/lib.rs", "pub fn answer() -> u32 { 42 }\n")?;
-        write(
-            "request.md",
-            "Open this project in Forge and verify the desktop bootstrap response.",
-        )?;
         write(
             "evaluator.toml",
             "[[commands]]\nid = \"selftest\"\nprogram = \"python3\"\nargs = [\"{evaluator}/check.py\", \"{workspace}\"]\n",

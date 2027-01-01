@@ -579,10 +579,11 @@ pub(crate) fn start_code_agent_replay_job(
         let baseline_bin = baseline_test_host(&forge.lab(), &candidate, &log).await?;
         let pi_runtime_dir = crate::runtime_dir();
         let fixture = resolve_independent_fixture(&data_dir, fixture_dir.as_deref())?;
-        let prompt = fs::read_to_string(
-            fixture.request_file.clone().unwrap_or_else(|| fixture.dir.join("request.md")),
-        )
-        .unwrap_or_else(|_| "Complete the requested change.".into());
+        let prompt = fixture
+            .request_text
+            .clone()
+            .or_else(|| fixture.request_file.as_ref().and_then(|p| fs::read_to_string(p).ok()))
+            .unwrap_or_else(|| "Complete the requested change.".into());
         let experiment = evo
             .create_experiment(
                 &proposal.id.as_str(),

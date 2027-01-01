@@ -45,20 +45,8 @@ Thumbs.db
 /.codegraph/
 /.worktreeinclude
 
-# Local design notes; shared reference documents are versioned
-/docs/*
-!/docs/GOALS.md
-!/docs/ARCHITECTURE.md
-!/docs/NSH_UI.md
-!/docs/PROJECT_INITIALIZATION.md
-!/docs/RUNTIME_PROTOCOL.md
-!/docs/EVOLUTION.md
-!/docs/EXECUTION_ENGINE.md
-!/docs/FORGE_2_0.md
-!/docs/FORGE_ADVANCED.md
-!/docs/ADVANCED_COMPLETION_PLAN.md
-!/docs/architecture/
-!/docs/decisions/
+# Local scratch docs are never tracked; code is the source of truth
+/docs/
 
 # Design prototypes / mockups (kept locally, not part of the build)
 /design/
