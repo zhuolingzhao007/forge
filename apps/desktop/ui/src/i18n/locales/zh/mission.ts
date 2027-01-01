@@ -107,6 +107,7 @@ export const missionZh = {
   "mission.preparingDelivery": "正在整理交付结果",
   "mission.projectNotFound": "找不到团队任务所属项目，请刷新项目列表",
   "mission.projectScopeTag": " · 作用域：本项目",
+  "mission.projectTaskGroupLabel": "项目 {name} 的任务，共 {n} 个",
   "mission.projectTeamConfig": "项目级团队配置",
   "mission.quickTemplateDesc": "不含独立「验证」阶段与验收确认环节，链路最短；代码合并前仍会按任务的验证等级自动检查。",
   "mission.recentTasks": "最近任务",

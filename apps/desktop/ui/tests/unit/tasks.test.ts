@@ -1,5 +1,5 @@
 import { describe, expect, test } from "nsh/test";
-import { groupTasks, mergeUnifiedTasks } from "../../src/lib/tasks";
+import { defaultGroupExpanded, groupTasks, groupUnifiedTasksByProject, mergeUnifiedTasks } from "../../src/lib/tasks";
 import type { MissionSummary, RunRow } from "../../src/types";
 
 function run(overrides: Partial<RunRow>): RunRow {
@@ -61,6 +61,59 @@ describe("groupTasks", () => {
     groupTasks(runs);
     expect(runs.map((r) => r.id)).toEqual(snapshot);
     expect(groupTasks([])).toEqual([]);
+  });
+});
+
+describe("groupUnifiedTasksByProject", () => {
+  const task = (id: string, projectId: string, updatedAt: number, status = "completed", project = "") => ({
+    id, kind: "chat" as const, title: id, projectId, project, status, updatedAt,
+  });
+
+  test("groups by project with the current project first, then recent activity, newest task first", () => {
+    const groups = groupUnifiedTasksByProject(
+      [
+        task("a1", "p1", 100),
+        task("b1", "p2", 500),
+        task("a2", "p1", 300),
+        task("c1", "p3", 400),
+      ],
+      [{ id: "p1", name: "Forge" }, { id: "p2", name: "Other" }, { id: "p3", name: "Third" }],
+      "p1",
+    );
+    expect(groups.map((g) => g.projectId)).toEqual(["p1", "p2", "p3"]);
+    expect(groups[0].isCurrent).toBe(true);
+    expect(groups[0].name).toBe("Forge");
+    expect(groups[0].tasks.map((t) => t.id)).toEqual(["a2", "a1"]);
+    expect(groups[0].latestAt).toBe(300);
+    expect(groups[1].isCurrent).toBe(false);
+    expect(groups[1].latestAt).toBe(500);
+  });
+
+  test("falls back to the task project name and flags active work", () => {
+    const groups = groupUnifiedTasksByProject(
+      [task("x", "missing", 10, "completed", "Fallback"), task("y", "p2", 20, "executing", "")],
+      [{ id: "p2", name: "Other" }],
+      "p1",
+    );
+    expect(groups.find((g) => g.projectId === "missing")?.name).toBe("Fallback");
+    expect(groups.find((g) => g.projectId === "p2")?.hasActive).toBe(true);
+    expect(groups.find((g) => g.projectId === "missing")?.hasActive).toBe(false);
+  });
+
+  test("expands the current and active groups by default, all when searching or without a current project", () => {
+    const groups = groupUnifiedTasksByProject(
+      [task("a", "p1", 10), task("b", "p2", 20, "running"), task("c", "p3", 30)],
+      [{ id: "p1", name: "One" }, { id: "p2", name: "Two" }, { id: "p3", name: "Three" }],
+      "p1",
+    );
+    const current = groups.find((g) => g.projectId === "p1")!;
+    const active = groups.find((g) => g.projectId === "p2")!;
+    const idle = groups.find((g) => g.projectId === "p3")!;
+    expect(defaultGroupExpanded(current, true, false)).toBe(true);
+    expect(defaultGroupExpanded(active, true, false)).toBe(true);
+    expect(defaultGroupExpanded(idle, true, false)).toBe(false);
+    expect(defaultGroupExpanded(idle, true, true)).toBe(true);
+    expect(defaultGroupExpanded(idle, false, false)).toBe(true);
   });
 });
 

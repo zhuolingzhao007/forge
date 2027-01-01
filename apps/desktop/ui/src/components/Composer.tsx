@@ -98,6 +98,8 @@ export function Composer(props: {
   attachments: ComposerAttachmentSource;
   idPrefix?: string;
   extraFooterActions?: () => import("nsh").JSX.Element;
+  /** Once a conversation has started its project is fixed: render a static chip instead of the switcher. */
+  projectFixed?: () => boolean;
 }) {
   const s = props.s;
   const prefix = () => props.idPrefix || "";
@@ -542,12 +544,29 @@ export function Composer(props: {
               />
             </ChoicePopover>
 
-            <ProjectPopover
-              state={s}
-              open={projectOpen}
-              setOpen={projectOpen.set}
-              disabled={selectorsDisabled()}
-            />
+            <If when={!(props.projectFixed && props.projectFixed())}>
+              <ProjectPopover
+                state={s}
+                open={projectOpen}
+                setOpen={projectOpen.set}
+                disabled={selectorsDisabled()}
+              />
+            </If>
+            <If when={!!(props.projectFixed && props.projectFixed())}>
+              <View
+                class={"flex-row items-center gap-1.5 rounded-lg px-2 h-7 " + (s.project() ? "text-muted-foreground" : "text-warning")}
+                accessibilityLabel={t("chat.currentProject")}
+                testID="composer-project-fixed"
+                style={{ flexShrink: 0, minWidth: 0, overflow: "hidden" }}
+              >
+                <View class={"shrink-0 " + (s.project() ? "text-faint" : "text-warning")}>
+                  <Icon name="folder" size={13} />
+                </View>
+                <Text class="text-xs text-foreground font-medium truncate" style={{ maxWidth: 120 }}>
+                  {s.project() ? s.project()!.name : t("project.selectProject")}
+                </Text>
+              </View>
+            </If>
             <ModelPopover
               state={s}
               value={props.model}
