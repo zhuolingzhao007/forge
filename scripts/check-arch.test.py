@@ -222,6 +222,14 @@ class AgentRulesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "complete repository AGENTS.md"):
                 agent_rules.verify_omp(self.root, documents)
 
+    def test_omp_context_accepts_worktree_path_alias(self) -> None:
+        alias = self.root / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        documents, _ = agent_rules.rule_files(self.root)
+        rendered = f'<file path="{alias / "AGENTS.md"}">\n{documents["AGENTS.md"]}\n</file>'
+        with mock.patch.object(agent_rules.subprocess, "run", return_value=mock.Mock(stdout=rendered)):
+            agent_rules.verify_omp(self.root, documents)
+
 
 if __name__ == "__main__":
     unittest.main()

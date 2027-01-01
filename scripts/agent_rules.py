@@ -68,12 +68,12 @@ def verify_omp(root: pathlib.Path, documents: dict[str, str]) -> dict:
         ["omp", "render-system", "--no-skills", "--no-rules"],
         cwd=root, text=True, capture_output=True, check=True, timeout=60,
     ).stdout
-    context = re.search(
-        rf'<file path="{re.escape(str(root / "AGENTS.md"))}">\n([\s\S]*?)\n</file>',
-        rendered,
-    )
+    actual = ""
+    for path, content in re.findall(r'<file path="([^"]+)">\n([\s\S]*?)\n</file>', rendered):
+        if pathlib.Path(path).resolve() == root / "AGENTS.md":
+            actual = re.sub(r"[ \t]*\|[ \t]*", "|", content.strip())
+            break
     expected = re.sub(r"[ \t]*\|[ \t]*", "|", documents["AGENTS.md"].strip())
-    actual = re.sub(r"[ \t]*\|[ \t]*", "|", context.group(1).strip()) if context else ""
     if actual != expected:
         raise ValueError("OMP did not load the complete repository AGENTS.md")
     return {
