@@ -115,7 +115,7 @@ export function ChoicePopover(props: {
       popupStyle={{ boxShadow: POPUP_SHADOW }}
       trigger={props.trigger}
     >
-      <View class="flex-col" style={{ width: props.width ?? 300, maxWidth: 560, maxHeight: roomHeight() ? Math.max(96, roomHeight()! - 4) : undefined, minHeight: 0 }}>
+      <View testID="choice-popover" class="flex-col" style={{ width: props.width ?? 300, maxWidth: 560, maxHeight: roomHeight() ? Math.max(96, roomHeight()! - 4) : undefined, minHeight: 0 }}>
         <If when={hasHeader()}>
           <View class="flex-col gap-2 border-b border-border px-3 pt-2.5 pb-2.5 shrink-0">
             <If when={!!props.title || !!props.headerMeta}>
@@ -132,7 +132,7 @@ export function ChoicePopover(props: {
           </View>
         </If>
 
-        <Scroll class="w-full shrink" style={{ maxHeight: props.listMaxHeight ?? 280, flexShrink: 1, minHeight: 0 }} contentStyle={{ width: "100%" }}>
+        <Scroll testID="choice-popover-list" class="w-full shrink" style={{ maxHeight: props.listMaxHeight ?? 280, flexShrink: 1, minHeight: 0 }} contentStyle={{ width: "100%" }}>
           <View class="w-full flex-col gap-0.5 p-1.5">{props.children}</View>
         </Scroll>
 
