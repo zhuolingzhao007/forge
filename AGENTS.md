@@ -8,9 +8,9 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
 
 遵循仓库的 `CONTRIBUTING.md`：开始写代码前从最新 `origin/master` 创建功能分支；主工作区有在途修改时，使用独立 worktree，不暂存、重置或覆盖其他任务的改动。不得直接在 `master/main` 上开发、提交或推送。
 
-完成任务后仅提交当前任务的路径或差异块，推送功能分支并创建 PR。合并前必须等待最新提交的 `CI gate` 成功且分支与主线同步；失败、取消、跳过或尚未运行均不得合并，不使用管理员绕过。新增提交或同步主线后重新等待 CI。
+完成任务后仅提交当前任务的路径或差异块，推送功能分支并创建 PR。**先本地验证通过再提交，再推送**；禁止先提交/推送再靠 CI 跑第一轮测试。CI 慢且只做最终复核。合并前必须等待最新提交的 `CI gate` 成功且分支与主线同步；失败、取消、跳过或尚未运行均不得合并，不使用管理员绕过。新增提交或同步主线后重新等待 CI。
 
-提 PR 前先在本地通过 `git diff --check`、`python3 scripts/check-arch.py` 与受影响范围的构建和测试，再提交、推送并由 CI 复核。使用 `python3 scripts/delivery.py verify` 复用 CI 的影响范围规则并保存源码摘要、主线提交与日志。源码或主线变化后重新同步与验证。需提交的生成产物一并更新。
+固定顺序：`python3 scripts/delivery.py verify` 在本地通过受影响范围的构建与测试（含 `git diff --check` 与 `python3 scripts/check-arch.py`）→ `git commit` → `python3 scripts/delivery.py publish` 推送并创建或更新 PR。`publish` 会核对源码指纹与本地验证记录；提交钩子若改写了文件导致指纹不一致，必须重新跑 `verify` 后再推送。禁止绕过验证记录直接用 `git push` 或 `gh pr create` 推送未在本地验证的改动。源码或主线变化后重新同步与验证。需提交的生成产物一并更新。
 
 ## 每次迭代（先分流，再动手）
 

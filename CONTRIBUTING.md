@@ -20,7 +20,7 @@ git worktree add -b feat/task-name ../forge-task-name origin/master
 
 默认流程为本地修改代码和相关测试 → 本地通过静态门禁与受影响范围的构建和测试 → 提交并推送功能分支 → 创建 PR → CI 复核 → 用户要求合并后执行合并。
 
-`python3 scripts/delivery.py verify` 先同步远端引用、检查分支包含当前主线，再执行 `git diff --check`、架构门禁与受影响测试。测试范围复用 CI 分流规则，涉及脚本或 OMP 扩展时额外运行脚本回归。验证记录包含源码摘要、主线 SHA 和每条命令的日志，保存在 Git 公共目录的 `forge-delivery/` 下。源码或主线变化后重新验证，提交相同源码可沿用验证记录。
+`python3 scripts/delivery.py verify` 先同步远端引用、检查分支包含当前主线，再执行 `git diff --check`、架构门禁与受影响测试。测试范围复用 CI 分流规则，涉及脚本或 OMP 扩展时额外运行脚本回归。验证记录包含源码摘要、主线 SHA 和每条命令的日志，保存在 Git 公共目录的 `forge-delivery/` 下。**必须在本地 `verify` 通过后再提交、再推送，不能把 CI 当成第一轮测试**；禁止绕过验证记录直接 `git push` 或 `gh pr create`。源码或提交内容变化（含提交钩子改写文件）后重新验证，提交源码指纹与验证记录一致时可沿用。
 
 本地或 CI 失败时，先查看日志，在当前分支修复并通过本地验证后再推送。构建与测试命令见 [README](README.md#build--test) 和[桌面测试说明](apps/desktop/ui/README.md#tests)。同一仓库的 worktree 共用测试锁，依次运行 NSH 检查。需要提交的生成产物一并更新。
 
@@ -55,7 +55,7 @@ git worktree add -b feat/task-name ../forge-task-name origin/master
 
 ## 提交与 PR
 
-只暂存本次任务的具体路径或差异块，检查 `git diff --cached` 与 `git diff --cached --check` 后提交，保留无关改动。提交标题沿用 `type(scope): summary`。
+先运行 `python3 scripts/delivery.py verify` 并确认通过；只暂存本次任务的具体路径或差异块，检查 `git diff --cached` 与 `git diff --cached --check` 后提交，保留无关改动。提交标题沿用 `type(scope): summary`。
 
 本地验证通过后，推送当前功能分支并创建以 `master` 为目标的 PR，写清行为变化、本地验证结果、CI 状态和未覆盖项。用户只说“提交”时，表示提交当前功能分支。合并按下节的授权与检查要求执行。
 
