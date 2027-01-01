@@ -3,6 +3,7 @@
 mod attempt;
 mod merge;
 mod planner;
+pub(crate) mod role_report;
 mod review_gate;
 mod warm;
 

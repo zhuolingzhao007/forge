@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use forge_domain::RoleOutputKind;
 use serde_json::Value;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -61,6 +62,10 @@ pub struct TaskCard {
     pub verify_level: u8,
     #[serde(default = "default_profile")]
     pub profile: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_kind: Option<RoleOutputKind>,
     #[serde(default)]
     pub est: Value,
 }

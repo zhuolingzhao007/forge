@@ -100,6 +100,8 @@ export function Composer(props: {
   extraFooterActions?: () => import("nsh").JSX.Element;
   /** Once a conversation has started its project is fixed: render a static chip instead of the switcher. */
   projectFixed?: () => boolean;
+  /** Fixed role lane: pin this role label and hide generic agent preset options. */
+  fixedAgentLabel?: () => string | null;
 }) {
   const s = props.s;
   const prefix = () => props.idPrefix || "";
@@ -316,6 +318,7 @@ export function Composer(props: {
   const selectorsDisabled = () => props.locked() || props.busy();
   const attachDisabled = () => props.locked() || props.busy();
   const agentValue = () => (props.agent ? props.agent() : "auto");
+  const fixedAgent = () => props.fixedAgentLabel?.() ?? null;
   const changeAgent = (v: string) => { props.onAgentChange?.(v); };
   effect(() => {
     const current = footerMenu();
@@ -567,6 +570,15 @@ export function Composer(props: {
                 </Text>
               </View>
             </If>
+            <If when={fixedAgent() !== null}>
+              <View
+                class="flex-row items-center gap-1.5 px-1 h-7"
+                accessibilityLabel={t("agentLanes.roleFixedLabel")}
+                testID="composer-agent-fixed"
+              >
+                <Chip label={fixedAgent() || ""} tone="accent" />
+              </View>
+            </If>
             <ModelPopover
               state={s}
               value={props.model}
@@ -638,7 +650,7 @@ export function Composer(props: {
                   </View>
                 </View>
 
-                <If when={!!props.agent}>
+                <If when={!!props.agent && fixedAgent() === null}>
                   <View class="flex-col gap-1.5 border-t border-border pt-2">
                     <Text class="text-xs text-muted-foreground font-medium px-1">{t("chat.sessionAgentPreset")}</Text>
                     <OptionRow

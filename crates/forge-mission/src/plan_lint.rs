@@ -100,7 +100,11 @@ pub fn lint_tasks_for_plan(tasks: &[TaskState], locked: &[String], active_plan_v
         if c.risk == "high" && c.verify_level < 3 {
             errors.push(json!({"code": "PL007", "task": c.id, "message": "高风险任务 verifyLevel 必须 >= 3"}));
         }
-        if !is_meta_task(&c.kind) && !guard::is_verification_only(c) && c.write_scope.is_empty() {
+        if !is_meta_task(&c.kind)
+            && !guard::is_verification_only(c)
+            && !c.output_kind.map(|k| k.is_report()).unwrap_or(false)
+            && c.write_scope.is_empty()
+        {
             errors.push(json!({"code": "PL009", "task": c.id, "message": "任务缺少 write_scope"}));
         }
         let est_tokens = c.est.get("tokens").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -192,6 +196,8 @@ mod tests {
             risk: "low".into(),
             verify_level: 2,
             profile: "worker".into(),
+            agent_id: None,
+            output_kind: None,
             est: Value::Null,
         }
     }
@@ -210,6 +216,8 @@ mod tests {
             risk: "low".into(),
             verify_level: 3,
             profile: "worker".into(),
+            agent_id: None,
+            output_kind: None,
             est: Value::Null,
         };
         let mut impl_task = verify.clone();

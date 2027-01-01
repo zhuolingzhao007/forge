@@ -1,4 +1,5 @@
 import { actionZh } from "./zh/action";
+import { agentLanesZh } from "./zh/agentLanes";
 import { chatZh } from "./zh/chat";
 import { commonZh } from "./zh/common";
 import { composerZh } from "./zh/composer";
@@ -21,6 +22,7 @@ import { verifyZh } from "./zh/verify";
 
 export const zh = {
   ...actionZh,
+  ...agentLanesZh,
   ...chatZh,
   ...commonZh,
   ...composerZh,

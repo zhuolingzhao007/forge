@@ -26,6 +26,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod agents;
+mod agents_admin;
+mod agent_lanes;
 mod approvals;
 mod attachments;
 mod delegation;
@@ -788,6 +790,12 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
         "/skills/save" => skills::save_route(&data_dir, &params),
         "/skills/delete" => skills::delete_route(&data_dir, &params),
         "/agents" => agents::list_route(&data_dir),
+        "/agents/detail" => agents_admin::detail_route(&data_dir, &params),
+        "/agents/save" => agents_admin::save_route(&data_dir, &params),
+        "/agents/duplicate" => agents_admin::duplicate_route(&data_dir, &params),
+        "/agents/archive" => agents_admin::archive_route(&data_dir, &params),
+        "/agent-lanes/open" => agent_lanes::open_route(&data_dir, &params),
+        "/agent-lanes/list" => agent_lanes::list_route(&data_dir, &params),
         "/observability" => observability::route(&data_dir, &params),
         "/thread/approvals" => approvals::route(&data_dir, &params),
         "/thread/compact" => {
@@ -937,6 +945,10 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "agent_team_m1_tests.rs"]
+mod agent_team_m1_tests;
 
 #[cfg(test)]
 #[path = "files_tests.rs"]

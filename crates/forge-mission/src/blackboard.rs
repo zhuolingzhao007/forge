@@ -245,6 +245,8 @@ pub fn post_events(
                                 risk: task.card.risk.clone(),
                                 verify_level: task.card.verify_level,
                                 profile: task.card.profile.clone(),
+                                agent_id: None,
+                                output_kind: None,
                                 est: task.card.est.clone(),
                             };
                             events.push(MissionEvent::TaskAdded {

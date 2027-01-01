@@ -1,6 +1,7 @@
 import { computed, effect } from "nsh";
 import { api } from "./api";
 import { createAgents } from "./state/agents";
+import { createAgentLanes } from "./state/agentLanes";
 import { createApprovals } from "./state/approvals";
 import { createAttachments } from "./state/attachments";
 import { createChat } from "./state/chat";
@@ -20,6 +21,7 @@ import { createObservability } from "./state/observability";
 import { startTaskSync } from "./state/polling";
 import { createProjectSetup } from "./state/project";
 import { createReview } from "./state/review";
+import { createRoleAdmin } from "./state/roleAdmin";
 import { createSettings } from "./state/settings";
 import { createSkills } from "./state/skills";
 import { createVerification } from "./state/verification";
@@ -55,6 +57,8 @@ export function createAppState() {
     clearAttachments, resetMission, forgetDelegations, openDelegation: mission.openDelegation,
     ...projectSelection,
   });
+  const agentLanesState = createAgentLanes(core, { loadRun: chat.loadRun, resetMission });
+  const roleAdminState = createRoleAdmin(core, { loadAgents: agents.loadAgents });
   const { pollLive, ...liveActions } = createLiveRuns(core, { finishRun, finishSaveFailure, viewVersion, openDelegation: mission.openDelegation }, files);
 
   function resetProjectState() {
@@ -96,6 +100,9 @@ export function createAppState() {
   void mission.refreshMissions();
   void agents.loadAgents();
   void skills.loadSkills();
+  effect(() => {
+    if (core.project()?.id) void agentLanesState.loadAgentLanes();
+  });
   // Only the visible running conversation needs clock ticks while the bridge waits.
   effect(() => {
     const id = core.currentRun();
@@ -160,6 +167,8 @@ export function createAppState() {
     ...projectRemoval,
     ...liveActions,
     ...mission,
+    ...agentLanesState,
+    ...roleAdminState,
     ...createApprovals(core),
     ...createEvolution(core),
     ...createExport(core),

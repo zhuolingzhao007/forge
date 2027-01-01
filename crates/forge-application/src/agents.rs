@@ -451,7 +451,7 @@ fn build_revision(
         allow_candidate_generation: raw.evolution.allow_candidate_generation.unwrap_or(false),
         automatic_promotion: raw.evolution.automatic_promotion.unwrap_or(false),
     };
-    let mut revision = AgentRevision {
+    let mut revision = AgentRevision { role_write: None, output_kind: None, thinking_level: None,
         agent_id: AgentId::from(agent_id),
         revision,
         identity,
@@ -895,7 +895,7 @@ fn builtin_agents(now: i64) -> Vec<(AgentDefinition, AgentRevision)> {
     specs
         .into_iter()
         .map(|spec| {
-            let mut revision = AgentRevision {
+            let mut revision = AgentRevision { role_write: None, output_kind: None, thinking_level: None,
                 agent_id: AgentId::from(spec.id),
                 revision: 1,
                 identity: AgentIdentity {

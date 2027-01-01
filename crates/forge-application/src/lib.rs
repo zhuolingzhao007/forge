@@ -1,4 +1,6 @@
 pub mod agents;
+pub mod agent_admin;
+pub mod agent_lanes;
 pub mod app;
 pub mod attachments;
 pub mod collaboration;
@@ -16,6 +18,7 @@ pub mod team_selection;
 pub mod teams;
 pub mod workspaces;
 pub use agents::{resolve_agent_tools, tool_aliases, AgentRegistry, ToolResolution};
+pub use agent_admin::{role_info_view, ModelInput, RoleInfo, SaveAgentInput};
 pub use app::*;
 pub use attachments::{base64_encode, AttachmentService};
 pub use collaboration::{AskOptions, AskOutcome, TeamCollaborationService};
