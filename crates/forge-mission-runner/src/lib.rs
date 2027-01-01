@@ -24,7 +24,7 @@ use forge_tools::{SandboxTier, SessionToolRouter, WritePolicy};
 use serde_json::Value;
 
 pub use isolation::IsolationMode;
-pub use runner::{MissionRunner, active_worker_count, evict_warm_sessions_for_mission};
+pub use runner::{active_worker_count, evict_warm_sessions_for_mission, MissionRunner};
 pub use runtime::{LoopControl, SessionRunState, SessionSpec, TokenUsage};
 
 /// Execution profile resolved per planner / worker / review invocation.
@@ -43,6 +43,8 @@ pub struct ExecutionProfile {
     pub tools_override: Option<Vec<String>>,
     /// Optional skills to attach to Pi session.
     pub skills: Vec<String>,
+    /// Enables Context Mode for this worker (ctx_* tools, large-read rejection, large-output indexing).
+    pub context_mode: bool,
 }
 
 impl Default for ExecutionProfile {
@@ -57,6 +59,7 @@ impl Default for ExecutionProfile {
             extra_instructions: None,
             tools_override: None,
             skills: Vec::new(),
+            context_mode: false,
         }
     }
 }

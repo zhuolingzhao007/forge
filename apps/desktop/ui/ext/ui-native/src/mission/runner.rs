@@ -108,6 +108,7 @@ impl RunnerHooks for DesktopRunnerHooks {
         } else {
             Vec::new()
         };
+        let context_mode = settings.context_mode.unwrap_or(false);
         ExecutionProfile {
             model: chosen_model,
             fallback_models,
@@ -117,12 +118,17 @@ impl RunnerHooks for DesktopRunnerHooks {
             isolation,
             extra_instructions: None,
             tools_override: state.policy["agentTools"].as_array().map(|allowed| {
-                forge_tools::worker_tool_names(true, false)
+                let mut base = forge_tools::worker_tool_names(true, false);
+                if context_mode {
+                    forge_tools::extend_context_tools(&mut base, false);
+                }
+                base
                     .into_iter()
                     .filter(|tool| allowed.iter().any(|v| v.as_str() == Some(tool.as_str())))
                     .collect()
             }),
             skills,
+            context_mode,
         }
     }
 

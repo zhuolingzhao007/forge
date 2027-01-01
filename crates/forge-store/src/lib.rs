@@ -25,8 +25,8 @@ mod mission_learning_store;
 mod mission_merge;
 pub use mission_merge::{MergeFile, MergeVersion, MissionMerge, WorkspaceMerge};
 mod mission_store;
-mod projects;
 mod project_delete;
+mod projects;
 pub use mission_learning_store::{CalibrationRow, PlaybookRecord, TriggerRecord};
 mod resume;
 pub use resume::{RunPauseOutcome, RunPauseResult};
@@ -194,6 +194,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0038_project_archive",
         include_str!("../../../migrations/0038_project_archive.sql"),
+    ),
+    (
+        "0039_context_fts",
+        include_str!("../../../migrations/0039_context_fts.sql"),
     ),
 ];
 

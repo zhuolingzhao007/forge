@@ -3,10 +3,10 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use forge_application::Forge;
 use forge_application::workspaces::task_evidence;
+use forge_application::Forge;
 use forge_codegraph::{CodeGraphProvider, LocalCodeGraphProvider};
-use forge_context::{ContextItem, assemble_context};
+use forge_context::{assemble_context, ContextItem};
 use forge_knowledge::MemoryBriefOptions;
 use forge_mission::guard;
 
@@ -90,7 +90,8 @@ pub(crate) fn mission_context(
         ..Default::default()
     };
     let mut applied = None;
-    if let Ok((text, experiences, ids)) = knowledge.context_fragment_with_refs_for(Some(project_id), 6, &opts)
+    if let Ok((text, experiences, ids)) =
+        knowledge.context_fragment_with_refs_for(Some(project_id), 6, &opts)
     {
         if !text.trim().is_empty() {
             items.push(ContextItem::new(
@@ -116,7 +117,8 @@ pub(crate) fn mission_context(
             .iter()
             .any(|(_, id, _)| id == "project-knowledge")
         {
-            let _ = knowledge.record_applied_memory(session_id, Some(project_id), &experiences, &ids);
+            let _ =
+                knowledge.record_applied_memory(session_id, Some(project_id), &experiences, &ids);
         }
     }
     forge.record_context_manifest(
@@ -171,8 +173,17 @@ pub(crate) fn review_impacts(
 
 /// Deterministically resolves existing files matching `write_scope` (priority 1) and `read_scope`
 /// (priority 2) and formats a compact pre-packed context section with exact BLAKE3 hashes.
-pub fn build_task_context_packet(workspace: &Path, write_scope: &[String], read_scope: &[String]) -> String {
-    let items = task_context_items(workspace, write_scope, read_scope, &LocalCodeGraphProvider::new());
+pub fn build_task_context_packet(
+    workspace: &Path,
+    write_scope: &[String],
+    read_scope: &[String],
+) -> String {
+    let items = task_context_items(
+        workspace,
+        write_scope,
+        read_scope,
+        &LocalCodeGraphProvider::new(),
+    );
     if items.is_empty() {
         return String::new();
     }
@@ -228,12 +239,17 @@ pub(crate) fn task_context_items(
         let body = if char_count <= cap {
             text
         } else {
-            let head: String = text.chars().take(cap.saturating_sub(400).max(200)).collect();
+            let head: String = text
+                .chars()
+                .take(cap.saturating_sub(400).max(200))
+                .collect();
             let outline = symbol_outline_hint(graph, workspace, rel);
             if outline.is_empty() {
                 format!("{head}\n… [truncated {char_count} chars; use read_file with offset/limit for rest]")
             } else {
-                format!("{head}\n… [truncated {char_count} chars; key symbols in {rel}:\n{outline}]")
+                format!(
+                    "{head}\n… [truncated {char_count} chars; key symbols in {rel}:\n{outline}]"
+                )
             }
         };
         let section = format!("### {rel} (lines: {line_count}, sha256: {hash})\n{body}");
@@ -305,7 +321,11 @@ fn symbol_outline_hint(graph: &dyn CodeGraphProvider, workspace: &Path, rel: &st
 
 /// Byte-identical static worker system prompt prefix shared across all workers & retries
 /// so LLM provider KV-caching hits at >80%.
-pub fn build_worker_system_prompt(auto_verify: bool, mcp_hint: &str, workspace_context: &str) -> String {
+pub fn build_worker_system_prompt(
+    auto_verify: bool,
+    mcp_hint: &str,
+    workspace_context: &str,
+) -> String {
     let verify_rule = if auto_verify {
         "- Forge automatically runs VerificationEngine on the project before merging; do NOT run full workspace test suites via run_command (only run fast targeted single-file/crate checks if needed)."
     } else {
@@ -321,6 +341,27 @@ pub fn build_worker_system_prompt(auto_verify: bool, mcp_hint: &str, workspace_c
          {verify_rule}\n\
          - When finished, reply with a concise summary of the changes. Do not ask questions.{mcp_hint}{workspace_context}\n"
     )
+}
+
+/// Builds the worker system prompt and tool list, applying Context Mode when enabled.
+pub fn worker_prompt_and_tools(
+    profile: &crate::ExecutionProfile,
+    auto_verify: bool,
+    mcp_hint: &str,
+    workspace_context: &str,
+    has_mcp: bool,
+) -> (String, Vec<String>) {
+    let mut system_prompt = build_worker_system_prompt(auto_verify, mcp_hint, workspace_context);
+    let mut tools = profile
+        .tools_override
+        .clone()
+        .unwrap_or_else(|| forge_tools::worker_tool_names(has_mcp, false));
+    if profile.context_mode {
+        system_prompt.push_str("\n\n");
+        system_prompt.push_str(forge_tools::CONTEXT_MODE_INSTRUCTIONS);
+        forge_tools::extend_context_tools(&mut tools, false);
+    }
+    (system_prompt, tools)
 }
 
 /// First-principles single-agent crossover router: when a focused objective explicitly names
@@ -369,7 +410,22 @@ pub fn try_synthesize_direct_task(
         c.is_whitespace()
             || matches!(
                 c,
-                ',' | '，' | '。' | ';' | '；' | ':' | '：' | '(' | ')' | '（' | '）' | '[' | ']' | '`' | '\'' | '"' | '、'
+                ',' | '，'
+                    | '。'
+                    | ';'
+                    | '；'
+                    | ':'
+                    | '：'
+                    | '('
+                    | ')'
+                    | '（'
+                    | '）'
+                    | '['
+                    | ']'
+                    | '`'
+                    | '\''
+                    | '"'
+                    | '、'
             )
     }) {
         let token = raw.trim_start_matches('@').trim_start_matches("./");
@@ -409,7 +465,8 @@ mod tests {
 
     #[test]
     fn outline_uses_the_scoped_file_even_after_hundreds_of_unrelated_symbols() {
-        let root = std::env::temp_dir().join(format!("forge-outline-{}", forge_domain::LeaseId::new()));
+        let root =
+            std::env::temp_dir().join(format!("forge-outline-{}", forge_domain::LeaseId::new()));
         fs::create_dir_all(&root).unwrap();
         let unrelated: String = (0..250).map(|n| format!("fn early_{n}() {{}}\n")).collect();
         fs::write(root.join("a.rs"), unrelated).unwrap();
@@ -428,7 +485,8 @@ mod tests {
         use forge_domain::VerificationLevel;
         use forge_tools::{ToolGateway, WritePolicy};
 
-        let base = std::env::temp_dir().join(format!("forge-mission-{}", forge_domain::LeaseId::new()));
+        let base =
+            std::env::temp_dir().join(format!("forge-mission-{}", forge_domain::LeaseId::new()));
         let root = base.join("workspace");
         for dir in ["src", "tests", ".agent"] {
             fs::create_dir_all(root.join(dir)).unwrap();
@@ -443,7 +501,11 @@ mod tests {
             "require('assert').strictEqual(require('../src/orders').calculate_total(), 2);\n",
         )
         .unwrap();
-        fs::write(root.join("tests/other.test.js"), "require('assert')(true);\n").unwrap();
+        fs::write(
+            root.join("tests/other.test.js"),
+            "require('assert')(true);\n",
+        )
+        .unwrap();
         fs::write(
             root.join(".agent/project.toml"),
             r#"
@@ -493,7 +555,11 @@ test_paths = ["tests/other.test.js"]
             for dir in ["src", "tests", ".agent"] {
                 fs::create_dir_all(copy.join(dir)).unwrap();
             }
-            for file in ["tests/receipt.test.js", "tests/other.test.js", ".agent/project.toml"] {
+            for file in [
+                "tests/receipt.test.js",
+                "tests/other.test.js",
+                ".agent/project.toml",
+            ] {
                 fs::copy(root.join(file), copy.join(file)).unwrap();
             }
             fs::write(copy.join(source), definition(n)).unwrap();
@@ -557,7 +623,11 @@ test_paths = ["tests/other.test.js"]
         assert!(impacts
             .iter()
             .any(|item| item.content.contains("tests/receipt.test.js")));
-        let engine = forge.verification.as_ref().clone().with_codegraph(graph.clone());
+        let engine = forge
+            .verification
+            .as_ref()
+            .clone()
+            .with_codegraph(graph.clone());
         let plan = engine
             .plan(&first, VerificationLevel::L2, &[source.into()])
             .unwrap();
@@ -583,7 +653,10 @@ test_paths = ["tests/other.test.js"]
         assert!(context(&path, fresh.as_ref()).contains("return 1;"));
         assert!(engine.execute(&path, &plan, Some(id), None).await.is_err());
         let replacement = forge.verification.as_ref().clone().with_codegraph(fresh);
-        assert!(replacement.execute(&path, &plan, Some(id), None).await.is_err());
+        assert!(replacement
+            .execute(&path, &plan, Some(id), None)
+            .await
+            .is_err());
         forge.workspaces.forget(id);
         let _ = fs::remove_dir_all(base);
     }
@@ -616,7 +689,11 @@ test_paths = ["tests/other.test.js"]
             forge_domain::now_millis()
         ));
         std::fs::create_dir_all(dir.join("src")).unwrap();
-        std::fs::write(dir.join("src/lib.rs"), "pub fn add(a: i32, b: i32) -> i32 { 0 }\n").unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "pub fn add(a: i32, b: i32) -> i32 { 0 }\n",
+        )
+        .unwrap();
 
         let card = try_synthesize_direct_task(
             &dir,
@@ -657,5 +734,20 @@ test_paths = ["tests/other.test.js"]
             "worker produced no file changes"
         ));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn worker_prompt_and_tools_applies_context_mode_with_read_only_ctx_tools() {
+        let mut profile = crate::ExecutionProfile::default();
+        let (prompt, tools) = worker_prompt_and_tools(&profile, false, "", "", false);
+        assert!(!prompt.contains("Context Mode is ON"));
+        assert!(!tools.iter().any(|name| name.starts_with("ctx_")));
+
+        profile.context_mode = true;
+        let (prompt, tools) = worker_prompt_and_tools(&profile, false, "", "", false);
+        assert!(prompt.contains("Context Mode is ON"));
+        assert!(tools.contains(&"ctx_index".to_string()));
+        assert!(tools.contains(&"ctx_search".to_string()));
+        assert!(!tools.contains(&"ctx_execute".to_string()));
     }
 }
