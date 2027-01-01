@@ -54,6 +54,8 @@ jobs:
           python3 scripts/package-desktop.test.py
           python3 scripts/check-arch.test.py
           bash scripts/agent-test.test.sh
+          python3 scripts/delivery.test.py
+          node --test scripts/forge-delivery.test.cjs
       - name: Architecture and modularity gate
         run: python3 scripts/check-arch.py
 

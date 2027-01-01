@@ -9,6 +9,9 @@ dist/
 **/dist/
 *.tsbuildinfo
 
+# Python generated state
+__pycache__/
+
 # NSH generated state
 .nsh/
 **/.nsh/

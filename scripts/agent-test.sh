@@ -11,7 +11,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CONF="${AGENT_TEST_CONF:-$ROOT/scripts/agent-test.conf}"
 NAME=$(basename "$ROOT" | tr -cd 'A-Za-z0-9_.-')
 CACHE_DIR="${AGENT_TEST_CACHE_DIR:-/tmp/${NAME}-agent-test-cache}"
-LOCK="${AGENT_TEST_LOCK:-/tmp/${NAME}-agent-test.lock}"
+COMMON=$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || printf '%s' "${TMPDIR:-/tmp}")
+LOCK="${AGENT_TEST_LOCK:-${COMMON}/forge-agent-test.lock}"
 WAIT="${AGENT_TEST_LOCK_WAIT:-900}"
 FORCE=0
 while [ "${1:-}" = "--force" ] || [ "${1:-}" = "--no-cache" ]; do FORCE=1; shift; done
@@ -45,7 +46,8 @@ acquire_lock() {
   if ! mkdir "$LOCK" 2>/dev/null; then
     echo "等待 agent-test 锁（另一个测试/构建占用中，最长 ${WAIT}s）..." >&2
     while ! mkdir "$LOCK" 2>/dev/null; do
-      if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +30 2>/dev/null)" ]; then
+      _owner=$(cat "$LOCK/pid" 2>/dev/null || true)
+      if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +30 2>/dev/null)" ] && { [ -z "$_owner" ] || ! kill -0 "$_owner" 2>/dev/null; }; then
         echo "回收陈锁：$LOCK" >&2
         rm -rf "$LOCK"
         continue

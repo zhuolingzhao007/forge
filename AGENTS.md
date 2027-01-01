@@ -10,7 +10,7 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
 
 完成任务后仅提交当前任务的路径或差异块，推送功能分支并创建 PR。合并前必须等待最新提交的 `CI gate` 成功且分支与主线同步；失败、取消、跳过或尚未运行均不得合并，不使用管理员绕过。新增提交或同步主线后重新等待 CI。
 
-重型构建与测试（`cargo test`、`nsh check`/`nsh test`、`pnpm`）默认交由 PR 的 CI 执行，本地不默认跑；**但秒级静态门禁 `python3 scripts/check-arch.py` 与 `git diff --check` 在提 PR 前必须在本地跑通。** 只有用户明确要求本地复现或排障时，才运行最小必要的构建/测试命令。需提交的生成产物仍须更新，只执行生成所需命令。
+提 PR 前先在本地通过 `git diff --check`、`python3 scripts/check-arch.py` 与受影响范围的构建和测试，再提交、推送并由 CI 复核。使用 `python3 scripts/delivery.py verify` 复用 CI 的影响范围规则并保存源码摘要、主线提交与日志。源码或主线变化后重新同步与验证。需提交的生成产物一并更新。
 
 ## 每次迭代（先分流，再动手）
 
@@ -22,7 +22,7 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
      - 同一类机械改动重复 ≥ 3 处且非简单单行替换时，先做 1 个样板，再写可复跑脚本/codemod 批量执行与校验。
 2. **确定验收行为与定位实现。** 从用户实际入口写清触发动作、预期结果和要保留的行为，核对受影响的[项目目标](docs/GOALS.md)。先看 `git status --short` 和相关 diff，按下表读领域说明和一个相邻标准样板。改动共享符号前用 `codegraph explore <符号>` 查调用方和测试，索引缺失时用 `rg` 核对。
 3. **沿一条调用链完成改动。** 保持单向依赖（`components → state → api → 原生桥 → service → store`）。每份状态只有一个写入方，规则在拥有它的模块实现一次，再接通调用方；同步类型、序列化、旧数据读取、测试桩和文档。同一绕路出现第 2 次时，停下回到根机制重新设计，并优先固化成会失败的检查。
-4. **编写行为测试并由 CI 验证。** 编写或更新能暴露问题的用例（不删断言、不跳过、不弱化校验），覆盖关键路径与失败分支；重试、取消、乱序、断连或部分失败会改变状态时，覆盖对应分支与持久化结果。推送后盯 PR CI，失败按日志修复再推送。
+4. **编写行为测试并在本地验证，再由 CI 复核。** 编写或更新能暴露问题的用例（不删断言、不跳过、不弱化校验），覆盖关键路径与失败分支。重试、取消、乱序、断连或部分失败会改变状态时，覆盖对应分支与持久化结果。本地通过后推送并跟进 PR CI，失败按日志修复、验证再推送。
 5. **复核交付。** 跑通 `git diff --check` 和 `python3 scripts/check-arch.py`，说明行为变化、实际验证和未覆盖项。提交时按任务路径或差异块暂存，检查 `git diff --cached`，沿用 `type(scope): summary`，保留其他在途修改。
 
 ## 从哪里开始
@@ -69,11 +69,11 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
 
 ## 验证与维护
 
-重型检查默认交由 PR CI 执行。本地可用 `scripts/agent-test.sh list`、`affected HEAD` 和 [scripts/agent-test.conf](scripts/agent-test.conf) 查看与运行定向范围。
+本地先通过受影响范围的检查，再提 PR。可用 `scripts/agent-test.sh list`、`affected origin/master` 和 [scripts/agent-test.conf](scripts/agent-test.conf) 查看与运行定向范围。`delivery.py verify` 使用 [CI 分流规则](scripts/ci-affected.py) 自动选择范围，所有 worktree 的测试入口共用仓库锁。
 
 | 影响范围 | 命令 | 覆盖 |
 |---|---|---|
-| 测试脚本与架构门禁 | `scripts/agent-test.sh run scripts` | `agent-test.test.sh`、`ci-affected.test.py`、`package-desktop.test.py`、`check-arch.test.py`、`check-arch.py` |
+| 测试脚本与架构门禁 | `scripts/agent-test.sh run scripts` | 测试入口、CI 分流、打包、架构、规则与交付流程回归 |
 | Rust、迁移 | `scripts/agent-test.sh run rust` | 根 Cargo 工作区，可先用 `cargo test -p <crate>` 定位 |
 | 桌面 TSX 或原生桥 | `scripts/agent-test.sh run ui` | 依次运行 `nsh check` 和 `nsh test`（同一时间只跑一个 NSH 运行器） |
 | Pi、工具或通信协议 | `scripts/agent-test.sh run runtime` | 构建 Pi 并运行 Node 测试，Rust 端同步跑 `rust` |
