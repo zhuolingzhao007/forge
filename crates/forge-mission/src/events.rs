@@ -447,7 +447,7 @@ pub enum MissionEvent {
         action: String,
         signature: String,
         repro: Option<String>,
-    },
+    },     DirectedMessagePosted { from_slot: Option<String>, to_slot: String, text: String },
 }
 
 impl MissionEvent {
@@ -511,7 +511,7 @@ impl MissionEvent {
             MissionEvent::PlanChangeProposed { .. } => "plan.change_proposed",
             MissionEvent::PlanChangeApplied { .. } => "plan.change_applied",
             MissionEvent::PlanChangeRejected { .. } => "plan.change_rejected",
-            MissionEvent::TriageRecorded { .. } => "triage.recorded",
+            MissionEvent::TriageRecorded { .. } => "triage.recorded", MissionEvent::DirectedMessagePosted { .. } => "mission.directed_message",
         }
     }
 }

@@ -250,6 +250,7 @@ pub struct MissionState {
     pub fork_variant: Option<String>,
     #[serde(default)]
     pub fork_reason: Option<String>,
+    #[serde(default)] pub directed_notes: Vec<crate::org_message::DirectedNote>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -449,7 +450,7 @@ pub fn reduce(state: &mut MissionState, event: &MissionEvent, seq: i64, ts: i64)
         | MissionEvent::PlanVersioned { .. }
         | MissionEvent::PlanChangeProposed { .. }
         | MissionEvent::PlanChangeApplied { .. }
-        | MissionEvent::PlanChangeRejected { .. } => planning::apply(state, event, ts),
+        | MissionEvent::PlanChangeRejected { .. } => planning::apply(state, event, ts), MissionEvent::DirectedMessagePosted { .. } => {},
     }
 }
 

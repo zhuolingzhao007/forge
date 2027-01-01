@@ -243,6 +243,7 @@ fn build_revision(
     membership_policy.allow_temporary_agents = v.allow_temporary_agents;
     membership_policy.max_members = membership_policy.max_members.max(v.members.len() as u32);
     let mut rev = TeamRevision {
+        claim_gate: false, landing: None,
         team_id: team_id.clone(),
         revision: revision_num,
         identity: TeamIdentity {

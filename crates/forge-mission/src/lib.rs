@@ -17,6 +17,7 @@ pub mod guard;
 pub mod judge;
 pub mod learning;
 pub mod org;
+pub mod org_message;
 pub mod org_sched;
 pub mod pipeline;
 pub mod plan;

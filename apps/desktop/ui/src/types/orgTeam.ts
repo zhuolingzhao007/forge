@@ -1,3 +1,12 @@
+export type OrgLandingInfo = {
+  mode: "workspaceFiles" | "commitBranch";
+  approval: "auto" | "human";
+  targetBranch: string | null;
+  allowPush: boolean;
+};
+
+export type DirectedNoteView = { fromSlot: string | null; toSlot: string; text: string; ts: number };
+
 export type OrgEdgeKindValue = "report" | "chat" | "reviewPr" | "land";
 
 export type SlotModelInput = { provider: string; id: string };
@@ -34,6 +43,8 @@ export type OrgTeamInfo = {
   allowTemporaryAgents: boolean;
   slots: OrgSlotInfo[];
   edges: OrgEdgeInfo[];
+  landing?: OrgLandingInfo | null;
+  claimGate?: boolean;
 };
 
 export type OrgTeamSummary = {
@@ -65,4 +76,6 @@ export type OrgTeamSaveInput = {
   }[];
   edges?: OrgEdgeInfo[];
   baseRevision?: number | null;
+  landing?: Partial<OrgLandingInfo> | null;
+  claimGate?: boolean;
 };

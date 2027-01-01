@@ -118,7 +118,7 @@ export type MissionRoutes = {
   "/mission/archive": Route<MissionId, Success>;
   "/mission/delete": Route<MissionId, Success & { deleted: boolean }>;
   "/mission/confirm-mode": Command<{ mode: ConfirmMode }>;
-  "/mission/message": Command<GenerationSettings & { text: string }>;
+  "/mission/message": Command<GenerationSettings & { text: string; toSlot?: string; fromSlot?: string }>;
   "/mission/answer": Command<{ itemId: string; answer: JsonValue }>;
   "/mission/inbox/answer": Command<{
     inboxId: string;

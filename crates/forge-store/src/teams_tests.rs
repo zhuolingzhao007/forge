@@ -55,6 +55,7 @@
             updated_at: now,
         };
         let revision = TeamRevision {
+            claim_gate: false, landing: None,
             org_edges: Vec::new(), approver_title: None,
             team_id: team_id.clone(),
             revision: 1,
