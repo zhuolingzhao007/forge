@@ -35,6 +35,8 @@ import re
 import sys
 import tomllib
 
+from agent_rules import check_rules
+
 DEFAULT_MAX_LINES = 800
 BASELINE_REL = pathlib.Path("scripts/arch-baseline.json")
 
@@ -390,6 +392,7 @@ def main(argv: list[str] | None = None) -> int:
 
     baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
     errors, warnings = run_checks(root, baseline)
+    errors.extend(check_rules(root))
 
     for warning in warnings:
         print(f"WARN: {warning}", file=sys.stderr)

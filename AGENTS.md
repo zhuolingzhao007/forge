@@ -1,0 +1,82 @@
+# Forge 仓库开发规范
+
+Forge 是本地优先的软件工程 Agent 平台。NSH 桌面端是产品入口，Rust 服务负责业务决策、工具执行和持久化，Pi 子进程负责模型调用。首次搭建见 [README](README.md#build--test)。
+
+OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务后，先核对当前规范与领域文档。可运行 `python3 scripts/agent_rules.py --verify-omp`，通过 `omp render-system` 检查新会话实际加载的规则并输出文件摘要。该命令在本地检查上下文。规范、领域说明及其本地引用均由架构门禁检查版本跟踪状态。
+
+## 分支与合并
+
+遵循仓库的 `CONTRIBUTING.md`：开始写代码前从最新 `origin/master` 创建功能分支；主工作区有在途修改时，使用独立 worktree，不暂存、重置或覆盖其他任务的改动。不得直接在 `master/main` 上开发、提交或推送。
+
+完成任务后仅提交当前任务的路径或差异块，推送功能分支并创建 PR。合并前必须等待最新提交的 `CI gate` 成功且分支与主线同步；失败、取消、跳过或尚未运行均不得合并，不使用管理员绕过。新增提交或同步主线后重新等待 CI。
+
+重型构建与测试（`cargo test`、`nsh check`/`nsh test`、`pnpm`）默认交由 PR 的 CI 执行，本地不默认跑；**但秒级静态门禁 `python3 scripts/check-arch.py` 与 `git diff --check` 在提 PR 前必须在本地跑通。** 只有用户明确要求本地复现或排障时，才运行最小必要的构建/测试命令。需提交的生成产物仍须更新，只执行生成所需命令。
+
+## 每次迭代（先分流，再动手）
+
+1. **先判断改动类型。**
+   - **单点小改 / 局部修复**：直接做最小完整改动，沿用现有分层，不顺手加无关抽象。
+   - **横切能力 / 新模块 / 重复 ≥ 3 处**（如国际化、权限、布局/表格、格式化、状态机、批量迁移）：
+     - 先查成熟标准、平台原生能力或现有底层机制，不直接硬编码或逐处打补丁。
+     - 先定单一事实源、模块归属、公开签名和边界检查，必要时给用户一页设计确认；**禁止为了“让旧测试少改/不红”而选脆弱方案**。
+     - 同一类机械改动重复 ≥ 3 处且非简单单行替换时，先做 1 个样板，再写可复跑脚本/codemod 批量执行与校验。
+2. **确定验收行为与定位实现。** 从用户实际入口写清触发动作、预期结果和要保留的行为，核对受影响的[项目目标](docs/GOALS.md)。先看 `git status --short` 和相关 diff，按下表读领域说明和一个相邻标准样板。改动共享符号前用 `codegraph explore <符号>` 查调用方和测试，索引缺失时用 `rg` 核对。
+3. **沿一条调用链完成改动。** 保持单向依赖（`components → state → api → 原生桥 → service → store`）。每份状态只有一个写入方，规则在拥有它的模块实现一次，再接通调用方；同步类型、序列化、旧数据读取、测试桩和文档。同一绕路出现第 2 次时，停下回到根机制重新设计，并优先固化成会失败的检查。
+4. **编写行为测试并由 CI 验证。** 编写或更新能暴露问题的用例（不删断言、不跳过、不弱化校验），覆盖关键路径与失败分支；重试、取消、乱序、断连或部分失败会改变状态时，覆盖对应分支与持久化结果。推送后盯 PR CI，失败按日志修复再推送。
+5. **复核交付。** 跑通 `git diff --check` 和 `python3 scripts/check-arch.py`，说明行为变化、实际验证和未覆盖项。提交时按任务路径或差异块暂存，检查 `git diff --cached`，沿用 `type(scope): summary`，保留其他在途修改。
+
+## 从哪里开始
+
+| 改动 | 入口与归属 | 按需阅读 |
+|---|---|---|
+| 桌面、设置、原生桥 | `apps/desktop/ui/App.tsx` → `src/store.ts` 组装各领域 → `src/api.ts`（`src/api/`）→ `ext/ui-native/src/lib.rs` | [桌面开发与验证](apps/desktop/ui/README.md) · [交互契约](docs/NSH_UI.md) |
+| 项目初始化与代码图 | `src/state/project.ts` → `ext/ui-native/src/project.rs` → `forge-application/src/workspaces.rs`，发现与建图分别归 `forge-project` 和 `forge-codegraph` | [项目设计与验收](docs/PROJECT_INITIALIZATION.md) |
+| 业务服务 | `crates/forge-application/src/app.rs` 提供 `Forge`，`execution.rs` 管理普通对话执行，领域类型在 `forge-domain` | [状态与执行](docs/ARCHITECTURE.md#state-and-execution) |
+| 对话、团队任务 | 桌面 `src/state/chat.ts`、`live.ts` 对应原生桥 `chat_run.rs` 与 `/live`。`src/state/mission.ts` 对应原生桥 `mission/`，`forge-mission` 决策与调度，`forge-mission-runner` 执行 | [架构与扩展入口](docs/ARCHITECTURE.md) |
+| 工具与 Pi 会话 | `forge-protocol` 定义协议，`forge-tools` 实现网关，`forge-runtime` 管理会话，`runtime/pi/src/` 对接 Pi SDK | [运行时协议](docs/RUNTIME_PROTOCOL.md) |
+| SQLite 与恢复 | `crates/forge-store/src/` 管理读写，`crates/forge-application/src/recovery.rs` 协调恢复 | [状态与恢复](docs/ARCHITECTURE.md#state-and-execution) · [迁移注册](crates/forge-store/src/migrations.rs) |
+
+## 实现范式
+
+### 桌面功能（纵向样板：`GraphView.tsx` → `state/graph.ts` → `/graph/search` → `engineering/graph.rs` → `EngineeringGraphService`）
+
+- **单向分层与复用。** `components/` 不运行时直连 `api`（允许 `import type`）；`state/` 不反引 `components/`；`lib/` 与 `ui/` 保持纯净。页面先查 `src/ui/` 与 `theme.json`，领域组件放 `src/components/<领域>/`；组件只声明用到的状态和回调（参考 `components/graph/SymbolDetail.tsx`）。
+- **页面与状态。** 主导航在 `src/lib/navigation.ts`、`App.tsx` 注册；设置页在 `src/lib/settings.ts`、`SettingsDialog.tsx` 注册。`PageOutlet` 用 `load`/`reloadOn` 声明加载与刷新。局部草稿归组件，纯转换归 `src/lib/`，领域状态和异步动作归 `src/state/<领域>.ts` 的 `createXxx`，跨域信号放 `core.ts` 并由 `createAppState` 组装。
+- **国际化。** 新增或修改用户可见文案必须写入 `src/i18n/locales/zh/` 与 `en/` 对应命名空间（保持 key 对齐），代码里只用 `t(...)` / `msgKey(...)`，禁止新增裸中文或用中文原文做 key。
+- **动效与过渡（默认行为）。** 分段选择/Tab/开关切换、条件出现的工具栏或面板、展开收起、弹层进出、详情切换都必须有过渡，禁止无过渡硬切或颜色瞬跳。统一复用 `src/ui/motion.ts` 的 `MOTION` 时长常量与 `COLOR_MOTION_CLASS`/`CONTROL_MOTION_CLASS`、`src/ui/MotionView.tsx` 的 `EntryView`/`SwitchView`（如 `DETAIL_IN`/`CARD_IN`/`FADE_IN`）及 `src/ui/Disclosure.tsx`，不另写散落的 `duration-150` 或 `setTimeout` 假动画；内联 `style` 颜色/尺寸变化需显式给 `transitionProperty` 与 `transitionDuration`。所有动效必须支持 `reduceMotion()`（inline `transitionDuration: reduceMotion() ? 0 : ...` 或 `motion-reduce:transition-none`），只用 `opacity`/位移/颜色动画、不引起行高跳动，不阻塞点击且不丢失 `testID`。
+- **异步、路由与体量。** 请求前捕获项目/任务/选择标识，返回时核对标识与顺序；Mission 分离详情、事件、轨迹游标；`/live` 只请求活跃 ID 与已见版本，项目切换时在 `resetProjectState` 清理缓存。接口路径与类型放 `src/api/` 并同步 Rust 生成类型和 Mock。新增非测试源文件保持内聚（≤ 800 行）；改动已超长基线文件时优先按职责拆分。
+
+### Rust、运行时与数据
+
+- **模块边界。** `forge-domain` 零内部依赖，`forge-protocol`/`forge-store` 仅依赖 `forge-domain`，`forge-application` 不依赖 `forge-host`/`forge-nsh`/`forge-mission`/`forge-mission-runner`。**新增 crate 或业务模块不得新增对 `forge-store` 的直连依赖**，应依赖窄 trait 或服务接口。
+- **决策与会话。** 入口处理参数、错误和展示，业务规则下沉到所属 Rust 服务。普通对话经 `PreparedTurn::start` 取得 `RunExecution`，事务提交后再发终态。Mission 由 `MissionService` 决策并领取租约，写入核对事件序号与执行代次。桌面与 Mission 共用 `run_prompt_turn`，按 `sessionId`/`invocationId` 隔离事件并释放资源。
+- **工具、工程与存储。** 工具走 `ToolHandler` 与 `ToolGateway`，保留白名单、审批、写入范围、路径校验与 `expected_hash`；变更协议核对 Rust 与 Pi 两端，Pi stdout 只写 NDJSON。工程操作以 `project_for_workspace` 校验身份，隔离任务用 `slot_graph`。迁移只追加 `migrations/NNNN_*.sql` 并注册到 `MIGRATIONS`；状态与事件同事务提交；测试用临时数据目录。
+
+## 按需研究
+
+引入新依赖、进行高成本迁移，或提出缺少同输入基线的性能优化时，先查当前实现和已有[决策记录](docs/architecture/decisions/README.md)，比较保持现状与成熟替代方案（避免因图省事引入脆弱自造轮子）。仍有关键未知时再做有限实验，在 `docs/research/` 记录问题、环境、命令、结果、结论及重开条件；不得为过实验放宽既有目标或护栏。
+
+## 架构门禁（规则 → 强制检查）
+
+| 规则 | 由什么强制 |
+|---|---|
+| Rust 分层（`domain` 零内部依赖、`protocol`/`store` 仅依赖 `domain`、`application` 不依赖壳层、`forge-store` 不新增直连方） | `python3 scripts/check-arch.py`（CI `changes` job + 本地提 PR 前） |
+| 桌面端单向分层（`components` 不直连 `api`、`state` 不反引 `components`、`lib`/`ui` 保持纯净） | `python3 scripts/check-arch.py`（拦截运行时导入，`import type` 允许） |
+| 国际化词典 `zh`/`en` key 对齐且不新增裸中文 UI 文案 | `python3 scripts/check-arch.py`（存量记录在 `scripts/arch-baseline.json`） |
+| 非测试源文件 ≤ 800 行，存量超长文件只减不增 | `python3 scripts/check-arch.py`（`file_size` 基线棘轮） |
+
+新增违规必须修复结构或边界，禁止随意扩大 `scripts/arch-baseline.json` 掩盖新问题；消除存量债后顺手收紧基线。
+
+## 验证与维护
+
+重型检查默认交由 PR CI 执行。本地可用 `scripts/agent-test.sh list`、`affected HEAD` 和 [scripts/agent-test.conf](scripts/agent-test.conf) 查看与运行定向范围。
+
+| 影响范围 | 命令 | 覆盖 |
+|---|---|---|
+| 测试脚本与架构门禁 | `scripts/agent-test.sh run scripts` | `agent-test.test.sh`、`ci-affected.test.py`、`package-desktop.test.py`、`check-arch.test.py`、`check-arch.py` |
+| Rust、迁移 | `scripts/agent-test.sh run rust` | 根 Cargo 工作区，可先用 `cargo test -p <crate>` 定位 |
+| 桌面 TSX 或原生桥 | `scripts/agent-test.sh run ui` | 依次运行 `nsh check` 和 `nsh test`（同一时间只跑一个 NSH 运行器） |
+| Pi、工具或通信协议 | `scripts/agent-test.sh run runtime` | 构建 Pi 并运行 Node 测试，Rust 端同步跑 `rust` |
+| Rust 和桌面 | `scripts/agent-test.sh run full` | `rust` 与 `ui`，涉及 Pi 时另跑 `runtime` |
+
+脚本复用成功缓存，强制重跑加 `--force`。提交排除 `.nsh/`、`target/`、`dist/`、`node_modules/`、密钥和本地数据库；迁移、工具审批、通信协议、宿主鉴权和数据删除须标明人工审核点。公共边界变化同步 [架构图](docs/ARCHITECTURE.md) 与领域规范。
