@@ -14,6 +14,7 @@ use forge_domain::RoleWriteMode;
 use forge_mission::state::{MissionState, TaskState};
 use forge_mission_runner::ExecutionProfile;
 use forge_protocol::runtime::ModelRef;
+use forge_tools::PluginTools;
 use serde_json::Value;
 
 /// Find the `policy.org.slots` snapshot entry matching `task.card.slot_id`.
@@ -72,7 +73,7 @@ pub(crate) fn apply_role_profile(
     slot: Option<&Value>,
     task: Option<&TaskState>,
     policy_tools: Option<Vec<String>>,
-    context_mode: bool,
+    plugins: &Arc<PluginTools>,
 ) {
     profile.extra_instructions = None;
     profile.report_only = false;
@@ -81,10 +82,12 @@ pub(crate) fn apply_role_profile(
         return;
     };
 
-    if let (Some(provider), Some(model_id)) = (&rev.model_policy.provider, &rev.model_policy.model) {
+    if let (Some(provider), Some(model_id)) = (&rev.model_policy.provider, &rev.model_policy.model)
+    {
         let provider = provider.trim();
         let model_id = model_id.trim();
-        if !provider.is_empty() && !model_id.is_empty() && provider != "auto" && model_id != "auto" {
+        if !provider.is_empty() && !model_id.is_empty() && provider != "auto" && model_id != "auto"
+        {
             profile.model = Some(ModelRef {
                 provider: provider.to_string(),
                 id: model_id.to_string(),
@@ -97,7 +100,13 @@ pub(crate) fn apply_role_profile(
     }
 
     let mut combined = rev.instructions.clone();
-    if let Some(resp) = rev.identity.role.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(resp) = rev
+        .identity
+        .role
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         if !combined.is_empty() {
             combined.push_str("\n\n");
         }
@@ -123,7 +132,12 @@ pub(crate) fn apply_role_profile(
         .map(|k| k.is_report())
         .unwrap_or(false);
 
-    if let Some(tl) = rev.thinking_level.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(tl) = rev
+        .thinking_level
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         profile.thinking_level = tl.to_string();
     }
     if let Some(tl) = slot
@@ -152,9 +166,7 @@ pub(crate) fn apply_role_profile(
         profile.approval_policy = "readonly".into();
         // Resolve strictly against the read-only universe so slot write tools can never leak in.
         let mut base = forge_tools::readonly_mission_tool_names();
-        if context_mode {
-            forge_tools::extend_context_tools(&mut base, false);
-        }
+        plugins.extend_tools(&mut base, false);
         let mut effective_rev = rev.clone();
         if let Some(list) = slot_tools {
             effective_rev.tools.required = list;
@@ -165,31 +177,35 @@ pub(crate) fn apply_role_profile(
         } else {
             let refs: Vec<&str> = base.iter().map(String::as_str).collect();
             let allowed = forge_application::resolve_agent_tools(&effective_rev, &refs).tools;
-            base.iter().filter(|t| allowed.contains(t)).cloned().collect()
+            base.iter()
+                .filter(|t| allowed.contains(t))
+                .cloned()
+                .collect()
         };
         profile.tools_override = Some(match &policy_tools {
-            Some(policy) => resolved.into_iter().filter(|t| policy.contains(t)).collect(),
+            Some(policy) => resolved
+                .into_iter()
+                .filter(|t| policy.contains(t))
+                .collect(),
             None => resolved,
         });
     } else if let Some(list) = slot_tools {
         let mut effective_rev = rev.clone();
         effective_rev.tools.required = list;
         effective_rev.tools.optional = Vec::new();
-        profile.tools_override = Some(resolve_worker_tools(&effective_rev, context_mode, policy_tools));
+        profile.tools_override = Some(resolve_worker_tools(&effective_rev, plugins, policy_tools));
     } else if !rev.tools.is_empty() {
-        profile.tools_override = Some(resolve_worker_tools(rev, context_mode, policy_tools));
+        profile.tools_override = Some(resolve_worker_tools(rev, plugins, policy_tools));
     }
 }
 
 fn resolve_worker_tools(
     rev: &AgentRevision,
-    context_mode: bool,
+    plugins: &Arc<PluginTools>,
     policy_tools: Option<Vec<String>>,
 ) -> Vec<String> {
     let mut base = forge_tools::worker_tool_names(true, false);
-    if context_mode {
-        forge_tools::extend_context_tools(&mut base, true);
-    }
+    plugins.extend_tools(&mut base, true);
     let refs: Vec<&str> = base.iter().map(String::as_str).collect();
     let allowed = forge_application::resolve_agent_tools(rev, &refs).tools;
     match policy_tools {

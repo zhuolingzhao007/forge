@@ -16,6 +16,7 @@ use std::time::Instant;
 
 mod helpers;
 mod mcp;
+mod plugin_tools;
 mod router;
 pub use router::SessionToolRouter;
 mod tools_codegraph;
@@ -32,24 +33,19 @@ pub use mcp::{
     configured_servers, delete_mcp_server, import_mcp_servers, list_servers_with_meta,
     probe_mcp_server, set_mcp_server_enabled, upsert_mcp_server,
 };
-pub use tools_context::{
-    extend_context_tools, CONTEXT_EXEC_TOOL_NAMES, CONTEXT_MODE_INSTRUCTIONS,
-    CONTEXT_READ_TOOL_NAMES, CONTEXT_TOOL_NAMES,
-};
+pub use plugin_tools::PluginTools;
 
-/// Tool names exposed to a Pi session; Context Mode appends its ctx_* toolset.
+/// Tool names exposed to a Pi session, including tools contributed by enabled plugins.
 /// Canonical BLAKE3 hex hash matching `read_file`/`edit_file`/`write_file` `expected_hash`.
 pub fn content_hash(text: &str) -> String {
     helpers::hash_text(text)
 }
 
-pub fn session_tool_names(context_mode: bool) -> Vec<String> {
+pub fn session_tool_names(plugins: &PluginTools) -> Vec<String> {
     let mut names: Vec<String> = TOOL_NAMES.iter().map(|s| s.to_string()).collect();
-    if context_mode {
-        for name in CONTEXT_TOOL_NAMES {
-            if !names.iter().any(|existing| existing == name) {
-                names.push((*name).to_string());
-            }
+    for name in plugins.advertised_tools(true) {
+        if !names.iter().any(|existing| existing == &name) {
+            names.push(name);
         }
     }
     names
@@ -431,7 +427,7 @@ pub struct ToolGateway {
     resources: Option<Arc<ResourceCoordinator>>,
     references: Option<ReferenceRegistry>,
     config: ProjectConfig,
-    context_mode: bool,
+    plugins: Arc<PluginTools>,
     context_scope_path: String,
     read_ledger: Mutex<HashMap<String, String>>,
     probes: Mutex<forge_intelligence::ProbeManager>,
@@ -657,7 +653,7 @@ impl ToolGateway {
             resources: None,
             references: None,
             config: ProjectConfig::default(),
-            context_mode: false,
+            plugins: PluginTools::builtin_default(),
             context_scope_path,
             read_ledger: Mutex::new(HashMap::new()),
             probes: Mutex::new(forge_intelligence::ProbeManager::default()),
@@ -853,9 +849,9 @@ impl ToolGateway {
         self
     }
 
-    /// Enables Context Mode: ctx_* tools, large-read rejection and large-output indexing.
-    pub fn with_context_mode(mut self, enabled: bool) -> Self {
-        self.context_mode = enabled;
+    /// Attach enabled plugins (plugin tools, instructions, read/run hooks).
+    pub fn with_plugins(mut self, plugins: Arc<PluginTools>) -> Self {
+        self.plugins = plugins;
         self
     }
 
@@ -887,53 +883,50 @@ impl ToolGateway {
                 );
             }
         }
-        if name.starts_with("ctx_") && !self.context_mode {
-            return ToolFailure::new(
-                "CONTEXT_MODE_DISABLED",
-                "Context Mode is disabled for this run; enable it first",
-            )
-            .into_result();
+        if let Some(denied) = self.plugins.gate(name) {
+            return denied;
         }
-        let outcome = match name {
-            "read_file" => self.read_file(args, session_id),
-            "inspect_file" => self.inspect_file(args),
-            "read_files" => self.read_files(args, session_id),
-            "read_ranges" => self.read_ranges(args),
-            "query_json" => self.query_json(args),
-            "get_file_outline" => self.get_file_outline(args),
-            "read_symbols" => self.read_symbols(args),
-            "get_public_api" => self.get_public_api(args),
-            "read_reference" => self.read_reference(args, session_id),
-            "codegraph_context" => self.codegraph_context(args),
-            "codegraph_impact" => self.codegraph_impact(args),
-            "engineering_context" => self.engineering_context(args),
-            "list_files" => self.list_files(args),
-            "search_code" => self.search_code(args),
-            "write_file" => self.write_file(args, session_id).await,
-            "edit_file" => self.edit_file(args, session_id).await,
-            "replace_symbol_body" => self.replace_symbol_body(args, session_id).await,
-            "run_command" => self.run_command(args, session_id).await,
-            name if name.starts_with("ctx_") => {
-                self.execute_context_tool(name, args, session_id).await
+        let outcome = if self.plugins.claims(name) {
+            self.plugins.execute(self, name, args, session_id).await
+        } else {
+            match name {
+                "read_file" => self.read_file(args, session_id),
+                "inspect_file" => self.inspect_file(args),
+                "read_files" => self.read_files(args, session_id),
+                "read_ranges" => self.read_ranges(args),
+                "query_json" => self.query_json(args),
+                "get_file_outline" => self.get_file_outline(args),
+                "read_symbols" => self.read_symbols(args),
+                "get_public_api" => self.get_public_api(args),
+                "read_reference" => self.read_reference(args, session_id),
+                "codegraph_context" => self.codegraph_context(args),
+                "codegraph_impact" => self.codegraph_impact(args),
+                "engineering_context" => self.engineering_context(args),
+                "list_files" => self.list_files(args),
+                "search_code" => self.search_code(args),
+                "write_file" => self.write_file(args, session_id).await,
+                "edit_file" => self.edit_file(args, session_id).await,
+                "replace_symbol_body" => self.replace_symbol_body(args, session_id).await,
+                "run_command" => self.run_command(args, session_id).await,
+                "get_project_info" => Ok(self.project_info()),
+                "submit_plan" => self.submit_plan(args).await,
+                "submit_result" => Ok(self.submit_result(args)),
+                "ask_user" => self.ask_user(args).await,
+                "mcp_list_tools" => self.mcp_list_tools(args),
+                "mcp_call" => self.mcp_call(args).await,
+                "mcp_list_resources" => self.mcp_list_resources(args),
+                "mcp_read_resource" => self.mcp_read_resource(args),
+                "web_search" => self.web_search(args).await,
+                "screenshot" => self.screenshot(args).await,
+                "memory_search" => self.memory_search(args),
+                "memory_get" => self.memory_get(args),
+                "team_publish" => self.team_publish(args),
+                "team_inbox" => self.team_inbox(args),
+                other => Err(ToolFailure::new(
+                    "UNKNOWN_TOOL",
+                    format!("unknown tool: {other}"),
+                )),
             }
-            "get_project_info" => Ok(self.project_info()),
-            "submit_plan" => self.submit_plan(args).await,
-            "submit_result" => Ok(self.submit_result(args)),
-            "ask_user" => self.ask_user(args).await,
-            "mcp_list_tools" => self.mcp_list_tools(args),
-            "mcp_call" => self.mcp_call(args).await,
-            "mcp_list_resources" => self.mcp_list_resources(args),
-            "mcp_read_resource" => self.mcp_read_resource(args),
-            "web_search" => self.web_search(args).await,
-            "screenshot" => self.screenshot(args).await,
-            "memory_search" => self.memory_search(args),
-            "memory_get" => self.memory_get(args),
-            "team_publish" => self.team_publish(args),
-            "team_inbox" => self.team_inbox(args),
-            other => Err(ToolFailure::new(
-                "UNKNOWN_TOOL",
-                format!("unknown tool: {other}"),
-            )),
         };
         match outcome {
             Ok(result) => result,

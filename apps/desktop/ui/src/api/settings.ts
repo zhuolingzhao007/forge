@@ -1,7 +1,7 @@
 import type { McpImportConfig } from "../lib/settings";
 import type {
   ApprovalOverview, ContextIndexStats, McpServerInfo, ModelInfo, ProviderInfo, ProviderInput,
-  SkillInfo, SkillInput, SystemInfo, UiSettings,
+  PluginInfo, SkillInfo, SkillInput, SystemInfo, UiSettings,
 } from "../types";
 import type { Query, Route, Success } from "./routes";
 
@@ -51,4 +51,6 @@ export type SettingsRoutes = {
   "/skills": Query<{ skills: SkillInfo[] }>;
   "/skills/save": Route<SkillInput, Success & { skill: SkillInfo }>;
   "/skills/delete": Route<{ id: string }, Success & { id: string; restoredBuiltin: boolean }>;
+  "/plugins": Query<{ plugins: PluginInfo[]; errors: string[] }>;
+  "/plugins/set": Route<{ id: string; enabled: boolean }, { plugins: PluginInfo[]; errors: string[] }>;
 };

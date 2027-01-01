@@ -39,7 +39,7 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
         .filter(|s| !s.is_empty() && !matches!(*s, "auto" | "default"))
         .map(str::to_string);
     let settings = load_ui_settings(data_dir);
-    let context_mode = settings.context_mode.unwrap_or(false);
+    let plugins = PluginTools::load(data_dir);
     if let Some(raw) = request.thinking_level.as_deref() {
         if !valid_thinking_level(raw) {
             return Err(format!("无效的思考程度: {raw}"));
@@ -185,7 +185,7 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
         "system_prompt": "",
         "read_only": approval_policy == "readonly",
         "ask": approval_policy == "ask",
-        "context_mode": context_mode,
+        "plugins": plugins.enabled_ids(),
         "worktree": false,
         "verify": null,
         "mission": null,
@@ -274,7 +274,7 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
         restore,
         images: staged.images,
         attachment_meta: staged.meta,
-        context_mode,
+        plugins,
         thinking_level,
         approval_policy,
         agent,

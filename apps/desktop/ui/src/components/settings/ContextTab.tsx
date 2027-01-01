@@ -27,29 +27,27 @@ export function ContextTab(props: { s: AppState }) {
       error={s.settingsSaveError()}
       onDismissError={s.clearSettingsSaveError}
     >
-      <GroupSection title="Context Mode" icon="layers">
-        <SettingRow
-          label={t("settings.context.enableGlobalLabel")}
-          description={t("settings.contextModeDescGives")}
-        >
-          <Switch
-            checked={s.settings().contextMode}
-            onChange={(v) => void s.saveSettings({ contextMode: v })}
-            label={t("settings.context.enableGlobalLabel")}
-            testID="settings-context-mode"
-          />
-        </SettingRow>
-        <SettingRow
-          label={t("mission.statusScope")}
-          description={t("common.appliesToChatsMissions")}
-          divided
-        >
-          <Chip
-            label={s.settings().contextMode ? t("status.enabledLabel") : t("status.disabledLabel")}
-            tone={s.settings().contextMode ? "accent" : "default"}
-          />
-        </SettingRow>
+      <GroupSection title={t("settings.pluginsTitle")} icon="layers" footnote={t("settings.pluginsDesc")}>
+        <Each of={s.plugins()} key={(plugin) => plugin.id}>
+          {(plugin, i) => (
+            <SettingRow
+              label={plugin().name}
+              description={plugin().description}
+              divided={i() > 0}
+            >
+              <Switch
+                checked={plugin().enabled}
+                onChange={(v) => void s.setPluginEnabled(plugin().id, v)}
+                label={plugin().name}
+                testID={"plugin-toggle-" + plugin().id}
+              />
+            </SettingRow>
+          )}
+        </Each>
       </GroupSection>
+      <If when={s.pluginsError() !== ""}>
+        <InlineAlert tone="danger" text={s.pluginsError()} />
+      </If>
 
       <GroupSection
         title={t("knowledge.contextIndexLabel")}

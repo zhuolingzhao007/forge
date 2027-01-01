@@ -2220,15 +2220,15 @@ fn m2_13_planner_roster_prompt_and_slot_id_passthrough() {
 
 #[test]
 fn m2_14_worktree_write_lands_main_and_worktree_cleanup_verified() {
-    assert!(matches!(
-        IsolationMode::parse("worktree"),
-        Ok(IsolationMode::Worktree)
-    ));
     assert_eq!(
         IsolationMode::parse("worktree").unwrap().as_str(),
         "worktree"
     );
-    assert_eq!(IsolationMode::Worktree.as_str(), "worktree");
+    assert_eq!(
+        IsolationMode::parse("worktree").unwrap().as_str(),
+        "worktree"
+    );
+    assert_eq!(IsolationMode::worktree().as_str(), "worktree");
 
     let _serial = E2E_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let base = unique_base("m2-14");
@@ -2394,8 +2394,9 @@ fn m2_14_worktree_write_lands_main_and_worktree_cleanup_verified() {
 
 #[test]
 fn m2_15_worktree_out_of_scope_write_rejected_and_in_scope_control_lands() {
-    assert!(
-        matches!(IsolationMode::parse("worktree"), Ok(IsolationMode::Worktree)),
+    assert_eq!(
+        IsolationMode::parse("worktree").unwrap().as_str(),
+        "worktree",
         "m2_15 requires real Worktree isolation mode (not LayerFS fallback)"
     );
     let _serial = E2E_LOCK.lock().unwrap_or_else(|e| e.into_inner());

@@ -33,7 +33,7 @@ pub(crate) fn resolve_role_execution(
 ) -> ExecutionProfile {
     let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
     let mut base = resolve_execution(&settings, Some(&state.policy), None, None);
-    let context_mode = settings.context_mode.unwrap_or(false);
+    let plugins = forge_tools::PluginTools::load(&forge.data_dir);
     crate::services::profile::apply_evolved_model_preference(
         &forge.data_dir,
         Some(&state.policy),
@@ -47,9 +47,9 @@ pub(crate) fn resolve_role_execution(
         .map(str::trim)
         .filter(|s| !s.is_empty());
     let isolation = match explicit_isolation {
-        Some(s) => IsolationMode::parse(s).unwrap_or(IsolationMode::Auto),
-        None if state.policy.get("org").is_some_and(Value::is_object) => IsolationMode::Worktree,
-        None => IsolationMode::Auto,
+        Some(s) => IsolationMode::parse(s).unwrap_or(IsolationMode::auto()),
+        None if state.policy.get("org").is_some_and(Value::is_object) => IsolationMode::worktree(),
+        None => IsolationMode::auto(),
     };
     let explicit_policy_model = state
         .policy
@@ -109,9 +109,7 @@ pub(crate) fn resolve_role_execution(
     };
     let policy_tools = state.policy["agentTools"].as_array().map(|allowed| {
         let mut base_tools = forge_tools::worker_tool_names(true, false);
-        if context_mode {
-            forge_tools::extend_context_tools(&mut base_tools, false);
-        }
+        plugins.extend_tools(&mut base_tools, false);
         base_tools
             .into_iter()
             .filter(|tool| allowed.iter().any(|v| v.as_str() == Some(tool.as_str())))
@@ -127,7 +125,7 @@ pub(crate) fn resolve_role_execution(
         extra_instructions: None,
         tools_override: policy_tools.clone(),
         skills,
-        context_mode,
+        plugins: plugins.clone(),
         report_only: false,
     };
     super::org_role::apply_role_profile(
@@ -136,7 +134,7 @@ pub(crate) fn resolve_role_execution(
         slot,
         task,
         policy_tools,
-        context_mode,
+        &plugins,
     );
     if let Some(sid) = task
         .and_then(|t| t.card.slot_id.as_deref())

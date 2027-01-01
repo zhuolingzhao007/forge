@@ -75,7 +75,7 @@ export function createForgeMock(options: ForgeMockOptions = {}): ForgeMock {
       ? { projects: bootstrap.projects, runs: bootstrap.runs }
       : bootstrap,
     "/agents": { agents: [] },
-    "/skills": { skills: [] },
+    "/skills": { skills: [] }, "/plugins": { plugins: [], errors: [] }, "/plugins/set": { plugins: [], errors: [] },
     "/live": { runs: {} },
     "/sync/wait": { version: { epoch: "mock", runs: 0, mission: 0, trace: 0, project: 0 }, timedOut: true },
     "/mission/list": { missions: [] },

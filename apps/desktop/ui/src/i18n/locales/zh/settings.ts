@@ -67,6 +67,8 @@ export const settingsZh = {
   "settings.contextModeDescGives": "开启后模型获得 ctx_* 工具：大文件与超长输出写入本地索引，只看预览并按需搜索。",
   "settings.contextModeDescToggle": "Context Mode 开关与当前项目的本地检索索引缓存。",
   "settings.contextModeIndexDesc": "Context Mode、当前项目的本地索引与相关配置入口。",
+  "settings.pluginsTitle": "插件",
+  "settings.pluginsDesc": "内置与用户插件的开关；切换后立即生效并保存。",
   "settings.contextPolicy": "上下文策略",
   "settings.contextPolicyGovernanceNote": "全局上下文预算（context_policy）由「进化中心」评审晋升后生效，避免绕过治理直改。",
   "settings.dataDiagnostics": "数据与诊断",

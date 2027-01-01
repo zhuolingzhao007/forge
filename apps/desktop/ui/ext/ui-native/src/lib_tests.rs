@@ -69,7 +69,6 @@
             model: Some("magpie::anyrouter/claude-opus-5-5[1M]".into()),
             project_id: Some("project-1".into()),
             theme: Some("dark".into()),
-            context_mode: Some(true),
             show_shortcut_hints: Some(true),
             thinking_level: Some("high".into()),
             sandbox_tier: Some("strict".into()),
@@ -82,12 +81,11 @@
         assert_eq!(loaded.model.as_deref(), Some("magpie::anyrouter/claude-opus-5-5[1M]"));
         assert_eq!(loaded.project_id.as_deref(), Some("project-1"));
         assert_eq!(loaded.theme.as_deref(), Some("dark"));
-        assert_eq!(loaded.context_mode, Some(true));
         assert_eq!(loaded.show_shortcut_hints, Some(true));
         assert_eq!(loaded.thinking_level.as_deref(), Some("high"));
         assert_eq!(loaded.sandbox_tier.as_deref(), Some("strict"));
         assert_eq!(loaded.onboarding_done, Some(true));
-        let json = settings_json(&loaded);
+        let json = settings_json(&loaded, true);
         assert_eq!(json["model"], "magpie::anyrouter/claude-opus-5-5[1M]");
         assert_eq!(json["contextMode"], true);
         assert_eq!(json["showShortcutHints"], true);

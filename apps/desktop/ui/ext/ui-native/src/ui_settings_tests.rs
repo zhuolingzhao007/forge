@@ -108,7 +108,7 @@ fn ui_settings_new_fields_roundtrip_and_validation() {
     let empty = load_ui_settings(&data_dir);
     assert_eq!(empty.default_approval_policy, None);
     assert_eq!(empty.default_max_agents, None);
-    let json = settings_json(&empty);
+    let json = settings_json(&empty, false);
     assert_eq!(json["defaultApprovalPolicy"], "allow");
     assert_eq!(json["defaultMaxAgents"], 3);
     for key in [
@@ -139,11 +139,11 @@ fn ui_settings_new_fields_roundtrip_and_validation() {
     save_ui_settings(&data_dir, &settings).unwrap();
     let loaded = load_ui_settings(&data_dir);
     assert_eq!(loaded.language.as_deref(), Some("en"));
-    assert_eq!(settings_json(&loaded)["language"], "en");
+    assert_eq!(settings_json(&loaded, false)["language"], "en");
     assert_eq!(loaded.theme.as_deref(), Some("system"));
     assert_eq!(loaded.default_approval_policy.as_deref(), Some("ask"));
     assert_eq!(loaded.default_max_agents, Some(7));
-    let json = settings_json(&loaded);
+    let json = settings_json(&loaded, false);
     assert_eq!(json["theme"], "system");
     assert_eq!(json["defaultApprovalPolicy"], "ask");
     assert_eq!(json["defaultMaxAgents"], 7);
@@ -160,7 +160,7 @@ fn ui_settings_new_fields_roundtrip_and_validation() {
         assert_eq!(loaded.default_max_agents, None);
         assert_eq!(loaded.theme, None);
         assert_eq!(loaded.language, None);
-        let json = settings_json(&loaded);
+        let json = settings_json(&loaded, false);
         assert_eq!(json["language"], "zh");
         assert_eq!(json["defaultApprovalPolicy"], "allow");
         assert_eq!(json["defaultMaxAgents"], 3);
@@ -297,20 +297,20 @@ fn code_theme_setting_roundtrip_and_validation() {
     let base = temp_dir("code-theme");
     let data_dir = base.join("data");
     let settings = load_ui_settings(&data_dir);
-    assert_eq!(settings_json(&settings)["codeTheme"], "default");
+    assert_eq!(settings_json(&settings, false)["codeTheme"], "default");
 
     let mut settings = settings;
     settings.code_theme = Some("dracula".into());
     save_ui_settings(&data_dir, &settings).unwrap();
     let loaded = load_ui_settings(&data_dir);
     assert_eq!(loaded.code_theme.as_deref(), Some("dracula"));
-    assert_eq!(settings_json(&loaded)["codeTheme"], "dracula");
+    assert_eq!(settings_json(&loaded, false)["codeTheme"], "dracula");
 
     // Invalid values are rejected on load and fall back in settings_json.
     std::fs::write(settings_path(&data_dir), r#"{"codeTheme":"bad value!"}"#).unwrap();
     let loaded = load_ui_settings(&data_dir);
     assert_eq!(loaded.code_theme, None);
-    assert_eq!(settings_json(&loaded)["codeTheme"], "default");
+    assert_eq!(settings_json(&loaded, false)["codeTheme"], "default");
 
     // Invalid values are not written back.
     let mut bad = UiSettings {

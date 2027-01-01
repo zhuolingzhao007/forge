@@ -560,6 +560,7 @@ dependencies = [
  "forge-knowledge",
  "forge-mission",
  "forge-observability",
+ "forge-plugins",
  "forge-protocol",
  "forge-runtime",
  "forge-store",
@@ -581,6 +582,15 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "forge-plugins"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -649,6 +659,7 @@ dependencies = [
  "forge-intelligence",
  "forge-knowledge",
  "forge-observability",
+ "forge-plugins",
  "forge-project",
  "forge-protocol",
  "forge-store",
@@ -1839,6 +1850,7 @@ dependencies = [
  "forge-mission",
  "forge-mission-runner",
  "forge-observability",
+ "forge-plugins",
  "forge-protocol",
  "forge-runtime",
  "forge-store",

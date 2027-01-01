@@ -157,10 +157,14 @@ impl Execution {
 
         let profile = self.hooks.resolve_execution(&forge, &state, Some(&task));
         let verification_only = forge_mission::guard::is_verification_only(&task.card);
-        let report_only = profile.report_only || task.card.output_kind.map(|k| k.is_report()).unwrap_or(false);
-        // With LayerFS every write is isolated: chat, other missions and later tasks share the tree.
-        let acquire = TaskWorkspace::acquire_async(
-            profile.isolation,
+        let report_only = profile.report_only
+            || task
+                .card
+                .output_kind
+                .map(|k| k.is_report())
+                .unwrap_or(false);
+        let acquire = TaskWorkspace::acquire_for_profile(
+            &profile,
             &forge.data_dir,
             &project_root,
             !verification_only && !report_only,
@@ -176,15 +180,18 @@ impl Execution {
         };
         svc.check_attempt(&mission_id, &attempt_id)?;
         let workspace = task_ws.path().to_path_buf();
-        let workspace_id =
-            task_ws.workspace_id(&state.project_id, project.id.as_str(), &mission_id, &attempt_id);
+        let workspace_id = task_ws.workspace_id(
+            &state.project_id,
+            project.id.as_str(),
+            &mission_id,
+            &attempt_id,
+        );
         let graph = if task_ws.is_isolated() {
             forge.slot_graph(&project, &workspace, &workspace_id)
         } else {
             forge.workspace_graph(&project)
         }
         .map_err(|e| e.to_string())?;
-
         self.hooks.on_trace(
             &forge,
             &mission_id,
@@ -203,7 +210,6 @@ impl Execution {
                 "本次直接在项目目录执行，没有隔离（未安装 layerfs，或任务指定了 shared）",
             );
         }
-
         let model_key = profile
             .model
             .as_ref()
@@ -217,7 +223,6 @@ impl Execution {
         let reusing_warm = warm_session_id.is_some();
         let session_id =
             warm_session_id.unwrap_or_else(|| format!("mission-{}-{}", mission_id, attempt_id));
-
         let write_policy = self
             .hooks
             .write_policy(svc, &mission_id, &attempt_id, &profile);
@@ -235,12 +240,11 @@ impl Execution {
             .with_mcp_dir(forge.data_dir.clone())
             .with_write_scope(task.card.write_scope.clone())
             .with_storage(forge.storage.clone(), None)
-            .with_context_mode(profile.context_mode)
+            .with_plugins(profile.plugins.clone())
             .with_write_guard(Arc::new(write_guard));
         let evo = forge_application::EvolutionService::new(forge.storage.clone(), &forge.data_dir);
         let (max_chars, timeout_secs) = evo.tool_runtime_limits();
         let gateway = Arc::new(gateway_builder.with_runtime_tool_limits(max_chars, timeout_secs));
-
         let router = self.hooks.tool_router();
         if reusing_warm {
             router.rebind(&session_id, gateway.clone());
@@ -249,10 +253,8 @@ impl Execution {
                 .register(&session_id, gateway.clone())
                 .map_err(|e| e.to_string())?;
         }
-
         let mut keep_session_parked = false;
         let mut session_still_open = false;
-
         let result: Result<(), String> = async {
             let card_json = serde_json::to_string(&task.card).unwrap_or_default();
             let scope = task.card.write_scope.join(", ");
@@ -269,7 +271,6 @@ impl Execution {
             let upstream = format!("{}{}", upstream_handoffs(&state, &task.card.depends_on), super::role_report::reports_block(&state));
             let role_instr = profile.extra_instructions.as_deref().filter(|s| !s.trim().is_empty()).map(|s| format!("\n\n[Role instructions]\n{s}")).unwrap_or_default();
             let extra_instr = format!("{role_instr}{}", super::role_report::prompt_instruction(report_only));
-
             let (create_spec, user_prompt) = if reusing_warm {
                 let retry_prompt = format!(
                     "Execute task {} (warm retry — keep your existing context, fix ONLY the failing verification errors):\nWrite scope: {}{}{}",
@@ -326,7 +327,6 @@ impl Execution {
                 };
                 (Some(spec), prompt)
             };
-
             let keep_open_for_verify = auto_verify && !verification_only && !task_ws.is_isolated();
             let runtime = self.hooks.runtime(&forge.data_dir).await?;
             let invocation_id = format!("mission-{}-{}", mission_id, attempt_id);

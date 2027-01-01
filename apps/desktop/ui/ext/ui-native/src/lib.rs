@@ -14,7 +14,7 @@ use forge_runtime::{PiRuntime, RuntimeOptions};
 use forge_store::NewEvent;
 use forge_tools::{
     session_tool_names, ApprovalGate, ApprovalRequest, PlanApprovalGate, PlanDecision,
-    SessionToolRouter, ToolGateway, UserQuestionGate, UserQuestionRequest, WritePolicy, CONTEXT_MODE_INSTRUCTIONS,
+    PluginTools, SessionToolRouter, ToolGateway, UserQuestionGate, UserQuestionRequest, WritePolicy,
 };
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
@@ -51,7 +51,7 @@ mod memory_curator;
 mod mission;
 mod services;
 mod model_once;
-mod project; mod org_teams;
+mod project; mod org_teams; mod plugins_admin;
 mod observability;
 mod review;
 mod settings_admin;
@@ -620,7 +620,7 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
                 "missions": missions,
                 "models": models_json(&models),
                 "providers": providers_json(&providers),
-                "settings": settings_json(&settings),
+                "settings": settings_json(&settings, forge_plugins::PluginRegistry::load(&data_dir).is_enabled("context-mode")),
                 "live": live_json(),
             })
             .to_string())
@@ -668,9 +668,7 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
                     settings.default_max_agents = Some(v);
                 }
             }
-            if let Some(v) = params.get("contextMode").and_then(|x| x.as_bool()) {
-                settings.context_mode = Some(v);
-            }
+            if let Some(v) = params.get("contextMode").and_then(|x| x.as_bool()) { forge_plugins::set_plugin_enabled(&data_dir, "context-mode", v)?; }
             if let Some(v) = params.get("showShortcutHints").and_then(|x| x.as_bool()) {
                 settings.show_shortcut_hints = Some(v);
             }
@@ -698,13 +696,14 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
             save_ui_settings(&data_dir, &settings)?;
             let (models, providers) = load_models(&data_dir);
             Ok(json!({
-                "settings": settings_json(&settings),
+                "settings": settings_json(&settings, forge_plugins::PluginRegistry::load(&data_dir).is_enabled("context-mode")),
                 "models": models_json(&models),
                 "providers": providers_json(&providers),
                 "piDir": forge_pi_dir(&data_dir).to_string_lossy(),
                 "modelConfigError": model_config_error(&data_dir),
             }).to_string())
         }
+        "/plugins" => plugins_admin::list_json(&data_dir), "/plugins/set" => plugins_admin::set_route(&data_dir, &params),
         "/providers/import" => {
             let merge = params.get("merge").and_then(|v| v.as_bool()).unwrap_or(false);
             let (imported, skipped) = import_legacy_providers(&data_dir, merge)?;
@@ -948,7 +947,7 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
 #[cfg(test)] #[path = "lib_tests.rs"] mod tests;
 
 #[cfg(test)] #[path = "agent_team_m1_tests.rs"] mod agent_team_m1_tests;
-#[cfg(test)] #[path = "org_team_m2_tests.rs"] mod org_team_m2_tests; #[cfg(test)] #[path = "org_team_m3_tests.rs"] mod org_team_m3_tests;
+#[cfg(test)] #[path = "org_team_m2_tests.rs"] mod org_team_m2_tests; #[cfg(test)] #[path = "org_team_m3_tests.rs"] mod org_team_m3_tests; #[cfg(test)] #[path = "plugins_acceptance_tests.rs"] mod plugins_acceptance_tests;
 
 #[cfg(test)]
 #[path = "files_tests.rs"]

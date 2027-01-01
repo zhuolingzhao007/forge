@@ -23,6 +23,7 @@ members = [
     "crates/forge-host",
     "crates/forge-mission",
     "crates/forge-mission-runner",
+    "crates/forge-plugins",
     "crates/forge-nsh",
 ]
 

@@ -1,0 +1,12 @@
+id = "layerfs"
+name = "LayerFS Isolation"
+version = "1.0.0"
+description = "Copy-on-write isolation provider backed by the external layerfs CLI."
+category = "isolation"
+default_enabled = true
+
+[isolation]
+mode = "layerfs"
+protocol = "layerfs-cli"
+aliases = ["layer-fs"]
+priority = 10

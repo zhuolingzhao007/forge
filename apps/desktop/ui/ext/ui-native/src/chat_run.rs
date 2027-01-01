@@ -16,7 +16,7 @@ pub(crate) struct ChatInput {
     pub restore: bool,
     pub images: Vec<PromptImage>,
     pub attachment_meta: Vec<Value>,
-    pub context_mode: bool,
+    pub plugins: Arc<PluginTools>,
     pub thinking_level: String,
     pub approval_policy: String,
     pub agent: Option<forge_domain::AgentRevision>,
@@ -42,7 +42,7 @@ pub(crate) async fn run_agent_background(
         restore,
         images,
         attachment_meta,
-        context_mode,
+        plugins,
         thinking_level,
         approval_policy,
         agent,
@@ -81,7 +81,7 @@ pub(crate) async fn run_agent_background(
                 .map_err(|e| e.to_string())?
                 .with_storage(forge.storage.clone(), Some(forge_domain::RunId::from(run_id.as_str())))
                 .with_codegraph(graph.clone())
-                .with_context_mode(context_mode)
+                .with_plugins(plugins.clone())
                 .with_checkpoint_dir(data_dir.join("checkpoints"))
                 .with_mcp_dir(data_dir.clone())
                 .with_command_allowlist(remembered.command_prefixes.clone())
@@ -97,11 +97,8 @@ pub(crate) async fn run_agent_background(
         let invocation_id = format!("invocation-{run_id}");
         let registry = skills::load_registry_for_project(&data_dir, Some(project_id.as_str())).unwrap_or_default();
         const BASE_INSTRUCTIONS: &str = "You are Forge's coding agent. Read files before editing; read_file returns a `[metadata]` JSON line whose `sha256` field (BLAKE3, whole file) must be passed verbatim as expected_hash to edit_file/write_file. Never compute hashes externally. Never modify source files through run_command (no python/sed heredocs, redirection or tee): always use edit_file/write_file so write scope, conflict checks and the edit journal apply. Stay inside the workspace. Be efficient: search first and read only relevant line ranges with read_file offset/limit; implement the change and run tests instead of reading unrelated files. For multi-step tasks or changes touching multiple files, call submit_plan first with a concise plan; the user approves or rejects it before you edit, so wait for the result and revise on rejection. Whenever you need to ask the user anything (a clarification, a choice, or confirmation), you MUST call the ask_user tool with a concise question and 2-6 short options — never ask the user in plain text and end your turn; ask_user blocks until the user answers. Do not stop until the requested task is complete. If external tools or resources are needed, discover configured MCP servers with mcp_list_tools / mcp_list_resources, then use mcp_call / mcp_read_resource. Keep answers concise.";
-        let mut base_instructions = if context_mode {
-            format!("{BASE_INSTRUCTIONS}\n\n{CONTEXT_MODE_INSTRUCTIONS}")
-        } else {
-            BASE_INSTRUCTIONS.to_string()
-        };
+        let extra = plugins.instructions();
+        let mut base_instructions = if extra.is_empty() { BASE_INSTRUCTIONS.to_string() } else { format!("{BASE_INSTRUCTIONS}\n\n{extra}") };
         if let Some(rev) = &agent {
             if !rev.instructions.trim().is_empty() {
                 base_instructions = format!("{}\n\n{}", rev.instructions.trim(), base_instructions);
@@ -192,15 +189,15 @@ pub(crate) async fn run_agent_background(
         };
         let mut tools = match &agent {
             Some(rev) => {
-                let available = session_tool_names(context_mode);
+                let available = session_tool_names(&plugins);
                 let refs: Vec<&str> = available.iter().map(String::as_str).collect();
                 forge_application::resolve_agent_tools(rev, &refs).tools
             }
-            None => session_tool_names(context_mode),
+            None => session_tool_names(&plugins),
         };
-        if context_mode && agent.is_some() {
+        if agent.is_some() {
             let allow_exec = tools.iter().any(|name| name == "run_command");
-            forge_tools::extend_context_tools(&mut tools, allow_exec);
+            plugins.extend_tools(&mut tools, allow_exec);
         }
         if mode == ExecutionMode::Team {
             tools.clear();
