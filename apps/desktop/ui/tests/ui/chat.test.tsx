@@ -107,6 +107,8 @@ describe("Chat composer interaction dock", () => {
       routes: { "/events": { ...RUN_DETAIL, run: { ...RUN_DETAIL.run, status: "completed" }, transcript: "历史回答" } },
     });
     const app = await openForge(mock);
+    await app.waitFor("id:task-group-proj-1");
+    await app.press("id:task-group-proj-1");
     await app.waitFor("id:task-open-thread-1");
     expect(mock.last("/project/prepare")?.body.projectId).toBe(other.id);
     await app.press("id:task-open-thread-1");
@@ -190,6 +192,7 @@ describe("Chat composer interaction dock", () => {
     expect(mock.count("/settings")).toBe(0);
     expect(textIncludes(app, "今天想让 Forge 做什么？")).toBe(true);
 
+    await app.press("id:task-group-proj-1");
     await app.press("id:task-open-thread-1");
     await app.waitUntil(() => mock.count("/settings") === 1);
     expect(mock.last("/settings")!.body.projectId).toBe(PROJECT.id);

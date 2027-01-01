@@ -239,6 +239,8 @@ describe("Mission Control", () => {
       },
     });
     const app = await openForge(mock);
+    await app.waitFor("id:task-group-proj-1");
+    await app.press("id:task-group-proj-1");
     await app.waitFor("id:mission-nav-m1");
     expect(mock.last("/project/prepare")?.body.projectId).toBe(other.id);
     await app.press("id:mission-nav-m1");
@@ -246,11 +248,8 @@ describe("Mission Control", () => {
     expect(mock.last("/project/prepare")?.body).toEqual({ projectId: PROJECT.id, action: "start" });
     expect(mock.last("/settings")?.body.projectId).toBe(PROJECT.id);
     expect(mock.last("/mission/events")?.body.id).toBe("m1");
-    await app.press("id:composer-project-trigger");
-    await app.waitFor("id:project-setup");
-    await app.press("id:project-setup");
-    await waitText(app, "项目初始化 · Forge");
-    await waitText(app, PROJECT.root);
+    expect(app.shows("id:composer-project-trigger")).toBe(false);
+    await app.waitFor("id:composer-project-fixed");
   });
 
   test("lists team tasks, opens detail and starts a draft mission", async () => {
