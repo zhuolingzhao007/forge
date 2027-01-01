@@ -240,6 +240,13 @@ impl ToolGateway {
     ) -> Result<ToolExecuteResult, ToolFailure> {
         let args: RunCommandArgs = serde_json::from_value(args)
             .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("run_command: {e}")))?;
+        if self.context_mode {
+            if let Some(hint) =
+                crate::tools_context::context_mode_network_hint(&args.program, &args.args)
+            {
+                return Err(ToolFailure::new("CONTEXT_MODE", hint));
+            }
+        }
         let cwd = match args.cwd.as_deref() {
             Some(path) if !path.is_empty() => {
                 let resolved = self.resolve_existing(path)?;
@@ -535,7 +542,9 @@ impl ToolGateway {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "project".into());
-        let markers = forge_project::discover(&self.root).unwrap_or_default().markers;
+        let markers = forge_project::discover(&self.root)
+            .unwrap_or_default()
+            .markers;
         ToolExecuteResult::text(
             format!(
                 "project: {name}\nroot: {}\nmarkers: {}",
