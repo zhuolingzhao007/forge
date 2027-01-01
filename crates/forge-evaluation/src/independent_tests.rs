@@ -38,6 +38,20 @@ required_checks = ["behavior"]
         dir
     }
 
+    #[test]
+    fn fixture_request_text_is_loaded_from_toml_without_request_file() {
+        let dir = temp_fixture("prompt-text");
+        std::fs::write(
+            dir.join("fixture.toml"),
+            "[fixture]\nid = \"indep-prompt\"\n[request]\ntext = 'inline prompt body'\n",
+        )
+        .unwrap();
+        let fixture = load_independent_fixture(&dir).unwrap();
+        assert_eq!(fixture.request_text.as_deref(), Some("inline prompt body"));
+        assert!(fixture.request_file.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[tokio::test]
     async fn independent_evaluator_separates_execution_from_acceptance() {
         let dir = temp_fixture("runner");
@@ -243,6 +257,7 @@ required_checks = ["behavior"]
             let fixture = load_independent_fixture(&root.join(id))
                 .unwrap_or_else(|e| panic!("load fixture {id}: {e}"));
             assert!(fixture.required_checks.contains(&"behavior".to_string()));
+            assert!(fixture.request_text.as_deref().is_some_and(|t| !t.is_empty()));
             let workspace = std::env::temp_dir().join(format!(
                 "forge-eval-found-{}-{}",
                 id,

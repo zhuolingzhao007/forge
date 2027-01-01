@@ -168,16 +168,11 @@ fn write_builtin_independent_fixture(root: &Path) -> Result<PathBuf, String> {
     fs::create_dir_all(dir.join("evaluator")).map_err(|e| e.to_string())?;
     fs::write(
         dir.join("fixture.toml"),
-        "[fixture]\nid = \"concurrent-edits\"\nversion = \"1.0.0\"\ncategory = \"workspace\"\ndescription = \"Apply two independent file edits and keep both\"\ntimeout_seconds = 120\n\n[repository]\nsource = \"source\"\nbaseline = \"pinned\"\n\n[request]\nfile = \"request.md\"\n\n[budget]\nmax_duration_seconds = 180\nmax_model_requests = 20\n\n[evaluation]\nindependent = true\nrequired_checks = [\"behavior\"]\n",
+        "[fixture]\nid = \"concurrent-edits\"\nversion = \"1.0.0\"\ncategory = \"workspace\"\ndescription = \"Apply two independent file edits and keep both\"\ntimeout_seconds = 120\n\n[repository]\nsource = \"source\"\nbaseline = \"pinned\"\n\n[request]\ntext = \"Update src/a.txt to contain exactly A2 (a single line 'A2') and update src/b.txt to contain exactly B2 (a single line 'B2'). Keep both changes in the files and finish with a short summary.\"\n\n[budget]\nmax_duration_seconds = 180\nmax_model_requests = 20\n\n[evaluation]\nindependent = true\nrequired_checks = [\"behavior\"]\n",
     )
     .map_err(|e| e.to_string())?;
     fs::write(dir.join("source/src/a.txt"), "alpha=1\n").map_err(|e| e.to_string())?;
     fs::write(dir.join("source/src/b.txt"), "beta=1\n").map_err(|e| e.to_string())?;
-    fs::write(
-        dir.join("request.md"),
-        "Update src/a.txt to contain exactly A2 (a single line 'A2') and update src/b.txt to contain exactly B2 (a single line 'B2'). Keep both changes in the files and finish with a short summary.",
-    )
-    .map_err(|e| e.to_string())?;
     fs::write(
         dir.join("evaluator.toml"),
         "[[commands]]\nid = \"behavior\"\nprogram = \"python3\"\nargs = [\"{evaluator}/check.py\", \"{workspace}\", \"{evaluator}/expected.json\"]\n",
@@ -615,8 +610,11 @@ pub(crate) fn start_replay_job(
         let evo = EvolutionService::new(forge.storage.clone(), data_dir.clone());
         let proposal = evo.get_proposal(&proposal_id).map_err(|e| e.to_string())?;
         let fixture = resolve_independent_fixture(&data_dir, fixture_dir.as_deref())?;
-        let prompt = fs::read_to_string(fixture.request_file.clone().unwrap_or_else(|| fixture.dir.join("request.md")))
-            .unwrap_or_else(|_| "Complete the requested change in the repository.".into());
+        let prompt = fixture
+            .request_text
+            .clone()
+            .or_else(|| fixture.request_file.as_ref().and_then(|p| fs::read_to_string(p).ok()))
+            .unwrap_or_else(|| "Complete the requested change in the repository.".into());
 
         let base_model = model_ref
             .clone()

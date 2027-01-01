@@ -88,7 +88,7 @@ PR 的 CI 由 `Classify changes`（`scripts/ci-affected.py`）按 `merge-base...
 
 | PR 改动路径 | `Rust workspace` | `Pi runtime` | `Desktop UI` |
 | --- | --- | --- | --- |
-| 仅文档（`.github/` 外的 `.md` / `.markdown`）或文档图片（`docs/`、`.github/assets/` 下的图片） | 跳过 | 跳过 | 跳过（人工审阅合并） |
+| 仅文档（`.github/` 外的 `.md` / `.markdown`）或文档图片（`.github/assets/` 下的图片） | 跳过 | 跳过 | 跳过（人工审阅合并） |
 | 仅 `apps/desktop/ui/**`（前端 TSX、独立 Cargo 的 `ext/ui-native` 原生桥） | 跳过 | 跳过 | 运行 |
 | `crates/**`（根 Cargo 工作区库；`ext/ui-native` path 依赖它们，必须同步编译测试桥） | 运行 | 跳过 | 运行 |
 | `crates/forge-protocol/`、`forge-runtime/`、`forge-tools/` | 运行 | 运行 | 运行 |

@@ -10,7 +10,7 @@ source = "source"
 baseline = "pinned"
 
 [request]
-file = "request.md"
+text = 'Read tools.json and write compat.json with sorted tools, tool_count and has_engineering_context.'
 
 [budget]
 max_duration_seconds = 30

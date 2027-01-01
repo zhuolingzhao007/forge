@@ -10,7 +10,7 @@ source = "source"
 baseline = "pinned"
 
 [request]
-file = "request.md"
+text = 'Recover the interrupted write: set state.json to {version: 2, status: "recovered"} and remove partial.tmp.'
 
 [budget]
 max_duration_seconds = 30

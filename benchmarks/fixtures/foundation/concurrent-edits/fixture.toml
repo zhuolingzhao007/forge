@@ -10,7 +10,7 @@ source = "source"
 baseline = "pinned"
 
 [request]
-file = "request.md"
+text = 'Update src/a.txt to A2 and src/b.txt to B2.'
 
 [budget]
 max_duration_seconds = 30
