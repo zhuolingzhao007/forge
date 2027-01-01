@@ -18,7 +18,7 @@ import { Icon } from "ui-native";
 import { NAV_GROUPS, type NavItem } from "../lib/navigation";
 import type { AppState } from "../store";
 import { missionStatusLabel, pipelineLabel, relativeTime, statusLabel } from "../ui/format";
-import { COLOR_MOTION_CLASS, DETAIL_IN } from "../ui/motion";
+import { COLOR_MOTION_CLASS, GLYPH_IN } from "../ui/motion";
 import { SwitchView } from "../ui/MotionView";
 import { t } from "../i18n";
 
@@ -168,7 +168,7 @@ export function Sidebar(props: { state: AppState }) {
                         onPress={openItem}
                       >
                         <View class="items-center justify-center text-accent w-4 h-4 shrink-0 mt-0.5">
-                          <SwitchView identity={u().status} preset={DETAIL_IN}>
+                          <SwitchView identity={u().status} preset={GLYPH_IN}>
                           {isMission() ? (
                             <Icon name="users" size={13} />
                           ) : (

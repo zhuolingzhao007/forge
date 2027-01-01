@@ -5,6 +5,8 @@ import { diffStats, kindMeta, shortSubject, toolAction, toolKind, toolNote } fro
 import type { UiTool } from "../../types";
 import { formatDuration } from "../../ui/format";
 import { t } from "../../i18n";
+import { Disclosure } from "../../ui/Disclosure";
+import { COLOR_MOTION_CLASS } from "../../ui/motion";
 
 /** One semantic step in the execution trace, expandable to error / diff / output. */
 export function ToolRow(props: {
@@ -27,7 +29,7 @@ export function ToolRow(props: {
     <View class="flex-col border-b border-border">
       <View
         class={
-          "flex-row items-start gap-2.5 px-3 py-[7px] transition duration-150 " +
+          `flex-row items-start gap-2.5 px-3 py-[7px] ${COLOR_MOTION_CLASS} ` +
           (hasDetail() ? "hover:bg-surface-2" : "")
         }
         role={hasDetail() ? "button" : undefined}
@@ -75,7 +77,7 @@ export function ToolRow(props: {
 
         <View class="flex-row items-center gap-1" style={{ flexShrink: 0 }}>
           <If when={running()}>
-            <View class="animate-spin text-muted-foreground">
+            <View class="animate-spin motion-reduce:animate-none text-muted-foreground">
               <Icon name="loader-circle" size={11} />
             </View>
             <Text class="text-[11px] text-muted-foreground">{t("status.runningTitle")}</Text>
@@ -105,7 +107,7 @@ export function ToolRow(props: {
         </View>
       </View>
 
-      <If when={open()}>
+      <Disclosure open={open()}>
         <View class="border-t border-border bg-surface-2 px-3 py-2.5">
           <View class="flex-col gap-2.5" style={{ paddingLeft: 30 }}>
             <If when={tool().error !== ""}>
@@ -150,7 +152,7 @@ export function ToolRow(props: {
             </If>
           </View>
         </View>
-      </If>
+      </Disclosure>
     </View>
   );
 }

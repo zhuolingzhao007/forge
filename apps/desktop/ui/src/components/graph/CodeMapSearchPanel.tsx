@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { Scroll, Text, View } from "nsh";
 import type { CodeMapNode } from "../../api/generated";
 import type { CodeSymbol } from "../../types";
 import { filterLocalCodeMapNodes } from "../../lib/codeMapModel";
@@ -20,9 +20,11 @@ export function CodeMapSearchPanel(props: {
     <If when={props.query.trim() !== ""}>
       <View
         testID="code-map-search-results"
-        class="flex-col gap-1 border-b border-border bg-surface px-3 py-2"
+        class="flex-col border-b border-border bg-surface px-3 py-2 shrink-0"
         style={{ flexShrink: 0 }}
       >
+        <Scroll class="w-full" style={{ maxHeight: 220 }} contentStyle={{ width: "100%" }}>
+          <View class="w-full flex-col gap-1">
         <Each of={local()} key={(node) => node.id}>
           {(node) => (
             <CodeMapLinkRow
@@ -46,6 +48,8 @@ export function CodeMapSearchPanel(props: {
         <If when={local().length === 0 && syms().length === 0 && !props.busy}>
           <Text class="text-[11.5px] text-muted-foreground px-2 py-1">{t("graph.noMatchingSymbols")}</Text>
         </If>
+          </View>
+        </Scroll>
       </View>
     </If>
   );

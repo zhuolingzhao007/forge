@@ -2,6 +2,8 @@ import { Text, View } from "nsh";
 import { Icon } from "ui-native";
 import { ActivityDots } from "../../ui/activity";
 import { t } from "../../i18n";
+import { Disclosure } from "../../ui/Disclosure";
+import { COLOR_MOTION_CLASS } from "../../ui/motion";
 
 /** Collapsible reasoning block: streams open while the model reasons, folds once the reply starts. */
 export function ThinkingBlock(props: {
@@ -14,7 +16,7 @@ export function ThinkingBlock(props: {
   return (
     <View class="flex-col my-2.5 rounded-[10px] border border-border bg-surface overflow-hidden">
       <View
-        class="flex-row items-center gap-2 px-3 py-[8px] transition duration-150 hover:bg-surface-2"
+        class={`flex-row items-center gap-2 px-3 py-[8px] ${COLOR_MOTION_CLASS} hover:bg-surface-2`}
         role="button"
         accessibilityLabel={props.open() ? t("action.collapseReasoning") : t("action.expandReasoning")}
         testID={"thinking-" + props.scope()}
@@ -36,13 +38,13 @@ export function ThinkingBlock(props: {
           <Icon name={props.open() ? "chevron-up" : "chevron-down"} size={14} />
         </View>
       </View>
-      <If when={props.open()}>
+      <Disclosure open={props.open()}>
         <View class="border-t border-border px-3 py-2.5">
           <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 19 }}>
             {props.text()}
           </Text>
         </View>
-      </If>
+      </Disclosure>
     </View>
   );
 }

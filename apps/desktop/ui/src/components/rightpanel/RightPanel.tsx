@@ -28,6 +28,8 @@ export function RightPanel(props: {
   onClose?: () => void;
   closeTestID?: string;
   width?: number;
+  /** Set false when the child hosts its own Scroll to avoid nested scroll containers. */
+  scrollable?: boolean;
   testID?: string;
   children?: JSX.Element;
 }) {
@@ -99,11 +101,19 @@ export function RightPanel(props: {
           />
         </If>
       </View>
-      <Scroll class="flex-1" style={{ minHeight: 0 }}>
-        <SwitchView identity={props.activeTab?.() ?? "content"} preset={DETAIL_IN} testID={props.testID ? props.testID + "-content" : undefined}>
-          {props.children}
-        </SwitchView>
-      </Scroll>
+      <If when={props.scrollable !== false} else={
+        <View class="flex-1 flex-col min-h-0" style={{ minHeight: 0 }}>
+          <SwitchView identity={props.activeTab?.() ?? "content"} preset={DETAIL_IN} class="flex-1 flex-col" style={{ minHeight: 0 }} testID={props.testID ? props.testID + "-content" : undefined}>
+            {props.children}
+          </SwitchView>
+        </View>
+      }>
+        <Scroll class="flex-1" style={{ minHeight: 0 }}>
+          <SwitchView identity={props.activeTab?.() ?? "content"} preset={DETAIL_IN} testID={props.testID ? props.testID + "-content" : undefined}>
+            {props.children}
+          </SwitchView>
+        </Scroll>
+      </If>
     </View>
   );
 }

@@ -50,14 +50,15 @@ export function ReplayExperimentBox(props: { state: EvolutionState; proposal: ()
           testID={"replay-fixture-" + pid()}
           onChange={(e) => fixtureDir.set(e.value)}
         />
-        <Btn variant="pill" active={reps() === 1} style={{ height: 26 }} onPress={() => reps.set(1)}>
+        <Btn variant="pill" size="sm" active={reps() === 1} onPress={() => reps.set(1)}>
           <Text class="text-[10.5px]">{t("common.oneRound")}</Text>
         </Btn>
-        <Btn variant="pill" active={reps() === 2} style={{ height: 26 }} onPress={() => reps.set(2)}>
+        <Btn variant="pill" size="sm" active={reps() === 2} onPress={() => reps.set(2)}>
           <Text class="text-[10.5px]">{t("chat.twoRounds")}</Text>
         </Btn>
         <Btn
           variant="primary"
+          size="sm"
           disabled={runningJob() !== null || isClosedOrPromoted(props.proposal())}
           onPress={() =>
             void s.startReplayExperiment(

@@ -1,5 +1,5 @@
 import { SwitchView } from "../../ui/MotionView";
-import { DETAIL_IN } from "../../ui/motion";
+import { COLOR_MOTION_CLASS, DETAIL_IN } from "../../ui/motion";
 import { computed, signal, Text, View } from "nsh";
 import { Input } from "../../ui/input";
 import type { StoreCore } from "../../state/core";
@@ -42,7 +42,7 @@ export function LevelOverview(props: { state: EvolutionState & Pick<StoreCore, "
         </Text>
         <Text class="text-[11px] text-faint flex-1 truncate">{t("evolution.levelFilterHint")}</Text>
         <If when={selectedLevel() !== "all"}>
-          <Btn variant="pill" style={{ height: 24 }} onPress={() => s.setEvolutionLevelFilter("all")} testID="level-filter-clear">
+          <Btn variant="pill" size="xs" onPress={() => s.setEvolutionLevelFilter("all")} testID="level-filter-clear">
             <Text class="text-[11px]">{t("action.clearLevelFilter")}</Text>
           </Btn>
         </If>
@@ -52,11 +52,14 @@ export function LevelOverview(props: { state: EvolutionState & Pick<StoreCore, "
         {EVOLUTION_LEVELS.map((lvl) => (
           <View
             class={
-              "flex-1 flex-col gap-1 rounded-[8px] border px-2.5 py-2 " +
+              "flex-1 flex-col gap-1 rounded-[8px] border px-2.5 py-2 " + COLOR_MOTION_CLASS + " " +
               (selectedLevel() === lvl.id ? "border-primary bg-surface-2" : "border-border bg-surface")
             }
             style={{ minWidth: 0, cursor: "pointer" }}
             testID={"level-card-" + lvl.id}
+            role="button"
+            accessibilityLabel={t(lvl.title)}
+            accessibilityState={{ selected: selectedLevel() === lvl.id }}
             onPress={() => toggleLevel(lvl.id)}
           >
             <View class="flex-row items-center gap-1">

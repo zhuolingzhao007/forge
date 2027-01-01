@@ -57,7 +57,7 @@ export function TeamConceptsPopover(props: {
         </View>
       }
     >
-      <View class="flex-col" style={{ width: 560 }} testID="team-concepts-panel">
+      <View class="flex-col" style={{ width: 520, maxWidth: 520 }} testID="team-concepts-panel">
         <View class="flex-row items-center justify-between px-4 pt-3 pb-2.5 border-b border-border">
           <View class="flex-col gap-[1px]">
             <Text class="text-[13px] text-foreground" style={{ fontWeight: 650 }}>{t("mission.teamModeTitle")}</Text>
@@ -69,7 +69,7 @@ export function TeamConceptsPopover(props: {
         </View>
 
         <View class="flex-col px-4 py-3 gap-3">
-          <View class="flex-row gap-2">
+          <View class="flex-row flex-wrap gap-2">
             <View class="flex-1 rounded-[8px] bg-surface-2 px-2.5 py-2" style={{ minWidth: 0 }}>
               <Text class="text-[11.5px] text-accent" style={{ fontWeight: 650 }}>{t("mission.pipelineTemplateTitle")}</Text>
               <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{t("mission.pipelineModeHint")}</Text>

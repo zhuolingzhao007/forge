@@ -78,7 +78,7 @@ export function DiffCard(props: {
   return (
     <View class="flex-col my-2.5 rounded-[10px] border border-border bg-surface overflow-hidden">
       <View
-        class="flex-row items-center gap-2 px-3 py-[9px] transition duration-150 hover:bg-surface-2"
+        class={"flex-row items-center gap-2 px-3 py-[9px] " + COLOR_MOTION_CLASS + " hover:bg-surface-2"}
         role="button"
         accessibilityLabel={open() ? t("action.collapseChangedFiles") : t("action.expandChangedFiles")}
         onPress={() => props.onExpandedChange(cardKey(), !open())}
@@ -173,7 +173,7 @@ export function DiffCard(props: {
               return (
                 <View class="flex-col border-b border-border">
                   <View
-                    class="flex-row items-center gap-2 px-3 py-[6px] transition duration-150 hover:bg-surface-2"
+                    class={"flex-row items-center gap-2 px-3 py-[6px] " + COLOR_MOTION_CLASS + " hover:bg-surface-2"}
                     role="button"
                     accessibilityLabel={isFileOpen(c().path) ? t("action.collapse") : t("action.expand") + " " + t("common.file") + " " + c().path}
                     onPress={() => toggleFile(c().path)}

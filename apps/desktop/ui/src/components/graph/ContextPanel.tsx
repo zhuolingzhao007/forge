@@ -1,5 +1,5 @@
 import { EntryView } from "../../ui/MotionView";
-import { CARD_IN, DETAIL_IN } from "../../ui/motion";
+import { CARD_IN, COLOR_MOTION_CLASS, DETAIL_IN } from "../../ui/motion";
 import { Text, View } from "nsh";
 import type { FilesState } from "../../state/files";
 import type { GraphState } from "../../state/graph";
@@ -27,7 +27,7 @@ function RefSection(props: {
       <Each of={refs()} key={(ref) => ref.path + ":" + ref.line + ":" + (ref.relation || "")}>
         {(ref) => (
           <View
-            class="flex-col gap-[1px] rounded-[7px] px-2 py-[5px] transition duration-150 hover:bg-surface-2"
+            class={"flex-col gap-[1px] rounded-[7px] px-2 py-[5px] hover:bg-surface-2 " + COLOR_MOTION_CLASS}
             role="button"
             accessibilityLabel={t("common.viewFileLine", { path: ref().path, line: ref().line })}
             onPress={() => void props.s.openFileReview(ref().path, { line: ref().line })}

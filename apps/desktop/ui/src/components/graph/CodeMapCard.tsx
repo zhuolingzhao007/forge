@@ -118,8 +118,8 @@ export function CodeMapNodeCard(props: {
         <If when={canDrill()}>
           <Btn
             variant="pill"
+            size="xs"
             class="px-2"
-            style={{ height: 23 }}
             onPress={() => props.onDrill(props.node.path)}
             testID={"code-map-drill-" + props.node.id}
           >

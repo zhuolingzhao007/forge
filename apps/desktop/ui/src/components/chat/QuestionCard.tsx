@@ -4,6 +4,7 @@ import { Icon } from "ui-native";
 import type { PendingQuestion } from "../../types";
 import { Btn, Chip } from "../../ui/primitives";
 import { t } from "../../i18n";
+import { COLOR_MOTION_CLASS } from "../../ui/motion";
 
 /** Clarification card for the `ask_user` tool: list-style options plus an always-available custom answer. */
 export function QuestionCard(props: { question: () => PendingQuestion; onAnswer: (answer: string) => void }) {
@@ -35,7 +36,7 @@ export function QuestionCard(props: { question: () => PendingQuestion; onAnswer:
               {(opt, index) => (
                 <View
                   class={
-                    "flex-row items-center gap-2 px-2.5 py-[9px] transition duration-150 hover:bg-surface-2 active:bg-accent-weak" +
+                    `flex-row items-center gap-2 px-2.5 py-[9px] ${COLOR_MOTION_CLASS} hover:bg-surface-2 active:bg-accent-weak` +
                     (index() < options().length - 1 ? " border-b border-border" : "")
                   }
                   role="button"

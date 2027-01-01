@@ -159,7 +159,7 @@ export function DataTab(props: { s: AppState }) {
       </GroupSection>
       <If when={s.systemInfoError() !== ""}>
         <InlineAlert tone="danger" text={s.systemInfoError()}>
-          <Btn variant="pill" style={{ height: 26 }} onPress={() => void s.loadSystemInfo()} testID="settings-diag-retry">
+          <Btn variant="pill" onPress={() => void s.loadSystemInfo()} testID="settings-diag-retry">
             <Text class="text-[11.5px] text-foreground">{t("action.retryCheck")}</Text>
           </Btn>
         </InlineAlert>
@@ -169,7 +169,7 @@ export function DataTab(props: { s: AppState }) {
           tone="danger"
           text={t("error.modelConfig", { err: s.modelConfigError() || s.systemInfo()?.modelConfigError || "" })}
         >
-          <Btn variant="pill" style={{ height: 26 }} onPress={() => void openFolder(s.piDir())} testID="settings-diag-open-pi">
+          <Btn variant="pill" onPress={() => void openFolder(s.piDir())} testID="settings-diag-open-pi">
             <Text class="text-[11.5px] text-foreground">{t("action.openPiConfigDir")}</Text>
           </Btn>
         </InlineAlert>

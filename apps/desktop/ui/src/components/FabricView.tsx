@@ -1,5 +1,5 @@
 import { EntryView, SwitchView } from "../ui/MotionView";
-import { CARD_IN, DETAIL_IN } from "../ui/motion";
+import { CARD_IN, COLOR_MOTION_CLASS, DETAIL_IN } from "../ui/motion";
 import { signal, Text, View } from "nsh";
 import { Input, Textarea } from "../ui/input";
 import { Icon } from "ui-native";
@@ -56,25 +56,29 @@ export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice
             {(layer, index) => (
               <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-col"><View
                 class={
-                  "flex-row items-center gap-3 rounded-[10px] border px-3.5 py-3 transition duration-150 " +
+                  "flex-row items-center gap-3 rounded-[10px] border px-3.5 py-3 " + COLOR_MOTION_CLASS + " " +
                   (selected() === layer().id ? "border-accent bg-accent-weak" : "border-border bg-surface")
                 }
-                role="button"
-                testID={"fabric-layer-" + layer().id}
-                accessibilityLabel={"layer " + layer().id}
-                onPress={() => void s.selectLayer(layer().id)}
               >
-                <View class="flex-col gap-1 flex-1">
-                  <View class="flex-row items-center gap-2">
-                    <Chip label={layer().status} tone={layer().status === "active" ? "success" : "default"} />
-                    <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>
-                      {layer().id.slice(0, 8)} · rev {layer().revision}
+                <View
+                  role="button"
+                  testID={"fabric-layer-" + layer().id}
+                  accessibilityLabel={"layer " + layer().id}
+                  onPress={() => void s.selectLayer(layer().id)}
+                  class="flex-1 flex-row items-center gap-3 min-w-0"
+                >
+                  <View class="flex-col gap-1 flex-1">
+                    <View class="flex-row items-center gap-2">
+                      <Chip label={layer().status} tone={layer().status === "active" ? "success" : "default"} />
+                      <Text class="text-[12.5px] text-foreground" style={{ fontWeight: 550 }}>
+                        {layer().id.slice(0, 8)} · rev {layer().revision}
+                      </Text>
+                      <Text class="text-[11px] text-faint">{t("git.fileChangesCount", { n: Object.keys(layer().overlay || {}).length })}</Text>
+                    </View>
+                    <Text class="text-[11.5px] text-muted-foreground truncate">
+                      {t("lab.baseSnapshotInfo", { id: layer().base_snapshot.slice(0, 8), time: relativeTime(layer().updated_at) })}
                     </Text>
-                    <Text class="text-[11px] text-faint">{t("git.fileChangesCount", { n: Object.keys(layer().overlay || {}).length })}</Text>
                   </View>
-                  <Text class="text-[11.5px] text-muted-foreground truncate">
-                    {t("lab.baseSnapshotInfo", { id: layer().base_snapshot.slice(0, 8), time: relativeTime(layer().updated_at) })}
-                  </Text>
                 </View>
                 <Btn
                   variant="pill"

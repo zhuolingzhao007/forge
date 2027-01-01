@@ -39,34 +39,35 @@ export function CodeMapView(props: { state: CodeMapViewState }) {
   return (
     <PageView>
       <View class="flex-col gap-2 border-b border-border bg-surface px-4 py-2.5" style={{ flexShrink: 0 }}>
-        <View class="flex-row items-center gap-2" style={{ minWidth: 0 }}>
-          <Text class="text-[14px] text-foreground" style={{ fontWeight: 650 }}>{t("graph.mapTitle")}</Text>
-          <Text class="text-[11.5px] text-muted-foreground">{t("graph.mapSubtitle")}</Text>
-          <View style={{ flex: 1 }} />
-          <If when={s.codeMap() !== null}>
-            <Chip label={t("common.revLabel", { rev: s.codeMap()?.metadata.graph_revision ?? 0 })} />
-            <Chip label={graphFreshnessLabel(s.codeMap()?.metadata.freshness ?? "unknown")} />
-          </If>
-          <Btn
-            variant="pill"
-            disabled={s.aiSummaryBusy() || !s.project() || !s.codeMap()}
-            onPress={() => void s.requestCodeMapAiSummaries()}
-            testID="code-map-ai-summary"
-          >
-            <Icon name="sparkles" size={11} />
-            <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>
-              {s.aiSummaryBusy() ? t("graph.mapAiSummarizing") : t("graph.mapAiSummary")}
-            </Text>
-          </Btn>
-          <Btn
-            variant="pill"
-            disabled={!s.project()}
-            onPress={() => void s.reloadCodeMap()}
-            testID="code-map-refresh"
-          >
-            <Icon name="refresh-cw" size={11} />
-            <Text class="text-[11.5px] text-foreground" style={{ fontWeight: 550 }}>{t("graph.mapRefresh")}</Text>
-          </Btn>
+        <View class="flex-row items-center gap-2 min-w-0">
+          <Text class="text-sm text-foreground font-semibold shrink-0">{t("graph.mapTitle")}</Text>
+          <Text class="text-xs text-muted-foreground flex-1 min-w-0 truncate">{t("graph.mapSubtitle")}</Text>
+          <View class="flex-row items-center gap-2 shrink-0">
+            <If when={s.codeMap() !== null}>
+              <Chip label={t("common.revLabel", { rev: s.codeMap()?.metadata.graph_revision ?? 0 })} />
+              <Chip label={graphFreshnessLabel(s.codeMap()?.metadata.freshness ?? "unknown")} />
+            </If>
+            <Btn
+              variant="pill"
+              disabled={s.aiSummaryBusy() || !s.project() || !s.codeMap()}
+              onPress={() => void s.requestCodeMapAiSummaries()}
+              testID="code-map-ai-summary"
+            >
+              <Icon name="sparkles" size={11} />
+              <Text class="text-xs text-foreground font-medium">
+                {s.aiSummaryBusy() ? t("graph.mapAiSummarizing") : t("graph.mapAiSummary")}
+              </Text>
+            </Btn>
+            <Btn
+              variant="pill"
+              disabled={!s.project()}
+              onPress={() => void s.reloadCodeMap()}
+              testID="code-map-refresh"
+            >
+              <Icon name="refresh-cw" size={11} />
+              <Text class="text-xs text-foreground font-medium">{t("graph.mapRefresh")}</Text>
+            </Btn>
+          </View>
         </View>
 
         <View class="flex-row items-center gap-2" style={{ minWidth: 0 }}>

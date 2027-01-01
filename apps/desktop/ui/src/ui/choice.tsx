@@ -31,6 +31,7 @@ export function OptionRow(props: {
       }
       role="button"
       accessibilityLabel={props.title}
+      accessibilityState={{ disabled: props.disabled, selected: props.selected }}
       testID={props.testID}
       onPress={() => {
         if (!props.disabled) props.onPress();

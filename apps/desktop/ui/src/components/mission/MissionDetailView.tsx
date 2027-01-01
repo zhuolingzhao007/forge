@@ -415,7 +415,7 @@ export function MissionDiagnostics(props: MissionProps & { onCloseDiagnostics?: 
                     <Text class="text-[12px] text-foreground flex-1">{stageKindLabel(st().kind)}</Text>
                     <Chip label={statusLabel(st().status)} />
                     <If when={st().status === "passed" && (!m().runId || status() === "paused")}>
-                      <Btn variant="pill" onPress={() => void s.rollbackMission(st().id)} testID={"mission-rollback-" + st().id} style={{ height: 26 }}>
+                      <Btn variant="pill" onPress={() => void s.rollbackMission(st().id)} testID={"mission-rollback-" + st().id}>
                         <Text class="text-[11px] text-muted-foreground">{t("action.rollbackToHere")}</Text>
                       </Btn>
                     </If>

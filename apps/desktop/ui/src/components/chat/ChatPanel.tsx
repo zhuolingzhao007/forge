@@ -218,7 +218,6 @@ export function ChatPanel(props: { state: AppState }) {
             onPress={() => void s.compactContext()}
             accessibilityLabel={t("chat.contextUsageCompactHint")}
             testID="context-compact"
-            style={{ height: 26 }}
           >
             <Text class={"text-[11px] " + contextTone()} style={{ fontWeight: 550 }}>{contextLabel()}</Text>
           </Btn>

@@ -13,6 +13,8 @@ import { formatDuration } from "../../ui/format";
 import { Chip } from "../../ui/primitives";
 import { ToolRow } from "./ToolRow";
 import { t } from "../../i18n";
+import { Disclosure } from "../../ui/Disclosure";
+import { COLOR_MOTION_CLASS } from "../../ui/motion";
 
 function traceKey(scope: string): string {
   return scope + ":trace";
@@ -58,7 +60,7 @@ export function ToolStrip(props: {
     <If when={props.tools().length > 0}>
       <View class="flex-col my-2.5 rounded-[10px] border border-border bg-surface overflow-hidden">
         <View
-          class="flex-row items-center gap-2 px-3 py-[8px] transition duration-150 hover:bg-surface-2"
+          class={`flex-row items-center gap-2 px-3 py-[8px] ${COLOR_MOTION_CLASS} hover:bg-surface-2`}
           role="button"
           accessibilityLabel={open() ? t("action.collapseExecutionTrace") : t("action.expandTrace")}
           testID={"tool-strip-" + props.scope()}
@@ -66,7 +68,7 @@ export function ToolStrip(props: {
         >
           <View class="items-center justify-center" style={{ width: 16, height: 16, flexShrink: 0 }}>
             <If when={props.running()}>
-              <View class="animate-spin text-primary">
+              <View class="animate-spin motion-reduce:animate-none text-primary">
                 <Icon name="loader-circle" size={14} />
               </View>
             </If>
@@ -117,7 +119,7 @@ export function ToolStrip(props: {
           </View>
         </View>
 
-        <If when={open()}>
+        <Disclosure open={open()}>
           <View class="flex-col border-t border-border">
             <Each of={groupTools(props.tools())} key={(group) => group.kind}>
               {(group) => {
@@ -131,7 +133,7 @@ export function ToolStrip(props: {
                 return (
                   <View class="flex-col">
                     <View
-                      class="flex-row items-center gap-2 border-b border-border bg-surface-2 px-3 py-[6px] transition duration-150 hover:bg-surface"
+                      class={`flex-row items-center gap-2 border-b border-border bg-surface-2 px-3 py-[6px] ${COLOR_MOTION_CLASS} hover:bg-surface`}
                       role="button"
                       accessibilityLabel={(isOpen() ? t("action.collapse") : t("action.expand")) + g().label}
                       onPress={() =>
@@ -152,7 +154,7 @@ export function ToolStrip(props: {
                       </View>
                     </View>
 
-                    <If when={isOpen()}>
+                    <Disclosure open={isOpen()}>
                       <Each
                         of={g().tools}
                         key={(tool, index) => props.scope() + ":" + tool.key + ":" + index}
@@ -168,13 +170,13 @@ export function ToolStrip(props: {
                           );
                         }}
                       </Each>
-                    </If>
+                    </Disclosure>
                   </View>
                 );
               }}
             </Each>
           </View>
-        </If>
+        </Disclosure>
       </View>
     </If>
   );

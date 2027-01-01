@@ -13,7 +13,7 @@ import {
 import { Btn } from "../../ui/primitives";
 import { Disclosure } from "../../ui/Disclosure";
 import { AnimatedIcon, SwitchView } from "../../ui/MotionView";
-import { DETAIL_IN } from "../../ui/motion";
+import { COLOR_MOTION_CLASS, DETAIL_IN } from "../../ui/motion";
 import { t } from "../../i18n";
 
 /**
@@ -158,10 +158,10 @@ export function ApprovalReviewPanel(props: {
         <Text class="text-[11px] text-muted-foreground flex-1">
           {t("evolution.reviewItemHint")}
         </Text>
-        <Btn variant="pill" onPress={() => { props.s.approvalSideDismissed.set(false); syncDetail(activeItem()); }} testID="approval-open-side-detail" style={{ height: 26 }}>
+        <Btn variant="pill" onPress={() => { props.s.approvalSideDismissed.set(false); syncDetail(activeItem()); }} testID="approval-open-side-detail">
           <Text class="text-[11px] text-accent">{t("action.viewDetailsRight")}</Text>
         </Btn>
-        <Btn variant="pill" onPress={props.onClose} accessibilityLabel={t("action.collapseApprovalPanel")} testID="approval-panel-collapse" style={{ height: 26 }}>
+        <Btn variant="pill" onPress={props.onClose} accessibilityLabel={t("action.collapseApprovalPanel")} testID="approval-panel-collapse">
           <Text class="text-[11px] text-foreground">{t("action.collapseForNow")}</Text>
         </Btn>
       </View>
@@ -177,7 +177,7 @@ export function ApprovalReviewPanel(props: {
                 return (
                   <View
                     class={
-                      "flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-[7px] transition duration-150 " +
+                      "flex-row items-center gap-2.5 rounded-[8px] px-2.5 py-[7px] " + COLOR_MOTION_CLASS + " " +
                       (isSelected() ? "bg-accent-weak border border-primary" : "border border-transparent hover:bg-surface-2")
                     }
                     role="button"
@@ -233,6 +233,7 @@ export function ApprovalReviewPanel(props: {
           <If when={isChatQuestion()}>
             <Btn
               variant="primary"
+              size="sm"
               disabled={busy() || !answerDraft().trim()}
               onPress={() => {
                 const q = props.chatQuestion && props.chatQuestion();
@@ -250,13 +251,13 @@ export function ApprovalReviewPanel(props: {
                 return (
                   <Btn
                     variant="pill"
+                    size="sm"
                     disabled={busy()}
                     testID={"question-option-" + String.fromCharCode(65 + idx())}
                     onPress={() => {
                       const q = props.chatQuestion && props.chatQuestion();
                       if (q) void submit(() => props.s.answerQuestion(q.id, opt()));
                     }}
-                    style={{ height: 28 }}
                   >
                     <Text class="text-[12px] text-foreground">{opt()}</Text>
                   </Btn>

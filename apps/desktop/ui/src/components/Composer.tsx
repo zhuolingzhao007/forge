@@ -326,7 +326,7 @@ export function Composer(props: {
   return (
     <View class="items-center" style={{ flexShrink: 0, paddingLeft: 16, paddingRight: 16, paddingTop: 8, paddingBottom: 14 }}>
       <View
-        class="flex-col rounded-[16px] border border-border-strong bg-surface overflow-hidden transition duration-150 focus-within:border-primary"
+        class={`flex-col rounded-[16px] border border-border-strong bg-surface overflow-hidden ${COLOR_MOTION_CLASS} focus-within:border-primary`}
         style={{
           width: "100%",
           maxWidth: CONVERSATION_COLUMN_WIDTH,
@@ -584,6 +584,7 @@ export function Composer(props: {
                   class={"flex-row items-center gap-1.5 h-7 rounded-lg px-2 " + (selectorsDisabled() ? "opacity-50" : "hover:bg-surface " + COLOR_MOTION_CLASS)}
                   role="button"
                   accessibilityLabel={t("chat.moreRunOptions")}
+                  accessibilityState={{ disabled: selectorsDisabled() }}
                   testID="composer-more-options"
                   style={{ flexShrink: 0 }}
                 >
@@ -603,6 +604,7 @@ export function Composer(props: {
                           class={"rounded-lg border px-2.5 py-1 " + (selectorsDisabled() ? "opacity-50 " : "") + (props.thinking() === o().value ? "border-accent bg-accent-weak" : "border-border bg-surface hover:bg-surface-2")}
                           role="button"
                           accessibilityLabel={t(o().title)}
+                          accessibilityState={{ disabled: selectorsDisabled(), selected: props.thinking() === o().value }}
                           testID={"thinking-option-" + o().value}
                           onPress={() => {
                             if (selectorsDisabled()) return;
@@ -656,10 +658,10 @@ export function Composer(props: {
             </If>
             <If when={props.busy() && canQueue()}>
               <Btn
+                size="sm"
                 onPress={() => submit()}
                 accessibilityLabel={t("action.queueFollowUp")}
                 testID={prefix() + "followup-button"}
-                style={{ height: 34, borderRadius: 10, paddingLeft: 10, paddingRight: 11 }}
               >
                 <Icon name="send" size={12} />
                 <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{t("chat.followUp")}</Text>
@@ -668,9 +670,9 @@ export function Composer(props: {
             <If when={props.busy() && !props.canStop}>
               <Btn
                 variant="primary"
+                size="sm"
                 disabled={true}
                 testID={prefix() + "busy-button"}
-                style={{ height: 34, borderRadius: 10, paddingLeft: 11, paddingRight: 11 }}
               >
                 <View class="animate-spin motion-reduce:animate-none">
                   <Icon name="loader-circle" size={12} />
@@ -682,20 +684,12 @@ export function Composer(props: {
             </If>
             <If when={!props.busy() || !!props.canStop}>
               <Btn
-                variant={props.busy() ? "stop" : "send"}
+                variant={props.busy() ? "danger" : "primary"}
+                size="sm"
                 disabled={!props.busy() && !canSend()}
                 onPress={() => props.busy() ? props.onStop?.() : submit()}
                 accessibilityLabel={props.busy() ? t("action.stop") : props.submitLabel ? props.submitLabel : t("action.send")}
                 testID={prefix() + (props.busy() ? "stop-button" : "send-button")}
-                style={{
-                  height: 34,
-                  minWidth: 34,
-                  width: props.busy() || !props.submitLabel ? 34 : "auto",
-                  borderRadius: 10,
-                  paddingLeft: !props.busy() && props.submitLabel ? 11 : 0,
-                  paddingRight: !props.busy() && props.submitLabel ? 12 : 0,
-                  backgroundColor: props.busy() ? undefined : token("primary"),
-                }}
               >
                 <AnimatedIcon name={props.busy() ? "square" : props.submitIcon || "send"} size={props.busy() ? 12 : 14} identity={props.busy()} />
                 <If when={!props.busy() && !!props.submitLabel}>

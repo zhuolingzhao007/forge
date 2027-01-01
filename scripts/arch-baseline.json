@@ -72,7 +72,6 @@
     ]
   },
   "file_size": {
-    "apps/desktop/ui/src/components/GitView.tsx": 806,
     "apps/desktop/ui/src/types.ts": 1051,
     "crates/forge-application/src/agents.rs": 968,
     "crates/forge-application/src/evolution.rs": 1093,

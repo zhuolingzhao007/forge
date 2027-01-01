@@ -1,5 +1,5 @@
 import { SwitchView } from "../../ui/MotionView";
-import { DETAIL_IN } from "../../ui/motion";
+import { COLOR_MOTION_CLASS, DETAIL_IN } from "../../ui/motion";
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
 import type { FilesState } from "../../state/files";
@@ -78,7 +78,7 @@ export function ImpactPanel(props: {
           <Each of={files()} key={(file) => file.path}>
             {(file) => (
               <View
-                class="flex-row items-center gap-2 rounded-[7px] px-2 py-[5px] transition duration-150 hover:bg-surface-2"
+                class={"flex-row items-center gap-2 rounded-[7px] px-2 py-[5px] hover:bg-surface-2 " + COLOR_MOTION_CLASS}
                 role="button"
                 accessibilityLabel={t("action.viewFileNamed", { path: file().path })}
                 onPress={() => void s.openFileReview(file().path)}
@@ -106,7 +106,7 @@ export function ImpactPanel(props: {
           <Each of={tests()} key="index">
             {(path) => (
               <View
-                class="flex-row items-center gap-2 rounded-[7px] px-2 py-[5px] transition duration-150 hover:bg-surface-2"
+                class={"flex-row items-center gap-2 rounded-[7px] px-2 py-[5px] hover:bg-surface-2 " + COLOR_MOTION_CLASS}
                 role="button"
                 accessibilityLabel={t("action.viewTestFile", { path: path() })}
                 onPress={() => void s.openFileReview(path())}

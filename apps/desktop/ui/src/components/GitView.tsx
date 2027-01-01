@@ -1,62 +1,16 @@
 import { EntryView, SwitchView } from "../ui/MotionView";
-import { CARD_IN, DETAIL_IN } from "../ui/motion";
+import { CARD_IN, COLOR_MOTION_CLASS, DETAIL_IN } from "../ui/motion";
 import { Scroll, Text, View } from "nsh";
 import { NativeInput } from "../ui/input";
 import { Icon } from "ui-native";
 import type { StoreCore } from "../state/core";
 import type { GitState } from "../state/git";
 import type { GitBranch, GitFileStatus } from "../types";
-import { diffLineClass, diffStats, parseDiffLines } from "../lib/diff";
-import { relativeTime } from "../ui/format";
+import { diffStats } from "../lib/diff";
 import { NoticeBar, PageHeader, PageView } from "../ui/page";
 import { Btn, Chip, IconBtn } from "../ui/primitives";
 import { t } from "../i18n";
-
-function DiffLines(props: { text: () => string }) {
-  return (
-    <Each of={parseDiffLines(props.text())} key="index">
-      {(line) => (
-        <Text
-          class={"font-mono text-[11px] " + diffLineClass(line().kind)}
-          style={{ lineHeight: 17 }}
-        >
-          {line().text}
-        </Text>
-      )}
-    </Each>
-  );
-}
-
-function fileBadge(file: GitFileStatus): string {
-  if (file.untracked) return "??";
-  if (file.staged && !file.unstaged) return file.index.trim() || file.status.trim();
-  if (file.staged && file.unstaged) return file.status.trim();
-  return file.worktree.trim() || file.status.trim();
-}
-
-function fileTone(file: GitFileStatus): "success" | "accent" | "warning" | "danger" {
-  const label = fileBadge(file);
-  if (label.includes("D")) return "danger";
-  if (file.untracked) return "success";
-  if (file.staged && !file.unstaged) return "accent";
-  return "warning";
-}
-
-function commitTime(seconds: number): string {
-  return seconds > 0 ? relativeTime(seconds * 1000) : "-";
-}
-
-function severityLabel(sev: string): string {
-  if (sev === "high") return t("common.high");
-  if (sev === "low") return t("common.low");
-  return t("common.medium");
-}
-
-function severityTone(sev: string): "danger" | "warning" | "accent" {
-  if (sev === "high") return "danger";
-  if (sev === "low") return "accent";
-  return "warning";
-}
+import { DiffLines, commitTime, fileBadge, fileTone, severityLabel, severityTone } from "./git/presentation";
 
 /** Project Git panel: changes, branches, commit history, diffs, stage/discard and remote sync. */
 export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "notice" | "toggleRightPanel"> }) {
@@ -125,7 +79,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
 
       <If when={s.project() !== null && s.gitError() === ""}>
         <View class="flex-1 flex-row" style={{ minHeight: 0 }}>
-          <View class="flex-col border-r border-border bg-surface" style={{ width: 300, flexShrink: 0, minHeight: 0 }}>
+          <View class="flex-col border-r border-border bg-surface" style={{ width: "36%", minWidth: 200, maxWidth: 300, flexShrink: 0, minHeight: 0 }}>
             <View class="flex-col gap-1.5 border-b border-border px-3 py-2.5">
               <View class="flex-row items-center gap-1.5">
                 <View class="text-accent">
@@ -203,6 +157,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
               </Btn>
             </View>
 
+            <SwitchView identity={s.gitTab()} preset={DETAIL_IN} class="flex-1 flex-col" style={{ minWidth: 0, minHeight: 0 }}>
             <If when={s.gitTab() === "changes"}>
               <View class="flex-row items-center gap-1 border-b border-border px-2 py-1.5">
                 <Btn
@@ -233,7 +188,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                     {(file, index) => (
                       <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25}
                         class={
-                          "flex-row items-center gap-1.5 rounded-[7px] transition duration-150 " +
+                          "flex-row items-center gap-1.5 rounded-[7px] " + COLOR_MOTION_CLASS + " " +
                           (s.gitSelectedPath() === file().path ? "bg-accent-weak" : "hover:bg-surface-2")
                         }
                       >
@@ -317,7 +272,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                     {(branch, index) => (
                       <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-col"><View
                         class={
-                          "flex-col gap-0.5 rounded-[7px] px-2 py-[6px] transition duration-150 " +
+                          "flex-col gap-0.5 rounded-[7px] px-2 py-[6px] " + COLOR_MOTION_CLASS + " " +
                           (s.gitSelectedBranch() === branch().name ? "bg-accent-weak" : "hover:bg-surface-2")
                         }
                         role="button"
@@ -357,7 +312,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                     {(commit, index) => (
                       <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} class="flex-col"><View
                         class={
-                          "flex-col gap-0.5 rounded-[7px] px-2 py-[6px] transition duration-150 " +
+                          "flex-col gap-0.5 rounded-[7px] px-2 py-[6px] " + COLOR_MOTION_CLASS + " " +
                           (s.gitSelectedCommit() === commit().sha ? "bg-accent-weak" : "hover:bg-surface-2")
                         }
                         role="button"
@@ -386,6 +341,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                 </View>
               </Scroll>
             </If>
+            </SwitchView>
           </View>
 
           <Scroll class="flex-1" style={{ minHeight: 0 }}>

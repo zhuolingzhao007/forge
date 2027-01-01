@@ -171,7 +171,7 @@ export function CostView(props: { state: AppState }) {
                       <View class="flex-row items-center gap-2">
                         <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{t("common.runDetails")}</Text>
                         <View class="flex-1" />
-                        <Btn variant="pill" style={{ height: 24 }} onPress={() => selection.set(null)} testID="cost-detail-close">
+                        <Btn variant="pill" size="xs" onPress={() => selection.set(null)} testID="cost-detail-close">
                           <Text class="text-[11px] text-muted-foreground">{t("action.collapse")}</Text>
                         </Btn>
                       </View>

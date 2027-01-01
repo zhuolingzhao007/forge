@@ -14,6 +14,8 @@ import type { AppState } from "../../store";
 import { Btn, Chip, Field, FormSelect, ListRow } from "../../ui/primitives";
 import { GroupSection, InlineAlert, InlineConfirm, SettingRow, SettingsPage } from "./parts";
 import { t, msgKey, isMessageKey } from "../../i18n";
+import { SwitchView } from "../../ui/MotionView";
+import { DETAIL_IN } from "../../ui/motion";
 
 const API_OPTIONS = [
   { value: "openai-completions", title: msgKey("settings.models.openaiCompletions") },
@@ -74,7 +76,6 @@ export function ModelsTab(props: { s: AppState }) {
   };
   const showAutoRow = () => matchesModelQuery("auto", "Auto 自动选择", modelQuery());
   const visibleRowCount = () => filteredModels().length + (showAutoRow() ? 1 : 0);
-  const modelListHeight = () => Math.min(212, Math.max(36, visibleRowCount() * 34 + 12));
 
   const modelItems = () => buildDefaultModelSelectItems(s.providers(), s.models());
 
@@ -226,7 +227,7 @@ export function ModelsTab(props: { s: AppState }) {
     >
       <GroupSection title={t("chat.newChatDefaults")} icon="sparkles">
         <SettingRow label={t("settings.defaultModel")} description={t("settings.defaultModelDesc")}>
-          <View style={{ width: 272 }}>
+          <View style={{ width: "100%", maxWidth: 272 }}>
             <FormSelect
               value={s.settings().model || "auto"}
               items={modelItems().map((it) => ({ ...it, title: it.value === "auto" ? t("settings.autoModelOption") : it.title, group: it.group === "自动选择" ? t("common.autoSelect") : it.group }))}
@@ -240,7 +241,7 @@ export function ModelsTab(props: { s: AppState }) {
           </View>
         </SettingRow>
         <SettingRow label={t("settings.defaultReasoningEffort")} description={t("settings.modelLevelNote")} divided>
-          <View style={{ width: 272 }}>
+          <View style={{ width: "100%", maxWidth: 272 }}>
             <FormSelect
               value={s.settings().thinkingLevel || "medium"}
               items={THINKING_LEVEL_OPTIONS.map((o) => ({ ...o, title: isMessageKey(o.title) ? t(o.title) : o.title }))}
@@ -276,10 +277,10 @@ export function ModelsTab(props: { s: AppState }) {
           <If when={s.modelConfigError() !== null}>
             <InlineAlert tone="danger" text={t("error.loadModelConfigFailed", { err: s.modelConfigError() || "" })} testID="model-config-error">
               <View class="flex-row items-center gap-2">
-                <Btn variant="pill" style={{ height: 26 }} onPress={() => void refresh()} testID="provider-refresh-after-error">
+                <Btn variant="pill" onPress={() => void refresh()} testID="provider-refresh-after-error">
                   <Text class="text-[11.5px] text-foreground">{t("action.reload")}</Text>
                 </Btn>
-                <Btn variant="pill" style={{ height: 26 }} onPress={() => void s.openPath(s.piDir())} testID="provider-open-pi-dir">
+                <Btn variant="pill" onPress={() => void s.openPath(s.piDir())} testID="provider-open-pi-dir">
                   <Text class="text-[11.5px] text-foreground">{t("action.openConfigFolder")}</Text>
                 </Btn>
               </View>
@@ -295,7 +296,7 @@ export function ModelsTab(props: { s: AppState }) {
           <View class="flex-row items-start gap-3" style={{ minHeight: 0 }}>
             <View
               class="flex-col rounded-[10px] border border-border bg-surface overflow-hidden"
-              style={{ width: 176, flexShrink: 0 }}
+              style={{ width: "32%", minWidth: 136, maxWidth: 184, flexShrink: 0 }}
             >
               <If when={s.providers().length > 0}>
                 <View class="border-b border-border p-1.5 flex-row items-center gap-1">
@@ -360,6 +361,7 @@ export function ModelsTab(props: { s: AppState }) {
             </View>
 
             <View class="flex-1" style={{ minWidth: 0 }}>
+              <SwitchView identity={editorOpen() ? "editor" : "detail"} preset={DETAIL_IN} class="flex-1 flex-col" style={{ minWidth: 0, minHeight: 0 }}>
               <If when={editorOpen()}>
                 <View class="flex-col gap-2.5 rounded-[10px] border border-border bg-surface px-3.5 py-3">
                   <View class="flex-row items-center justify-between">
@@ -544,16 +546,11 @@ export function ModelsTab(props: { s: AppState }) {
                         }
                       >
                         <View class="border-t border-border px-1.5 py-1">
-                          <Scroll
-                            testID="provider-model-list-scroll"
-                            style={{ height: modelListHeight() }}
-                            fadingEdgeLength={{ end: visibleRowCount() * 34 + 12 > 212 ? 10 : 0 }}
-                          >
+                          <View testID="provider-model-list-scroll">
                             <View class="flex-col gap-[2px]">
                               <If when={showAutoRow()}>
                                 <Btn
                                   variant="item"
-                                  style={{ height: 32 }}
                                   active={s.settings().model === "auto" || s.settings().model === ""}
                                   onPress={() => void setDefaultModel("auto", "Auto")}
                                   accessibilityLabel={t("settings.setAutoDefaultModel")}
@@ -575,7 +572,6 @@ export function ModelsTab(props: { s: AppState }) {
                                 {(m) => (
                                   <Btn
                                     variant="item"
-                                    style={{ height: 32 }}
                                     active={s.settings().model === modelValue(m())}
                                     onPress={() => void setDefaultModel(modelValue(m()), `${m().provider}/${m().id}`)}
                                     accessibilityLabel={t("action.setDefaultModel", { id: m().id })}
@@ -599,7 +595,7 @@ export function ModelsTab(props: { s: AppState }) {
                                 )}
                               </Each>
                             </View>
-                          </Scroll>
+                          </View>
                         </View>
                       </If>
                     </View>
@@ -618,6 +614,7 @@ export function ModelsTab(props: { s: AppState }) {
                   </View>
                 </If>
               </If>
+              </SwitchView>
             </View>
           </View>
         </View>

@@ -65,7 +65,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
   const samplesFor = (experimentId: string) => s.experimentSamples()[experimentId] || [];
 
   return (
-    <SwitchView identity={s.evolutionFilter() + ":" + s.evolutionLevelFilter()} preset={DETAIL_IN} testID="proposal-filter-motion" class="flex-col gap-2.5">
+    <View class="flex-col gap-2.5">
       <View class="flex-row items-center gap-1.5 flex-wrap">
         <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>
           {t("evolution.configPolicyProposals", { count: filtered().length })}
@@ -76,7 +76,6 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
             <Btn
               variant="pill"
               active={s.evolutionFilter() === filter().id}
-              style={{ height: 26 }}
               onPress={() => s.setEvolutionFilter(filter().id)}
               testID={"evolution-filter-" + filter().id}
             >
@@ -85,6 +84,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
           )}
         </Each>
       </View>
+      <SwitchView identity={s.evolutionFilter() + ":" + s.evolutionLevelFilter()} preset={DETAIL_IN} testID="proposal-filter-motion" class="flex-col gap-2.5">
       <If when={filtered().length === 0}>
         <View class="rounded-[10px] border border-border bg-surface px-3.5 py-4">
           <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
@@ -160,8 +160,8 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                   </Text>
                   <Btn
                     variant="pill"
+                    size="xs"
                     active={scopeModeOf(proposal()) === "project"}
-                    style={{ height: 24 }}
                     onPress={() => setScopeMode(proposal().id, "project")}
                     testID={"scope-mode-project-" + proposal().id}
                   >
@@ -169,8 +169,8 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
                   </Btn>
                   <Btn
                     variant="pill"
+                    size="xs"
                     active={scopeModeOf(proposal()) === "global"}
-                    style={{ height: 24 }}
                     onPress={() => setScopeMode(proposal().id, "global")}
                     testID={"scope-mode-global-" + proposal().id}
                   >
@@ -298,8 +298,8 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
               <View class="flex-row items-center gap-2 pt-0.5">
                 <Btn
                   variant="pill"
+                  size="xs"
                   active={advancedOpenId() === proposal().id}
-                  style={{ height: 24 }}
                   onPress={() => advancedOpenId.set(advancedOpenId() === proposal().id ? null : proposal().id)}
                   testID={"exp-advanced-" + proposal().id}
                 >
@@ -436,6 +436,7 @@ export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "p
           );
         }}
       </Each>
-    </SwitchView>
+      </SwitchView>
+    </View>
   );
 }

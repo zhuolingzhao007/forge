@@ -1,4 +1,4 @@
-import { effect, reduceMotion, signal, Text, View } from "nsh";
+import { effect, reduceMotion, signal, Scroll, Text, View } from "nsh";
 import { Dialog } from "../ui/overlays";
 import { Icon } from "ui-native";
 import type { AppState } from "../store";
@@ -88,7 +88,7 @@ export function OnboardingDialog(props: { state: AppState }) {
       <View
         class="fixed inset-0"
         style={{ backgroundColor: "rgba(16,24,40,0.35)" }}
-        onPress={() => void s.completeOnboarding()}
+        onPress={() => s.onboardingOpen.set(false)}
       />
       <View class="fixed inset-0 items-center justify-center p-4" style={{ pointerEvents: "box-none" }}>
         <View
@@ -112,7 +112,8 @@ export function OnboardingDialog(props: { state: AppState }) {
             </Btn>
           </View>
 
-          <SwitchView identity={step()} preset={DETAIL_IN} class="flex-1 flex-col px-5 py-4" style={{ minHeight: 0 }} testID="onboarding-step-content">
+          <Scroll class="flex-1" style={{ minHeight: 0 }}>
+          <SwitchView identity={step()} preset={DETAIL_IN} class="flex-col px-5 py-4" testID="onboarding-step-content">
             <If when={step() === 0}>
               <View class="flex-col gap-3">
                 <Text class="text-[20px] text-foreground" style={{ fontWeight: 700, letterSpacing: -0.3 }}>
@@ -219,6 +220,7 @@ export function OnboardingDialog(props: { state: AppState }) {
               </View>
             </If>
           </SwitchView>
+          </Scroll>
 
           <View class="flex-row items-center gap-2 border-t border-border px-4 py-3" style={{ flexShrink: 0 }}>
             <Text class="text-[11px] text-faint">{t("common.stepOfTotal", { n: step() + 1 })}</Text>

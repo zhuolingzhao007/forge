@@ -40,8 +40,8 @@ export function CodeMapInspector(props: {
   return (
     <View
       testID="code-map-inspector"
-      class="border-l border-border bg-surface"
-      style={{ width: 320, flexShrink: 0, minHeight: 0 }}
+      class="border-l border-border bg-surface min-w-0"
+      style={{ width: 300, minWidth: 240, maxWidth: 320, flexShrink: 1, minHeight: 0 }}
     >
       <Scroll class="flex-1" style={{ minHeight: 0 }}>
         <View class="flex-col p-3">

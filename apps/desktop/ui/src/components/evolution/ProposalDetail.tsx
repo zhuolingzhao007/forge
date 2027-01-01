@@ -72,7 +72,7 @@ export function ProposalDetailContent(props: { state: EvolutionState; onClose?: 
           <Chip label={statusLabel(selected()!.status)} tone={statusTone(selected()!.status)} />
           <View class="flex-1" />
           <If when={!!props.onClose}>
-            <Btn variant="pill" style={{ height: 24 }} onPress={() => props.onClose && props.onClose()} testID="evolution-detail-close">
+            <Btn variant="pill" size="xs" onPress={() => props.onClose && props.onClose()} testID="evolution-detail-close">
               <Text class="text-[11px] text-muted-foreground">{t("action.collapse")}</Text>
             </Btn>
           </If>

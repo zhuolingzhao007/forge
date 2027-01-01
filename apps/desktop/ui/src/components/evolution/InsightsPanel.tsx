@@ -71,7 +71,7 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
         <Text class="text-[11px] text-muted-foreground">{t("common.analysisScope")}</Text>
         <Btn
           variant="pill"
-          style={{ height: 24 }}
+          size="xs"
           active={s.insightsScope() === "project" && !!s.project()}
           disabled={!s.project() || s.evolutionInsightsBusy()}
           onPress={() => s.setInsightsScope("project")}
@@ -81,7 +81,7 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
         </Btn>
         <Btn
           variant="pill"
-          style={{ height: 24 }}
+          size="xs"
           active={s.insightsScope() === "global" || !s.project()}
           disabled={s.evolutionInsightsBusy()}
           onPress={() => s.setInsightsScope("global")}
@@ -160,7 +160,7 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
                       <View class="flex-row items-center gap-1">
                         <Btn
                           variant="pill"
-                          style={{ height: 24 }}
+                          size="xs"
                           active={s.insightScopeModeOf(row().index) === "project"}
                           disabled={!s.project() || s.evolutionInsightsBusy()}
                           onPress={() => s.setInsightScope(row().index, "project")}
@@ -170,7 +170,7 @@ export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "
                         </Btn>
                         <Btn
                           variant="pill"
-                          style={{ height: 24 }}
+                          size="xs"
                           active={s.insightScopeModeOf(row().index) === "global"}
                           disabled={s.evolutionInsightsBusy()}
                           onPress={() => s.setInsightScope(row().index, "global")}

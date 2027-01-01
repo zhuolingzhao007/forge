@@ -97,10 +97,10 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
             <Text class="text-[11.5px] text-muted-foreground">{t("common.you")}</Text>
             <View style={{ flex: 1 }} />
             <If when={!turn().live && !editing()}>
-              <Btn variant="pill" onPress={startEdit} testID={"edit-user-" + turn().id} style={{ height: 24 }}>
+              <Btn variant="pill" size="xs" onPress={startEdit} testID={"edit-user-" + turn().id}>
                 <Text class="text-[11px] text-foreground">{t("action.editTitle")}</Text>
               </Btn>
-              <Btn variant="pill" onPress={() => void s.forkFromTurn(turn().id)} testID={"fork-user-" + turn().id} style={{ height: 24 }}>
+              <Btn variant="pill" size="xs" onPress={() => void s.forkFromTurn(turn().id)} testID={"fork-user-" + turn().id}>
                 <Text class="text-[11px] text-foreground">{t("action.fork")}</Text>
               </Btn>
             </If>
@@ -162,7 +162,7 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
             </SwitchView>
             <View style={{ flex: 1 }} />
             <If when={!turn().live && !running() && prompt().trim() !== ""}>
-              <Btn variant="pill" onPress={() => void s.forkFromTurn(turn().id)} testID={"regenerate-" + turn().id} style={{ height: 24 }}>
+              <Btn variant="pill" size="xs" onPress={() => void s.forkFromTurn(turn().id)} testID={"regenerate-" + turn().id}>
                 <Text class="text-[11px] text-foreground">{t("action.regenerate")}</Text>
               </Btn>
             </If>

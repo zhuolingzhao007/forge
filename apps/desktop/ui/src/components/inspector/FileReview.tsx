@@ -8,6 +8,8 @@ import { diffStats } from "../../lib/tools";
 import { mergeChanges, uiToolsFromCalls } from "../../lib/turns";
 import type { AppState } from "../../store";
 import { Btn, Chip, IconBtn } from "../../ui/primitives";
+import { SwitchView } from "../../ui/MotionView";
+import { FADE_IN } from "../../ui/motion";
 import type { ChangeItem } from "../../types";
 import { t } from "../../i18n";
 
@@ -307,34 +309,41 @@ export function FileReview(props: { s: AppState }) {
               </View>
             </If>
             <If when={!s.reviewLoading() && errorText() === "" && !s.reviewBinary()}>
-              <If when={hasDiff() && view() === "diff" && !isNew()}>
-                <DiffView
-                  ref={diffRef}
-                  patch={diff()}
-                  layout="unified"
-                  inline="word"
-                  contextLines={3}
-                  language={languageOf(path() || "")}
-                  fontSize={12}
-                  lineHeight={20}
-                  class="flex-1"
-                  testID="review-diff"
-                />
-              </If>
-              <If when={!(hasDiff() && view() === "diff" && !isNew())}>
-                <Editor
-                  ref={(r: EditorRef) => { editorInstance = r; }}
-                  value={content() ?? ""}
-                  readOnly={true}
-                  language={languageOf(path() || "")}
-                  lineNumbers={true}
-                  fontSize={12}
-                  lineHeight={20}
-                  decorations={decorations()}
-                  class="flex-1"
-                  testID="review-editor"
-                />
-              </If>
+              <SwitchView
+                identity={hasDiff() && view() === "diff" && !isNew() ? "diff" : "editor"}
+                preset={FADE_IN}
+                class="flex-1"
+                style={{ minHeight: 0 }}
+              >
+                <If when={hasDiff() && view() === "diff" && !isNew()}>
+                  <DiffView
+                    ref={diffRef}
+                    patch={diff()}
+                    layout="unified"
+                    inline="word"
+                    contextLines={3}
+                    language={languageOf(path() || "")}
+                    fontSize={12}
+                    lineHeight={20}
+                    class="flex-1"
+                    testID="review-diff"
+                  />
+                </If>
+                <If when={!(hasDiff() && view() === "diff" && !isNew())}>
+                  <Editor
+                    ref={(r: EditorRef) => { editorInstance = r; }}
+                    value={content() ?? ""}
+                    readOnly={true}
+                    language={languageOf(path() || "")}
+                    lineNumbers={true}
+                    fontSize={12}
+                    lineHeight={20}
+                    decorations={decorations()}
+                    class="flex-1"
+                    testID="review-editor"
+                  />
+                </If>
+              </SwitchView>
             </If>
           </View>
           <View class="flex-row items-center gap-3 border-t border-border bg-surface-2 px-3 py-[6px]" style={{ flexShrink: 0 }}>

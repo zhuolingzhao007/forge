@@ -10,14 +10,14 @@ import { buildInspectorModel, type AcceptanceItem, type AttentionItem, type File
 import { ProjectTree } from "./ProjectTree";
 import { ApprovalDetailPanel } from "./ApprovalDetailPanel";
 import { SwitchView } from "../../ui/MotionView";
-import { DETAIL_IN } from "../../ui/motion";
+import { COLOR_MOTION_CLASS, DETAIL_IN } from "../../ui/motion";
 import { t, msgKey, type MessageKey } from "../../i18n";
 
 function FileRowView(props: { file: () => FileRow; selected: () => boolean; onPress: () => void }) {
   return (
     <View
       class={
-        "flex-row items-center gap-[7px] rounded-[6px] px-1.5 py-[5px] transition duration-150 " +
+        "flex-row items-center gap-[7px] rounded-[6px] px-1.5 py-[5px] " + COLOR_MOTION_CLASS + " " +
         (props.selected() ? "bg-accent-weak" : "hover:bg-surface-2")
       }
       role="button"
@@ -226,6 +226,7 @@ export function TaskCockpit(props: { state: AppState }) {
       }}
       onClose={() => s.toggleRightPanel(page())}
       closeTestID="right-panel-close"
+      scrollable={effectiveTab() !== "approval"}
     >
       <If when={effectiveTab() === "approval"}>
         <ApprovalDetailPanel

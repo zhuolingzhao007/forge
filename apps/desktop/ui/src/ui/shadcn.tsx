@@ -1,4 +1,5 @@
-import { Text, token, View } from "nsh";
+import { reduceMotion, Text, token, View } from "nsh";
+import { MOTION } from "./motion";
 import type { JSX, ViewStyle } from "nsh";
 import {
   Badge as ShBadge,
@@ -75,6 +76,8 @@ export function StatusBadge(props: {
         backgroundColor: t().bg,
         borderWidth: t().border ? 1 : 0,
         borderColor: t().border || "transparent",
+        transitionProperty: "background-color, border-color",
+        transitionDuration: reduceMotion() ? 0 : MOTION.fast,
       }}
     >
       {props.dot ? (
@@ -87,7 +90,7 @@ export function StatusBadge(props: {
       ) : null}
       <Text
         class="text-[11px] whitespace-nowrap"
-        style={{ color: t().fg, fontWeight: 500, lineHeight: 16 }}
+        style={{ color: t().fg, fontWeight: 500, lineHeight: 16, transitionProperty: "color", transitionDuration: reduceMotion() ? 0 : MOTION.fast }}
       >
         {props.label}
       </Text>
@@ -199,12 +202,14 @@ export function StageStepper(props: { steps: () => StageStepItem[]; testID?: str
                     width: 14,
                     height: 1,
                     backgroundColor: s().status === "passed" || s().status === "current" ? token("primary") : token("border"),
+                    transitionProperty: "background-color",
+                    transitionDuration: reduceMotion() ? 0 : MOTION.fast,
                   }}
                 />
               </If>
               <View
                 class="flex-row items-center gap-1 rounded-[6px] px-[7px] py-[2px]"
-                style={{ backgroundColor: tone().bg, flexShrink: 0 }}
+                style={{ backgroundColor: tone().bg, flexShrink: 0, transitionProperty: "background-color", transitionDuration: reduceMotion() ? 0 : MOTION.fast }}
               >
                 {s().status === "passed" ? (
                   <View>
@@ -214,7 +219,7 @@ export function StageStepper(props: { steps: () => StageStepItem[]; testID?: str
                 {s().status === "current" ? (
                   <View style={{ width: 5, height: 5, borderRadius: 2.5, backgroundColor: tone().fg }} />
                 ) : null}
-                <Text class="text-[11px] whitespace-nowrap" style={{ color: tone().fg, fontWeight: s().status === "current" ? 600 : 500 }}>
+                <Text class="text-[11px] whitespace-nowrap" style={{ color: tone().fg, fontWeight: s().status === "current" ? 600 : 500, transitionProperty: "color", transitionDuration: reduceMotion() ? 0 : MOTION.fast }}>
                   {s().label}
                 </Text>
               </View>

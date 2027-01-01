@@ -40,7 +40,6 @@ export function OutcomeCard(props: {
                   if (props.onOpenFile) props.onOpenFile(f());
                 }}
                 testID={"outcome-file-" + f()}
-                style={{ height: 28 }}
               >
                 <Icon name="file" size={11} />
                 <Text class="font-mono text-[11.5px] text-foreground">{f()}</Text>
