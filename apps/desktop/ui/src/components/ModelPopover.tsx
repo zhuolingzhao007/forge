@@ -85,26 +85,17 @@ export function ModelPopover(props: {
       listMaxHeight={256}
       title={t("chat.currentModel")}
       headerExtra={
-        <View class="flex-col gap-1.5">
-          <If when={s.models().length > 10}>
-            <Input
-              ref={searchRef}
-              value={search()}
-              onChange={(e) => search.set(e.value)}
-              placeholder={t("settings.searchModels")}
-              accessibilityLabel={t("settings.models.searchModels")}
-              testID="model-search"
-              class="bg-surface-2 text-xs"
-            />
-          </If>
-          <OptionRow
-            title={t("settings.autoFirstAvailable")}
-            meta="Pi"
-            selected={props.value() === "auto" || !props.value()}
-            testID="model-auto"
-            onPress={() => pick("auto")}
+        <If when={s.models().length > 10}>
+          <Input
+            ref={searchRef}
+            value={search()}
+            onChange={(e) => search.set(e.value)}
+            placeholder={t("settings.searchModels")}
+            accessibilityLabel={t("settings.models.searchModels")}
+            testID="model-search"
+            class="bg-surface-2 text-xs"
           />
-        </View>
+        </If>
       }
       footerNote={t("chat.modelScopeNote")}
       trigger={
@@ -123,6 +114,15 @@ export function ModelPopover(props: {
         </View>
       }
     >
+      <View class="w-full flex-col pb-1 mb-1 border-b border-border">
+        <OptionRow
+          title={t("settings.autoFirstAvailable")}
+          meta="Pi"
+          selected={props.value() === "auto" || !props.value()}
+          testID="model-auto"
+          onPress={() => pick("auto")}
+        />
+      </View>
       <Each of={groups()} key={(g) => g.provider}>
         {(group) => (
           <View class="w-full flex-col">
