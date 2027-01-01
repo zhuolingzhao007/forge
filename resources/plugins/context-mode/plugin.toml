@@ -1,0 +1,61 @@
+id = "context-mode"
+name = "Context Mode"
+version = "1.0.0"
+description = "Keeps large tool output out of the model context with a local retrieval index and ctx_* tools."
+category = "context"
+default_enabled = false
+disabled_code = "CONTEXT_MODE_DISABLED"
+disabled_message = "Context Mode is disabled for this run; enable it first"
+instructions = """
+Context Mode is ON. Keep large tool output out of the model context:
+- Use ctx_execute {"language":"shell|python|javascript","code":"..."} to run a small script that prints only what you need; its full output is indexed locally and only a bounded preview returns.
+- Use ctx_index {"path":"..."} (or {"text":"...","label":"..."} or {"url":"https://..."}) to index a large file/log/page/text without returning its content, then ctx_search {"query":"..."} to query it.
+- Use ctx_batch {"commands":["..."],"queries":["..."]} to run several shell commands, index all their output and return only matches for your queries.
+- Full-file read_file calls on files over 16 KB are rejected; use ctx_index/ctx_search, ctx_execute, or ranged reads (offset/limit, read_ranges).
+- Large run_command output is indexed automatically; query it with ctx_search instead of re-running the command. curl/wget to stdout is rejected; use ctx_index {"url":"..."} or ctx_execute instead.
+- Use ctx_resume with no arguments to see the local index state block, or ctx_resume {"source":"<id or label>"} to read one indexed source back.
+- Use ctx_doctor to check Context Mode health (storage, FTS indexes, index stats).
+- Use ctx_stats to see indexed vs returned size, and ctx_purge {"source":"label"} or {"all":true} to clear the index.
+- Use ctx_execute only for reading/processing data; modify source files through edit_file/write_file so hash guards, write scope and the edit journal apply.
+- In scoped team tasks ctx_execute/ctx_batch and ctx_purge are not exposed; use run_command (large output is indexed automatically), ctx_index, ctx_search, ctx_resume, ctx_doctor and ctx_stats.
+"""
+
+[[tools]]
+name = "ctx_execute"
+description = "Run a short shell/python/javascript script; only bounded output returns to context."
+requires_exec = true
+
+[[tools]]
+name = "ctx_batch"
+description = "Run several shell commands, index all output and return only query matches."
+requires_exec = true
+
+[[tools]]
+name = "ctx_index"
+description = "Index a large file, URL, or text into the local context store without returning its content."
+readonly = true
+
+[[tools]]
+name = "ctx_search"
+description = "Search indexed context sources for query terms."
+readonly = true
+
+[[tools]]
+name = "ctx_resume"
+description = "Read the local index state block or read one indexed source back."
+readonly = true
+
+[[tools]]
+name = "ctx_stats"
+description = "Show indexed versus returned context size and savings."
+readonly = true
+
+[[tools]]
+name = "ctx_doctor"
+description = "Check Context Mode health: storage, FTS indexes and index stats."
+readonly = true
+
+[[tools]]
+name = "ctx_purge"
+description = "Delete indexed context sources (one label or all)."
+requires_exec = true

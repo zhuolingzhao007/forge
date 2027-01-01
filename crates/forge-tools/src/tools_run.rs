@@ -240,12 +240,8 @@ impl ToolGateway {
     ) -> Result<ToolExecuteResult, ToolFailure> {
         let args: RunCommandArgs = serde_json::from_value(args)
             .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("run_command: {e}")))?;
-        if self.context_mode {
-            if let Some(hint) =
-                crate::tools_context::context_mode_network_hint(&args.program, &args.args)
-            {
-                return Err(ToolFailure::new("CONTEXT_MODE", hint));
-            }
+        if let Some(rejection) = self.plugins.command_rejection(&args.program, &args.args) {
+            return Err(rejection);
         }
         let cwd = match args.cwd.as_deref() {
             Some(path) if !path.is_empty() => {
@@ -295,45 +291,20 @@ impl ToolGateway {
         let mut context_note: Option<String> = None;
         let mut context_meta: Option<forge_store::ContextSourceRecord> = None;
         let mut context_indexed = false;
-        if self.context_mode
-            && combined.len() > crate::tools_context::CONTEXT_OUTPUT_CAP
-            && (!full_stdout.trim().is_empty() || !full_stderr.trim().is_empty())
+        let label = format!(
+            "run_command: {}",
+            crate::helpers::truncate_chars(&cmd_label, 80)
+        );
+        if let Some(rewrite) = self
+            .plugins
+            .rewrite_command_output(self, &label, &combined, &full_stdout, &full_stderr)
+            .await
         {
-            let label = format!(
-                "run_command: {}",
-                crate::helpers::truncate_chars(&cmd_label, 80)
-            );
-            let tail_out = truncate_output_limit(
-                &full_stdout,
-                crate::tools_context::CONTEXT_COMMAND_PREVIEW_BYTES,
-            );
-            let tail_err = truncate_output_limit(
-                &full_stderr,
-                crate::tools_context::CONTEXT_COMMAND_PREVIEW_BYTES,
-            );
-            match self.index_context_text(
-                &label,
-                "command",
-                &combined,
-                tail_out.len() + tail_err.len(),
-            ) {
-                Ok(source) => {
-                    stdout = tail_out;
-                    stderr = tail_err;
-                    context_indexed = true;
-                    context_note = Some(format!(
-                        "[context-mode] full output {} B indexed as \"{}\" ({} chunks, source {}); only a short tail preview is in context. Use ctx_search to query the full output.",
-                        source.bytes, source.label, source.chunks, source.id
-                    ));
-                    context_meta = Some(source);
-                }
-                Err(err) => {
-                    context_note = Some(format!(
-                        "[context-mode] failed to index output: {}",
-                        err.message
-                    ));
-                }
-            }
+            stdout = rewrite.stdout;
+            stderr = rewrite.stderr;
+            context_note = rewrite.note;
+            context_meta = rewrite.context_meta;
+            context_indexed = rewrite.indexed;
         }
         let mut text = format!(
             "exit_code: {:?}\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}",

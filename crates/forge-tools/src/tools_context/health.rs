@@ -95,7 +95,7 @@ impl ToolGateway {
     pub(crate) fn ctx_doctor(&self) -> Result<ToolExecuteResult, ToolFailure> {
         let mut lines: Vec<String> = Vec::new();
         let mut failures = 0usize;
-        if self.context_mode {
+        if self.plugins.is_enabled("context-mode") {
             lines.push("Context Mode: PASS — enabled for this session".to_string());
         } else {
             failures += 1;

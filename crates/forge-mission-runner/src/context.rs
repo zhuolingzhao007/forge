@@ -356,11 +356,8 @@ pub fn worker_prompt_and_tools(
         .tools_override
         .clone()
         .unwrap_or_else(|| forge_tools::worker_tool_names(has_mcp, false));
-    if profile.context_mode {
-        system_prompt.push_str("\n\n");
-        system_prompt.push_str(forge_tools::CONTEXT_MODE_INSTRUCTIONS);
-        forge_tools::extend_context_tools(&mut tools, false);
-    }
+    profile.plugins.append_instructions(&mut system_prompt);
+    profile.plugins.extend_tools(&mut tools, false);
     (system_prompt, tools)
 }
 
@@ -743,7 +740,7 @@ test_paths = ["tests/other.test.js"]
         assert!(!prompt.contains("Context Mode is ON"));
         assert!(!tools.iter().any(|name| name.starts_with("ctx_")));
 
-        profile.context_mode = true;
+        profile.plugins = forge_tools::PluginTools::builtin_with_enabled(&["context-mode"]);
         let (prompt, tools) = worker_prompt_and_tools(&profile, false, "", "", false);
         assert!(prompt.contains("Context Mode is ON"));
         assert!(tools.contains(&"ctx_index".to_string()));

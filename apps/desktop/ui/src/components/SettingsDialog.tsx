@@ -40,7 +40,10 @@ export function SettingsDialog(props: { state: AppState }) {
       load: s.loadKnowledge,
       reloadOn: memoryScope,
     },
-    context: { render: () => <ContextTab s={s} />, load: s.loadContextIndexStats },
+    context: {
+      render: () => <ContextTab s={s} />,
+      load: async () => { await Promise.all([s.loadPlugins(), s.loadContextIndexStats()]); },
+    },
     evolution: {
       render: () => <EvolutionView state={s} />,
       load: s.loadEvolution,

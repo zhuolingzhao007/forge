@@ -12,6 +12,7 @@ forge-domain = { path = "../forge-domain" }
 forge-knowledge = { path = "../forge-knowledge" }
 forge-mission = { path = "../forge-mission" }
 forge-observability = { path = "../forge-observability" }
+forge-plugins = { path = "../forge-plugins" }
 forge-protocol = { path = "../forge-protocol" }
 forge-runtime = { path = "../forge-runtime" }
 forge-store = { path = "../forge-store" }

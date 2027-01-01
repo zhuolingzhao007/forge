@@ -403,10 +403,18 @@ pub(crate) fn system_info_route(data_dir: &Path, _params: &Value) -> Result<Stri
     let rt_entry = rt_dir.join("dist/main.js");
     let (node_ok, node_detail) = node_status();
     let layerfs = forge_workspace::find_layerfs();
-    let layerfs_ok = layerfs.is_some();
-    let layerfs_detail = match layerfs {
-        Some(path) => format!("layerfs: {}", path.display()),
-        None => "未找到 layerfs，任务直接写项目目录（无隔离）".to_string(),
+    let plugin_registry = forge_plugins::PluginRegistry::load(data_dir);
+    let layerfs_plugin_disabled = plugin_registry
+        .get("layerfs")
+        .is_some_and(|_| !plugin_registry.is_enabled("layerfs"));
+    let layerfs_ok = !layerfs_plugin_disabled && layerfs.is_some();
+    let layerfs_detail = if layerfs_plugin_disabled {
+        "layerfs 插件已禁用".to_string()
+    } else {
+        match layerfs {
+            Some(path) => format!("layerfs: {}", path.display()),
+            None => "未找到 layerfs，任务直接写项目目录（无隔离）".to_string(),
+        }
     };
 
     let (models, providers) = load_models(data_dir);

@@ -64,7 +64,7 @@ pub(crate) async fn retry_tool_with_forge(
         }
         _ => WritePolicy::Allow,
     };
-    let context_mode = call.name.starts_with("ctx_") || settings.context_mode.unwrap_or(false);
+    let plugins = forge_tools::PluginTools::load(data_dir);
     let remembered = approvals::load(data_dir, &thread_id);
     let sandbox_tier = settings
         .sandbox_tier
@@ -74,7 +74,7 @@ pub(crate) async fn retry_tool_with_forge(
         .map_err(|e| e.to_string())?
         .with_storage(forge.storage.clone(), None)
         .with_codegraph(forge.workspace_graph(&project).map_err(|e|e.to_string())?)
-        .with_context_mode(context_mode)
+        .with_plugins(plugins.clone())
         .with_mcp_dir(data_dir.to_path_buf())
         .with_command_allowlist(remembered.command_prefixes.clone())
         .with_action_allowlist(remembered.actions.clone())
@@ -85,10 +85,12 @@ pub(crate) async fn retry_tool_with_forge(
         .await;
     let duration_ms = started.elapsed().as_millis() as i64;
     if let Some(err) = &result.error {
+        let plugin_disabled = plugins.disabled_error_codes();
         if matches!(
             err.code.as_str(),
-            "PERMISSION_DENIED" | "APPROVAL_DENIED" | "SCOPE_DENIED" | "CONTEXT_MODE_DISABLED"
-        ) {
+            "PERMISSION_DENIED" | "APPROVAL_DENIED" | "SCOPE_DENIED"
+        ) || plugin_disabled.iter().any(|code| code == &err.code)
+        {
             return Err(format!("无法重试 {}: {} ({})", call.name, err.message, err.code));
         }
     }

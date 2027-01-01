@@ -28,7 +28,7 @@ fn context_gateway(root: &Path, policy: WritePolicy) -> (ToolGateway, Arc<Storag
     let gateway = ToolGateway::new(root, policy)
         .unwrap()
         .with_storage(storage.clone(), None)
-        .with_context_mode(true);
+        .with_plugins(crate::PluginTools::builtin_with_enabled(&["context-mode"]));
     (gateway, storage)
 }
 
@@ -51,15 +51,18 @@ fn error_code(result: &ToolExecuteResult) -> String {
 
 #[test]
 fn session_tool_names_adds_context_tools_only_when_enabled() {
-    let off = session_tool_names(false);
+    let off_plugins = crate::PluginTools::builtin_default();
+    let off = session_tool_names(&off_plugins);
     assert!(!off.iter().any(|name| name.starts_with("ctx_")));
-    let on = session_tool_names(true);
-    for name in CONTEXT_TOOL_NAMES {
+    let on_plugins = crate::PluginTools::builtin_with_enabled(&["context-mode"]);
+    let declared = on_plugins.advertised_tools(true);
+    let on = session_tool_names(&on_plugins);
+    for name in &declared {
         assert!(on.iter().any(|existing| existing == name), "missing {name}");
     }
-    assert_eq!(on.len(), TOOL_NAMES.len() + CONTEXT_TOOL_NAMES.len());
+    assert_eq!(on.len(), TOOL_NAMES.len() + declared.len());
     let mut restricted = vec!["read_file".to_string(), "search_code".to_string()];
-    extend_context_tools(&mut restricted, false);
+    on_plugins.extend_tools(&mut restricted, false);
     assert!(restricted.contains(&"ctx_index".to_string()));
     assert!(restricted.contains(&"ctx_search".to_string()));
     assert!(restricted.contains(&"ctx_stats".to_string()));
@@ -67,14 +70,14 @@ fn session_tool_names_adds_context_tools_only_when_enabled() {
     assert!(!restricted.contains(&"ctx_batch".to_string()));
     assert!(!restricted.contains(&"ctx_purge".to_string()));
     let mut allowed = vec!["read_file".to_string(), "run_command".to_string()];
-    extend_context_tools(&mut allowed, true);
-    for name in CONTEXT_TOOL_NAMES {
-        assert!(allowed.contains(&name.to_string()));
+    on_plugins.extend_tools(&mut allowed, true);
+    for name in &declared {
+        assert!(allowed.contains(name));
     }
     // Mission workers get the read-only context tools; execution stays on run_command.
     let mut worker = worker_tool_names(false, false);
     assert!(!worker.iter().any(|name| name.starts_with("ctx_")));
-    extend_context_tools(&mut worker, false);
+    on_plugins.extend_tools(&mut worker, false);
     assert!(worker.contains(&"ctx_index".to_string()));
     assert!(worker.contains(&"ctx_search".to_string()));
     assert!(!worker.contains(&"ctx_execute".to_string()));
@@ -204,7 +207,7 @@ async fn ctx_tools_require_storage_and_respect_policy_and_scope() {
     let root = temp_root("policy");
     let no_storage = ToolGateway::new(&root, WritePolicy::Allow)
         .unwrap()
-        .with_context_mode(true);
+        .with_plugins(crate::PluginTools::builtin_with_enabled(&["context-mode"]));
     let missing = no_storage
         .execute(params("ctx_index", json!({"text": "x"})))
         .await;
@@ -237,7 +240,7 @@ async fn ctx_tools_require_storage_and_respect_policy_and_scope() {
     let scoped = ToolGateway::new(&root, WritePolicy::Allow)
         .unwrap()
         .with_storage(storage, None)
-        .with_context_mode(true)
+        .with_plugins(crate::PluginTools::builtin_with_enabled(&["context-mode"]))
         .with_write_scope(vec!["allowed/**".into()]);
     let blocked = scoped
         .execute(params(
@@ -280,7 +283,7 @@ async fn ctx_approval_requests_include_script_and_commands() {
     let gateway = ToolGateway::new(&root, WritePolicy::Ask(gate.clone()))
         .unwrap()
         .with_storage(storage.clone(), None)
-        .with_context_mode(true)
+        .with_plugins(crate::PluginTools::builtin_with_enabled(&["context-mode"]))
         .with_context_scope("custom-scope");
     let executed = gateway
         .execute(params(
@@ -612,7 +615,9 @@ async fn ctx_resume_doctor_and_url_index_roundtrip() {
     let root = temp_root("resume");
     let (gateway, _storage) = context_gateway(&root, WritePolicy::Allow);
     std::fs::write(root.join("notes.md"), "# Notes\nresume-needle content\n").unwrap();
-    let indexed = gateway.execute(params("ctx_index", json!({"path": "notes.md"}))).await;
+    let indexed = gateway
+        .execute(params("ctx_index", json!({"path": "notes.md"})))
+        .await;
     assert!(indexed.success, "{}", text_of(&indexed));
     let source_id = indexed.metadata["sourceId"].as_str().unwrap().to_string();
 
@@ -621,14 +626,24 @@ async fn ctx_resume_doctor_and_url_index_roundtrip() {
     let state_text = text_of(&state);
     assert!(state_text.contains("<context_mode_state"));
     assert!(state_text.contains("notes.md"));
-    assert!(state_text.len() <= 2048, "state block too long: {}", state_text.len());
+    assert!(
+        state_text.len() <= 2048,
+        "state block too long: {}",
+        state_text.len()
+    );
 
-    let full = gateway.execute(params("ctx_resume", json!({"source": source_id}))).await;
+    let full = gateway
+        .execute(params("ctx_resume", json!({"source": source_id})))
+        .await;
     assert!(full.success, "{}", text_of(&full));
     assert!(text_of(&full).contains("resume-needle"));
-    let by_label = gateway.execute(params("ctx_resume", json!({"seq": "notes.md"}))).await;
+    let by_label = gateway
+        .execute(params("ctx_resume", json!({"seq": "notes.md"})))
+        .await;
     assert!(text_of(&by_label).contains("resume-needle"));
-    let missing = gateway.execute(params("ctx_resume", json!({"source": "nope"}))).await;
+    let missing = gateway
+        .execute(params("ctx_resume", json!({"source": "nope"})))
+        .await;
     assert!(missing.success);
     assert!(text_of(&missing).contains("no indexed source"));
 
@@ -636,8 +651,14 @@ async fn ctx_resume_doctor_and_url_index_roundtrip() {
     assert!(doctor.success, "{}", text_of(&doctor));
     let doctor_text = text_of(&doctor);
     assert!(doctor_text.contains("Overall: PASS"), "{doctor_text}");
-    assert!(doctor_text.contains("FTS5 word index: PASS"), "{doctor_text}");
-    assert!(doctor_text.contains("FTS5 trigram index: PASS"), "{doctor_text}");
+    assert!(
+        doctor_text.contains("FTS5 word index: PASS"),
+        "{doctor_text}"
+    );
+    assert!(
+        doctor_text.contains("FTS5 trigram index: PASS"),
+        "{doctor_text}"
+    );
     assert_eq!(doctor.metadata["ok"], true);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -655,12 +676,32 @@ fn html_to_text_strips_scripts_and_keeps_headings() {
 
 #[test]
 fn context_mode_network_hint_blocks_stdout_dumps_only() {
-    let hint = crate::tools_context::context_mode_network_hint("curl", &["https://example.com".into()]);
+    let hint =
+        crate::tools_context::context_mode_network_hint("curl", &["https://example.com".into()]);
     assert!(hint.is_some());
-    let hint = crate::tools_context::context_mode_network_hint("wget", &["-O".into(), "-".into(), "https://example.com".into()]);
+    let hint = crate::tools_context::context_mode_network_hint(
+        "wget",
+        &["-O".into(), "-".into(), "https://example.com".into()],
+    );
     assert!(hint.is_some());
-    assert!(crate::tools_context::context_mode_network_hint("curl", &["-o".into(), "page.html".into(), "https://example.com".into()]).is_none());
-    assert!(crate::tools_context::context_mode_network_hint("wget", &["-O".into(), "page.html".into(), "https://example.com".into()]).is_none());
+    assert!(crate::tools_context::context_mode_network_hint(
+        "curl",
+        &[
+            "-o".into(),
+            "page.html".into(),
+            "https://example.com".into()
+        ]
+    )
+    .is_none());
+    assert!(crate::tools_context::context_mode_network_hint(
+        "wget",
+        &[
+            "-O".into(),
+            "page.html".into(),
+            "https://example.com".into()
+        ]
+    )
+    .is_none());
     assert!(crate::tools_context::context_mode_network_hint("echo", &["curl".into()]).is_none());
 }
 
@@ -669,7 +710,10 @@ async fn context_mode_blocks_curl_stdout_dump_in_run_command() {
     let root = temp_root("netdeny");
     let (gateway, _storage) = context_gateway(&root, WritePolicy::Allow);
     let denied = gateway
-        .execute(params("run_command", json!({"program": "curl", "args": ["https://example.com"]})))
+        .execute(params(
+            "run_command",
+            json!({"program": "curl", "args": ["https://example.com"]}),
+        ))
         .await;
     assert!(!denied.success);
     assert_eq!(error_code(&denied), "CONTEXT_MODE");
@@ -694,13 +738,31 @@ async fn ctx_index_url_fetches_and_indexes_page_text() {
     let root = temp_root("urlindex");
     let (gateway, _storage) = context_gateway(&root, WritePolicy::Allow);
     let indexed = gateway
-        .execute(params("ctx_index", json!({"url": format!("http://{addr}/page")})))
+        .execute(params(
+            "ctx_index",
+            json!({"url": format!("http://{addr}/page")}),
+        ))
         .await;
     assert!(indexed.success, "{}", text_of(&indexed));
     assert_eq!(indexed.metadata["kind"], "url");
-    let hit = gateway.execute(params("ctx_search", json!({"query": "url-needle-marker"}))).await;
-    assert!(text_of(&hit).contains("url-needle-marker"), "{}", text_of(&hit));
-    let hidden = gateway.execute(params("ctx_search", json!({"query": "hidden-script-token"}))).await;
-    assert!(text_of(&hidden).contains("no matches"), "{}", text_of(&hidden));
+    let hit = gateway
+        .execute(params("ctx_search", json!({"query": "url-needle-marker"})))
+        .await;
+    assert!(
+        text_of(&hit).contains("url-needle-marker"),
+        "{}",
+        text_of(&hit)
+    );
+    let hidden = gateway
+        .execute(params(
+            "ctx_search",
+            json!({"query": "hidden-script-token"}),
+        ))
+        .await;
+    assert!(
+        text_of(&hidden).contains("no matches"),
+        "{}",
+        text_of(&hidden)
+    );
     let _ = std::fs::remove_dir_all(root);
 }

@@ -300,7 +300,7 @@ export type RunPlan = {
   } | null;
 };
 
-export type * from "./types/mission";
+export type * from "./types/mission"; export type * from "./types/plugins";
 
 export type RunDetail = {
   run: RunMeta | null;

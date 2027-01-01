@@ -280,10 +280,27 @@ describe("Settings dialog", () => {
 
   test("persists toggles immediately without a dialog save button and rolls back on failure", async () => {
     let current: UiSettings = { ...DEFAULT_UI_SETTINGS };
+    const pluginRows = () => [{
+      id: "context-mode",
+      name: "Context Mode",
+      version: "1.0.0",
+      description: "Context index plugin.",
+      category: "context",
+      enabled: current.contextMode,
+      defaultEnabled: false,
+      source: "builtin" as const,
+      tools: [],
+      isolation: null,
+    }];
     const { mock, app } = await openShell({
       "/settings": (body) => {
         current = { ...current, ...body };
         return { ...EMPTY_CATALOG, settings: current };
+      },
+      "/plugins": () => ({ plugins: pluginRows(), errors: [] }),
+      "/plugins/set": (body) => {
+        current = { ...current, contextMode: body.enabled };
+        return { plugins: pluginRows(), errors: [] };
       },
     });
     await app.press("id:settings-open");
@@ -297,17 +314,19 @@ describe("Settings dialog", () => {
     expect(app.shows("id:settings-close")).toBe(true);
 
     await app.press("id:settings-tab-context");
-    await waitText(app, "当前状态与作用范围");
-    await app.press("id:settings-context-mode");
-    await app.waitUntil(() => textIncludes(app, "已开启"));
+    await app.waitFor("id:plugin-toggle-context-mode");
+    await app.press("id:plugin-toggle-context-mode");
+    await app.waitUntil(() => mock.count("/plugins/set") === 1);
+    expect(mock.last("/plugins/set")!.body).toEqual({ id: "context-mode", enabled: true });
+    await app.waitUntil(() => app.accessibility("id:plugin-toggle-context-mode")?.checked === "true");
 
-    mock.set("/settings", () => {
+    mock.set("/plugins/set", () => {
       throw new Error("disk full");
     });
-    await app.press("id:settings-context-mode");
-    await app.waitUntil(() => app.shows("id:settings-save-error"));
-    expect(textIncludes(app, "已开启")).toBe(true);
-    expect(textIncludes(app, "已关闭")).toBe(false);
+    await app.press("id:plugin-toggle-context-mode");
+    await app.waitUntil(() => mock.count("/plugins/set") === 2);
+    await app.waitUntil(() => textIncludes(app, "disk full"));
+    expect(app.accessibility("id:plugin-toggle-context-mode")?.checked).toBe("true");
   });
 });
 

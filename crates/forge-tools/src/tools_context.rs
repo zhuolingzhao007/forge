@@ -14,45 +14,6 @@ pub(crate) use chunks::html_to_text;
 use chunks::{cap_result, format_chunks, query_terms, take_utf8_prefix};
 pub(crate) use health::context_mode_network_hint;
 
-pub const CONTEXT_TOOL_NAMES: &[&str] = &[
-    "ctx_execute",
-    "ctx_batch",
-    "ctx_index",
-    "ctx_search",
-    "ctx_resume",
-    "ctx_stats",
-    "ctx_doctor",
-    "ctx_purge",
-];
-
-/// Context tools that only read/index/search (safe for restricted read-only agents and scoped workers).
-pub const CONTEXT_READ_TOOL_NAMES: &[&str] = &[
-    "ctx_index",
-    "ctx_search",
-    "ctx_resume",
-    "ctx_stats",
-    "ctx_doctor",
-];
-/// Context tools that execute code or delete index data; require run_command / write capability.
-pub const CONTEXT_EXEC_TOOL_NAMES: &[&str] = &["ctx_execute", "ctx_batch", "ctx_purge"];
-
-/// Extends an explicitly resolved session tool list with the Context Mode tools it may use.
-/// `allow_exec` requires the session to be allowed to run commands.
-pub fn extend_context_tools(tools: &mut Vec<String>, allow_exec: bool) {
-    let extra = if allow_exec {
-        CONTEXT_TOOL_NAMES
-    } else {
-        CONTEXT_READ_TOOL_NAMES
-    };
-    for name in extra {
-        if !tools.iter().any(|existing| existing == name) {
-            tools.push((*name).to_string());
-        }
-    }
-}
-
-pub const CONTEXT_MODE_INSTRUCTIONS: &str = "Context Mode is ON. Keep large tool output out of the model context:\n- Use ctx_execute {\"language\":\"shell|python|javascript\",\"code\":\"...\"} to run a small script that prints only what you need; its full output is indexed locally and only a bounded preview returns.\n- Use ctx_index {\"path\":\"...\"} (or {\"text\":\"...\",\"label\":\"...\"} or {\"url\":\"https://...\"}) to index a large file/log/page/text without returning its content, then ctx_search {\"query\":\"...\"} to query it.\n- Use ctx_batch {\"commands\":[\"...\"],\"queries\":[\"...\"]} to run several shell commands, index all their output and return only matches for your queries.\n- Full-file read_file calls on files over 16 KB are rejected; use ctx_index/ctx_search, ctx_execute, or ranged reads (offset/limit, read_ranges).\n- Large run_command output is indexed automatically; query it with ctx_search instead of re-running the command. curl/wget to stdout is rejected; use ctx_index {\"url\":\"...\"} or ctx_execute instead.\n- Use ctx_resume with no arguments to see the local index state block, or ctx_resume {\"source\":\"<id or label>\"} to read one indexed source back.\n- Use ctx_doctor to check Context Mode health (storage, FTS indexes, index stats).\n- Use ctx_stats to see indexed vs returned size, and ctx_purge {\"source\":\"label\"} or {\"all\":true} to clear the index.\n- Use ctx_execute only for reading/processing data; modify source files through edit_file/write_file so hash guards, write scope and the edit journal apply.\n- In scoped team tasks ctx_execute/ctx_batch and ctx_purge are not exposed; use run_command (large output is indexed automatically), ctx_index, ctx_search, ctx_resume, ctx_doctor and ctx_stats.";
-
 pub(crate) const CONTEXT_OUTPUT_CAP: usize = 16_384;
 pub(crate) const CONTEXT_READ_CAP_BYTES: u64 = 16_384;
 pub(crate) const CONTEXT_COMMAND_PREVIEW_BYTES: usize = 2_000;

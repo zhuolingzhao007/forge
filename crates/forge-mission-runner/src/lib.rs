@@ -44,8 +44,8 @@ pub struct ExecutionProfile {
     pub tools_override: Option<Vec<String>>,
     /// Optional skills to attach to Pi session.
     pub skills: Vec<String>,
-    /// Enables Context Mode for this worker (ctx_* tools, large-read rejection, large-output indexing).
-    pub context_mode: bool,
+    /// Enabled plugins (tools, prompt instructions, read/run hooks).
+    pub plugins: Arc<forge_tools::PluginTools>,
     pub report_only: bool,
 }
 
@@ -57,11 +57,11 @@ impl Default for ExecutionProfile {
             thinking_level: "medium".into(),
             approval_policy: "allow".into(),
             sandbox_tier: SandboxTier::Workspace,
-            isolation: IsolationMode::Auto,
+            isolation: IsolationMode::auto(),
             extra_instructions: None,
             tools_override: None,
             skills: Vec::new(),
-            context_mode: false,
+            plugins: forge_tools::PluginTools::builtin_default(),
             report_only: false,
         }
     }
