@@ -1,4 +1,4 @@
-import type { OrgEdgeKindValue, SlotOverridesInput } from "../types/orgTeam";
+import type { OrgEdgeKindValue, OrgLandingInfo, SlotOverridesInput } from "../types/orgTeam";
 
 export type OrgSlotDraft = {
   slotId: string;
@@ -24,6 +24,8 @@ export type OrgTeamDraft = {
   baseRevision?: number;
   coordination?: string;
   builtin?: boolean;
+  landing?: OrgLandingInfo;
+  claimGate?: boolean;
 };
 
 const EDGE_KINDS: readonly string[] = ["report", "chat", "reviewPr"];

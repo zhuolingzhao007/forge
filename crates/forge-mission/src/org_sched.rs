@@ -83,3 +83,71 @@ pub fn slot_has_capacity(state: &MissionState, task: &TaskState) -> bool {
     }
     occupied.saturating_add(prior) < max_swarm
 }
+
+fn is_backlog_task(state: &MissionState, task: &TaskState) -> bool {
+    if task.card.slot_id.as_deref() == Some("backlog")
+        || task.card.agent_id.as_deref() == Some("builtin:backlog")
+    {
+        return true;
+    }
+    let Some(sid) = task.card.slot_id.as_deref() else {
+        return false;
+    };
+    state
+        .policy
+        .get("org")
+        .and_then(|o| o.get("slots"))
+        .and_then(Value::as_array)
+        .and_then(|slots| {
+            slots
+                .iter()
+                .find(|s| s.get("slotId").and_then(Value::as_str) == Some(sid))
+        })
+        .and_then(|s| s.get("agentId"))
+        .and_then(Value::as_str)
+        == Some("builtin:backlog")
+}
+
+pub fn task_claim_allowed(state: &MissionState, task: &TaskState) -> bool {
+    let enabled = state
+        .policy
+        .get("org")
+        .and_then(|o| o.get("claimGate"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !enabled {
+        return true;
+    }
+    if task
+        .card
+        .output_kind
+        .map(|k| k.is_report())
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    if is_backlog_task(state, task) {
+        return true;
+    }
+    if task
+        .card
+        .contracts
+        .get("claimed")
+        .and_then(Value::as_bool)
+        == Some(true)
+        || task
+            .card
+            .contracts
+            .get("claimedByBacklog")
+            .and_then(Value::as_bool)
+            == Some(true)
+    {
+        return true;
+    }
+    state.tasks.iter().any(|t| {
+        t.status == "merged"
+            && (is_backlog_task(state, t)
+                || t.card.output_kind
+                    == Some(forge_domain::RoleOutputKind::Triage))
+    })
+}

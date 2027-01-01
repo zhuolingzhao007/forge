@@ -161,6 +161,8 @@ impl Execution {
                 let forge_c = forge.clone();
                 let service = svc.clone();
                 let root = project_root.to_path_buf();
+                let mid_c = mission_id.to_string();
+                let aid_c = attempt_id.to_string();
                 let result = tokio::task::spawn_blocking(move || -> Result<MissionState, String> {
                     let workspace = MergeWorkspace::new(&forge_c.data_dir, forge_c.storage.clone());
                     let (prepared, gc_guard) = workspace
@@ -172,9 +174,28 @@ impl Execution {
                     *changed_files = prepared.files.iter().map(|f| f.path.clone()).collect();
                     // Bytes are pinned in CAS; remove the linked worktree before landing.
                     work.cleanup();
-                    let merge = service.submit_merge(submit, prepared)?;
-                    drop(gc_guard);
-                    merge::finish_merge(&forge_c, &service, &merge.mission_id, &merge.attempt_id)
+                    let policy_org = service
+                        .state(&mid_c)?
+                        .policy
+                        .get("org")
+                        .filter(|v| v.is_object())
+                        .cloned();
+                    if let Some(policy_org) = policy_org {
+                        super::lander::land_org_merge(
+                            &forge_c,
+                            &service,
+                            &mid_c,
+                            &aid_c,
+                            policy_org,
+                            submit,
+                            prepared,
+                            gc_guard,
+                        )
+                    } else {
+                        let merge = service.submit_merge(submit, prepared)?;
+                        drop(gc_guard);
+                        merge::finish_merge(&forge_c, &service, &merge.mission_id, &merge.attempt_id)
+                    }
                 })
                 .await
                 .map_err(|e| e.to_string())??;

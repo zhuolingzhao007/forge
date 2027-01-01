@@ -18,6 +18,7 @@ import { createLiveRuns } from "./state/live";
 import { createMentions } from "./state/mentions";
 import { createMission } from "./state/mission";
 import { createObservability } from "./state/observability";
+import { createOrgCollab } from "./state/orgCollab";
 import { createOrgTeams } from "./state/orgTeams";
 import { startTaskSync } from "./state/polling";
 import { createProjectSetup } from "./state/project";
@@ -172,6 +173,7 @@ export function createAppState() {
     ...agentLanesState,
     ...roleAdminState,
     ...orgTeamsState,
+    ...createOrgCollab(core),
     ...createApprovals(core),
     ...createEvolution(core),
     ...createExport(core),

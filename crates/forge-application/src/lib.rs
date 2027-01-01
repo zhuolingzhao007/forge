@@ -13,6 +13,7 @@ pub mod lab_harness;
 pub mod mission;
 pub mod observations;
 pub mod org_seed;
+pub mod org_snapshot;
 pub mod org_team;
 pub mod org_view;
 pub mod recovery;

@@ -43,6 +43,8 @@ pub(crate) fn builtin_org_input() -> SaveOrgTeamInput {
         coordination: Some("lead_worker".to_string()),
         max_active_agents: Some(4),
         allow_temporary_agents: Some(true),
+        landing: None,
+        claim_gate: None,
         slots: vec![
             slot("researcher", "builtin:researcher", None, "Technical research and problem framing", 1),
             slot("engineering-manager", "builtin:engineering-manager", None, "Delivery management, decomposition and review", 1),

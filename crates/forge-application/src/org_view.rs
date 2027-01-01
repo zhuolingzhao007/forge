@@ -57,6 +57,8 @@ pub(crate) fn team_detail_json(
         "allowTemporaryAgents": rev.membership_policy.allow_temporary_agents,
         "slots": slots,
         "edges": rev.org_edges,
+        "landing": rev.landing.clone().unwrap_or_default(),
+        "claimGate": rev.claim_gate,
     })
 }
 

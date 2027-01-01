@@ -69,6 +69,10 @@ pub struct SaveOrgTeamInput {
     pub slots: Vec<OrgSlotInput>,
     #[serde(default)]
     pub edges: Vec<OrgEdge>,
+    #[serde(default)]
+    pub landing: Option<crate::org_snapshot::OrgLandingInput>,
+    #[serde(default)]
+    pub claim_gate: Option<bool>,
 }
 
 pub(crate) struct ValidatedOrg {
@@ -234,8 +238,14 @@ fn build_revision(
     revision_num: u64,
     v: ValidatedOrg,
     existing: Option<&TeamRevision>,
+    input: &SaveOrgTeamInput,
     now: i64,
-) -> TeamRevision {
+) -> Result<TeamRevision, ForgeError> {
+    let landing = crate::org_snapshot::resolve_landing(
+        input.landing.as_ref(),
+        existing.and_then(|r| r.landing.as_ref()),
+    )?;
+    let claim_gate = input.claim_gate.or_else(|| existing.map(|r| r.claim_gate)).unwrap_or(false);
     let mut membership_policy = existing
         .map(|r| r.membership_policy.clone())
         .unwrap_or_default();
@@ -243,7 +253,8 @@ fn build_revision(
     membership_policy.allow_temporary_agents = v.allow_temporary_agents;
     membership_policy.max_members = membership_policy.max_members.max(v.members.len() as u32);
     let mut rev = TeamRevision {
-        claim_gate: false, landing: None,
+        claim_gate,
+        landing: Some(landing),
         team_id: team_id.clone(),
         revision: revision_num,
         identity: TeamIdentity {
@@ -274,7 +285,7 @@ fn build_revision(
         created_at: now,
     };
     rev.content_hash = compute_team_revision_hash(&rev);
-    rev
+    Ok(rev)
 }
 
 impl TeamService {
@@ -318,7 +329,7 @@ impl TeamService {
 
         let validated = validate_org_input(input, prev_rev.as_ref(), &registry)?;
         let now = now_millis();
-        let rev = build_revision(&team_id, rev_num, validated, prev_rev.as_ref(), now);
+        let rev = build_revision(&team_id, rev_num, validated, prev_rev.as_ref(), input, now)?;
         let json = serde_json::to_string(&rev)?;
         match &existing_def {
             None => {
@@ -421,7 +432,7 @@ impl TeamService {
         let validated = validate_org_input(&input, None, &registry)?;
         let now = now_millis();
         let team_id = TeamId::from(BUILTIN_ORG_TEAM_ID);
-        let rev = build_revision(&team_id, 1, validated, None, now);
+        let rev = build_revision(&team_id, 1, validated, None, &input, now)?;
         let def = TeamDefinition {
             id: team_id,
             name: rev.identity.name.clone(),
@@ -466,7 +477,7 @@ impl TeamService {
                 "overrides": m.overrides,
             }));
         }
-        Ok(json!({
+        let mut snap = json!({
             "teamId": def.id.as_str(),
             "teamRevision": rev.revision,
             "approverTitle": rev.approver_title,
@@ -474,6 +485,10 @@ impl TeamService {
             "allowTemporaryAgents": rev.membership_policy.allow_temporary_agents,
             "edges": rev.org_edges,
             "slots": slots,
-        }))
+        });
+        if let Some(obj) = snap.as_object_mut() {
+            obj.extend(crate::org_snapshot::snapshot_extras(&rev));
+        }
+        Ok(snap)
     }
 }

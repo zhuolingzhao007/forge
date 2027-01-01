@@ -269,6 +269,9 @@ pub fn reconcile_events(state: &MissionState) -> Vec<MissionEvent> {
         if !crate::org_sched::slot_has_capacity(state, task) {
             continue;
         }
+        if !crate::org_sched::task_claim_allowed(state, task) {
+            continue;
+        }
         if state
             .tournaments
             .iter()

@@ -513,17 +513,9 @@ pub fn dispatch(forge: &Arc<Forge>, route: &str, p: &Value) -> Result<Value, Str
             if let Some(value) = p.get("approvalPolicy") {
                 validate_approval_policy(value)?;
             }
-            run_command(
-                &svc,
-                p,
-                Command::SendMessage {
-                    text,
-                    model,
-                    thinking_level,
-                    approval_policy,
-                },
-            )
+            run_command(&svc, p, crate::org_message::command_from_message(text, model, thinking_level, approval_policy, p.get("toSlot").and_then(|v| v.as_str()).map(str::to_string), p.get("fromSlot").and_then(|v| v.as_str()).map(str::to_string)))
         }
+        "/mission/directed-notes" => crate::org_api::directed_notes(&svc, p),
         "/mission/rollback" => {
             let target_stage_id = p
                 .get("targetStageId")
