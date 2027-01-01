@@ -109,6 +109,7 @@ export const missionEn: Record<keyof typeof missionZh, string> = {
   "mission.preparingDelivery": "Preparing delivery results",
   "mission.projectNotFound": "Project for this team task not found; please refresh the project list",
   "mission.projectScopeTag": " · Scope: this project",
+  "mission.projectTaskGroupLabel": "{name} tasks, {n}",
   "mission.projectTeamConfig": "Project-level team config",
   "mission.quickTemplateDesc": "No separate Verify stage or acceptance gate, for the shortest path; code is still checked at the task's verify level before merge.",
   "mission.recentTasks": "Recent tasks",

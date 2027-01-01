@@ -1,4 +1,4 @@
-import { keymap, Scroll, signal, Text, token, View } from "nsh";
+import { computed, keymap, Scroll, signal, Text, token, View } from "nsh";
 import {
   Button,
   Sidebar as ShSidebar,
@@ -16,20 +16,37 @@ import {
 import { Input } from "../ui/input";
 import { Icon } from "ui-native";
 import { NAV_GROUPS, type NavItem } from "../lib/navigation";
+import { defaultGroupExpanded, groupUnifiedTasksByProject, type ProjectTaskGroup } from "../lib/tasks";
 import type { AppState } from "../store";
 import { missionStatusLabel, pipelineLabel, relativeTime, statusLabel } from "../ui/format";
 import { COLOR_MOTION_CLASS, GLYPH_IN } from "../ui/motion";
 import { SwitchView } from "../ui/MotionView";
+import { Disclosure } from "../ui/Disclosure";
 import { t } from "../i18n";
 
 export function Sidebar(props: { state: AppState }) {
   const s = props.state;
   const query = signal("");
+  const expandedOverride = signal<Record<string, boolean>>({});
+  const searching = () => query().trim() !== "";
   const visibleTasks = () => {
     const q = query().trim().toLowerCase();
     const list = s.unifiedTasks();
     if (!q) return list;
-    return list.filter((t) => t.title.toLowerCase().includes(q) || (t.project || "").toLowerCase().includes(q));
+    const names = new Map(s.projects().map((p) => [p.id, p.name]));
+    return list.filter((task) => {
+      const projectName = names.get(task.projectId) || task.project || "";
+      return task.title.toLowerCase().includes(q) || projectName.toLowerCase().includes(q);
+    });
+  };
+  const groups = computed(() => groupUnifiedTasksByProject(visibleTasks(), s.projects(), s.project()?.id ?? null));
+  const isExpanded = (group: ProjectTaskGroup) => {
+    const override = expandedOverride()[group.projectId];
+    if (override !== undefined) return override;
+    return defaultGroupExpanded(group, s.project() !== null, searching());
+  };
+  const toggleGroup = (group: ProjectTaskGroup) => {
+    expandedOverride.set({ ...expandedOverride(), [group.projectId]: !isExpanded(group) });
   };
   const alertOf = (id: string) => s.taskAlerts()[id];
   const dotColor = (status: string) => {
@@ -119,87 +136,115 @@ export function Sidebar(props: { state: AppState }) {
 
           <Scroll class="flex-1" style={{ minHeight: 0 }}>
             <View class="flex-col gap-0.5 pb-2">
-              <If when={visibleTasks().length === 0}>
+              <If when={groups().length === 0}>
                 <Text class="text-[12px] text-muted-foreground p-2">
                   {query().trim() !== "" ? t("mission.noMatchingTasks") : t("chat.emptyTasks")}
                 </Text>
               </If>
-              <Each of={visibleTasks()} key={(u) => u.kind + ":" + u.id}>
-                {(u) => {
-                  const isMission = () => u().kind === "mission";
-                  const active = () =>
-                    isMission()
-                      ? s.selectedMissionId() === u().id
-                      : s.selectedRun() === u().chat?.latestRunId;
-                  const openItem = () => {
-                    if (u().kind === "mission") void s.openMission(u().id);
-                    else void s.loadRun(u().id);
-                  };
-                  const subtitle = () =>
-                    u().mission && (isMission() || u().status === "running" || u().status === "paused")
-                      ? `${u().mission ? pipelineLabel(u().mission!.pipeline) : t("common.team")} · ${missionStatusLabel(u().mission ?? u())} · ${relativeTime(u().updatedAt)}`
-                      : `${u().project} · ${statusLabel(u().status)}${(u().chat?.runCount || 1) > 1 ? t("mission.turnsCount", { n: u().chat!.runCount }) : ""} · ${relativeTime(u().updatedAt)}`;
-                  const onDelete = () => {
-                    if (u().kind === "mission") {
-                      s.askDeleteMission(
-                        u().mission
-                          ? { id: u().id, title: u().title, status: u().status, objective: u().mission?.objective || u().title }
-                          : { id: u().id, title: u().title, status: u().status },
-                      );
-                    } else if (u().chat) {
-                      s.askDeleteTask(u().chat!);
-                    }
-                  };
-                  const deleteID = () => (isMission() ? "mission-delete-" + u().id : "task-delete-" + u().id);
-                  const openID = () => (isMission() ? "mission-nav-" + u().id : "task-open-" + u().id);
-                  return (
+              <Each of={groups()} key={(g) => g.projectId}>
+                {(g) => (
+                  <View class="flex-col gap-0.5">
                     <View
-                      class={
-                        "flex-row items-center rounded-lg border pl-2.5 pr-1.5 py-1 " + COLOR_MOTION_CLASS + " " +
-                        (active() ? "bg-accent-weak border-transparent" : "border-transparent hover:bg-surface-2")
-                      }
-                      style={{ minWidth: 0 }}
+                      class={"flex-row items-center gap-1.5 rounded-md px-2 py-1 " + COLOR_MOTION_CLASS + " hover:bg-surface-2"}
+                      role="button"
+                      accessibilityLabel={t("mission.projectTaskGroupLabel", { name: g().name, n: g().tasks.length })}
+                      testID={"task-group-" + g().projectId}
+                      onPress={() => toggleGroup(g())}
                     >
-                      <View
-                        class="flex-row items-center flex-1 min-w-0 gap-2 py-1"
-                        role="button"
-                        accessibilityLabel={u().title}
-                        testID={openID()}
-                        onPress={openItem}
-                      >
-                        <View class="items-center justify-center text-accent w-4 h-4 shrink-0 mt-0.5">
-                          <SwitchView identity={u().status} preset={GLYPH_IN}>
-                          {isMission() ? (
-                            <Icon name="users" size={13} />
-                          ) : (
-                            <View class="rounded-full" style={{ width: 6, height: 6, backgroundColor: dotColor(u().status) }} />
-                          )}
-                          </SwitchView>
-                        </View>
-                        <View class="flex-col flex-1 min-w-0 gap-0.5">
-                          <View class="flex-row items-center">
-                            <Text class={"text-xs flex-1 truncate " + (active() ? "text-accent font-semibold" : "text-foreground font-medium")}>
-                              {u().title}
-                            </Text>
-                          </View>
-                          <Text class="text-xs text-muted-foreground truncate">
-                            {subtitle()}
-                          </Text>
-                        </View>
+                      <View class="shrink-0 text-faint">
+                        <Icon name={isExpanded(g()) ? "chevron-down" : "chevron-right"} size={11} />
                       </View>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        accessibilityLabel={isMission() ? t("action.deleteTeamTask", { title: u().title }) : t("mission.deleteTaskLabel", { title: u().title })}
-                        testID={deleteID()}
-                        onPress={onDelete}
-                        class="ml-1 rounded-md text-faint hover:text-danger shrink-0"
-                      >
-                        <Icon name="trash-2" size={12} />
-                      </Button>
+                      <View class={"shrink-0 " + (g().isCurrent ? "text-accent" : "text-faint")}>
+                        <Icon name="folder" size={12} />
+                      </View>
+                      <Text class={"text-[11px] flex-1 truncate " + (g().isCurrent ? "text-accent font-semibold" : "text-muted-foreground font-medium")}>
+                        {g().name}
+                      </Text>
+                      <Text class="text-[11px] text-faint shrink-0">{String(g().tasks.length)}</Text>
                     </View>
-                  );
-                }}
+                    <Disclosure open={isExpanded(g())} testID={"task-group-body-" + g().projectId}>
+                      <View class="flex-col gap-0.5">
+                        <Each of={g().tasks} key={(u) => u.kind + ":" + u.id}>
+                          {(u) => {
+                            const isMission = () => u().kind === "mission";
+                            const active = () =>
+                              isMission()
+                                ? s.selectedMissionId() === u().id
+                                : s.selectedRun() === u().chat?.latestRunId;
+                            const openItem = () => {
+                              if (u().kind === "mission") void s.openMission(u().id);
+                              else void s.loadRun(u().id);
+                            };
+                            const subtitle = () =>
+                              u().mission && (isMission() || u().status === "running" || u().status === "paused")
+                                ? `${u().mission ? pipelineLabel(u().mission!.pipeline) : t("common.team")} · ${missionStatusLabel(u().mission ?? u())} · ${relativeTime(u().updatedAt)}`
+                                : `${statusLabel(u().status)}${(u().chat?.runCount || 1) > 1 ? t("mission.turnsCount", { n: u().chat!.runCount }) : ""} · ${relativeTime(u().updatedAt)}`;
+                            const onDelete = () => {
+                              if (u().kind === "mission") {
+                                s.askDeleteMission(
+                                  u().mission
+                                    ? { id: u().id, title: u().title, status: u().status, objective: u().mission?.objective || u().title }
+                                    : { id: u().id, title: u().title, status: u().status },
+                                );
+                              } else if (u().chat) {
+                                s.askDeleteTask(u().chat!);
+                              }
+                            };
+                            const deleteID = () => (isMission() ? "mission-delete-" + u().id : "task-delete-" + u().id);
+                            const openID = () => (isMission() ? "mission-nav-" + u().id : "task-open-" + u().id);
+                            return (
+                              <View
+                                class={
+                                  "flex-row items-center rounded-lg border pl-2.5 pr-1.5 py-1 " + COLOR_MOTION_CLASS + " " +
+                                  (active() ? "bg-accent-weak border-transparent" : "border-transparent hover:bg-surface-2")
+                                }
+                                style={{ minWidth: 0 }}
+                              >
+                                <View
+                                  class="flex-row items-center flex-1 min-w-0 gap-2 py-1"
+                                  role="button"
+                                  accessibilityLabel={u().title}
+                                  testID={openID()}
+                                  onPress={openItem}
+                                >
+                                  <View class="items-center justify-center text-accent w-4 h-4 shrink-0 mt-0.5">
+                                    <SwitchView identity={u().status} preset={GLYPH_IN}>
+                                      {isMission() ? (
+                                        <Icon name="users" size={13} />
+                                      ) : (
+                                        <View class="rounded-full" style={{ width: 6, height: 6, backgroundColor: dotColor(u().status) }} />
+                                      )}
+                                    </SwitchView>
+                                  </View>
+                                  <View class="flex-col flex-1 min-w-0 gap-0.5">
+                                    <View class="flex-row items-center">
+                                      <Text class={"text-xs flex-1 truncate " + (active() ? "text-accent font-semibold" : "text-foreground font-medium")}>
+                                        {u().title}
+                                      </Text>
+                                    </View>
+                                    <Text class="text-xs text-muted-foreground truncate">
+                                      {subtitle()}
+                                    </Text>
+                                  </View>
+                                </View>
+                                <Button
+                                  variant="ghost"
+                                  size="icon-xs"
+                                  accessibilityLabel={isMission() ? t("action.deleteTeamTask", { title: u().title }) : t("mission.deleteTaskLabel", { title: u().title })}
+                                  testID={deleteID()}
+                                  onPress={onDelete}
+                                  class="ml-1 rounded-md text-faint hover:text-danger shrink-0"
+                                >
+                                  <Icon name="trash-2" size={12} />
+                                </Button>
+                              </View>
+                            );
+                          }}
+                        </Each>
+                      </View>
+                    </Disclosure>
+                  </View>
+                )}
               </Each>
             </View>
           </Scroll>

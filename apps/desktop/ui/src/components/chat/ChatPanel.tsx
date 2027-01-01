@@ -324,6 +324,7 @@ export function ChatPanel(props: { state: AppState }) {
           policy={s.approvalPolicy}
           onPolicyChange={(v) => void s.setApprovalPolicy(v)}
           locked={() => false}
+          projectFixed={() => !!(s.threadId() || s.selectedRun() || s.turns().length > 0)}
           attachments={{
             list: s.attachments,
             remove: s.removeAttachment,

@@ -63,7 +63,7 @@ export const projectEn: Record<keyof typeof projectZh, string> = {
   "project.structure": "Project Structure",
   "project.structureTitle": "Project structure",
   "project.subdirectoryPlaceholder": "Subdirectory, e.g. apps/desktop/ui",
-  "project.switchProjectChatHint": "Switching projects starts a new chat that runs in the new project.",
+  "project.switchProjectChatHint": "The new chat runs in the selected project.",
   "project.thisProjectLabel": "This project",
   "project.thisProjectName": "This project ({name})",
   "project.thisProjectNoneSelected": "This project (none selected)",

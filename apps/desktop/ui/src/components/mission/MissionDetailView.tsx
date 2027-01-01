@@ -116,6 +116,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
           policy={s.approvalPolicy}
           onPolicyChange={(v) => void s.setApprovalPolicy(v)}
           locked={() => false}
+          projectFixed={() => true}
           attachments={{
             list: s.attachments,
             remove: s.removeAttachment,
