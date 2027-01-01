@@ -18,6 +18,7 @@ import { createLiveRuns } from "./state/live";
 import { createMentions } from "./state/mentions";
 import { createMission } from "./state/mission";
 import { createObservability } from "./state/observability";
+import { createOrgTeams } from "./state/orgTeams";
 import { startTaskSync } from "./state/polling";
 import { createProjectSetup } from "./state/project";
 import { createReview } from "./state/review";
@@ -59,6 +60,7 @@ export function createAppState() {
   });
   const agentLanesState = createAgentLanes(core, { loadRun: chat.loadRun, resetMission });
   const roleAdminState = createRoleAdmin(core, { loadAgents: agents.loadAgents });
+  const orgTeamsState = createOrgTeams(core);
   const { pollLive, ...liveActions } = createLiveRuns(core, { finishRun, finishSaveFailure, viewVersion, openDelegation: mission.openDelegation }, files);
 
   function resetProjectState() {
@@ -169,6 +171,7 @@ export function createAppState() {
     ...mission,
     ...agentLanesState,
     ...roleAdminState,
+    ...orgTeamsState,
     ...createApprovals(core),
     ...createEvolution(core),
     ...createExport(core),

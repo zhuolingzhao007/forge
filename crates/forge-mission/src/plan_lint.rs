@@ -185,6 +185,7 @@ mod tests {
 
     fn sample_card(id: &str) -> TaskCard {
         TaskCard {
+            slot_id: None,
             id: id.into(),
             objective: "实现功能".into(),
             kind: "feature".into(),
@@ -205,6 +206,7 @@ mod tests {
     #[test]
     fn verification_only_objective_without_write_scope_passes_pl009() {
         let verify = TaskCard {
+            slot_id: None,
             id: "T5".into(),
             objective: "不修改文件。运行单元测试验证交付".into(),
             kind: "feature".into(),

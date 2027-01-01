@@ -13,6 +13,7 @@ import { labZh } from "./zh/lab";
 import { missionZh } from "./zh/mission";
 import { navZh } from "./zh/nav";
 import { onboardingZh } from "./zh/onboarding";
+import { orgTeamZh } from "./zh/orgTeam";
 import { projectZh } from "./zh/project";
 import { settingsZh } from "./zh/settings";
 import { skillsZh } from "./zh/skills";
@@ -36,6 +37,7 @@ export const zh = {
   ...missionZh,
   ...navZh,
   ...onboardingZh,
+  ...orgTeamZh,
   ...projectZh,
   ...settingsZh,
   ...skillsZh,

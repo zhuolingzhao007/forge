@@ -51,7 +51,7 @@ mod memory_curator;
 mod mission;
 mod services;
 mod model_once;
-mod project;
+mod project; mod org_teams;
 mod observability;
 mod review;
 mod settings_admin;
@@ -796,6 +796,9 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
         "/agents/archive" => agents_admin::archive_route(&data_dir, &params),
         "/agent-lanes/open" => agent_lanes::open_route(&data_dir, &params),
         "/agent-lanes/list" => agent_lanes::list_route(&data_dir, &params),
+        "/teams/list" => org_teams::list_route(&data_dir, &params), "/teams/detail" => org_teams::detail_route(&data_dir, &params),
+        "/teams/save" => org_teams::save_route(&data_dir, &params), "/teams/duplicate" => org_teams::duplicate_route(&data_dir, &params),
+        "/teams/archive" => org_teams::archive_route(&data_dir, &params),
         "/observability" => observability::route(&data_dir, &params),
         "/thread/approvals" => approvals::route(&data_dir, &params),
         "/thread/compact" => {
@@ -942,13 +945,10 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
 
 
 
-#[cfg(test)]
-#[path = "lib_tests.rs"]
-mod tests;
+#[cfg(test)] #[path = "lib_tests.rs"] mod tests;
 
-#[cfg(test)]
-#[path = "agent_team_m1_tests.rs"]
-mod agent_team_m1_tests;
+#[cfg(test)] #[path = "agent_team_m1_tests.rs"] mod agent_team_m1_tests;
+#[cfg(test)] #[path = "org_team_m2_tests.rs"] mod org_team_m2_tests;
 
 #[cfg(test)]
 #[path = "files_tests.rs"]

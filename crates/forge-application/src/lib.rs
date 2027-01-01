@@ -12,6 +12,9 @@ pub mod lab;
 pub mod lab_harness;
 pub mod mission;
 pub mod observations;
+pub mod org_seed;
+pub mod org_team;
+pub mod org_view;
 pub mod recovery;
 pub mod storage_admin;
 pub mod team_selection;
@@ -44,6 +47,7 @@ pub use observations::{
     RepeatedCommandDetector, RepeatedDiagnosticDetector, RepeatedFileReadDetector,
     ResourceContentionDetector,
 };
+pub use org_team::{member_slot_key, OrgSlotInput, SaveOrgTeamInput};
 pub use recovery::*;
 pub use storage_admin::*;
 pub use team_selection::{select_team, AgentCandidate};

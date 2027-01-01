@@ -12,16 +12,19 @@ pub enum IsolationMode {
     LayerFs,
     /// Direct shared workspace guarded by ToolGateway write_scope.
     Shared,
+    /// Git worktree per write attempt (no LayerFS required).
+    Worktree,
 }
 
 impl IsolationMode {
     pub fn parse(raw: &str) -> Result<Self, String> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "" | "auto" | "cow" | "worktree" => Ok(Self::Auto),
+            "" | "auto" | "cow" => Ok(Self::Auto),
+            "worktree" => Ok(Self::Worktree),
             "layerfs" | "layer-fs" => Ok(Self::LayerFs),
             "shared" => Ok(Self::Shared),
             other => Err(format!(
-                "unsupported isolation '{other}' (expected auto, layerfs, or shared)"
+                "unsupported isolation '{other}' (expected auto, worktree, layerfs, or shared)"
             )),
         }
     }
@@ -31,6 +34,7 @@ impl IsolationMode {
             Self::Auto => "auto",
             Self::LayerFs => "layerfs",
             Self::Shared => "shared",
+            Self::Worktree => "worktree",
         }
     }
 }
@@ -39,6 +43,7 @@ impl IsolationMode {
 pub enum TaskWorkspace {
     Direct(PathBuf),
     LayerFs(LayerWorkspace),
+    GitWorktree(crate::worktree_ws::GitWorktreeWorkspace),
 }
 
 impl TaskWorkspace {
@@ -51,6 +56,15 @@ impl TaskWorkspace {
         let direct = || Self::Direct(project_root.to_path_buf());
         if !writes || mode == IsolationMode::Shared {
             return Ok(direct());
+        }
+        if mode == IsolationMode::Worktree {
+            let (data_dir, root) = (data_dir.to_path_buf(), project_root.to_path_buf());
+            return tokio::task::spawn_blocking(move || {
+                crate::worktree_ws::GitWorktreeWorkspace::acquire(&data_dir, &root)
+            })
+            .await
+            .map_err(|e| e.to_string())?
+            .map(Self::GitWorktree);
         }
         let Some(cli) = find_layerfs() else {
             return match mode {
@@ -75,6 +89,7 @@ impl TaskWorkspace {
         match self {
             Self::Direct(p) => p.as_path(),
             Self::LayerFs(w) => w.path(),
+            Self::GitWorktree(w) => w.path(),
         }
     }
 

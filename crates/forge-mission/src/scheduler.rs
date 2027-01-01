@@ -27,7 +27,7 @@ pub fn max_agents(state: &MissionState) -> i64 {
 
 /// Computes critical-path height (longest downstream dependency chain length) for each task id
 /// so tasks that unblock the most downstream work dispatch before leaf tasks.
-fn critical_path_heights(tasks: &[super::state::TaskState]) -> HashMap<String, usize> {
+pub(crate) fn critical_path_heights(tasks: &[super::state::TaskState]) -> HashMap<String, usize> {
     let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
     for t in tasks {
         if matches!(t.status.as_str(), "merged" | "stale" | "superseded") {
@@ -231,7 +231,7 @@ pub fn reconcile_events(state: &MissionState) -> Vec<MissionEvent> {
         Some(stage) if stage.kind == "implement" => {}
         _ => return Vec::new(),
     }
-    let max = max_agents(state);
+    let max = crate::org_sched::effective_max_agents(state);
     let active_attempts = state
         .attempts
         .iter()
@@ -264,6 +264,9 @@ pub fn reconcile_events(state: &MissionState) -> Vec<MissionEvent> {
             break;
         }
         if task.status != "ready" && task.status != "blocked" {
+            continue;
+        }
+        if !crate::org_sched::slot_has_capacity(state, task) {
             continue;
         }
         if state
@@ -324,6 +327,7 @@ mod tests {
 
     fn card(id: &str, deps: &[&str], scope: &[&str]) -> TaskCard {
         TaskCard {
+            slot_id: None,
             id: id.into(),
             objective: format!("task {id}"),
             kind: "feature".into(),

@@ -120,7 +120,8 @@ describe("App shell and navigation", () => {
       expect(textIncludes(app, label)).toBe(true);
     }
     // Config, memory, metrics and governance destinations moved into Settings.
-    for (const removed of ["team", "runs", "knowledge", "skills", "cost", "fabric", "evolution", "lab"]) {
+    expect(app.shows("id:nav-team")).toBe(true);
+    for (const removed of ["runs", "knowledge", "skills", "cost", "fabric", "evolution", "lab"]) {
       expect(app.shows("id:nav-" + removed)).toBe(false);
     }
     expect(textIncludes(app, "后端未连接")).toBe(false);

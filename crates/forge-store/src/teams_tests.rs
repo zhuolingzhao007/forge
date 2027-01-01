@@ -55,12 +55,15 @@
             updated_at: now,
         };
         let revision = TeamRevision {
+            org_edges: Vec::new(), approver_title: None,
             team_id: team_id.clone(),
             revision: 1,
             identity: TeamIdentity { name: "Game Team".into(), version: "1.0.0".into(), description: "desc".into() },
             members: vec![
-                TeamMemberDefinition { agent_id: AgentId::from("rust"), revision: None, responsibility: Some("core".into()), required: true },
-                TeamMemberDefinition { agent_id: AgentId::from("ui"), revision: None, responsibility: Some("ui".into()), required: true },
+                TeamMemberDefinition {
+                    slot_id: None, parent_slot: None, max_swarm: None, overrides: None, agent_id: AgentId::from("rust"), revision: None, responsibility: Some("core".into()), required: true },
+                TeamMemberDefinition {
+                    slot_id: None, parent_slot: None, max_swarm: None, overrides: None, agent_id: AgentId::from("ui"), revision: None, responsibility: Some("ui".into()), required: true },
             ],
             coordination: CoordinationMode::Adaptive,
             membership_policy: MembershipPolicy::default(),

@@ -10,6 +10,7 @@ pub mod review;
 pub mod runner;
 pub mod runtime;
 pub mod verification;
+pub mod worktree_ws;
 
 use std::path::Path;
 use std::sync::Arc;

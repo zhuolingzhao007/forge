@@ -221,7 +221,7 @@ impl Execution {
             let context = crate::context::mission_context(&forge, &state.project_id, &session_id,
                 state.pending_followup.as_deref().unwrap_or(&state.objective),
                 self.hooks.workspace_context(&workspace, &state), vec![], &workspace, graph.as_ref());
-            let system_prompt = format!(
+            let mut system_prompt = format!(
                 "You are the Forge Mission planner. Analyze the goal and workspace (read-only tools only) and produce a maximally parallel task DAG. Reply with ONLY a JSON object, no prose, no markdown fences:\n\
                  {{\"tasks\":[{{\"id\":\"T1\",\"objective\":\"...\",\"dependsOn\":[],\"writeScope\":[\"src/**\"],\"readScope\":[],\"risk\":\"low\",\"verifyLevel\":2}}]}}\n\
                  Rules:\n\
@@ -232,6 +232,7 @@ impl Execution {
                  - risk is low|medium|high (high requires verifyLevel>=3); verifyLevel 1-5.\n\
                  Use project rules and repository map below as context.{context}"
             );
+            system_prompt.push_str(&super::org_planner::roster_prompt_section(&state.policy));
             let convo = recent_messages(&state);
             let convo_block = if convo.is_empty() {
                 String::new()

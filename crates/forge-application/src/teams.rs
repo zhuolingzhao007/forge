@@ -124,7 +124,7 @@ impl TeamService {
                     "member agent id cannot be empty".into(),
                 ));
             }
-            if !seen.insert(agent.to_string()) {
+            if !seen.insert(crate::org_team::member_slot_key(member.slot_id.as_deref(), agent)) {
                 return Err(ForgeError::InvalidInput(format!(
                     "duplicate team member agent: {agent}"
                 )));
@@ -132,7 +132,7 @@ impl TeamService {
         }
         let now = now_millis();
         let mut revision = TeamRevision {
-            team_id: TeamId::from(id),
+            org_edges: Vec::new(), approver_title: None, team_id: TeamId::from(id),
             revision: 1,
             identity: TeamIdentity {
                 name: name.trim().to_string(),
@@ -347,7 +347,7 @@ impl TeamService {
                     agent_def.id
                 )));
             }
-            if !seen_agents.insert(agent_def.id.to_string()) {
+            if !seen_agents.insert(crate::org_team::member_slot_key(member_def.slot_id.as_deref(), agent_def.id.as_str())) {
                 return Err(ForgeError::InvalidInput(format!(
                     "duplicate resolved team member agent: {} (aliases resolve to the same agent)",
                     agent_def.id
@@ -431,7 +431,7 @@ impl TeamService {
                 )));
             }
             members_defs.push(TeamMemberDefinition {
-                agent_id: def.id.clone(),
+                slot_id: None, parent_slot: None, max_swarm: None, overrides: None, agent_id: def.id.clone(),
                 revision: Some(def.active_revision),
                 responsibility: None,
                 required: true,
@@ -448,7 +448,7 @@ impl TeamService {
         }
         let team_id = format!("temp-{}", uuid::Uuid::new_v4());
         let mut revision = TeamRevision {
-            team_id: TeamId::from(team_id.as_str()),
+            org_edges: Vec::new(), approver_title: None, team_id: TeamId::from(team_id.as_str()),
             revision: 1,
             identity: TeamIdentity {
                 name: name
@@ -854,7 +854,7 @@ impl TeamService {
             .unwrap_or_default();
         let now = now_millis();
         let mut revision = TeamRevision {
-            team_id: TeamId::from(team_id.as_str()),
+            org_edges: Vec::new(), approver_title: None, team_id: TeamId::from(team_id.as_str()),
             revision: 1,
             identity: TeamIdentity {
                 name,
@@ -865,7 +865,7 @@ impl TeamService {
                 .members
                 .iter()
                 .map(|m| TeamMemberDefinition {
-                    agent_id: m.agent_id.clone(),
+                    slot_id: None, parent_slot: None, max_swarm: None, overrides: None, agent_id: m.agent_id.clone(),
                     revision: None,
                     responsibility: m.responsibility.clone(),
                     required: true,

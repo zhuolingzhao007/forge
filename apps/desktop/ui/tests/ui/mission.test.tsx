@@ -266,7 +266,7 @@ describe("Mission Control", () => {
     await app.press("id:runs-open-all");
     await waitText(app, "给退款服务加对账");
     expect(textIncludes(app, "还没有团队任务")).toBe(false);
-    expect(app.shows("id:nav-team")).toBe(false);
+    expect(app.shows("id:nav-team")).toBe(true);
     await app.press("id:runs-mission-m1");
     await waitText(app, "给退款服务加对账并补测试");
     expect(textIncludes(app, "计划")).toBe(true);
@@ -825,7 +825,7 @@ describe("Mission deletion", () => {
     });
     const app = await openForge(mock);
     await waitText(app, "今天想让 Forge 做什么？");
-    expect(app.shows("id:nav-team")).toBe(false);
+    expect(app.shows("id:nav-team")).toBe(true);
     await app.waitUntil(() => app.shows("id:mission-delete-done-m1"));
     await app.press("id:mission-delete-done-m1");
     await app.waitUntil(() => app.shows("id:delete-confirm"));
@@ -844,7 +844,7 @@ describe("Mission deletion", () => {
     });
     const app = await openForge(mock);
     await waitText(app, "今天想让 Forge 做什么？");
-    expect(app.shows("id:nav-team")).toBe(false);
+    expect(app.shows("id:nav-team")).toBe(true);
     await app.waitUntil(() => textIncludes(app, "给退款服务加对账"));
     await app.waitUntil(() => app.shows("id:mission-delete-m-run"));
     await app.press("id:mission-delete-m-run");

@@ -176,15 +176,8 @@ impl Execution {
         };
         svc.check_attempt(&mission_id, &attempt_id)?;
         let workspace = task_ws.path().to_path_buf();
-        let workspace_id = match &task_ws {
-            TaskWorkspace::Direct(_) => state.project_id.clone(),
-            TaskWorkspace::LayerFs(work) => format!(
-                "{}:layer-{}:{mission_id}:{attempt_id}:{}",
-                project.id,
-                work.slot(),
-                forge_domain::LeaseId::new()
-            ),
-        };
+        let workspace_id =
+            task_ws.workspace_id(&state.project_id, project.id.as_str(), &mission_id, &attempt_id);
         let graph = if task_ws.is_isolated() {
             forge.slot_graph(&project, &workspace, &workspace_id)
         } else {
@@ -526,20 +519,7 @@ impl Execution {
                 }
             };
             // LayerFS knows every changed file; write-tool events miss what commands did.
-            let task_ws = match task_ws {
-                TaskWorkspace::LayerFs(mut work) => {
-                    let written = std::mem::take(&mut changed);
-                    let (work, files) = tokio::task::spawn_blocking(move || {
-                        let files = work.changes(&written);
-                        (work, files)
-                    })
-                    .await
-                    .map_err(|e| e.to_string())?;
-                    changed = files.map_err(|e| e.to_string())?;
-                    TaskWorkspace::LayerFs(work)
-                }
-                other => other,
-            };
+            let task_ws = task_ws.refresh_changes(&mut changed).await?;
             if changed.is_empty() && !verification_only && !report_only {
                 return Err("worker produced no file changes".into());
             }
@@ -728,81 +708,21 @@ impl Execution {
                 tokens: run.usage.total as i64,
                 cost_usd: run.usage.cost_usd,
             };
-            let accepted_state = match task_ws {
-                TaskWorkspace::LayerFs(work) => {
-                    let integration = tokio::task::spawn_blocking(move || work.integrate())
-                        .await
-                        .map_err(|e| e.to_string())?
-                        .map_err(|e| e.to_string())?;
-                    // Work landed since this attempt forked, so the combined tree is unverified.
-                    if integration.rebased && auto_verify {
-                        svc.check_attempt(&mission_id, &attempt_id)?;
-                        self.hooks.on_trace(
-                            &forge,
-                            &mission_id,
-                            &attempt_id,
-                            "status",
-                            None,
-                            "其他改动已先落盘，正在验证合并后的结果…",
-                        );
-                        let combined = forge
-                            .slot_graph(&project, &integration.path, &format!("{}:merged:{}", project.id, forge_domain::LeaseId::new()))
-                            .map_err(|e| e.to_string())?;
-                        let files: Vec<String> =
-                            integration.files.iter().map(|(path, _)| path.clone()).collect();
-                        let vout = verification::verify_with_graph(
-                            &forge,
-                            &integration.path,
-                            project.id.as_str(),
-                            effective_level,
-                            &files,
-                            combined,
-                        )
-                        .await?;
-                        self.hooks.on_trace(&forge, &mission_id, &attempt_id, "status", None, &vout.summary);
-                        svc.execute(
-                            &mission_id,
-                            Command::RecordAttemptVerification {
-                                attempt_id: attempt_id.clone(),
-                                verification: vout.record,
-                            },
-                            "runner",
-                            None,
-                        )?;
-                        if vout.ran_checks && !vout.passed {
-                            // Code integration failure, not an environment error: send the task back like pre-merge checks do.
-                            svc.execute(
-                                &mission_id,
-                                Command::FailAttempt {
-                                    attempt_id: attempt_id.clone(),
-                                    reason: vout.failure_reason,
-                                    infra: false,
-                                },
-                                "runner",
-                                None,
-                            )?;
-                            return Ok(());
-                        }
-                    }
-                    let forge = forge.clone();
-                    let service = svc.clone();
-                    tokio::task::spawn_blocking(move || {
-                        super::merge::submit_integration(&forge, &service, integration, submit)
-                    })
-                    .await
-                    .map_err(|e| e.to_string())??
-                }
-                TaskWorkspace::Direct(_) => {
-                    svc.execute(&mission_id, submit, "runner", None)?;
-                    svc.execute(
-                        &mission_id,
-                        Command::AcceptAttempt {
-                            attempt_id: attempt_id.clone(),
-                        },
-                        "runner",
-                        None,
-                    )?
-                }
+            let Some(accepted_state) = self
+                .submit_workspace_and_land(
+                    &forge,
+                    &mission_id,
+                    &attempt_id,
+                    task_ws,
+                    &project,
+                    &project_root,
+                    effective_level,
+                    auto_verify,
+                    submit,
+                )
+                .await?
+            else {
+                return Ok(());
             };
             let merged = accepted_state
                 .tasks
