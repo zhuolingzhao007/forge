@@ -8,7 +8,7 @@ import {
 } from "../../lib/codeMapLayout";
 import { adjacentMapNodeIds } from "../../lib/codeMapModel";
 import {
-  clampMapZoom,
+  fitMapZoom,
   mapViewportOrigin,
   zoomMapAround,
 } from "../../lib/codeMapViewport";
@@ -53,12 +53,6 @@ export function CodeMapBoard(props: {
     accent: token("accent"),
     series: [token("chart-1"), token("chart-2"), token("chart-3"), token("chart-4"), token("chart-5")],
   }));
-
-  const weights = computed(() => {
-    const out: Record<string, number> = {};
-    for (const e of props.map?.edges || []) out[`${e.from}->${e.to}:${e.kind}`] = e.weight;
-    return out;
-  });
 
   const layout = computed(() =>
     computeCodeMapLayout(
@@ -114,7 +108,7 @@ export function CodeMapBoard(props: {
   const fitWidth = () => {
     const w = layout().width;
     if (w <= 0) return;
-    const target = w <= viewW() ? 1 : clampMapZoom((viewW() - 24) / w);
+    const target = fitMapZoom(w, viewW());
     zoom.set(target);
     panX.set(0);
     panY.set(0);
@@ -218,6 +212,7 @@ export function CodeMapBoard(props: {
             style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}
           >
             <View
+              testID="code-map-content"
               style={{
                 position: "absolute",
                 left: origin().left,
@@ -232,7 +227,6 @@ export function CodeMapBoard(props: {
                 layout={layout()}
                 selectedId={props.selectedId}
                 colors={colors()}
-                weights={weights()}
               />
 
               <Each of={layout().bands} key={(band) => band.layer}>

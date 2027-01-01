@@ -51,6 +51,8 @@ const CARD_PAD = 7;
 const PILL_PAD = 6;
 const TURN_COST = 2.2;
 const CROWD_COST = 0.32;
+const PORT_STUB = 24;
+const DIRECTIONS = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
 
 function segmentClear(p: { x: number; y: number }, q: { x: number; y: number }, obstacles: CodeMapBox[]): boolean {
   if (p.x !== q.x && p.y !== q.y) return false;
@@ -98,12 +100,7 @@ function snapEndpoint(
 ): Snap | null {
   const gx0 = Math.max(0, Math.min(cols - 1, Math.round(pt.x / cell)));
   const gy0 = Math.max(0, Math.min(rows - 1, Math.round(pt.y / cell)));
-  const dirVec = [
-    [1, 0],
-    [0, 1],
-    [-1, 0],
-    [0, -1],
-  ][preferredDir];
+  const dirVec = DIRECTIONS[preferredDir];
 
   for (let r = 0; r <= 10; r++) {
     let best: Snap | null = null;
@@ -123,7 +120,8 @@ function snapEndpoint(
         const stepX = Math.sign(first.x - pt.x);
         const stepY = Math.sign(first.y - pt.y);
         const dot = stepX * dirVec[0] + stepY * dirVec[1];
-        const alignPenalty = dot < 0 ? cell * 3 : dot === 0 ? cell * 0.6 : 0;
+        if (dot < 0) continue;
+        const alignPenalty = dot === 0 ? cell * 0.6 : 0;
         const len = Math.abs(gp.x - pt.x) + Math.abs(gp.y - pt.y);
         const score = len + alignPenalty;
         if (score < bestScore || (score === bestScore && (best === null || idx < best.idx))) {
@@ -144,14 +142,99 @@ function simplify(points: { x: number; y: number }[]): { x: number; y: number }[
     if (n > 0 && out[n - 1].x === p.x && out[n - 1].y === p.y) continue;
     while (
       out.length >= 2 &&
-      ((out[out.length - 2].x === out[out.length - 1].x && out[out.length - 1].x === p.x) ||
-        (out[out.length - 2].y === out[out.length - 1].y && out[out.length - 1].y === p.y))
+      ((out[out.length - 2].x === out[out.length - 1].x && out[out.length - 1].x === p.x &&
+        (out[out.length - 1].y - out[out.length - 2].y) * (p.y - out[out.length - 1].y) >= 0) ||
+        (out[out.length - 2].y === out[out.length - 1].y && out[out.length - 1].y === p.y &&
+          (out[out.length - 1].x - out[out.length - 2].x) * (p.x - out[out.length - 1].x) >= 0))
     ) {
       out.pop();
     }
     out.push({ x: p.x, y: p.y });
   }
   return out;
+}
+
+type EdgePorts = { startPt: Pt; endPt: Pt; startDir: number; endDir: number };
+
+/** Separate ports in geometric neighbor order, including import/bridge edges on the same pair. */
+function assignPorts(edges: CodeMapEdge[], boxes: Record<string, CodeMapBox>, direction: "rows" | "columns") {
+  const ports = new Map<CodeMapEdge, EdgePorts>();
+  const groups = new Map<string, { point: Pt; span: number; order: number; key: string }[]>();
+  const rows = direction === "rows";
+  for (const edge of edges) {
+    const source = boxes[edge.from];
+    const target = boxes[edge.to];
+    const forward = rows
+      ? source.y < target.y || (source.y === target.y && source.x <= target.x)
+      : source.x < target.x || (source.x === target.x && source.y <= target.y);
+    const startDir = rows ? (forward ? 1 : 3) : (forward ? 0 : 2);
+    const endDir = (startDir + 2) % 4;
+    const startPt = {
+      x: source.x + source.w / 2 + DIRECTIONS[startDir][0] * source.w / 2,
+      y: source.y + source.h / 2 + DIRECTIONS[startDir][1] * source.h / 2,
+    };
+    const endPt = {
+      x: target.x + target.w / 2 + DIRECTIONS[endDir][0] * target.w / 2,
+      y: target.y + target.h / 2 + DIRECTIONS[endDir][1] * target.h / 2,
+    };
+    ports.set(edge, { startPt, endPt, startDir, endDir });
+    const key = `${edge.from}->${edge.to}:${edge.kind}`;
+    for (const [id, dir, point, box, other] of [
+      [edge.from, startDir, startPt, source, target],
+      [edge.to, endDir, endPt, target, source],
+    ] as const) {
+      const groupKey = `${id}\0${dir}`;
+      const group = groups.get(groupKey) ?? [];
+      group.push({ point, span: rows ? box.w : box.h, order: rows ? other.x + other.w / 2 : other.y + other.h / 2, key });
+      groups.set(groupKey, group);
+    }
+  }
+  for (const group of groups.values()) {
+    group.sort((a, b) => a.order - b.order || a.key.localeCompare(b.key));
+    const spacing = Math.min(20, Math.max(0, group[0].span - 32) / Math.max(1, group.length - 1));
+    group.forEach(({ point }, index) => {
+      const offset = (index - (group.length - 1) / 2) * spacing;
+      if (rows) point.x += offset;
+      else point.y += offset;
+    });
+  }
+  return ports;
+}
+
+function extendPort(point: Pt, direction: number): Pt {
+  return { x: point.x + DIRECTIONS[direction][0] * PORT_STUB, y: point.y + DIRECTIONS[direction][1] * PORT_STUB };
+}
+
+function followsPort(point: Pt, outside: Pt, direction: number): boolean {
+  const dx = outside.x - point.x;
+  const dy = outside.y - point.y;
+  const [nx, ny] = DIRECTIONS[direction];
+  return dx * nx + dy * ny >= PORT_STUB && dx * ny - dy * nx === 0;
+}
+
+function clearPortRoute(points: Pt[], ports: EdgePorts, obstacles: CodeMapBox[]): boolean {
+  return points.length >= 2 &&
+    followsPort(points[0], points[1], ports.startDir) &&
+    followsPort(points[points.length - 1], points[points.length - 2], ports.endDir) &&
+    points.slice(1).every((point, index) => segmentClear(points[index], point, obstacles));
+}
+
+/** Keep unobstructed connections straight or on two bends before consulting the search grid. */
+function simplePortRoute(ports: EdgePorts, start: Pt, end: Pt, obstacles: CodeMapBox[], rows: boolean): Pt[] | null {
+  const middle = rows ? (start.y + end.y) / 2 : (start.x + end.x) / 2;
+  const candidates = [
+    [start, end],
+    rows
+      ? [start, { x: start.x, y: middle }, { x: end.x, y: middle }, end]
+      : [start, { x: middle, y: start.y }, { x: middle, y: end.y }, end],
+    [start, { x: start.x, y: end.y }, end],
+    [start, { x: end.x, y: start.y }, end],
+  ];
+  for (const candidate of candidates) {
+    const points = simplify([ports.startPt, ...candidate, ports.endPt]);
+    if (clearPortRoute(points, ports, obstacles)) return points;
+  }
+  return null;
 }
 
 /**
@@ -200,6 +283,7 @@ export function routeCodeMapEdges(
   ]);
 
   const exactObstacles = [...obstacles.cards.map((c) => c.box), ...pillBoxes];
+  const portsByEdge = assignPorts(sortedEdges, layout.boxes, direction);
 
   const crowd = new Float32Array(total);
   const gScore = new Float32Array(total);
@@ -208,48 +292,18 @@ export function routeCodeMapEdges(
   const cameDir = new Int8Array(total);
 
   const routeOne = (edge: CodeMapEdge): { x: number; y: number }[] => {
-    const b = layout.boxes[edge.from];
-    const t = layout.boxes[edge.to];
-    let startPt: Pt;
-    let endPt: Pt;
-    let startDir: number; // 0 right, 1 down, 2 left, 3 up
-    let endDir: number;
+    const ports = portsByEdge.get(edge)!;
+    const { startPt, endPt, startDir, endDir } = ports;
+    const startStub = extendPort(startPt, startDir);
+    const endStub = extendPort(endPt, endDir);
+    const direct = simplePortRoute(ports, startStub, endStub, exactObstacles, direction === "rows");
+    if (direct) return direct;
 
-    if (direction === "rows") {
-      if (b.y < t.y || (b.y === t.y && b.x <= t.x)) {
-        startPt = { x: b.x + b.w / 2, y: b.y + b.h };
-        endPt = { x: t.x + t.w / 2, y: t.y };
-        startDir = 1;
-        endDir = 3;
-      } else {
-        startPt = { x: b.x + b.w / 2, y: b.y };
-        endPt = { x: t.x + t.w / 2, y: t.y + t.h };
-        startDir = 3;
-        endDir = 1;
-      }
-    } else {
-      if (b.x < t.x || (b.x === t.x && b.y <= t.y)) {
-        startPt = { x: b.x + b.w, y: b.y + b.h / 2 };
-        endPt = { x: t.x, y: t.y + t.h / 2 };
-        startDir = 0;
-        endDir = 2;
-      } else {
-        startPt = { x: b.x, y: b.y + b.h / 2 };
-        endPt = { x: t.x + t.w, y: t.y + t.h / 2 };
-        startDir = 2;
-        endDir = 0;
-      }
-    }
-
-    const startSnap = snapEndpoint(startPt, startDir, cell, cols, rows, blocked, exactObstacles);
-    const goalSnap = snapEndpoint(endPt, endDir, cell, cols, rows, blocked, exactObstacles);
+    const startSnap = snapEndpoint(startStub, startDir, cell, cols, rows, blocked, exactObstacles);
+    const goalSnap = snapEndpoint(endStub, endDir, cell, cols, rows, blocked, exactObstacles);
     if (!startSnap || !goalSnap) return [];
     const start = startSnap.idx;
     const goal = goalSnap.idx;
-    if (start === goal) {
-      return segmentClear(startPt, endPt, exactObstacles) ? [startPt, endPt] : [startPt];
-    }
-
     gScore.fill(Infinity);
     closed.fill(0);
     cameFrom.fill(-1);
@@ -263,12 +317,6 @@ export function routeCodeMapEdges(
     gScore[start] = 0;
     heap.push(start, hFn(start), start);
 
-    const dirs = [
-      [1, 0],
-      [0, 1],
-      [-1, 0],
-      [0, -1],
-    ];
     let found = false;
     let iter = 0;
     while (heap.size > 0 && iter++ < 60000) {
@@ -284,8 +332,8 @@ export function routeCodeMapEdges(
       const cd = cameDir[cur];
 
       for (let d = 0; d < 4; d++) {
-        const nx = cx + dirs[d][0];
-        const ny = cy + dirs[d][1];
+        const nx = cx + DIRECTIONS[d][0];
+        const ny = cy + DIRECTIONS[d][1];
         if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
         const ni = ny * cols + nx;
         if (blocked[ni] || closed[ni]) continue;
@@ -313,16 +361,17 @@ export function routeCodeMapEdges(
     rev.reverse();
 
     const tailConn = [...goalSnap.connector].reverse().slice(1);
-    const full = simplify([startPt, ...startSnap.connector, ...rev, ...tailConn, endPt]);
-    for (let i = 0; i < full.length - 1; i++) {
-      if (!segmentClear(full[i], full[i + 1], exactObstacles)) {
-        return [];
-      }
-    }
+    const full = simplify([startPt, startStub, ...startSnap.connector, ...rev, ...tailConn, endStub, endPt]);
+    return clearPortRoute(full, ports, exactObstacles) ? full : [];
+  };
 
-    for (let i = 0; i < full.length - 1; i++) {
-      const p = full[i];
-      const q = full[i + 1];
+  const out: CodeMapRoute[] = [];
+  for (const edge of sortedEdges) {
+    const pts = routeOne(edge);
+    if (pts.length < 2) continue;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p = pts[i];
+      const q = pts[i + 1];
       const x0 = Math.min(p.x, q.x);
       const x1 = Math.max(p.x, q.x);
       const y0 = Math.min(p.y, q.y);
@@ -333,21 +382,13 @@ export function routeCodeMapEdges(
         }
       }
     }
-    return full;
-  };
-
-  const out: CodeMapRoute[] = [];
-  for (const edge of sortedEdges) {
-    const pts = routeOne(edge);
-    if (pts.length >= 2) {
-      out.push({
-        edgeKey: `${edge.from}->${edge.to}:${edge.kind}`,
-        from: edge.from,
-        to: edge.to,
-        kind: edge.kind,
-        points: pts,
-      });
-    }
+    out.push({
+      edgeKey: `${edge.from}->${edge.to}:${edge.kind}`,
+      from: edge.from,
+      to: edge.to,
+      kind: edge.kind,
+      points: pts,
+    });
   }
   return out;
 }
