@@ -40,6 +40,62 @@ pub(crate) fn file_changed(data_dir: &Path, root: &Path, path: &str) {
     }
 }
 
+/// Cancels live runs and non-terminal missions of a project before archive or delete.
+/// Mirrors `delete_task_route`: signal cancellation, release pending prompts and wait
+/// briefly for clean shutdown; hard delete additionally drops in-memory and session files.
+fn stop_project_activity(
+    forge: &std::sync::Arc<Forge>,
+    project_id: &str,
+    ids: &[String],
+) -> Result<(), String> {
+    let mut cancel_requested = Vec::new();
+    if let Ok(map) = live_map().lock() {
+        for id in ids {
+            if map.get(id).map(|l| l.running).unwrap_or(false) {
+                cancel_requested.push(id.clone());
+            }
+        }
+    }
+    if !cancel_requested.is_empty() {
+        if let Ok(mut set) = cancel_set().lock() {
+            for id in &cancel_requested {
+                set.insert(id.clone());
+            }
+        }
+        for id in &cancel_requested {
+            release_approvals_for_run(id);
+            release_questions_for_run(id);
+            release_plans_for_run(id);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            let any_running = live_map()
+                .lock()
+                .map(|map| {
+                    cancel_requested
+                        .iter()
+                        .any(|id| map.get(id).map(|l| l.running).unwrap_or(false))
+                })
+                .unwrap_or(false);
+            if !any_running {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    let service = mission::service::MissionService::new(forge);
+    let missions = service.list(Some(project_id), 10_000)?;
+    for row in &missions {
+        if forge_mission::state::is_terminal(&row.status) {
+            continue;
+        }
+        delegation::stop(&service, &row.id)?;
+        crate::tasks::wait_for_workers(&row.id)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<String, String> {
     let forge = forge_for(data_dir)?;
     let value = match route {
@@ -67,6 +123,29 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
         }
         "/project/remove" => {
             let req: ProjectRemoveRequest = decode(params)?;
+            let project_id = req.project_id.clone();
+            let runs_with_threads = forge
+                .storage
+                .list_runs_with_thread(Some(&project_id), 100_000)
+                .map_err(|e| e.to_string())?;
+            let run_ids: Vec<String> = runs_with_threads
+                .iter()
+                .map(|(r, _)| r.id.to_string())
+                .collect();
+            let thread_ids: Vec<String> = runs_with_threads
+                .into_iter()
+                .map(|(_, thread_id)| thread_id)
+                .collect();
+            stop_project_activity(&forge, &project_id, &run_ids)?;
+            let mission_ids: Vec<String> = if req.mode == ProjectRemovalMode::Delete {
+                mission::service::MissionService::new(&forge)
+                    .list(Some(&project_id), 10_000)?
+                    .into_iter()
+                    .map(|row| row.id)
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let removed_runs = match req.mode {
                 ProjectRemovalMode::Archive => {
                     forge
@@ -81,6 +160,40 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                     .map_err(|e| e.to_string())?
                     as u64,
             };
+            if req.mode == ProjectRemovalMode::Delete {
+                if let Ok(mut map) = live_map().lock() {
+                    for id in &run_ids {
+                        map.remove(id);
+                    }
+                }
+                if let Ok(mut set) = cancel_set().lock() {
+                    for id in &run_ids {
+                        set.remove(id);
+                    }
+                }
+                for id in &run_ids {
+                    release_approvals_for_run(id);
+                    release_questions_for_run(id);
+                    release_plans_for_run(id);
+                }
+                let service = mission::service::MissionService::new(&forge);
+                for id in &mission_ids {
+                    service.invalidate_cache(id);
+                    crate::tasks::remove_mission_sessions(data_dir, id);
+                }
+                let sessions_dir = data_dir.join("sessions");
+                let attachments_dir = data_dir.join("attachments");
+                let policies_dir = data_dir.join("policies");
+                let checkpoints_dir = data_dir.join("checkpoints");
+                let approvals_dir = data_dir.join("approvals");
+                for id in run_ids.iter().chain(thread_ids.iter()) {
+                    crate::tasks::remove_data_entry(&sessions_dir, &format!("session-{id}"));
+                    crate::tasks::remove_data_entry(&attachments_dir, id);
+                    crate::tasks::remove_data_entry(&policies_dir, &format!("{id}.json"));
+                    crate::tasks::remove_data_entry(&checkpoints_dir, id);
+                    crate::tasks::remove_data_entry(&approvals_dir, &format!("{id}.json"));
+                }
+            }
             forge.workspaces.forget(&req.project_id);
             json!(ProjectRemoveResult {
                 ok: true,

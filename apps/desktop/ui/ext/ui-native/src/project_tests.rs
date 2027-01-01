@@ -61,11 +61,9 @@ fn project_routes_share_the_selected_definition_analysis_and_confirmed_knowledge
     let context = call("/graph/context", params.clone());
     assert_eq!(context["context"]["results"][0]["symbol"], *second);
     params["revision"] = json!(revision.as_u64().unwrap() + 1);
-    assert!(
-        request("/graph/context", params)
-            .unwrap_err()
-            .contains("重新搜索")
-    );
+    assert!(request("/graph/context", params)
+        .unwrap_err()
+        .contains("重新搜索"));
     assert!(request("/graph/search", json!({"project_id":id,"workspace":data})).is_err());
 
     let result = call(
@@ -73,12 +71,10 @@ fn project_routes_share_the_selected_definition_analysis_and_confirmed_knowledge
         json!({"projectId":id,"model":{"provider":"fake","id":"review"}}),
     );
     assert_eq!(result["content"], "open_project entry in lib.rs");
-    assert!(
-        result["sources"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("lib.rs"))
-    );
+    assert!(result["sources"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("lib.rs")));
     assert!(!root.join("AGENTS.md").exists());
     assert_eq!(
         call("/knowledge", json!({"project_id":id}))["items"],
@@ -140,13 +136,11 @@ fn project_routes_share_the_selected_definition_analysis_and_confirmed_knowledge
         json!({"workspace":moved,"threadId":run["threadId"],"prompt":"continue"}),
     );
     assert!(wrong_thread.unwrap_err().contains("另一个项目"));
-    assert!(
-        request(
-            "/knowledge_add",
-            json!({"project_id":id,"title":"old","content":"lost"})
-        )
-        .is_err()
-    );
+    assert!(request(
+        "/knowledge_add",
+        json!({"project_id":id,"title":"old","content":"lost"})
+    )
+    .is_err());
     drop(forge);
     let _ = fs::remove_dir_all(dir);
 }
@@ -155,7 +149,11 @@ fn project_routes_share_the_selected_definition_analysis_and_confirmed_knowledge
 fn project_remove_route_supports_archive_and_cascade_delete_without_touching_disk() {
     use forge_domain::{ExecutionStrategy, ProjectId, RiskLevel, Run, RunId, RunStatus};
 
-    let dir = std::env::temp_dir().join(format!("forge-project-remove-{}-{}", std::process::id(), now_ms()));
+    let dir = std::env::temp_dir().join(format!(
+        "forge-project-remove-{}-{}",
+        std::process::id(),
+        now_ms()
+    ));
     let p1_dir = dir.join("alpha");
     let p2_dir = dir.join("beta");
     let data = dir.join("data");
@@ -183,7 +181,13 @@ fn project_remove_route_supports_archive_and_cascade_delete_without_touching_dis
     };
     forge.storage.insert_run(&run).unwrap();
 
-    let call = |mode: &str| crate::dispatch("/project/remove", json!({"projectId": p1.id.to_string(), "mode": mode}), data.clone());
+    let call = |mode: &str| {
+        crate::dispatch(
+            "/project/remove",
+            json!({"projectId": p1.id.to_string(), "mode": mode}),
+            data.clone(),
+        )
+    };
 
     // Archive: disappears from list_projects, history & disk untouched.
     let archived: Value = serde_json::from_str(&call("archive").unwrap()).unwrap();
@@ -211,8 +215,41 @@ fn project_remove_route_supports_archive_and_cascade_delete_without_touching_dis
     busy_run.project_id = ProjectId::from(_p2.id.to_string());
     busy_run.status = RunStatus::Executing;
     forge.storage.insert_run(&busy_run).unwrap();
-    let blocked = call("delete");
-    assert!(blocked.is_err(), "running project must reject cascade delete");
+    forge
+        .storage
+        .acquire_run_lease(busy_run.id.as_str(), "test-busy", None, 1, 30_000)
+        .unwrap()
+        .unwrap();
+    crate::ui_live::insert_live_run(
+        busy_run.id.as_str(),
+        "sess-remove-busy".to_string(),
+        busy_run.id.as_str().to_string(),
+        "running",
+    );
+    fs::write(p2_dir.join("keep.txt"), b"untouched").unwrap();
+    let removed_busy: Value = serde_json::from_str(
+        &crate::dispatch(
+            "/project/remove",
+            json!({"projectId": _p2.id.to_string(), "mode": "delete"}),
+            data.clone(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(removed_busy["ok"], json!(true));
+    assert_eq!(removed_busy["removedRuns"], json!(1));
+    assert!(forge
+        .storage
+        .list_projects()
+        .unwrap()
+        .iter()
+        .all(|p| p.id != _p2.id));
+    assert!(forge.storage.get_run("run-remove-busy").unwrap().is_none());
+    assert!(!crate::ui_live::live_map()
+        .lock()
+        .unwrap()
+        .contains_key("run-remove-busy"));
+    assert_eq!(fs::read(p2_dir.join("keep.txt")).unwrap(), b"untouched");
 
     drop(forge);
     let _ = fs::remove_dir_all(dir);

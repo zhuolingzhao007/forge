@@ -13,7 +13,7 @@ function setupMock(options: { failRemove?: boolean } = {}) {
     bootstrap: { projects, runs, settings: { projectId: P1.id } },
     routes: {
       "/project/remove": (body: { projectId: string; mode: "archive" | "delete" }) => {
-        if (options.failRemove) throw new Error("项目仍有未结束的任务，请先结束任务");
+        if (options.failRemove) throw new Error("数据库繁忙，请稍后重试");
         if (body.mode === "delete") {
           const idx = projects.findIndex((p) => p.id === body.projectId);
           if (idx >= 0) projects.splice(idx, 1);
@@ -100,7 +100,7 @@ describe("project directory removal", () => {
     await app.waitFor("id:project-remove-confirm", { timeout: 1500 });
     await app.press("id:project-remove-confirm");
 
-    await app.waitUntil(() => textIncludes(app, "项目仍有未结束的任务，请先结束任务"), { timeout: 2000 });
+    await app.waitUntil(() => textIncludes(app, "数据库繁忙，请稍后重试"), { timeout: 2000 });
     expect(app.shows("id:project-remove-confirm")).toBe(true);
     expect(mock.count("/project/remove")).toBe(1);
 

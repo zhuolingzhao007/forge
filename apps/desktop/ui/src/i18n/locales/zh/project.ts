@@ -49,7 +49,7 @@ export const projectZh = {
   "project.removeDeleteDesc": "从 Forge 删除该项目及它的全部历史对话、团队任务、索引与知识记录，不可恢复。",
   "project.removeDeleteDone": "已彻底删除项目及其历史记录（磁盘文件未改动）。",
   "project.removeDeleteTitle": "删除项目与历史记录",
-  "project.removeDiskSafeNote": "两种操作都不会删除磁盘上的项目文件夹或代码文件。项目有未结束的任务时需先结束任务。",
+  "project.removeDiskSafeNote": "两种操作都不会删除磁盘上的项目文件夹或代码文件。未结束或正在执行的任务会先自动取消。",
   "project.removeProjectLabel": "移除项目 {name}",
   "project.removeTitle": "移除项目",
   "project.rulesTitle": "项目规则",

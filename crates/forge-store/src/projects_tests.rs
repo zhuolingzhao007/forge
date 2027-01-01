@@ -304,30 +304,53 @@ fn delete_project_cascades_all_child_records_and_preserves_other_projects() {
 }
 
 #[test]
-fn busy_project_rejects_both_archive_and_cascade_delete() {
+fn busy_project_allows_archive_and_cascade_delete() {
     let fx = Fixture::new("busy");
     let a = fx.register("p-a", &fx.dir("a"));
-    fx.add_history(&a, RunStatus::Executing, "a-busy");
+    let busy = fx.add_history(&a, RunStatus::Executing, "a-busy");
+    fx.store
+        .acquire_run_lease(busy.id.as_str(), "test-busy", None, 1, 30_000)
+        .unwrap()
+        .unwrap();
 
-    let err_archive = fx
-        .store
-        .archive_project(&a.id.to_string())
-        .unwrap_err()
-        .to_string();
-    assert!(
-        err_archive.contains("未结束"),
-        "unexpected error: {err_archive}"
-    );
-    let err_delete = fx
-        .store
-        .delete_project(&a.id.to_string())
-        .unwrap_err()
-        .to_string();
-    assert!(
-        err_delete.contains("未结束"),
-        "unexpected error: {err_delete}"
-    );
-    assert_eq!(fx.store.list_projects().unwrap().len(), 1);
+    fx.store.archive_project(&a.id.to_string()).unwrap();
+    assert!(fx.store.list_projects().unwrap().is_empty());
+    assert!(fx.store.get_run(busy.id.as_str()).unwrap().is_some());
+
+    let restored = fx.register_with_fresh_candidate_id(&a.root);
+    assert_eq!(restored.id, a.id);
+    assert_eq!(fx.store.delete_project(&a.id.to_string()).unwrap(), 1);
+    assert!(fx.store.get_run(busy.id.as_str()).unwrap().is_none());
+    assert!(fx.store.list_projects().unwrap().is_empty());
+}
+
+#[test]
+fn expired_or_missing_run_lease_does_not_block_removal() {
+    let fx = Fixture::new("stale");
+    let a = fx.register("p-a", &fx.dir("a"));
+    let expired = fx.add_history(&a, RunStatus::Executing, "a-expired");
+    fx.add_history(&a, RunStatus::Executing, "a-no-lease");
+    fx.store
+        .acquire_run_lease(expired.id.as_str(), "dead-pid", None, 1, 1)
+        .unwrap()
+        .unwrap();
+    fx.store
+        .conn
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE run_leases SET expires_at=0 WHERE run_id=?1",
+            [expired.id.as_str()],
+        )
+        .unwrap();
+
+    fx.store.archive_project(&a.id.to_string()).unwrap();
+    assert!(fx.store.list_projects().unwrap().is_empty());
+
+    let restored = fx.register_with_fresh_candidate_id(&a.root);
+    assert_eq!(restored.id, a.id);
+    assert_eq!(fx.store.delete_project(&a.id.to_string()).unwrap(), 2);
+    assert_eq!(fx.store.list_projects().unwrap().len(), 0);
 }
 
 #[test]
@@ -342,8 +365,20 @@ fn delete_project_removes_non_fk_history_rows_without_leaking_or_idempotency_pol
     {
         let conn = fx.store.conn.lock().unwrap();
         for (pid, mid, rid, root, tag) in [
-            (a.id.to_string(), "m-a", ra.id.to_string(), a.root.clone(), "a"),
-            (b.id.to_string(), "m-b", rb.id.to_string(), b.root.clone(), "b"),
+            (
+                a.id.to_string(),
+                "m-a",
+                ra.id.to_string(),
+                a.root.clone(),
+                "a",
+            ),
+            (
+                b.id.to_string(),
+                "m-b",
+                rb.id.to_string(),
+                b.root.clone(),
+                "b",
+            ),
         ] {
             conn.execute(
                 "INSERT INTO missions(id, project_id, title, objective, pipeline, status, created_at, updated_at) VALUES (?1, ?2, 't', 'o', 'quick', 'completed', 1, 1)",
@@ -387,28 +422,92 @@ fn delete_project_removes_non_fk_history_rows_without_leaking_or_idempotency_pol
     assert_eq!(fx.fk_violations(), 0);
 
     let scalar = |sql: &str| -> i64 {
-        fx.store.conn.lock().unwrap().query_row(sql, [], |r| r.get(0)).unwrap()
+        fx.store
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(sql, [], |r| r.get(0))
+            .unwrap()
     };
     // All non-FK child records of project A are gone (no stale idem_key or context scope leakage).
-    assert_eq!(scalar(&format!("SELECT COUNT(*) FROM mission_events WHERE mission_id='m-a'")), 0);
-    assert_eq!(scalar("SELECT COUNT(*) FROM mission_events WHERE idem_key='idem-a'"), 0);
+    assert_eq!(
+        scalar(&format!(
+            "SELECT COUNT(*) FROM mission_events WHERE mission_id='m-a'"
+        )),
+        0
+    );
+    assert_eq!(
+        scalar("SELECT COUNT(*) FROM mission_events WHERE idem_key='idem-a'"),
+        0
+    );
     assert_eq!(scalar("SELECT COUNT(*) FROM missions WHERE id='m-a'"), 0);
-    assert_eq!(scalar(&format!("SELECT COUNT(*) FROM plan_revisions WHERE run_id='{}'", ra.id.to_string())), 0);
+    assert_eq!(
+        scalar(&format!(
+            "SELECT COUNT(*) FROM plan_revisions WHERE run_id='{}'",
+            ra.id.to_string()
+        )),
+        0
+    );
     assert_eq!(scalar("SELECT COUNT(*) FROM tool_calls WHERE id='tc-a'"), 0);
-    assert_eq!(scalar(&format!("SELECT COUNT(*) FROM context_sources WHERE scope='{}'", a.root)), 0);
-    assert_eq!(scalar(&format!("SELECT COUNT(*) FROM context_chunks WHERE scope='{}'", a.root)), 0);
-    assert_eq!(scalar("SELECT COUNT(*) FROM knowledge_dependencies WHERE knowledge_id='k-a'"), 0);
-    assert_eq!(scalar("SELECT COUNT(*) FROM knowledge_invalidations WHERE knowledge_id='k-a'"), 0);
+    assert_eq!(
+        scalar(&format!(
+            "SELECT COUNT(*) FROM context_sources WHERE scope='{}'",
+            a.root
+        )),
+        0
+    );
+    assert_eq!(
+        scalar(&format!(
+            "SELECT COUNT(*) FROM context_chunks WHERE scope='{}'",
+            a.root
+        )),
+        0
+    );
+    assert_eq!(
+        scalar("SELECT COUNT(*) FROM knowledge_dependencies WHERE knowledge_id='k-a'"),
+        0
+    );
+    assert_eq!(
+        scalar("SELECT COUNT(*) FROM knowledge_invalidations WHERE knowledge_id='k-a'"),
+        0
+    );
 
     // Project B rows are completely untouched.
-    assert_eq!(scalar("SELECT COUNT(*) FROM mission_events WHERE mission_id='m-b'"), 1);
-    assert_eq!(scalar("SELECT COUNT(*) FROM mission_events WHERE idem_key='idem-b'"), 1);
+    assert_eq!(
+        scalar("SELECT COUNT(*) FROM mission_events WHERE mission_id='m-b'"),
+        1
+    );
+    assert_eq!(
+        scalar("SELECT COUNT(*) FROM mission_events WHERE idem_key='idem-b'"),
+        1
+    );
     assert_eq!(scalar("SELECT COUNT(*) FROM missions WHERE id='m-b'"), 1);
-    assert_eq!(scalar(&format!("SELECT COUNT(*) FROM plan_revisions WHERE run_id='{}'", rb.id.to_string())), 1);
+    assert_eq!(
+        scalar(&format!(
+            "SELECT COUNT(*) FROM plan_revisions WHERE run_id='{}'",
+            rb.id.to_string()
+        )),
+        1
+    );
     assert_eq!(scalar("SELECT COUNT(*) FROM tool_calls WHERE id='tc-b'"), 1);
-    assert_eq!(scalar(&format!("SELECT COUNT(*) FROM context_sources WHERE scope='{}'", b.root)), 1);
-    assert_eq!(scalar(&format!("SELECT COUNT(*) FROM context_chunks WHERE scope='{}'", b.root)), 1);
-    assert_eq!(scalar("SELECT COUNT(*) FROM knowledge_dependencies WHERE knowledge_id='k-b'"), 1);
+    assert_eq!(
+        scalar(&format!(
+            "SELECT COUNT(*) FROM context_sources WHERE scope='{}'",
+            b.root
+        )),
+        1
+    );
+    assert_eq!(
+        scalar(&format!(
+            "SELECT COUNT(*) FROM context_chunks WHERE scope='{}'",
+            b.root
+        )),
+        1
+    );
+    assert_eq!(
+        scalar("SELECT COUNT(*) FROM knowledge_dependencies WHERE knowledge_id='k-b'"),
+        1
+    );
 }
 
 #[test]

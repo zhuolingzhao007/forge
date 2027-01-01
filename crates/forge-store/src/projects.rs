@@ -132,9 +132,11 @@ fn by_root(conn: &Connection, root: &str) -> Result<Option<Registration>, Storag
 
 fn ensure_idle(conn: &Connection, id: &str) -> Result<(), StorageError> {
     let active: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM runs WHERE project_id=?1 AND status NOT IN ('completed','failed','cancelled'))
-             OR EXISTS(SELECT 1 FROM missions WHERE project_id=?1 AND status IN ('running','paused'))",
-        [id], |row| row.get(0),
+        "SELECT EXISTS(SELECT 1 FROM runs r JOIN run_leases l ON l.run_id=r.id
+             WHERE r.project_id=?1 AND r.status NOT IN ('completed','failed','cancelled') AND l.expires_at>?2)
+             OR EXISTS(SELECT 1 FROM missions m JOIN mission_leases l ON l.mission_id=m.id
+             WHERE m.project_id=?1 AND m.status IN ('running','paused') AND l.expires_at>?2)",
+        params![id, now_millis()], |row| row.get(0),
     )?;
     if active {
         return Err(StorageError::InvalidValue(
@@ -280,7 +282,6 @@ impl Storage {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         by_id(&tx, id)?;
-        ensure_idle(&tx, id)?;
         tx.execute(
             "UPDATE projects SET archived_at=?2 WHERE id=?1",
             params![id, now_millis()],
@@ -290,12 +291,11 @@ impl Storage {
     }
 
     /// Permanently deletes a project and its database records (history, missions, index, knowledge).
-    /// Never touches files on disk. Refuses while the project still has unfinished runs or missions.
+    /// Never touches files on disk. The caller stops live execution before removing.
     pub fn delete_project(&self, id: &str) -> Result<usize, StorageError> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         by_id(&tx, id)?;
-        ensure_idle(&tx, id)?;
         let runs_deleted = crate::project_delete::cascade_project_in_tx(&tx, id)?;
         tx.commit()?;
         self.notify_mission_change(MissionChange::State);
