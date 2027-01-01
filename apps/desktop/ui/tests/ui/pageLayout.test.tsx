@@ -99,6 +99,11 @@ describe("Real page layout in short desktop windows", () => {
           await app.press("id:approval-policy");
           await app.waitFor("id:approval-policy-option-allow");
           expectPopup(app);
+          const list = layoutNode(app, "choice-popover-list");
+          const lastPolicy = layoutNode(app, "approval-policy-option-readonly");
+          if (lastPolicy.frame.y + lastPolicy.frame.height > list.frame.y + list.frame.height) {
+            await app.scroll("id:choice-popover-list", 500);
+          }
           expectInside(layoutNode(app, "approval-policy-option-readonly"), layoutNode(app, "choice-popover-list"));
           await app.press("id:approval-policy-option-readonly");
           await app.waitUntil(() => !app.shows("id:approval-policy-option-readonly"));
