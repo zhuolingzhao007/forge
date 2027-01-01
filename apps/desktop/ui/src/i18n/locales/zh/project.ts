@@ -61,7 +61,7 @@ export const projectZh = {
   "project.structure": "项目结构",
   "project.structureTitle": "了解项目结构",
   "project.subdirectoryPlaceholder": "子目录，例如 apps/desktop/ui",
-  "project.switchProjectChatHint": "切换项目会开始新的对话，并在新项目中运行。",
+  "project.switchProjectChatHint": "选择目录后，新对话将在该项目中运行。",
   "project.thisProjectLabel": "本项目",
   "project.thisProjectName": "本项目（{name}）",
   "project.thisProjectNoneSelected": "本项目（未选择）",
