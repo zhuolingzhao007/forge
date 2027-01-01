@@ -18,9 +18,11 @@ git fetch origin
 git worktree add -b feat/task-name ../forge-task-name origin/master
 ```
 
-默认流程是：本地修改代码和相关测试 → 推送功能分支 → 创建 PR → 由 CI 验证 → 检查通过后合并。本地审阅差异，不默认运行构建、类型检查或测试，也不把本地测试通过作为提 PR 的前置条件。
+默认流程为本地修改代码和相关测试 → 本地通过静态门禁与受影响范围的构建和测试 → 提交并推送功能分支 → 创建 PR → CI 复核 → 用户要求合并后执行合并。
 
-CI 失败时，先查看失败日志，在当前分支修复并推送，由新的 CI 运行验证。只有用户明确要求本地复现或排障时，才按 [README](README.md#build--test) 及[桌面测试说明](apps/desktop/ui/README.md#tests)运行所需的最小命令；同一时间只运行一个 NSH 运行器。需要提交的生成产物仍须更新，只执行生成所需的命令。
+`python3 scripts/delivery.py verify` 先同步远端引用、检查分支包含当前主线，再执行 `git diff --check`、架构门禁与受影响测试。测试范围复用 CI 分流规则，涉及脚本或 OMP 扩展时额外运行脚本回归。验证记录包含源码摘要、主线 SHA 和每条命令的日志，保存在 Git 公共目录的 `forge-delivery/` 下。源码或主线变化后重新验证，提交相同源码可沿用验证记录。
+
+本地或 CI 失败时，先查看日志，在当前分支修复并通过本地验证后再推送。构建与测试命令见 [README](README.md#build--test) 和[桌面测试说明](apps/desktop/ui/README.md#tests)。同一仓库的 worktree 共用测试锁，依次运行 NSH 检查。需要提交的生成产物一并更新。
 
 ## 界面文案与国际化
 
@@ -48,14 +50,31 @@ CI 失败时，先查看失败日志，在当前分支修复并推送，由新�
 
 **验证**
 
-- 按仓库默认流程由 PR CI 验证；需要本地复现或排障时运行 `scripts/agent-test.sh run ui`（执行 `nsh check` 与 `nsh test`，同一时间只跑一个 NSH 运行器）。
+- 提 PR 前运行 `scripts/agent-test.sh run ui`，依次执行 `nsh check` 与 `nsh test`，再由 PR CI 复核。
 - `tests/unit/i18n.test.ts` 校验中英文 key 集一致、英文非空、`{placeholder}` 一一对应及复数选择。`tests/ui/i18n.test.tsx` 通过真实设置按钮切换中英文验证即时刷新与持久化，并以 `language: "en"` 巡检全部主导航页面和设置页签，断言无中文界面残留（语言名除外）且无泄漏的 key。改动界面文案时同步更新对应测试断言（断言显示文本时通过 `t(...)` 取值）。
 
 ## 提交与 PR
 
 只暂存本次任务的具体路径或差异块，检查 `git diff --cached` 与 `git diff --cached --check` 后提交，保留无关改动。提交标题沿用 `type(scope): summary`。
 
-推送当前功能分支并创建以 `master` 为目标的 PR，写清行为变化、CI 结果和未覆盖项。本地未运行测试时如实说明，不将尚未完成的 CI 写成通过。用户只说“提交”时，表示提交当前功能分支，不表示向 `master` 直推或直接合并。
+本地验证通过后，推送当前功能分支并创建以 `master` 为目标的 PR，写清行为变化、本地验证结果、CI 状态和未覆盖项。用户只说“提交”时，表示提交当前功能分支。合并按下节的授权与检查要求执行。
+
+交付工具通过以下命令保存和恢复当前任务的进度。PR 正文使用仓库外的文件，便于保持工作区整洁。
+
+```sh
+python3 scripts/delivery.py verify
+git add <task-paths>
+git diff --cached
+git commit -m "type(scope): summary"
+python3 scripts/delivery.py publish --title "type(scope): summary" --body-file /tmp/forge-pr.md
+python3 scripts/delivery.py watch
+```
+
+`publish` 核对当前源码与成功的本地验证记录，再推送固定提交并创建或复用 PR。`status` 读取进度，`watch` 每次等待最多 55 秒并返回状态，后续可继续调用。CI 状态按当前 PR 提交、工作流和重跑次数核对，失败时保存日志。
+
+OMP 自动加载 [.omp/extensions/forge-delivery.js](.omp/extensions/forge-delivery.js)，提供 `forge_delivery` 工具及 `/forge-delivery verify`、`/forge-delivery status`、`/forge-delivery watch`。验证与等待通过 OMP 后台任务执行，完成后由 `wait` 收取结果。已有会话通过 `/reload` 加载扩展。
+
+用户授权当前任务合并或清理后，分别用 `track --pr <number> --merge`、`track --pr <number> --cleanup` 记录。`watch` 在获准合并且门禁通过时执行合并。清理时从另一个 worktree 调用 `cleanup --pr <number>`，核对已合并状态、分支提交、工作区与占用进程后清理该任务的 worktree 和分支。
 
 ## 通过 CI 后合并
 
