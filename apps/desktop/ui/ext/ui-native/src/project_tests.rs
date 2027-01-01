@@ -220,13 +220,36 @@ fn project_remove_route_supports_archive_and_cascade_delete_without_touching_dis
         .acquire_run_lease(busy_run.id.as_str(), "test-busy", None, 1, 30_000)
         .unwrap()
         .unwrap();
-    let blocked = crate::dispatch(
-        "/project/remove",
-        json!({"projectId": _p2.id.to_string(), "mode": "delete"}),
-        data.clone(),
+    crate::ui_live::insert_live_run(
+        busy_run.id.as_str(),
+        "sess-remove-busy".to_string(),
+        busy_run.id.as_str().to_string(),
+        "running",
+    );
+    fs::write(p2_dir.join("keep.txt"), b"untouched").unwrap();
+    let removed_busy: Value = serde_json::from_str(
+        &crate::dispatch(
+            "/project/remove",
+            json!({"projectId": _p2.id.to_string(), "mode": "delete"}),
+            data.clone(),
+        )
+        .unwrap(),
     )
-    .unwrap_err();
-    assert_eq!(blocked, "项目仍有未结束的任务，请先结束任务");
+    .unwrap();
+    assert_eq!(removed_busy["ok"], json!(true));
+    assert_eq!(removed_busy["removedRuns"], json!(1));
+    assert!(forge
+        .storage
+        .list_projects()
+        .unwrap()
+        .iter()
+        .all(|p| p.id != _p2.id));
+    assert!(forge.storage.get_run("run-remove-busy").unwrap().is_none());
+    assert!(!crate::ui_live::live_map()
+        .lock()
+        .unwrap()
+        .contains_key("run-remove-busy"));
+    assert_eq!(fs::read(p2_dir.join("keep.txt")).unwrap(), b"untouched");
 
     drop(forge);
     let _ = fs::remove_dir_all(dir);

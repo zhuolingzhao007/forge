@@ -51,7 +51,7 @@ export const projectEn: Record<keyof typeof projectZh, string> = {
   "project.removeDeleteDesc": "Permanently deletes this project and all its chat, team task, index and knowledge records from Forge. Cannot be undone.",
   "project.removeDeleteDone": "Deleted project and its history records (files on disk were not touched).",
   "project.removeDeleteTitle": "Delete project and history",
-  "project.removeDiskSafeNote": "Neither option deletes the project folder or code files on disk. Stop unfinished tasks before removing.",
+  "project.removeDiskSafeNote": "Neither option deletes the project folder or code files on disk. Unfinished or running tasks are cancelled first.",
   "project.removeProjectLabel": "Remove project {name}",
   "project.removeTitle": "Remove project",
   "project.rulesTitle": "Project Rules",

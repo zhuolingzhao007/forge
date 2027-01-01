@@ -282,7 +282,6 @@ impl Storage {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         by_id(&tx, id)?;
-        ensure_idle(&tx, id)?;
         tx.execute(
             "UPDATE projects SET archived_at=?2 WHERE id=?1",
             params![id, now_millis()],
@@ -292,12 +291,11 @@ impl Storage {
     }
 
     /// Permanently deletes a project and its database records (history, missions, index, knowledge).
-    /// Never touches files on disk. Refuses while the project still has unfinished runs or missions.
+    /// Never touches files on disk. The caller stops live execution before removing.
     pub fn delete_project(&self, id: &str) -> Result<usize, StorageError> {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         by_id(&tx, id)?;
-        ensure_idle(&tx, id)?;
         let runs_deleted = crate::project_delete::cascade_project_in_tx(&tx, id)?;
         tx.commit()?;
         self.notify_mission_change(MissionChange::State);

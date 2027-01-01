@@ -304,7 +304,7 @@ fn delete_project_cascades_all_child_records_and_preserves_other_projects() {
 }
 
 #[test]
-fn busy_project_rejects_both_archive_and_cascade_delete() {
+fn busy_project_allows_archive_and_cascade_delete() {
     let fx = Fixture::new("busy");
     let a = fx.register("p-a", &fx.dir("a"));
     let busy = fx.add_history(&a, RunStatus::Executing, "a-busy");
@@ -313,19 +313,15 @@ fn busy_project_rejects_both_archive_and_cascade_delete() {
         .unwrap()
         .unwrap();
 
-    let err_archive = fx
-        .store
-        .archive_project(&a.id.to_string())
-        .unwrap_err()
-        .to_string();
-    assert_eq!(err_archive, "项目仍有未结束的任务，请先结束任务");
-    let err_delete = fx
-        .store
-        .delete_project(&a.id.to_string())
-        .unwrap_err()
-        .to_string();
-    assert_eq!(err_delete, "项目仍有未结束的任务，请先结束任务");
-    assert_eq!(fx.store.list_projects().unwrap().len(), 1);
+    fx.store.archive_project(&a.id.to_string()).unwrap();
+    assert!(fx.store.list_projects().unwrap().is_empty());
+    assert!(fx.store.get_run(busy.id.as_str()).unwrap().is_some());
+
+    let restored = fx.register_with_fresh_candidate_id(&a.root);
+    assert_eq!(restored.id, a.id);
+    assert_eq!(fx.store.delete_project(&a.id.to_string()).unwrap(), 1);
+    assert!(fx.store.get_run(busy.id.as_str()).unwrap().is_none());
+    assert!(fx.store.list_projects().unwrap().is_empty());
 }
 
 #[test]

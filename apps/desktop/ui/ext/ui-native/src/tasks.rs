@@ -134,11 +134,19 @@ pub(crate) fn delete_task_route(data_dir: &Path, params: &Value) -> Result<Strin
     }
 
     // A different desktop may still be prompting or compacting this thread.
-    let _leases = thread_ids.iter()
+    let _leases = thread_ids
+        .iter()
         .map(|id| crate::services::agent_session::acquire_session_lease(data_dir, id))
         .collect::<Result<Vec<_>, _>>()?;
-    let current = forge.storage.list_runs_for_task(task_id, 100_000).map_err(|e| e.to_string())?;
-    if !current.iter().map(|(run, _)| run.id.as_str()).eq(ids.iter().map(String::as_str)) {
+    let current = forge
+        .storage
+        .list_runs_for_task(task_id, 100_000)
+        .map_err(|e| e.to_string())?;
+    if !current
+        .iter()
+        .map(|(run, _)| run.id.as_str())
+        .eq(ids.iter().map(String::as_str))
+    {
         return Err("任务已更新，请刷新后重新删除".into());
     }
     let delegated = forge
@@ -234,7 +242,7 @@ pub(crate) fn delete_mission_route(data_dir: &Path, params: &Value) -> Result<St
     Ok(json!({ "ok": true, "deleted": deleted }).to_string())
 }
 
-fn wait_for_workers(id: &str) -> Result<(), String> {
+pub(crate) fn wait_for_workers(id: &str) -> Result<(), String> {
     mission::approval::release_for_mission(id);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     while mission::runner::active_worker_count(id) > 0 {
@@ -247,7 +255,7 @@ fn wait_for_workers(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn remove_mission_sessions(data_dir: &Path, id: &str) {
+pub(crate) fn remove_mission_sessions(data_dir: &Path, id: &str) {
     let session_prefix = format!("mission-{id}-");
     let sessions_dir = data_dir.join("sessions");
     if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
@@ -276,7 +284,10 @@ pub(crate) fn resolve_run_checkpoint(
             return Err("任务正在执行，不能修改文件".into());
         }
     }
-    let project = forge.projects.project_for_workspace(run.project_id.as_str()).map_err(|e| e.to_string())?;
+    let project = forge
+        .projects
+        .project_for_workspace(run.project_id.as_str())
+        .map_err(|e| e.to_string())?;
     let root =
         std::fs::canonicalize(&project.root).map_err(|e| format!("无法打开项目目录: {e}"))?;
     let run_dir = data_dir.join("checkpoints").join(run_id);
