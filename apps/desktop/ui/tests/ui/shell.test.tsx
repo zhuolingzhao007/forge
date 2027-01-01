@@ -319,6 +319,7 @@ describe("Settings dialog", () => {
     await app.waitUntil(() => mock.count("/plugins/set") === 1);
     expect(mock.last("/plugins/set")!.body).toEqual({ id: "context-mode", enabled: true });
     await app.waitUntil(() => app.accessibility("id:plugin-toggle-context-mode")?.checked === "true");
+    await app.waitUntil(() => textIncludes(app, "已开启"));
 
     mock.set("/plugins/set", () => {
       throw new Error("disk full");
@@ -327,6 +328,8 @@ describe("Settings dialog", () => {
     await app.waitUntil(() => mock.count("/plugins/set") === 2);
     await app.waitUntil(() => textIncludes(app, "disk full"));
     expect(app.accessibility("id:plugin-toggle-context-mode")?.checked).toBe("true");
+    expect(textIncludes(app, "已开启")).toBe(true);
+    expect(textIncludes(app, "已关闭")).toBe(false);
   });
 });
 

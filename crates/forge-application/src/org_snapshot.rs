@@ -49,13 +49,25 @@ pub(crate) fn resolve_landing(
         return Err(invalid(format!("invalid landing.mode: {}", policy.mode)));
     }
     if !matches!(policy.approval.as_str(), "auto" | "human") {
-        return Err(invalid(format!("invalid landing.approval: {}", policy.approval)));
+        return Err(invalid(format!(
+            "invalid landing.approval: {}",
+            policy.approval
+        )));
     }
     if policy.allow_push && policy.approval != "human" {
         return Err(invalid("landing allowPush requires human approval gate"));
     }
-    if policy.target_branch.as_deref().is_some_and(|t| t.trim().is_empty()) {
-        return Err(invalid("landing targetBranch must not be empty when provided"));
+    if policy.allow_push && policy.mode != "commitBranch" {
+        return Err(invalid("landing allowPush requires commitBranch mode"));
+    }
+    if policy
+        .target_branch
+        .as_deref()
+        .is_some_and(|t| t.trim().is_empty())
+    {
+        return Err(invalid(
+            "landing targetBranch must not be empty when provided",
+        ));
     }
     Ok(policy)
 }

@@ -739,6 +739,7 @@ fn m3_02_landing_validation_guards_allow_push_mode_approval_target_branch() {
 
     let invalid_landings = [
         json!({"mode": "workspaceFiles", "approval": "auto", "allowPush": true}),
+        json!({"mode": "workspaceFiles", "approval": "human", "allowPush": true}),
         json!({"mode": "bogus", "approval": "auto", "allowPush": false}),
         json!({"mode": "workspaceFiles", "approval": "bogus", "allowPush": false}),
         json!({"mode": "workspaceFiles", "approval": "auto", "targetBranch": "   ", "allowPush": false}),
@@ -1430,6 +1431,11 @@ fn m3_05_commit_branch_mode_commits_and_refuses_missing_target_branch() {
         assert!(
             subject.contains("lander"),
             "Lander commit subject must mention lander, got: {subject}"
+        );
+        let author = git_stdout_m3(&ws, &["log", "-1", "--format=%an <%ae>"]);
+        assert_eq!(
+            author, "m3 <m3@t>",
+            "Lander commit must use the repository git identity"
         );
         let after_count: u64 = git_stdout_m3(&ws, &["rev-list", "--count", "HEAD"])
             .parse()

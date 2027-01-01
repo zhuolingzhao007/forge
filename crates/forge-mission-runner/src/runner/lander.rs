@@ -126,7 +126,9 @@ fn await_human_gate(
         .inbox
         .iter()
         .rev()
-        .find(|i| i.kind == "lander_approval" && i.payload.get("attemptId") == Some(&json!(attempt_id)))
+        .find(|i| {
+            i.kind == "lander_approval" && i.payload.get("attemptId") == Some(&json!(attempt_id))
+        })
         .map(|i| i.id.clone());
     let Some(item_id) = item_id else {
         return Ok(Some(fail_attempt(
@@ -173,11 +175,7 @@ fn await_human_gate(
     }
 }
 
-fn commit_landed(
-    root: &Path,
-    paths: &[String],
-    task_id: &str,
-) -> Result<(), String> {
+fn commit_landed(root: &Path, paths: &[String], task_id: &str) -> Result<(), String> {
     if paths.is_empty() {
         return Err("commitBranch landing has no files to commit".into());
     }
@@ -185,17 +183,7 @@ fn commit_landed(
     add_args.extend(paths.iter().map(String::as_str));
     git_stdout(root, &add_args)?;
     let msg = format!("Lander: land task {task_id}");
-    let mut commit_args: Vec<&str> = vec![
-        "-c",
-        "user.name=Forge Lander",
-        "-c",
-        "user.email=lander@forge.local",
-        "commit",
-        "--no-verify",
-        "-m",
-        &msg,
-        "--",
-    ];
+    let mut commit_args: Vec<&str> = vec!["commit", "--no-verify", "-m", &msg, "--"];
     commit_args.extend(paths.iter().map(String::as_str));
     git_stdout(root, &commit_args)?;
     Ok(())
@@ -236,9 +224,9 @@ fn finish_lander_merge(
                 || {
                     if mode == "commitBranch" {
                         commit_landed(&root, &paths, task_id)?;
-                    }
-                    if allow_push {
-                        git_stdout(&root, &["push", "origin", target_branch])?;
+                        if allow_push {
+                            git_stdout(&root, &["push", "origin", target_branch])?;
+                        }
                     }
                     let finished = now_micros().max(started_micros);
                     service.execute(
@@ -253,7 +241,7 @@ fn finish_lander_merge(
                                 "branch": target_branch,
                                 "startedAtMicros": started_micros,
                                 "finishedAtMicros": finished,
-                                "pushed": allow_push,
+                                "pushed": mode == "commitBranch" && allow_push,
                             }),
                             author: "lander".into(),
                             evidence: Vec::new(),
@@ -368,7 +356,9 @@ pub(super) fn land_org_merge(
     let lock = lock_for_project(&root_key);
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
 
-    if mode == "commitBranch" && current_branch(&root).ok().as_deref() != Some(target_branch.as_str()) {
+    if mode == "commitBranch"
+        && current_branch(&root).ok().as_deref() != Some(target_branch.as_str())
+    {
         drop(gc_guard);
         return fail_attempt(
             service,
