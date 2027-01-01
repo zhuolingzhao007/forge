@@ -89,18 +89,6 @@ export function progressText(mission: MissionDetail): string {
   return mission.status;
 }
 
-export function latestAttemptForTask(attempts: MissionAttempt[], taskId: string): MissionAttempt | undefined {
-  const list = attempts.filter((a) => a.taskId === taskId && a.status !== "stale");
-  return list[list.length - 1];
-}
-
-/** Latest non-superseded attempt for a task (including recently submitted/accepted). */
-export function displayAttemptForTask(attempts: MissionAttempt[], taskId: string): MissionAttempt | undefined {
-  const list = attempts.filter((a) => a.taskId === taskId && a.status !== "stale" && a.status !== "aborted");
-  if (list.length > 0) return list[list.length - 1];
-  return latestAttemptForTask(attempts, taskId);
-}
-
 export type TraceStep =
   | { kind: "text"; key: string; text: string; ts: number }
   | { kind: "tools"; key: string; tools: UiTool[]; ts: number }

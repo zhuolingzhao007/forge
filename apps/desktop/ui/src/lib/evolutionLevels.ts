@@ -75,11 +75,6 @@ export function isCodePatchProposal(p: Pick<EvolutionProposal, "proposed_change"
   return Boolean(p && p.proposed_change && typeof p.proposed_change === "object" && (p.proposed_change as Record<string, unknown>).code_patch);
 }
 
-export function proposalCodePatch(p: Pick<EvolutionProposal, "proposed_change">): Record<string, unknown> | null {
-  const raw = (p.proposed_change as Record<string, unknown> | undefined)?.code_patch;
-  return raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
-}
-
 export function levelForProposal(p: Pick<EvolutionProposal, "target_kind" | "proposed_change">): EvolutionLevelId {
   if (isCodePatchProposal(p)) return "L5";
   for (const lvl of EVOLUTION_LEVELS) {

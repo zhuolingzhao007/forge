@@ -4,12 +4,6 @@ import type { JSX, ViewStyle } from "nsh";
 import {
   Badge as ShBadge,
   Button as ShButton,
-  Empty,
-  EmptyContent,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
   Separator,
   SidebarMenuButton as ShSidebarMenuButton,
 } from "nsh-shadcn";
@@ -148,31 +142,6 @@ export function SurfaceCard(props: {
   );
 }
 
-/** Friendly empty state built on shadcn Empty primitives. */
-export function EmptyState(props: {
-  icon: string;
-  title: string;
-  description?: string;
-  children?: JSX.Element;
-  compact?: boolean;
-  testID?: string;
-}) {
-  return (
-    <Empty testID={props.testID} class={props.compact ? "py-8" : "py-12"}>
-      <EmptyHeader>
-        <EmptyMedia variant="icon" class="rounded-[10px] bg-surface-2 border border-border text-muted-foreground">
-          <Icon name={props.icon} size={20} />
-        </EmptyMedia>
-        <EmptyTitle title={props.title} class="text-[14px] text-foreground font-semibold" />
-        {props.description ? (
-          <EmptyDescription description={props.description} class="text-[12px] text-muted-foreground max-w-[380px]" />
-        ) : null}
-      </EmptyHeader>
-      {props.children ? <EmptyContent>{props.children}</EmptyContent> : null}
-    </Empty>
-  );
-}
-
 export type StageStepItem = {
   id: string;
   label: string;
@@ -227,20 +196,6 @@ export function StageStepper(props: { steps: () => StageStepItem[]; testID?: str
           );
         }}
       </Each>
-    </View>
-  );
-}
-
-/** Key/value inline metric pill for compact metadata rows. */
-export function MetricChip(props: { icon?: string; text: string }) {
-  return (
-    <View class="flex-row items-center gap-1" style={{ flexShrink: 0 }}>
-      {props.icon ? (
-        <View class="text-faint">
-          <Icon name={props.icon} size={11} />
-        </View>
-      ) : null}
-      <Text class="text-[11px] text-muted-foreground whitespace-nowrap">{props.text}</Text>
     </View>
   );
 }

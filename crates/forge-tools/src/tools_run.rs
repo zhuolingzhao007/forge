@@ -439,9 +439,6 @@ impl ToolGateway {
         struct ResultArgs {
             status: String,
             summary: String,
-            #[serde(default)]
-            #[allow(dead_code)]
-            evidence: Value,
         }
         let parsed: Result<ResultArgs, _> = serde_json::from_value(args);
         let result = match parsed {
