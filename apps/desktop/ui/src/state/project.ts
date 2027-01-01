@@ -120,6 +120,30 @@ export function createProjectSetup(
     return prepareProject({ action: "start" });
   }
 
+  // Deactivates the active project overview so background sync stops polling a removed project.
+  function resetProjectSetup() {
+    active = null;
+    selection += 1;
+    requestSeq += 1;
+    lastEpoch = undefined;
+    needsBaseline = false;
+    configEdited = false;
+    projectBusy.set(false);
+    projectSaving.set(false);
+    projectOverview.set(null);
+    envVerifyRequest += 1;
+    envVerifyResult.set(null);
+    envVerifyError.set("");
+    envVerifyBusy.set(false);
+    projectPanel.set(null);
+    projectAnalysis.set(null);
+    projectDraft.set("");
+    configDraft.set("");
+    rulePreview.set(null);
+    projectFeedback.set("");
+    projectError.set("");
+  }
+
   const watchProject = () => {
     const overview = projectOverview();
     if (overview?.phase === "unavailable") return null;
@@ -248,7 +272,8 @@ export function createProjectSetup(
     projectFeedback, projectSaving, rulePreview, activateProjectOverview, prepareProject, openProjectPanel,
     rebindProject, syncProject, watchProject, analyzeProject, saveProjectKnowledge, editProjectDraft,
     previewProjectRule, applyProjectRule,
+    resetProjectSetup,
   };
 }
 
-export type ProjectSetup = Omit<ReturnType<typeof createProjectSetup>, "activateProjectOverview" | "syncProject" | "watchProject">;
+export type ProjectSetup = Omit<ReturnType<typeof createProjectSetup>, "activateProjectOverview" | "syncProject" | "watchProject" | "resetProjectSetup">;

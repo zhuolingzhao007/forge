@@ -1,5 +1,5 @@
 use forge_domain::*;
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use thiserror::Error;
@@ -26,6 +26,7 @@ mod mission_merge;
 pub use mission_merge::{MergeFile, MergeVersion, MissionMerge, WorkspaceMerge};
 mod mission_store;
 mod projects;
+mod project_delete;
 pub use mission_learning_store::{CalibrationRow, PlaybookRecord, TriggerRecord};
 mod resume;
 pub use resume::{RunPauseOutcome, RunPauseResult};
@@ -189,6 +190,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         "0037_run_missions",
         include_str!("../../../migrations/0037_run_missions.sql"),
+    ),
+    (
+        "0038_project_archive",
+        include_str!("../../../migrations/0038_project_archive.sql"),
     ),
 ];
 
@@ -440,7 +445,7 @@ impl Storage {
     pub fn upsert_project(&self, project: &Project) -> Result<(), StorageError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO projects(id, name, root, created_at, updated_at)\n             VALUES (?1, ?2, ?3, ?4, ?5)\n             ON CONFLICT(root) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at",
+            "INSERT INTO projects(id, name, root, created_at, updated_at)\n             VALUES (?1, ?2, ?3, ?4, ?5)\n             ON CONFLICT(root) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at, archived_at = NULL",
             params![project.id.as_str(), project.name, project.root, project.created_at, project.updated_at],
         )?;
         Ok(())
@@ -449,7 +454,7 @@ impl Storage {
     pub fn list_projects(&self) -> Result<Vec<Project>, StorageError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, name, root, created_at, updated_at FROM projects ORDER BY updated_at DESC",
+            "SELECT id, name, root, created_at, updated_at FROM projects WHERE archived_at IS NULL ORDER BY updated_at DESC",
         )?;
         let rows = stmt.query_map([], map_project)?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -541,6 +546,10 @@ fn map_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<EventRecord> {
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "projects_tests.rs"]
+mod projects_tests;
 
 impl From<StorageError> for ForgeError {
     fn from(err: StorageError) -> Self {

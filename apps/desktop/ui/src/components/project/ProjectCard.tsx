@@ -1,5 +1,6 @@
 import { signal, Text, View } from "nsh";
 import type { ProjectPhase } from "../../api/generated";
+import type { Project } from "../../types";
 import type { StoreCore } from "../../state/core";
 import type { ProjectSetup } from "../../state/project";
 import { Btn, Chip } from "../../ui/primitives";
@@ -63,7 +64,10 @@ export function ProjectRecovery(props: { state: ProjectSetup }) {
   );
 }
 
-export function ProjectCard(props: { state: ProjectSetup & Pick<StoreCore, "project">; describe: () => void }) {
+export function ProjectCard(props: {
+  state: ProjectSetup & Pick<StoreCore, "project"> & { requestRemoveProject: (p: Project) => void };
+  describe: () => void;
+}) {
   const s = props.state;
   const data = s.projectOverview;
   const collapsed = () => !!data()?.collapsed;
@@ -83,6 +87,17 @@ export function ProjectCard(props: { state: ProjectSetup & Pick<StoreCore, "proj
                   <Text class="text-[12px] text-muted-foreground">{collapsed() ? t("action.expand") : t("action.collapse")}</Text>
                 </Btn>
               </If>
+              <Btn
+                variant="pill"
+                size="sm"
+                testID="project-remove-entry"
+                onPress={() => {
+                  const current = s.project();
+                  if (current) s.requestRemoveProject(current);
+                }}
+              >
+                <Text class="text-xs text-muted-foreground">{t("project.removeAction")}</Text>
+              </Btn>
             </If>
           </View>
           <If when={!s.projectPanel() && (!!s.projectError() || data()?.phase === "unavailable")}>

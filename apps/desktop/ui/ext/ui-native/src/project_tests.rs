@@ -150,3 +150,70 @@ fn project_routes_share_the_selected_definition_analysis_and_confirmed_knowledge
     drop(forge);
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn project_remove_route_supports_archive_and_cascade_delete_without_touching_disk() {
+    use forge_domain::{ExecutionStrategy, ProjectId, RiskLevel, Run, RunId, RunStatus};
+
+    let dir = std::env::temp_dir().join(format!("forge-project-remove-{}-{}", std::process::id(), now_ms()));
+    let p1_dir = dir.join("alpha");
+    let p2_dir = dir.join("beta");
+    let data = dir.join("data");
+    fs::create_dir_all(&p1_dir).unwrap();
+    fs::create_dir_all(&p2_dir).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    fs::write(p1_dir.join("keep.txt"), b"untouched").unwrap();
+
+    let forge = forge_for(&data).unwrap();
+    let p1 = forge.projects.open_project(&p1_dir).unwrap();
+    let _p2 = forge.projects.open_project(&p2_dir).unwrap();
+    assert_eq!(forge.storage.list_projects().unwrap().len(), 2);
+
+    let run = Run {
+        id: RunId::from("run-remove-1".to_string()),
+        project_id: p1.id.clone(),
+        request: "test".into(),
+        strategy: ExecutionStrategy::Focused,
+        status: RunStatus::Completed,
+        risk: RiskLevel::Low,
+        base_revision: None,
+        plan_revision: 0,
+        created_at: now_ms(),
+        updated_at: now_ms(),
+    };
+    forge.storage.insert_run(&run).unwrap();
+
+    let call = |mode: &str| crate::dispatch("/project/remove", json!({"projectId": p1.id.to_string(), "mode": mode}), data.clone());
+
+    // Archive: disappears from list_projects, history & disk untouched.
+    let archived: Value = serde_json::from_str(&call("archive").unwrap()).unwrap();
+    assert_eq!(archived["ok"], json!(true));
+    assert_eq!(archived["mode"], json!("archive"));
+    assert_eq!(forge.storage.list_projects().unwrap().len(), 1);
+    assert!(forge.storage.get_run("run-remove-1").unwrap().is_some());
+    assert_eq!(fs::read(p1_dir.join("keep.txt")).unwrap(), b"untouched");
+
+    // Re-opening the folder restores the archived entry with history intact.
+    forge.projects.open_project(&p1_dir).unwrap();
+    assert_eq!(forge.storage.list_projects().unwrap().len(), 2);
+
+    // Cascade delete: removes DB rows and history, still leaves disk files untouched.
+    let deleted: Value = serde_json::from_str(&call("delete").unwrap()).unwrap();
+    assert_eq!(deleted["mode"], json!("delete"));
+    assert_eq!(deleted["removedRuns"], json!(1));
+    assert_eq!(forge.storage.list_projects().unwrap().len(), 1);
+    assert!(forge.storage.get_run("run-remove-1").unwrap().is_none());
+    assert_eq!(fs::read(p1_dir.join("keep.txt")).unwrap(), b"untouched");
+
+    // Running work blocks removal via bridge error surface.
+    let mut busy_run = run.clone();
+    busy_run.id = RunId::from("run-remove-busy".to_string());
+    busy_run.project_id = ProjectId::from(_p2.id.to_string());
+    busy_run.status = RunStatus::Executing;
+    forge.storage.insert_run(&busy_run).unwrap();
+    let blocked = call("delete");
+    assert!(blocked.is_err(), "running project must reject cascade delete");
+
+    drop(forge);
+    let _ = fs::remove_dir_all(dir);
+}

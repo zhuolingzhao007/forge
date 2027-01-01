@@ -216,6 +216,10 @@ impl Storage {
             move_context(&tx, &old.project.root, &detached)?;
         } else if let Some(current) = existing {
             current.verify(&tx, &actual)?;
+            tx.execute(
+                "UPDATE projects SET archived_at = NULL, updated_at = ?2 WHERE id=?1",
+                params![current.project.id.as_str(), now_millis()],
+            )?;
             tx.commit()?;
             return Ok(current.project);
         }
@@ -269,5 +273,32 @@ impl Storage {
         )?;
         tx.commit()?;
         Ok(project)
+    }
+
+    /// Removes a project from the picker while keeping all of its history and disk files intact.
+    pub fn archive_project(&self, id: &str) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        by_id(&tx, id)?;
+        ensure_idle(&tx, id)?;
+        tx.execute(
+            "UPDATE projects SET archived_at=?2 WHERE id=?1",
+            params![id, now_millis()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Permanently deletes a project and its database records (history, missions, index, knowledge).
+    /// Never touches files on disk. Refuses while the project still has unfinished runs or missions.
+    pub fn delete_project(&self, id: &str) -> Result<usize, StorageError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        by_id(&tx, id)?;
+        ensure_idle(&tx, id)?;
+        let runs_deleted = crate::project_delete::cascade_project_in_tx(&tx, id)?;
+        tx.commit()?;
+        self.notify_mission_change(MissionChange::State);
+        Ok(runs_deleted)
     }
 }

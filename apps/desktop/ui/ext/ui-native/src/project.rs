@@ -43,18 +43,14 @@ pub(crate) fn file_changed(data_dir: &Path, root: &Path, path: &str) {
 pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<String, String> {
     let forge = forge_for(data_dir)?;
     let value = match route {
-        "/project/prepare" => json!(
-            forge
-                .prepare_project(decode(params)?)
-                .map_err(|e| e.to_string())?
-        ),
+        "/project/prepare" => json!(forge
+            .prepare_project(decode(params)?)
+            .map_err(|e| e.to_string())?),
         "/project/status" => {
             let req: ProjectStatusRequest = decode(params)?;
-            json!(
-                forge
-                    .project_status(&req.project_id)
-                    .map_err(|e| e.to_string())?
-            )
+            json!(forge
+                .project_status(&req.project_id)
+                .map_err(|e| e.to_string())?)
         }
         "/project/rebind" => {
             let req: ProjectRebindRequest = decode(params)?;
@@ -68,6 +64,29 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
             .map_err(|e| e.to_string())?;
             forge.workspaces.forget(&req.project_id);
             json!(project)
+        }
+        "/project/remove" => {
+            let req: ProjectRemoveRequest = decode(params)?;
+            let removed_runs = match req.mode {
+                ProjectRemovalMode::Archive => {
+                    forge
+                        .storage
+                        .archive_project(&req.project_id)
+                        .map_err(|e| e.to_string())?;
+                    0
+                }
+                ProjectRemovalMode::Delete => forge
+                    .storage
+                    .delete_project(&req.project_id)
+                    .map_err(|e| e.to_string())?
+                    as u64,
+            };
+            forge.workspaces.forget(&req.project_id);
+            json!(ProjectRemoveResult {
+                ok: true,
+                mode: req.mode,
+                removed_runs,
+            })
         }
         "/project/analyze" => {
             let request: ProjectAnalyzeRequest = decode(params)?;
@@ -95,11 +114,9 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
                 .map_err(|e| e.to_string())?;
             json!(analysis)
         }
-        "/project/rules/preview" => json!(
-            forge
-                .preview_project_rule(&decode(params)?)
-                .map_err(|e| e.to_string())?
-        ),
+        "/project/rules/preview" => json!(forge
+            .preview_project_rule(&decode(params)?)
+            .map_err(|e| e.to_string())?),
         "/project/rules/apply" => {
             forge
                 .apply_project_rule(&decode(params)?)

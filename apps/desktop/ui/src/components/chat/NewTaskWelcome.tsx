@@ -16,7 +16,7 @@ const SUGGESTION_CARDS = [
 const SUGGESTION_ROWS = [SUGGESTION_CARDS.slice(0, 2), SUGGESTION_CARDS.slice(2, 4)];
 
 export function NewTaskWelcome(props: {
-  s: ProjectSetup & Pick<AppState, "openOnboarding" | "project">;
+  s: ProjectSetup & Pick<AppState, "openOnboarding" | "project" | "requestRemoveProject">;
   onSuggest: (prompt: string) => void;
   onDescribe: () => void;
 }) {
