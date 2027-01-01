@@ -282,3 +282,61 @@ fn context_fts_ranks_by_relevance_and_handles_stem_trigram_and_cjk_fallback() {
     assert_eq!(after.len(), 1);
     assert_eq!(after[0].source_id, weak.id);
 }
+
+#[test]
+fn context_index_health_and_source_lookup() {
+    let storage = Storage::open_in_memory().unwrap();
+    let scope = "/tmp/health-proj";
+    let source = storage
+        .insert_context_source(
+            scope,
+            "notes.md",
+            "text",
+            20,
+            0,
+            &[
+                (1, "alpha first chunk".to_string()),
+                (5, "beta second chunk".to_string()),
+            ],
+        )
+        .unwrap();
+    let health = storage.context_index_health(scope).unwrap();
+    assert_eq!((health.source_count, health.chunk_count), (1, 2));
+    assert!(health.word_index_ok);
+    assert!(health.trigram_index_ok);
+
+    let (record, chunks) = storage
+        .get_context_source(scope, &source.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.id, source.id);
+    assert_eq!(chunks.len(), 2);
+    assert!(chunks[0].content.contains("alpha"));
+    assert!(chunks[1].content.contains("beta"));
+    let (by_label, _) = storage
+        .get_context_source(scope, "notes.md")
+        .unwrap()
+        .unwrap();
+    assert_eq!(by_label.id, source.id);
+    assert!(storage
+        .get_context_source(scope, "missing")
+        .unwrap()
+        .is_none());
+
+    // Removing a chunk without updating the FTS indexes makes the integrity check report an out-of-sync index.
+    storage
+        .conn
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "DROP TRIGGER context_chunks_fts_ad; \
+             DROP TRIGGER context_chunks_trigram_ad; \
+             DELETE FROM context_chunks WHERE id = 1;",
+        )
+        .unwrap();
+    let broken = storage.context_index_health(scope).unwrap();
+    assert_eq!(broken.word_index_rows, 2);
+    assert_eq!(broken.trigram_index_rows, 2);
+    assert!(!broken.word_index_ok);
+    assert!(!broken.trigram_index_ok);
+}

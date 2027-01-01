@@ -606,3 +606,101 @@ fn chunk_snippet_is_capped_at_800_bytes() {
     assert!(snippet.ends_with('…'));
     assert!(snippet.contains("needle"));
 }
+
+#[tokio::test]
+async fn ctx_resume_doctor_and_url_index_roundtrip() {
+    let root = temp_root("resume");
+    let (gateway, _storage) = context_gateway(&root, WritePolicy::Allow);
+    std::fs::write(root.join("notes.md"), "# Notes\nresume-needle content\n").unwrap();
+    let indexed = gateway.execute(params("ctx_index", json!({"path": "notes.md"}))).await;
+    assert!(indexed.success, "{}", text_of(&indexed));
+    let source_id = indexed.metadata["sourceId"].as_str().unwrap().to_string();
+
+    let state = gateway.execute(params("ctx_resume", json!({}))).await;
+    assert!(state.success, "{}", text_of(&state));
+    let state_text = text_of(&state);
+    assert!(state_text.contains("<context_mode_state"));
+    assert!(state_text.contains("notes.md"));
+    assert!(state_text.len() <= 2048, "state block too long: {}", state_text.len());
+
+    let full = gateway.execute(params("ctx_resume", json!({"source": source_id}))).await;
+    assert!(full.success, "{}", text_of(&full));
+    assert!(text_of(&full).contains("resume-needle"));
+    let by_label = gateway.execute(params("ctx_resume", json!({"seq": "notes.md"}))).await;
+    assert!(text_of(&by_label).contains("resume-needle"));
+    let missing = gateway.execute(params("ctx_resume", json!({"source": "nope"}))).await;
+    assert!(missing.success);
+    assert!(text_of(&missing).contains("no indexed source"));
+
+    let doctor = gateway.execute(params("ctx_doctor", json!({}))).await;
+    assert!(doctor.success, "{}", text_of(&doctor));
+    let doctor_text = text_of(&doctor);
+    assert!(doctor_text.contains("Overall: PASS"), "{doctor_text}");
+    assert!(doctor_text.contains("FTS5 word index: PASS"), "{doctor_text}");
+    assert!(doctor_text.contains("FTS5 trigram index: PASS"), "{doctor_text}");
+    assert_eq!(doctor.metadata["ok"], true);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn html_to_text_strips_scripts_and_keeps_headings() {
+    let html = "<html><head><title>Doc</title><script>var secret = 1;</script></head><body><h1>Hello</h1><p>a &amp; b</p><ul><li>one</li></ul></body></html>";
+    let text = crate::tools_context::html_to_text(html);
+    assert!(text.contains("# Doc"), "{text}");
+    assert!(text.contains("# Hello"), "{text}");
+    assert!(text.contains("a & b"), "{text}");
+    assert!(text.contains("- one"), "{text}");
+    assert!(!text.contains("secret"), "{text}");
+}
+
+#[test]
+fn context_mode_network_hint_blocks_stdout_dumps_only() {
+    let hint = crate::tools_context::context_mode_network_hint("curl", &["https://example.com".into()]);
+    assert!(hint.is_some());
+    let hint = crate::tools_context::context_mode_network_hint("wget", &["-O".into(), "-".into(), "https://example.com".into()]);
+    assert!(hint.is_some());
+    assert!(crate::tools_context::context_mode_network_hint("curl", &["-o".into(), "page.html".into(), "https://example.com".into()]).is_none());
+    assert!(crate::tools_context::context_mode_network_hint("wget", &["-O".into(), "page.html".into(), "https://example.com".into()]).is_none());
+    assert!(crate::tools_context::context_mode_network_hint("echo", &["curl".into()]).is_none());
+}
+
+#[tokio::test]
+async fn context_mode_blocks_curl_stdout_dump_in_run_command() {
+    let root = temp_root("netdeny");
+    let (gateway, _storage) = context_gateway(&root, WritePolicy::Allow);
+    let denied = gateway
+        .execute(params("run_command", json!({"program": "curl", "args": ["https://example.com"]})))
+        .await;
+    assert!(!denied.success);
+    assert_eq!(error_code(&denied), "CONTEXT_MODE");
+    assert!(denied.error.unwrap().message.contains("ctx_index"));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn ctx_index_url_fetches_and_indexes_page_text() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let body = "<html><head><title>Page</title><script>hidden-script-token</script></head><body><h1>Heading</h1><p>url-needle-marker text</p></body></html>";
+    let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 2048];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    let root = temp_root("urlindex");
+    let (gateway, _storage) = context_gateway(&root, WritePolicy::Allow);
+    let indexed = gateway
+        .execute(params("ctx_index", json!({"url": format!("http://{addr}/page")})))
+        .await;
+    assert!(indexed.success, "{}", text_of(&indexed));
+    assert_eq!(indexed.metadata["kind"], "url");
+    let hit = gateway.execute(params("ctx_search", json!({"query": "url-needle-marker"}))).await;
+    assert!(text_of(&hit).contains("url-needle-marker"), "{}", text_of(&hit));
+    let hidden = gateway.execute(params("ctx_search", json!({"query": "hidden-script-token"}))).await;
+    assert!(text_of(&hidden).contains("no matches"), "{}", text_of(&hidden));
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -6,22 +6,33 @@ use crate::helpers::*;
 use forge_store::{ContextChunkRecord, ContextSourceRecord};
 
 mod chunks;
+mod health;
 #[cfg(test)]
 pub(crate) use chunks::chunk_snippet;
 pub(crate) use chunks::chunk_text;
+pub(crate) use chunks::html_to_text;
 use chunks::{cap_result, format_chunks, query_terms, take_utf8_prefix};
+pub(crate) use health::context_mode_network_hint;
 
 pub const CONTEXT_TOOL_NAMES: &[&str] = &[
     "ctx_execute",
     "ctx_batch",
     "ctx_index",
     "ctx_search",
+    "ctx_resume",
     "ctx_stats",
+    "ctx_doctor",
     "ctx_purge",
 ];
 
 /// Context tools that only read/index/search (safe for restricted read-only agents and scoped workers).
-pub const CONTEXT_READ_TOOL_NAMES: &[&str] = &["ctx_index", "ctx_search", "ctx_stats"];
+pub const CONTEXT_READ_TOOL_NAMES: &[&str] = &[
+    "ctx_index",
+    "ctx_search",
+    "ctx_resume",
+    "ctx_stats",
+    "ctx_doctor",
+];
 /// Context tools that execute code or delete index data; require run_command / write capability.
 pub const CONTEXT_EXEC_TOOL_NAMES: &[&str] = &["ctx_execute", "ctx_batch", "ctx_purge"];
 
@@ -40,7 +51,7 @@ pub fn extend_context_tools(tools: &mut Vec<String>, allow_exec: bool) {
     }
 }
 
-pub const CONTEXT_MODE_INSTRUCTIONS: &str = "Context Mode is ON. Keep large tool output out of the model context:\n- Use ctx_execute {\"language\":\"shell|python|javascript\",\"code\":\"...\"} to run a small script that prints only what you need; its full output is indexed locally and only a bounded preview returns.\n- Use ctx_index {\"path\":\"...\"} (or {\"text\":\"...\",\"label\":\"...\"}) to index a large file/log/text without returning its content, then ctx_search {\"query\":\"...\"} to query it.\n- Use ctx_batch {\"commands\":[\"...\"],\"queries\":[\"...\"]} to run several shell commands, index all their output and return only matches for your queries.\n- Full-file read_file calls on files over 16 KB are rejected; use ctx_index/ctx_search, ctx_execute, or ranged reads (offset/limit, read_ranges).\n- Large run_command output is indexed automatically; query it with ctx_search instead of re-running the command.\n- Use ctx_stats to see indexed vs returned size, and ctx_purge {\"source\":\"label\"} or {\"all\":true} to clear the index.\n- Use ctx_execute only for reading/processing data; modify source files through edit_file/write_file so hash guards, write scope and the edit journal apply.\n- In scoped team tasks ctx_execute/ctx_batch and ctx_purge are not exposed; use run_command (large output is indexed automatically), ctx_index, ctx_search and ctx_stats.";
+pub const CONTEXT_MODE_INSTRUCTIONS: &str = "Context Mode is ON. Keep large tool output out of the model context:\n- Use ctx_execute {\"language\":\"shell|python|javascript\",\"code\":\"...\"} to run a small script that prints only what you need; its full output is indexed locally and only a bounded preview returns.\n- Use ctx_index {\"path\":\"...\"} (or {\"text\":\"...\",\"label\":\"...\"} or {\"url\":\"https://...\"}) to index a large file/log/page/text without returning its content, then ctx_search {\"query\":\"...\"} to query it.\n- Use ctx_batch {\"commands\":[\"...\"],\"queries\":[\"...\"]} to run several shell commands, index all their output and return only matches for your queries.\n- Full-file read_file calls on files over 16 KB are rejected; use ctx_index/ctx_search, ctx_execute, or ranged reads (offset/limit, read_ranges).\n- Large run_command output is indexed automatically; query it with ctx_search instead of re-running the command. curl/wget to stdout is rejected; use ctx_index {\"url\":\"...\"} or ctx_execute instead.\n- Use ctx_resume with no arguments to see the local index state block, or ctx_resume {\"source\":\"<id or label>\"} to read one indexed source back.\n- Use ctx_doctor to check Context Mode health (storage, FTS indexes, index stats).\n- Use ctx_stats to see indexed vs returned size, and ctx_purge {\"source\":\"label\"} or {\"all\":true} to clear the index.\n- Use ctx_execute only for reading/processing data; modify source files through edit_file/write_file so hash guards, write scope and the edit journal apply.\n- In scoped team tasks ctx_execute/ctx_batch and ctx_purge are not exposed; use run_command (large output is indexed automatically), ctx_index, ctx_search, ctx_resume, ctx_doctor and ctx_stats.";
 
 pub(crate) const CONTEXT_OUTPUT_CAP: usize = 16_384;
 pub(crate) const CONTEXT_READ_CAP_BYTES: u64 = 16_384;
@@ -76,6 +87,8 @@ struct CtxIndexArgs {
     #[serde(default)]
     text: Option<String>,
     #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
     label: Option<String>,
     #[serde(default)]
     kind: Option<String>,
@@ -88,6 +101,14 @@ struct CtxSearchArgs {
     label: Option<String>,
     #[serde(default)]
     limit: Option<usize>,
+}
+
+#[derive(Deserialize, Default)]
+struct CtxResumeArgs {
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    seq: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -125,6 +146,28 @@ fn flatten_preview(text: &str, limit: usize) -> String {
 }
 
 impl ToolGateway {
+    pub(crate) async fn execute_context_tool(
+        &self,
+        name: &str,
+        args: Value,
+        session_id: &str,
+    ) -> Result<ToolExecuteResult, ToolFailure> {
+        match name {
+            "ctx_execute" => self.ctx_execute(args, session_id).await,
+            "ctx_batch" => self.ctx_batch(args, session_id).await,
+            "ctx_index" => self.ctx_index(args).await,
+            "ctx_search" => self.ctx_search(args),
+            "ctx_resume" => self.ctx_resume(args),
+            "ctx_stats" => self.ctx_stats(),
+            "ctx_doctor" => self.ctx_doctor(),
+            "ctx_purge" => self.ctx_purge(args).await,
+            _ => Err(ToolFailure::new(
+                "UNKNOWN_TOOL",
+                format!("unknown Context Mode tool: {name}"),
+            )),
+        }
+    }
+
     fn context_scope(&self) -> String {
         self.context_scope_path.clone()
     }
@@ -177,7 +220,7 @@ impl ToolGateway {
             .map_err(|e| ToolFailure::new("STORE_ERROR", e.to_string()))
     }
 
-    pub(crate) fn ctx_index(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
+    pub(crate) async fn ctx_index(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {
         let args: CtxIndexArgs = serde_json::from_value(args)
             .map_err(|e| ToolFailure::new("INVALID_ARGS", format!("ctx_index: {e}")))?;
         let _ = self.context_storage()?;
@@ -187,43 +230,61 @@ impl ToolGateway {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        let (text, default_label, default_kind) = match (path, args.text) {
-            (Some(path), None) => {
-                let resolved = self.resolve_existing(&path)?;
-                let meta = std::fs::metadata(&resolved)
-                    .map_err(|e| ToolFailure::new("NOT_FOUND", e.to_string()))?;
-                if meta.is_dir() {
-                    return Err(ToolFailure::new(
-                        "INVALID_ARGS",
-                        "ctx_index expects a file path, not a directory",
-                    ));
-                }
-                const MAX_INDEX_FILE_BYTES: u64 = 20 * 1024 * 1024;
-                if meta.len() > MAX_INDEX_FILE_BYTES {
-                    return Err(ToolFailure::new(
-                        "TOO_LARGE",
-                        format!("file is {} bytes; ctx_index accepts up to {MAX_INDEX_FILE_BYTES} bytes", meta.len()),
-                    ));
-                }
-                let content = read_text(&resolved)?;
-                let rel = self.relative(&resolved);
-                (content, rel, "file".to_string())
-            }
-            (None, Some(text)) if !text.trim().is_empty() => {
-                (text, "text".to_string(), "text".to_string())
-            }
-            (Some(_), Some(_)) => {
+        let url = args
+            .url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let inline = args.text.filter(|t| !t.trim().is_empty());
+        let given = usize::from(path.is_some())
+            + usize::from(url.is_some())
+            + usize::from(inline.is_some());
+        if given != 1 {
+            return Err(ToolFailure::new(
+                "INVALID_ARGS",
+                "ctx_index requires exactly one of path, text, or url",
+            ));
+        }
+        let (text, default_label, default_kind) = if let Some(path) = path {
+            let resolved = self.resolve_existing(&path)?;
+            let meta = std::fs::metadata(&resolved)
+                .map_err(|e| ToolFailure::new("NOT_FOUND", e.to_string()))?;
+            if meta.is_dir() {
                 return Err(ToolFailure::new(
                     "INVALID_ARGS",
-                    "ctx_index accepts either path or text, not both",
-                ))
+                    "ctx_index expects a file path, not a directory",
+                ));
             }
-            _ => {
+            const MAX_INDEX_FILE_BYTES: u64 = 20 * 1024 * 1024;
+            if meta.len() > MAX_INDEX_FILE_BYTES {
                 return Err(ToolFailure::new(
-                    "INVALID_ARGS",
-                    "ctx_index requires path or text",
-                ))
+                    "TOO_LARGE",
+                    format!(
+                        "file is {} bytes; ctx_index accepts up to {MAX_INDEX_FILE_BYTES} bytes",
+                        meta.len()
+                    ),
+                ));
             }
+            let content = read_text(&resolved)?;
+            let rel = self.relative(&resolved);
+            (content, rel, "file".to_string())
+        } else if let Some(url) = url {
+            let body = self.fetch_url_text(&url).await?;
+            let text = html_to_text(&body);
+            if text.trim().is_empty() {
+                return Err(ToolFailure::new(
+                    "INVALID_RESPONSE",
+                    format!("ctx_index: {url} returned no readable text"),
+                ));
+            }
+            (text, url, "url".to_string())
+        } else {
+            (
+                inline.unwrap_or_default(),
+                "text".to_string(),
+                "text".to_string(),
+            )
         };
         let label = args
             .label
@@ -249,6 +310,60 @@ impl ToolGateway {
             cap_result(ack),
             json!({"sourceId": source.id, "label": source.label, "kind": source.kind, "bytes": source.bytes, "chunks": source.chunks}),
         ))
+    }
+
+    async fn fetch_url_text(&self, url: &str) -> Result<String, ToolFailure> {
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return Err(ToolFailure::new(
+                "INVALID_ARGS",
+                "ctx_index url must start with http:// or https://",
+            ));
+        }
+        if self.sandbox_tier == SandboxTier::Strict {
+            return Err(ToolFailure::new(
+                "SANDBOX_DENIED",
+                "sandbox tier strict blocks network access (ctx_index url)",
+            ));
+        }
+        self.approve_write(
+            "ctx_index",
+            "web",
+            &format!("fetch URL：{url}"),
+            Some(format!("URL：{url}")),
+        )
+        .await?;
+        let mut command = tokio::process::Command::new("curl");
+        command
+            .arg("-sSL")
+            .arg("--fail")
+            .arg("--max-time")
+            .arg("20")
+            .arg("-A")
+            .arg("ForgeAgent/0.1")
+            .arg(url);
+        let output = tokio::time::timeout(std::time::Duration::from_secs(25), command.output())
+            .await
+            .map_err(|_| ToolFailure::new("COMMAND_TIMEOUT", "ctx_index url fetch timed out"))?
+            .map_err(|e| ToolFailure::new("COMMAND_FAILED", format!("failed to run curl: {e}")))?;
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(ToolFailure::new(
+                "COMMAND_FAILED",
+                if err.is_empty() {
+                    "ctx_index url fetch failed".into()
+                } else {
+                    err
+                },
+            ));
+        }
+        const MAX_URL_BYTES: usize = 2 * 1024 * 1024;
+        if output.stdout.len() > MAX_URL_BYTES {
+            return Err(ToolFailure::new(
+                "TOO_LARGE",
+                format!("URL response exceeds {MAX_URL_BYTES} bytes"),
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     }
 
     pub(crate) fn ctx_search(&self, args: Value) -> Result<ToolExecuteResult, ToolFailure> {

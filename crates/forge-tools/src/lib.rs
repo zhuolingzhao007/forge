@@ -1,13 +1,13 @@
 use async_trait::async_trait;
-use forge_domain::{RunId, now_millis};
+use forge_domain::{now_millis, RunId};
 use forge_environment::{
-    ProcessError, ProcessSpec, ProcessSupervisor, ProjectConfig, ReferenceRegistry,
-    ResourceCoordinator, shared_cache_violation, validate_command,
+    shared_cache_violation, validate_command, ProcessError, ProcessSpec, ProcessSupervisor,
+    ProjectConfig, ReferenceRegistry, ResourceCoordinator,
 };
 use forge_protocol::tools::{ToolExecuteParams, ToolExecuteResult, ToolHandler};
 use forge_store::{Storage, ToolCallRecord};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -33,8 +33,8 @@ pub use mcp::{
     probe_mcp_server, set_mcp_server_enabled, upsert_mcp_server,
 };
 pub use tools_context::{
-    CONTEXT_EXEC_TOOL_NAMES, CONTEXT_MODE_INSTRUCTIONS, CONTEXT_READ_TOOL_NAMES,
-    CONTEXT_TOOL_NAMES, extend_context_tools,
+    extend_context_tools, CONTEXT_EXEC_TOOL_NAMES, CONTEXT_MODE_INSTRUCTIONS,
+    CONTEXT_READ_TOOL_NAMES, CONTEXT_TOOL_NAMES,
 };
 
 /// Tool names exposed to a Pi session; Context Mode appends its ctx_* toolset.
@@ -913,12 +913,9 @@ impl ToolGateway {
             "edit_file" => self.edit_file(args, session_id).await,
             "replace_symbol_body" => self.replace_symbol_body(args, session_id).await,
             "run_command" => self.run_command(args, session_id).await,
-            "ctx_execute" => self.ctx_execute(args, session_id).await,
-            "ctx_batch" => self.ctx_batch(args, session_id).await,
-            "ctx_index" => self.ctx_index(args),
-            "ctx_search" => self.ctx_search(args),
-            "ctx_stats" => self.ctx_stats(),
-            "ctx_purge" => self.ctx_purge(args).await,
+            name if name.starts_with("ctx_") => {
+                self.execute_context_tool(name, args, session_id).await
+            }
             "get_project_info" => Ok(self.project_info()),
             "submit_plan" => self.submit_plan(args).await,
             "submit_result" => Ok(self.submit_result(args)),

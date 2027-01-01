@@ -26,12 +26,13 @@ export const CONTEXT_TOOL_SCHEMAS = {
   },
   ctx_index: {
     description:
-      "Context Mode: index a workspace file (path) or inline text into the local per-workspace SQLite index without returning its content. Query it later with ctx_search.",
+      "Context Mode: index a workspace file (path), inline text, or a URL into the local per-workspace SQLite index without returning its content. Query it later with ctx_search.",
     parameters: Type.Object({
       path: Type.Optional(Type.String({ description: "Workspace-relative file path to index" })),
       text: Type.Optional(Type.String({ description: "Inline text to index (use label to name it)" })),
+      url: Type.Optional(Type.String({ description: "http(s) URL to fetch and index as plain text" })),
       label: Type.Optional(Type.String({ description: "Source label shown in search results (default: path or 'text')" })),
-      kind: Type.Optional(Type.String({ description: "Optional source kind (file/text/command/script)" })),
+      kind: Type.Optional(Type.String({ description: "Optional source kind (file/text/url/command/script)" })),
     }),
   },
   ctx_search: {
@@ -45,6 +46,18 @@ export const CONTEXT_TOOL_SCHEMAS = {
   },
   ctx_stats: {
     description: "Context Mode: show indexed sources, chunk counts, bytes kept out of context and returned preview size for this workspace.",
+    parameters: Type.Object({}),
+  },
+  ctx_resume: {
+    description:
+      "Context Mode: with no arguments, returns a bounded state block listing the latest indexed sources in this workspace; with source (id or label) returns that source's full indexed text. Use after context compaction to recover what was indexed.",
+    parameters: Type.Object({
+      source: Type.Optional(Type.String({ description: "Indexed source id or label to read back" })),
+      seq: Type.Optional(Type.String({ description: "Alias for source (source id or label)" })),
+    }),
+  },
+  ctx_doctor: {
+    description: "Context Mode: health check for storage attachment, FTS5 word/trigram index integrity and index stats. Reports PASS/FAIL per check.",
     parameters: Type.Object({}),
   },
   ctx_purge: {

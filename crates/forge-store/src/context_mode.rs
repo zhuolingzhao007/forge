@@ -32,6 +32,18 @@ pub struct ContextStats {
     pub returned_bytes: i64,
 }
 
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct ContextIndexHealth {
+    pub source_count: i64,
+    pub chunk_count: i64,
+    pub indexed_bytes: i64,
+    pub returned_bytes: i64,
+    pub word_index_rows: i64,
+    pub trigram_index_rows: i64,
+    pub word_index_ok: bool,
+    pub trigram_index_ok: bool,
+}
+
 /// Builds an FTS5 MATCH expression: each term is a quoted phrase, joined by AND.
 fn fts_match_query(terms: &[String]) -> String {
     let mut parts: Vec<String> = Vec::new();
@@ -363,6 +375,108 @@ impl Storage {
             },
         )
         .map_err(Into::into)
+    }
+
+    /// Reports index stats and verifies both FTS5 indexes against context_chunks.
+    pub fn context_index_health(&self, scope: &str) -> Result<ContextIndexHealth, StorageError> {
+        let stats = self.context_stats(scope)?;
+        let conn = self.conn.lock().unwrap();
+        let total_chunks: i64 =
+            conn.query_row("SELECT count(*) FROM context_chunks", [], |row| row.get(0))?;
+        let word_index_rows: i64 =
+            conn.query_row("SELECT count(*) FROM context_chunks_fts", [], |row| {
+                row.get(0)
+            })?;
+        let trigram_index_rows: i64 =
+            conn.query_row("SELECT count(*) FROM context_chunks_trigram", [], |row| {
+                row.get(0)
+            })?;
+        Ok(ContextIndexHealth {
+            source_count: stats.source_count,
+            chunk_count: stats.chunk_count,
+            indexed_bytes: stats.indexed_bytes,
+            returned_bytes: stats.returned_bytes,
+            word_index_rows,
+            trigram_index_rows,
+            word_index_ok: word_index_rows == total_chunks,
+            trigram_index_ok: trigram_index_rows == total_chunks,
+        })
+    }
+
+    /// Loads one indexed source (by id first, then newest matching label) with all its chunks.
+    pub fn get_context_source(
+        &self,
+        scope: &str,
+        source: &str,
+    ) -> Result<Option<(ContextSourceRecord, Vec<ContextChunkRecord>)>, StorageError> {
+        let key = source.trim();
+        if scope.is_empty() || key.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.conn.lock().unwrap();
+        let by_id = conn
+            .query_row(
+                "SELECT id, scope, label, kind, bytes, chunks, returned_bytes, created_at \
+                 FROM context_sources WHERE scope=?1 AND id=?2",
+                params![scope, key],
+                |row| {
+                    Ok(ContextSourceRecord {
+                        id: row.get(0)?,
+                        scope: row.get(1)?,
+                        label: row.get(2)?,
+                        kind: row.get(3)?,
+                        bytes: row.get(4)?,
+                        chunks: row.get(5)?,
+                        returned_bytes: row.get(6)?,
+                        created_at: row.get(7)?,
+                    })
+                },
+            )
+            .optional()?;
+        let record = match by_id {
+            Some(record) => Some(record),
+            None => conn
+                .query_row(
+                    "SELECT id, scope, label, kind, bytes, chunks, returned_bytes, created_at \
+                     FROM context_sources WHERE scope=?1 AND label=?2 \
+                     ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                    params![scope, key],
+                    |row| {
+                        Ok(ContextSourceRecord {
+                            id: row.get(0)?,
+                            scope: row.get(1)?,
+                            label: row.get(2)?,
+                            kind: row.get(3)?,
+                            bytes: row.get(4)?,
+                            chunks: row.get(5)?,
+                            returned_bytes: row.get(6)?,
+                            created_at: row.get(7)?,
+                        })
+                    },
+                )
+                .optional()?,
+        };
+        let Some(record) = record else {
+            return Ok(None);
+        };
+        let mut stmt = conn.prepare(
+            "SELECT c.id, c.source_id, s.label, c.scope, c.chunk_index, c.start_line, c.content \
+             FROM context_chunks c JOIN context_sources s ON s.id = c.source_id \
+             WHERE c.source_id=?1 ORDER BY c.chunk_index ASC, c.id ASC",
+        )?;
+        let rows = stmt.query_map([&record.id], |row| {
+            Ok(ContextChunkRecord {
+                id: row.get(0)?,
+                source_id: row.get(1)?,
+                label: row.get(2)?,
+                scope: row.get(3)?,
+                chunk_index: row.get(4)?,
+                start_line: row.get(5)?,
+                content: row.get(6)?,
+            })
+        })?;
+        let chunks = rows.collect::<Result<Vec<_>, _>>()?;
+        Ok(Some((record, chunks)))
     }
 
     /// Deletes indexed sources in one workspace scope (all, or by source id/label).

@@ -196,3 +196,143 @@ pub(super) fn format_chunks(
     }
     out.trim_end().to_string()
 }
+
+/// Converts an HTML document into readable plain text for `ctx_index {"url": ...}`:
+/// drops script/style blocks, turns headings and list items into Markdown, and decodes common entities.
+pub(crate) fn html_to_text(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let bytes = html.as_bytes();
+    let mut out = String::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            if lower[i..].starts_with("<!--") {
+                if let Some(rel) = lower[i..].find("-->") {
+                    i += rel + 3;
+                    continue;
+                }
+                break;
+            }
+            let Some(rel_end) = lower[i..].find('>') else {
+                break;
+            };
+            let tag_end = i + rel_end;
+            let raw_tag = &lower[i + 1..tag_end];
+            let closing = raw_tag.starts_with('/');
+            let tag_name = raw_tag
+                .trim_start_matches('/')
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_end_matches('/');
+            if !closing && (tag_name == "script" || tag_name == "style") {
+                let close = format!("</{tag_name}");
+                if let Some(rel_close) = lower[tag_end + 1..].find(&close) {
+                    let close_pos = tag_end + 1 + rel_close;
+                    if let Some(gt) = lower[close_pos..].find('>') {
+                        i = close_pos + gt + 1;
+                        continue;
+                    }
+                }
+                break;
+            }
+            if !closing {
+                let heading_level = tag_name
+                    .strip_prefix('h')
+                    .filter(|rest| rest.len() == 1)
+                    .and_then(|rest| rest.chars().next())
+                    .filter(|ch| ('1'..='6').contains(ch))
+                    .map(|ch| ch as usize - '0' as usize);
+                if let Some(level) = heading_level {
+                    ensure_newline(&mut out);
+                    out.push_str(&"#".repeat(level));
+                    out.push(' ');
+                } else if tag_name == "title" {
+                    ensure_newline(&mut out);
+                    out.push_str("# ");
+                } else if tag_name == "li" {
+                    ensure_newline(&mut out);
+                    out.push_str("- ");
+                } else if matches!(
+                    tag_name,
+                    "br" | "p"
+                        | "div"
+                        | "tr"
+                        | "pre"
+                        | "blockquote"
+                        | "section"
+                        | "article"
+                        | "header"
+                        | "footer"
+                        | "table"
+                        | "ul"
+                        | "ol"
+                ) {
+                    ensure_newline(&mut out);
+                }
+            } else if matches!(
+                tag_name,
+                "p" | "div"
+                    | "tr"
+                    | "pre"
+                    | "blockquote"
+                    | "section"
+                    | "article"
+                    | "header"
+                    | "footer"
+                    | "table"
+                    | "ul"
+                    | "ol"
+                    | "h1"
+                    | "h2"
+                    | "h3"
+                    | "h4"
+                    | "h5"
+                    | "h6"
+                    | "title"
+            ) {
+                ensure_newline(&mut out);
+            }
+            i = tag_end + 1;
+            continue;
+        }
+        if bytes[i] == b'&' {
+            let rest = &html[i..];
+            let mut matched = None;
+            for (entity, ch) in [
+                ("&amp;", '&'),
+                ("&lt;", '<'),
+                ("&gt;", '>'),
+                ("&quot;", '"'),
+                ("&#39;", '\''),
+                ("&apos;", '\''),
+                ("&nbsp;", ' '),
+            ] {
+                if rest.starts_with(entity) {
+                    matched = Some((entity.len(), ch));
+                    break;
+                }
+            }
+            if let Some((len, ch)) = matched {
+                out.push(ch);
+                i += len;
+                continue;
+            }
+        }
+        let ch = html[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    let lines: Vec<&str> = out
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    lines.join("\n")
+}
+
+fn ensure_newline(out: &mut String) {
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+}
