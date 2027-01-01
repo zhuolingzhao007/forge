@@ -2,7 +2,8 @@ import { signal } from "nsh";
 import { api } from "../api";
 import { t } from "../i18n";
 import { moveOrgSlotParent, removeOrgSlot, validateOrgDraft, type OrgTeamDraft } from "../lib/orgDraft";
-import type { OrgTeamInfo, OrgTeamSaveInput, OrgTeamSummary } from "../types/orgTeam";
+import { defaultOrgLanding, landingForSave, normalizeLanding } from "../lib/orgLanding";
+import type { OrgLandingInfo, OrgTeamInfo, OrgTeamSaveInput, OrgTeamSummary } from "../types/orgTeam";
 import type { StoreCore } from "./core";
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -28,6 +29,8 @@ function draftFromInfo(team: OrgTeamInfo): OrgTeamDraft {
     })),
     edges: team.edges.map((e) => ({ fromSlot: e.fromSlot, toSlot: e.toSlot, kind: e.kind })),
     baseRevision: team.revision,
+    landing: normalizeLanding(team.landing),
+    claimGate: team.claimGate ?? false,
   };
 }
 
@@ -156,6 +159,8 @@ export function createOrgTeams(core: StoreCore) {
         overrides: null,
       }],
       edges: [],
+      landing: defaultOrgLanding(),
+      claimGate: false,
     };
     ++selectSeq;
     orgTeamDetail.set(null);
@@ -199,6 +204,8 @@ export function createOrgTeams(core: StoreCore) {
       })),
       edges: draft.edges.map((e) => ({ fromSlot: e.fromSlot, toSlot: e.toSlot, kind: e.kind })),
       ...(draft.id && draft.baseRevision !== undefined ? { baseRevision: draft.baseRevision } : {}),
+      landing: landingForSave(draft.landing),
+      claimGate: draft.claimGate ?? false,
     };
 
     orgTeamSaving.set(true);
@@ -376,6 +383,15 @@ export function createOrgTeams(core: StoreCore) {
     setOrgDraftApprover: (approverTitle: string) => {
       const draft = orgDraft();
       if (draft) orgDraft.set({ ...draft, approverTitle });
+    },
+    setOrgLandingPatch: (patch: Partial<OrgLandingInfo>) => {
+      const cur = orgDraft();
+      if (!cur) return;
+      orgDraft.set({ ...cur, landing: { ...normalizeLanding(cur.landing), ...patch } });
+    },
+    setOrgClaimGate: (value: boolean) => {
+      const cur = orgDraft();
+      if (cur) orgDraft.set({ ...cur, claimGate: value });
     },
     setOrgSlotResponsibility: (responsibility: string) => patchSelectedSlot({ responsibility }),
     onOrgMaxSwarmInput: (text: string) => {

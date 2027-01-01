@@ -33,3 +33,23 @@ pub struct SlotOverrides {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<String>>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrgLandingPolicy {
+    pub mode: String,
+    pub approval: String,
+    pub target_branch: Option<String>,
+    pub allow_push: bool,
+}
+
+impl Default for OrgLandingPolicy {
+    fn default() -> Self {
+        Self {
+            mode: "workspaceFiles".into(),
+            approval: "auto".into(),
+            target_branch: None,
+            allow_push: false,
+        }
+    }
+}

@@ -205,6 +205,8 @@ pub struct TeamRevision {
     pub content_hash: String,
     #[serde(default)]
     pub created_at: i64,
+    #[serde(default)] pub claim_gate: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub landing: Option<crate::org::OrgLandingPolicy>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

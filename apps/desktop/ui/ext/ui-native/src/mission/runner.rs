@@ -138,6 +138,21 @@ pub(crate) fn resolve_role_execution(
         policy_tools,
         context_mode,
     );
+    if let Some(sid) = task
+        .and_then(|t| t.card.slot_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let notes = forge_mission::org_message::notes_block_for_slot(state, sid);
+        if !notes.is_empty() {
+            let base = exec_profile.extra_instructions.take().unwrap_or_default();
+            exec_profile.extra_instructions = Some(if base.is_empty() {
+                notes
+            } else {
+                format!("{base}\n{notes}")
+            });
+        }
+    }
     exec_profile.fallback_models = forge_mission_runner::runtime::discover_fallback_models(
         &forge.data_dir,
         exec_profile.model.as_ref(),

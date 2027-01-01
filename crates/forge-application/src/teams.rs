@@ -132,7 +132,7 @@ impl TeamService {
         }
         let now = now_millis();
         let mut revision = TeamRevision {
-            org_edges: Vec::new(), approver_title: None, team_id: TeamId::from(id),
+            claim_gate: false, landing: None, org_edges: Vec::new(), approver_title: None, team_id: TeamId::from(id),
             revision: 1,
             identity: TeamIdentity {
                 name: name.trim().to_string(),
@@ -448,7 +448,7 @@ impl TeamService {
         }
         let team_id = format!("temp-{}", uuid::Uuid::new_v4());
         let mut revision = TeamRevision {
-            org_edges: Vec::new(), approver_title: None, team_id: TeamId::from(team_id.as_str()),
+            claim_gate: false, landing: None, org_edges: Vec::new(), approver_title: None, team_id: TeamId::from(team_id.as_str()),
             revision: 1,
             identity: TeamIdentity {
                 name: name
@@ -854,7 +854,7 @@ impl TeamService {
             .unwrap_or_default();
         let now = now_millis();
         let mut revision = TeamRevision {
-            org_edges: Vec::new(), approver_title: None, team_id: TeamId::from(team_id.as_str()),
+            claim_gate: false, landing: None, org_edges: Vec::new(), approver_title: None, team_id: TeamId::from(team_id.as_str()),
             revision: 1,
             identity: TeamIdentity {
                 name,

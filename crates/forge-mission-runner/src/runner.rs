@@ -1,6 +1,7 @@
 //! Mission DAG scheduling and execution. A database lease spans the complete worker tree.
 
 mod attempt;
+pub(crate) mod lander;
 mod merge;
 pub(crate) mod org_planner;
 mod planner;

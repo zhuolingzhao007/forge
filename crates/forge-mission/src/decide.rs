@@ -147,6 +147,7 @@ pub enum Command {
         child_id: String,
         snapshot: Value,
     },
+    SendTargetedMessage { text: String, from_slot: Option<String>, to_slot: Option<String> },
 }
 
 pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<MissionEvent>, String> {
@@ -182,5 +183,6 @@ pub fn decide(state: Option<&MissionState>, cmd: &Command) -> Result<Vec<Mission
         | Command::DecidePlanChange { .. }
         | Command::StartTournament { .. }
         | Command::JudgeTournament { .. } => collab::handle(state, cmd),
+        Command::SendTargetedMessage { .. } => crate::org_message::handle(state, cmd),
     }
 }

@@ -7,6 +7,8 @@ import { COLOR_MOTION_CLASS } from "../../ui/motion";
 import { PageHeader, PageView } from "../../ui/page";
 import { Btn } from "../../ui/primitives";
 import { OrgChartCanvas } from "./OrgChartCanvas";
+import { OrgCollabPanel } from "./OrgCollabPanel";
+import { OrgPoliciesPanel } from "./OrgPoliciesPanel";
 import { OrgSlotInspector } from "./OrgSlotInspector";
 
 /** Team organization chart page: template switcher, draft editor and mission runner. */
@@ -134,6 +136,11 @@ export function TeamOrgView(props: { state: AppState }) {
           </View>
         </If>
       </View>
+
+      <OrgPoliciesPanel state={s} />
+      <If when={s.activeOrgMissionId() !== null}>
+        <OrgCollabPanel state={s} />
+      </If>
 
       <View class="flex-1 flex-row" style={{ minHeight: 0, minWidth: 0 }}>
         <OrgChartCanvas state={s} />

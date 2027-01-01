@@ -248,6 +248,7 @@ pub(super) fn build_team_revision(
         });
     }
     let mut revision = TeamRevision {
+        claim_gate: false, landing: None,
         org_edges: Vec::new(), approver_title: None,
         team_id: TeamId::from(team_id),
         revision,
