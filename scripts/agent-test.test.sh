@@ -71,4 +71,15 @@ check_status 0 env AGENT_TEST_CONF="$task_tmp/override.conf" "$entry" --force ru
 printf 'fail|exit 7\n' > "$task_tmp/override.conf"
 check_status 7 env AGENT_TEST_CONF="$task_tmp/override.conf" "$entry" run fail
 [[ ! -e "$AGENT_TEST_LOCK" ]]
+
+git -C "$fixture" worktree add --quiet --detach "$task_tmp/worktree" HEAD
+shared_lock="$fixture/.git/forge-agent-test.lock"
+parallel_entry="$task_tmp/worktree/scripts/agent-test.sh"
+printf 'ok|printf "shared lock command ran\\n"\n' > "$task_tmp/override.conf"
+mkdir "$shared_lock"
+printf '2147483647\n' > "$shared_lock/pid"
+touch -t 200001010000 "$shared_lock"
+check_status 0 env -u AGENT_TEST_LOCK AGENT_TEST_CONF="$task_tmp/override.conf" "$parallel_entry" --force run ok
+[[ "$output" == *'回收陈锁'* && "$output" == *'shared lock command ran'* ]]
+[[ ! -e "$shared_lock" ]]
 printf 'agent-test checks passed\n'
