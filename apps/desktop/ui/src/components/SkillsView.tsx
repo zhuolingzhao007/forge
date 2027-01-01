@@ -361,7 +361,7 @@ export function SkillsView(props: { state: AppState }) {
             </If>
           </View>
 
-          <Scroll class="flex-1 w-full" style={{ minHeight: 0 }} contentStyle={{ width: "100%" }}>
+          <Scroll testID="skill-results" class="flex-1 w-full" style={{ minHeight: 0 }} contentStyle={{ width: "100%" }}>
             <SwitchView identity={sourceFilter() + ":" + visibleSkills().map((skill) => skill.id).join("|")} preset={DETAIL_IN} testID="skill-results-motion" class="w-full flex-col gap-0.5 p-1.5">
               <If when={visibleSkills().length === 0}>
                 <Text class="px-2 py-3 text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>
