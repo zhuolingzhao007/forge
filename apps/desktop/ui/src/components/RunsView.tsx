@@ -47,7 +47,7 @@ export function RunsView(props: { state: AppState }) {
             </Button></EntryView>
             </If>
             <If when={item().kind === "chat"}>
-            <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} testID={"runs-card-" + task().id} class="flex-row items-start rounded-[10px] border border-border bg-surface transition duration-150 hover:border-border-strong hover:bg-surface-2">
+            <EntryView preset={CARD_IN} delay={Math.min(index(), 5) * 25} testID={"runs-card-" + task().id} class={"flex-row items-start rounded-[10px] border border-border bg-surface hover:border-border-strong hover:bg-surface-2 " + COLOR_MOTION_CLASS}>
               <Button variant="ghost"
                 class={"h-auto flex-1 flex-col items-stretch justify-start gap-2 rounded-none bg-transparent px-3.5 py-3 text-left whitespace-normal active:scale-100 hover:bg-transparent " + COLOR_MOTION_CLASS}
                 style={{ minWidth: 0 }}

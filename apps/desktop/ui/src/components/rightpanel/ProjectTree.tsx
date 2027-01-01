@@ -1,7 +1,7 @@
 import { computed, effect, reduceMotion, signal, Text, token, View } from "nsh";
 import type { ViewRef } from "nsh";
 import { SwitchView } from "../../ui/MotionView";
-import { DETAIL_IN, MOTION } from "../../ui/motion";
+import { COLOR_MOTION_CLASS, GLYPH_IN, MOTION } from "../../ui/motion";
 import {
   Button,
   InputGroup,
@@ -116,11 +116,12 @@ function TreeRow(props: {
   return (
     <View
       class={
-        "flex-row items-center rounded-[6px] transition duration-150 " +
+        "flex-row items-center rounded-[6px] " + COLOR_MOTION_CLASS + " " +
         (props.selected() ? "bg-accent-weak" : "hover:bg-surface-2")
       }
       style={{ height: ROW_HEIGHT, paddingRight: 6, minWidth: 0, position: "relative" }}
       role="button"
+      accessibilityState={{ expanded: dir() ? props.expanded() : undefined }}
       accessibilityLabel={(dir() ? t("common.folder") : t("git.filePrefix")) + props.node().path}
       onPress={() => (dir() ? props.onToggle() : props.onOpen())}
     >
@@ -183,7 +184,7 @@ function TreeRow(props: {
         </If>
       </View>
       <View style={{ width: v() * INDENT + ICON_PAD, height: ROW_HEIGHT, flexShrink: 0 }} />
-      <SwitchView identity={dir() ? props.expanded() : props.selected()} preset={DETAIL_IN} class="mr-1" style={{ flexShrink: 0 }} testID={"tree-icon-" + props.node().path}>
+      <SwitchView identity={dir() ? props.expanded() : props.selected()} preset={GLYPH_IN} class="mr-1" style={{ flexShrink: 0 }} testID={"tree-icon-" + props.node().path}>
         <TreeIcon pack={props.pack} icon={iconId} fallback={fallbackIcon} size={13} />
       </SwitchView>
       <Text
@@ -369,7 +370,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
           <Each of={filteredFiles()} key={(p) => "hit:" + p}>
             {(p) => (
               <View
-                class="flex-row items-center rounded-[6px] transition duration-150 hover:bg-surface-2"
+                class={"flex-row items-center rounded-[6px] hover:bg-surface-2 " + COLOR_MOTION_CLASS}
                 style={{ height: ROW_HEIGHT, paddingRight: 6, minWidth: 0 }}
                 role="button"
                 accessibilityLabel={t("git.filePrefix") + p()}

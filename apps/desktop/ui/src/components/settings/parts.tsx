@@ -80,15 +80,15 @@ export function SettingRow(props: {
 }) {
   return (
     <View
-      class={"flex-row items-center justify-between gap-4 px-4 py-3 min-w-0" + (props.divided ? " border-t border-border" : "")}
+      class={"flex-row flex-wrap items-center justify-between gap-4 px-4 py-3 min-w-0" + (props.divided ? " border-t border-border" : "")}
     >
-      <View class="flex-1 flex-col gap-0.5 min-w-0">
+      <View class="flex-1 flex-col gap-0.5 min-w-0" style={{ minWidth: 200 }}>
         <Text class="text-sm text-foreground font-medium" style={{ width: "100%" }}>{props.label}</Text>
         <If when={!!props.description && props.description !== ""}>
           <Text class="text-xs text-muted-foreground leading-4" style={{ width: "100%" }}>{props.description || ""}</Text>
         </If>
       </View>
-      <View class="flex-row flex-wrap items-center justify-end gap-2" style={{ maxWidth: "48%", flexShrink: 1, minWidth: 0 }}>
+      <View class="flex-row flex-wrap items-center justify-end gap-2 min-w-0" style={{ flexShrink: 1, maxWidth: "100%" }}>
         {props.children}
       </View>
     </View>

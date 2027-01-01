@@ -15,8 +15,8 @@ export function ApprovalDetailPanel(props: { s: AppState; onClose: () => void })
   const s = props.s;
   return (
     <View
-      class="flex-col border-l border-border bg-surface"
-      style={{ width: 340, flexShrink: 0, minHeight: 0, minWidth: 0 }}
+      class="flex-col border-l border-border bg-surface max-w-full max-[1100px]:hidden"
+      style={{ width: 328, flexShrink: 0, minHeight: 0, minWidth: 0 }}
       testID="approval-detail-panel"
     >
       <View class="flex-row items-center gap-2 border-b border-border px-3 py-2.5" style={{ flexShrink: 0 }}>

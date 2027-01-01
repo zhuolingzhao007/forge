@@ -6,7 +6,8 @@ import { CONFIRM_MODE_GUIDE, PIPELINE_GUIDE } from "../../lib/teamConcepts";
 import { CONVERSATION_COLUMN_OUTER_WIDTH } from "../../lib/conversationLayout";
 import { pipelineLabel } from "../../ui/format";
 import { ChoicePopover, OptionRow } from "../../ui/choice";
-import { COLOR_MOTION_CLASS } from "../../ui/motion";
+import { COLOR_MOTION_CLASS, DETAIL_IN } from "../../ui/motion";
+import { EntryView } from "../../ui/MotionView";
 import { SegmentedChoice } from "../../ui/primitives";
 import { t } from "../../i18n";
 
@@ -55,6 +56,7 @@ export function ExecutionChoice(props: { s: Pick<AppState, "executionMode" | "te
           }}
         />
         <If when={s.executionMode() === "team"}>
+          <EntryView preset={DETAIL_IN} class="flex-row items-stretch gap-2" style={{ flexWrap: "nowrap" }}>
           <ChoicePopover
             open={openMenu() === "pipeline"}
             onOpenChange={(v) => openMenu.set(v ? "pipeline" : null)}
@@ -104,6 +106,7 @@ export function ExecutionChoice(props: { s: Pick<AppState, "executionMode" | "te
               )}
             </Each>
           </ChoicePopover>
+          </EntryView>
         </If>
       </View>
     </View>

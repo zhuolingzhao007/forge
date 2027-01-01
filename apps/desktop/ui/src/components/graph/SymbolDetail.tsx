@@ -26,7 +26,7 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
     "text-[11.5px] " + (s.graphTab() === tab ? "text-primary-foreground" : "text-foreground");
 
   return (
-    <SwitchView identity={s.graphTab()} preset={DETAIL_IN} testID="graph-tab-motion" class="flex-col gap-3">
+    <View class="flex-col gap-3">
       <If when={item() !== null}>
         <View class="flex-col gap-2.5 rounded-[10px] border border-border bg-surface px-3.5 py-3">
           <View class="flex-row items-center gap-2 flex-wrap">
@@ -59,17 +59,17 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
           <View class="flex-row items-center gap-1.5">
             <Btn
               variant={s.graphTab() === "context" ? "primary" : "pill"}
+              size="sm"
               onPress={() => s.setGraphTab("context")}
               testID="graph-tab-context"
-              style={{ height: 28 }}
             >
               <Text class={tabClass("context")} style={{ fontWeight: 550 }}>{t("graph.symbolDetails")}</Text>
             </Btn>
             <Btn
               variant={s.graphTab() === "impact" ? "primary" : "pill"}
+              size="sm"
               onPress={() => s.setGraphTab("impact")}
               testID="graph-tab-impact"
-              style={{ height: 28 }}
             >
               <Text class={tabClass("impact")} style={{ fontWeight: 550 }}>{t("graph.impactTab")}</Text>
             </Btn>
@@ -81,7 +81,10 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
             </If>
           </View>
         </View>
+      </If>
 
+      <SwitchView identity={s.graphTab()} preset={DETAIL_IN} testID="graph-tab-motion" class="flex-col gap-3">
+      <If when={item() !== null}>
         <If when={s.graphTab() === "context"}>
           <ContextPanel s={s} item={() => item() as GraphContextItem} />
         </If>
@@ -121,6 +124,7 @@ export function SymbolDetail(props: { s: GraphPanelState }) {
           <Text class="text-[12px] text-muted-foreground">{t("graph.symbolNotFound")}</Text>
         </View>
       </If>
-    </SwitchView>
+      </SwitchView>
+    </View>
   );
 }

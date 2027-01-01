@@ -100,7 +100,7 @@ export function CodePatchSection(props: { state: EvolutionState; proposal: () =>
                   <Text class="text-[10.5px] text-danger">−{d()!.removedLines}</Text>
                   <Btn
                     variant="pill"
-                    style={{ height: 22 }}
+                    size="xs"
                     onPress={() => openDiffPath.set(openDiffPath() === path ? null : path)}
                     testID={"code-diff-toggle-" + pid() + "-" + path.replace(/\//g, "-")}
                   >
@@ -138,7 +138,7 @@ export function CodePatchSection(props: { state: EvolutionState; proposal: () =>
           </If>
           <View class="flex-1" />
           <If when={lastBuild() !== null}>
-            <Btn variant="pill" style={{ height: 22 }} onPress={() => showBuildLog.set(!showBuildLog())} testID={"code-build-log-btn-" + pid()}>
+            <Btn variant="pill" size="xs" onPress={() => showBuildLog.set(!showBuildLog())} testID={"code-build-log-btn-" + pid()}>
               <Text class="text-[10.5px]">{showBuildLog() ? t("action.hideLog") : t("common.buildLog")}</Text>
             </Btn>
           </If>

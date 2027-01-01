@@ -1,5 +1,5 @@
 import type { JSX, ViewStyle } from "nsh";
-import { Text, token, View } from "nsh";
+import { reduceMotion, Text, token, View } from "nsh";
 import { Button as ShButton } from "./shadcn";
 import type { ButtonSize as ShButtonSize, ButtonVariant as ShButtonVariant } from "nsh-shadcn";
 // shadcn lacks searchable Select, radio row children/axis and Switch thumb/hitSlop props.
@@ -28,6 +28,7 @@ export type BtnVariant =
 /** Unified button facade backed by `nsh-shadcn` `Button` (preserves all existing variants and testIDs). */
 export function Btn(props: {
   variant?: BtnVariant;
+  size?: "xs" | "sm";
   active?: boolean;
   disabled?: boolean;
   onPress?: () => void;
@@ -38,6 +39,13 @@ export function Btn(props: {
   children?: JSX.Element;
 }) {
   const mapped = (): { variant: ShButtonVariant; size: ShButtonSize; className: string } => {
+    const base = mappedBase();
+    if (!props.size) return base;
+    const cleaned = base.className.replace(/^h-\[28px\] |^h-7 /, "");
+    if (props.size === "xs") return { variant: base.variant, size: "xs", className: cleaned };
+    return { variant: base.variant, size: "sm", className: cleaned + " h-7" };
+  };
+  const mappedBase = (): { variant: ShButtonVariant; size: ShButtonSize; className: string } => {
     const active = !!props.active;
     switch (props.variant || "default") {
       case "primary":
@@ -70,7 +78,7 @@ export function Btn(props: {
         return {
           variant: active ? "secondary" : "outline",
           size: "sm",
-          className: "h-[28px] rounded-[7px] px-2.5 font-medium " + (active ? "bg-accent-weak text-accent border-transparent hover:bg-accent-weak hover:text-accent" : "bg-surface border-border text-foreground hover:bg-surface-2 hover:text-foreground"),
+          className: "h-7 rounded-md px-2.5 font-medium " + (active ? "bg-accent-weak text-accent border-transparent hover:bg-accent-weak hover:text-accent" : "bg-surface border-border text-foreground hover:bg-surface-2 hover:text-foreground"),
         };
       case "suggest":
         return { variant: "outline", size: "sm", className: "rounded-[8px] bg-surface border-border text-foreground font-normal hover:bg-surface-2 hover:text-foreground" };
@@ -137,9 +145,11 @@ export function Chip(props: {
         backgroundColor: style().bg,
         borderWidth: props.tone && props.tone !== "default" ? 0 : 1,
         borderColor: style().border,
+        transitionProperty: "background-color, border-color",
+        transitionDuration: reduceMotion() ? 0 : MOTION.fast,
       }}
     >
-      <Text class="text-[11px] whitespace-nowrap" style={{ color: style().fg, fontWeight: 500, lineHeight: 16 }}>
+      <Text class="text-[11px] whitespace-nowrap" style={{ color: style().fg, fontWeight: 500, lineHeight: 16, transitionProperty: "color", transitionDuration: reduceMotion() ? 0 : MOTION.fast }}>
         {props.label || ""}
       </Text>
     </View>
@@ -372,14 +382,21 @@ export function SegmentedChoice(props: {
             onChange={() => props.onChange(o().value)}
             accessibilityLabel={o().label}
             testID={props.testIDPrefix ? props.testIDPrefix + "-" + o().value : undefined}
-            class={"rounded-[6px] px-2.5 py-1 " + COLOR_MOTION_CLASS}
-            style={{ backgroundColor: props.value === o().value ? token("accent-weak") : token("surface-2") }}
+            class={`rounded-md px-2.5 py-1 ${COLOR_MOTION_CLASS}`}
+            style={{
+              backgroundColor: props.value === o().value ? token("accent-weak") : token("surface-2"),
+              transitionProperty: "background-color",
+              transitionDuration: reduceMotion() ? 0 : MOTION.fast,
+              transitionTimingFunction: "ease-out",
+            }}
           >
             <Text
-              class={"text-[12px] " + COLOR_MOTION_CLASS}
+              class={`text-xs ${COLOR_MOTION_CLASS}`}
               style={{
                 color: props.value === o().value ? token("accent") : token("muted-foreground"),
                 fontWeight: props.value === o().value ? 550 : 400,
+                transitionProperty: "color",
+                transitionDuration: reduceMotion() ? 0 : MOTION.fast,
               }}
             >
               {o().label}

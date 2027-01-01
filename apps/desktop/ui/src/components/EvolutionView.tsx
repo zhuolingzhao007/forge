@@ -105,7 +105,7 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
       description={t("evolution.opportunitiesSummary", { open: openOpportunities(), pending: pendingProposals(), active: s.activeRevisions().length })}
     >
       <InlineNotice message={() => s.notice()} />
-      <SwitchView identity={s.evolutionViewScope()} preset={DETAIL_IN} testID="evolution-scope-motion" class="flex-col gap-3.5">
+      <View class="flex-col gap-3.5">
         <View class="flex-row items-center gap-1.5 flex-wrap">
           <Text class="text-[11.5px] text-muted-foreground">{t("evolution.scopeLabel")}</Text>
           <Btn
@@ -131,6 +131,7 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
               : t("evolution.crossProjectDesc")}
           </Text>
         </View>
+      <SwitchView identity={s.evolutionViewScope()} preset={DETAIL_IN} testID="evolution-scope-motion" class="flex-col gap-3.5">
       <View class="flex-row gap-2.5">
         <View class="flex-1 flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3 py-2.5">
           <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{t("knowledge.memoryFlywheelTitle")}</Text>
@@ -325,6 +326,7 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
           </Each>
         </View>
       </SwitchView>
+      </View>
     </SettingsPage>
   );
 }

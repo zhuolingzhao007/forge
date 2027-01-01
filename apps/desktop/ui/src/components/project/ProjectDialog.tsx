@@ -10,6 +10,8 @@ import { Btn, Chip, IconBtn } from "../../ui/primitives";
 import { GroupSection, InlineAlert, SettingRow } from "../settings/parts";
 import { ProjectRecovery, ProjectStatus } from "./ProjectCard";
 import { t, msgKey, type MessageKey } from "../../i18n";
+import { SwitchView } from "../../ui/MotionView";
+import { DETAIL_IN } from "../../ui/motion";
 
 const panels: { id: ProjectPanel; title: MessageKey }[] = [
   { id: "structure", title: msgKey("project.structure") }, { id: "rules", title: msgKey("project.rulesTitle") },
@@ -235,20 +237,22 @@ export function ProjectDialog(props: { state: ProjectSetup & Pick<AppState, "pro
                 <If when={!!data()?.issues.length}>
                   <InlineAlert tone="warning" text={data()?.issues.join("\n")} />
                 </If>
-                <If when={s.projectPanel() === "structure"}><Structure state={s} /></If>
-                <If when={s.projectPanel() === "commands"}><Environment state={s} /></If>
-                <If when={s.projectPanel() === "graph"}><GraphSettings state={s} /></If>
-                <If when={s.projectPanel() === "rules"}>
-                  <ProjectEditor state={s} target="AGENTS.md" />
-                  <GroupSection title={t("knowledge.existingRulesTitle")} icon="book-open">
-                    <If when={!data()?.rules.length}>
-                      <Text class="text-[12px] text-muted-foreground p-3">{t("project.noRulesFound")}</Text>
-                    </If>
-                    <Each of={data()?.rules || []} key={(rule) => rule.path}>
-                      {(rule, i) => <SettingRow label={rule().path} description={rule().preview} divided={i() > 0} />}
-                    </Each>
-                  </GroupSection>
-                </If>
+                <SwitchView identity={s.projectPanel() ?? ""} preset={DETAIL_IN} class="flex-1 flex-col" style={{ minWidth: 0, minHeight: 0 }}>
+                  <If when={s.projectPanel() === "structure"}><Structure state={s} /></If>
+                  <If when={s.projectPanel() === "commands"}><Environment state={s} /></If>
+                  <If when={s.projectPanel() === "graph"}><GraphSettings state={s} /></If>
+                  <If when={s.projectPanel() === "rules"}>
+                    <ProjectEditor state={s} target="AGENTS.md" />
+                    <GroupSection title={t("knowledge.existingRulesTitle")} icon="book-open">
+                      <If when={!data()?.rules.length}>
+                        <Text class="text-[12px] text-muted-foreground p-3">{t("project.noRulesFound")}</Text>
+                      </If>
+                      <Each of={data()?.rules || []} key={(rule) => rule.path}>
+                        {(rule, i) => <SettingRow label={rule().path} description={rule().preview} divided={i() > 0} />}
+                      </Each>
+                    </GroupSection>
+                  </If>
+                </SwitchView>
               </If>
             </View>
           </Scroll>

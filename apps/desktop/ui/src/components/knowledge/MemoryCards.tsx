@@ -201,22 +201,24 @@ export function KnowledgeCard(props: {
   const s = props.state;
   const item = () => props.item();
   return (
-    <SwitchView identity={item().enabled} preset={DETAIL_IN}
+    <View
       class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3.5 py-3"
       testID={"knowledge-card-" + item().id}
     >
-      <View class="flex-row items-center gap-1.5 flex-wrap">
-        <Chip label={kindLabel(item().kind)} tone="accent" />
-        <Chip label={item().projectId ? t("project.thisProjectLabel") : t("common.global")} />
-        <If when={!item().enabled}>
-          <Chip label={t("status.disabledTitle")} tone="warning" />
-        </If>
-        <Text class="flex-1 text-[13px] text-foreground truncate" style={{ fontWeight: 550 }}>
-          {item().title}
-        </Text>
-        <Text class="text-[11px] text-faint">{relativeTime(item().updatedAt)}</Text>
-      </View>
-      <Text class="text-[12.5px] text-muted-foreground" style={{ lineHeight: 19 }}>{item().content}</Text>
+      <SwitchView identity={item().enabled} preset={DETAIL_IN} class="flex-col gap-1.5">
+        <View class="flex-row items-center gap-1.5 flex-wrap">
+          <Chip label={kindLabel(item().kind)} tone="accent" />
+          <Chip label={item().projectId ? t("project.thisProjectLabel") : t("common.global")} />
+          <If when={!item().enabled}>
+            <Chip label={t("status.disabledTitle")} tone="warning" />
+          </If>
+          <Text class="flex-1 text-[13px] text-foreground truncate" style={{ fontWeight: 550 }}>
+            {item().title}
+          </Text>
+          <Text class="text-[11px] text-faint">{relativeTime(item().updatedAt)}</Text>
+        </View>
+        <Text class="text-[12.5px] text-muted-foreground" style={{ lineHeight: 19 }}>{item().content}</Text>
+      </SwitchView>
       <View class="flex-row items-center gap-2">
         <Text class="text-[11px] text-faint flex-1 truncate">
           {t("knowledge.injectedTimesCount", { n: item().appliedCount })}
@@ -237,7 +239,7 @@ export function KnowledgeCard(props: {
           <Text class="text-[11.5px] text-danger">{t("action.delete")}</Text>
         </Btn>
       </View>
-    </SwitchView>
+    </View>
   );
 }
 
@@ -263,27 +265,29 @@ export function ExperienceCard(props: { state: AppState; item: () => ExperienceI
   const enabled = () =>
     exp().policy === "pinned" || (exp().policy !== "muted" && isEnabledExperience(exp().status));
   return (
-    <SwitchView identity={exp().status + ":" + exp().policy} preset={DETAIL_IN}
+    <View
       class="flex-col gap-1.5 rounded-[10px] border border-border bg-surface px-3.5 py-3"
       testID={"experience-card-" + exp().id}
     >
-      <View class="flex-row items-center gap-1.5 flex-wrap">
-        <If when={exp().policy === "pinned"}>
-          <Chip label={t("evolution.pinnedInjection")} tone="accent" />
-        </If>
-        <If when={exp().policy === "muted"}>
-          <Chip label={t("status.disabledTitle")} tone="warning" />
-        </If>
-        <If when={exp().policy !== "pinned" && exp().policy !== "muted"}>
-          <Chip label={t(experienceStatusMeta(exp().status).label)} tone={experienceStatusMeta(exp().status).tone} />
-        </If>
-        <Chip label={exp().scope === "project" ? t("project.thisProjectLabel") : t("common.global")} />
-        <Text class="flex-1 text-[12.5px] text-foreground truncate" style={{ fontWeight: 550 }}>
-          {exp().title}
-        </Text>
-        <Text class="text-[11px] text-faint">{t("evolution.confidenceLabel", { n: Math.round(exp().confidence * 100) })}</Text>
-      </View>
-      <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>{exp().rule}</Text>
+      <SwitchView identity={exp().status + ":" + exp().policy} preset={DETAIL_IN} class="flex-col gap-1.5">
+        <View class="flex-row items-center gap-1.5 flex-wrap">
+          <If when={exp().policy === "pinned"}>
+            <Chip label={t("evolution.pinnedInjection")} tone="accent" />
+          </If>
+          <If when={exp().policy === "muted"}>
+            <Chip label={t("status.disabledTitle")} tone="warning" />
+          </If>
+          <If when={exp().policy !== "pinned" && exp().policy !== "muted"}>
+            <Chip label={t(experienceStatusMeta(exp().status).label)} tone={experienceStatusMeta(exp().status).tone} />
+          </If>
+          <Chip label={exp().scope === "project" ? t("project.thisProjectLabel") : t("common.global")} />
+          <Text class="flex-1 text-[12.5px] text-foreground truncate" style={{ fontWeight: 550 }}>
+            {exp().title}
+          </Text>
+          <Text class="text-[11px] text-faint">{t("evolution.confidenceLabel", { n: Math.round(exp().confidence * 100) })}</Text>
+        </View>
+        <Text class="text-[12px] text-muted-foreground" style={{ lineHeight: 18 }}>{exp().rule}</Text>
+      </SwitchView>
       <View class="flex-row items-center gap-2">
         <Text class="text-[11px] text-faint flex-1 truncate">
           {t("evolution.occurrenceInjectionStats", { occ: exp().occurrences, inj: exp().appliedCount ?? 0 })}
@@ -305,6 +309,6 @@ export function ExperienceCard(props: { state: AppState; item: () => ExperienceI
           <Text class="text-[11.5px]">{t("action.saveAsKnowledge")}</Text>
         </Btn>
       </View>
-    </SwitchView>
+    </View>
   );
 }

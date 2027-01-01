@@ -14,12 +14,12 @@ export function PageView(props: { children?: JSX.Element }) {
 /** 44px header bar shared by every workbench page. */
 export function PageHeader(props: { title?: string; sub?: string; children?: JSX.Element }) {
   return (
-    <View class="flex-row items-center gap-2 border-b border-border bg-surface px-4" style={{ height: 44, flexShrink: 0 }}>
+    <View class="flex-row items-center gap-2 border-b border-border bg-surface px-4 min-w-0" style={{ height: 44, flexShrink: 0 }}>
       <If when={props.title !== undefined}>
-        <Text class="text-[13px] text-foreground" style={{ fontWeight: 600 }}>{props.title || ""}</Text>
+        <Text class="text-sm text-foreground font-semibold shrink-0">{props.title || ""}</Text>
       </If>
       <If when={!!props.sub && props.sub !== ""}>
-        <Text class="text-[11.5px] text-muted-foreground">{props.sub || ""}</Text>
+        <Text class="text-xs text-muted-foreground flex-1 min-w-0 truncate">{props.sub || ""}</Text>
       </If>
       {props.children}
     </View>

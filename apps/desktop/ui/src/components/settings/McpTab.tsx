@@ -7,6 +7,8 @@ import type { AppState } from "../../store";
 import { Btn, Chip, Field, FormSelect, Switch } from "../../ui/primitives";
 import { GroupSection, InlineAlert, InlineConfirm, SettingsPage } from "./parts";
 import { t } from "../../i18n";
+import { SwitchView } from "../../ui/MotionView";
+import { DETAIL_IN } from "../../ui/motion";
 
 type McpView = "list" | "form" | "import";
 
@@ -270,6 +272,7 @@ export function McpTab(props: { s: AppState }) {
             : undefined
         }
       >
+        <SwitchView identity={view()} preset={DETAIL_IN} class="flex-col" style={{ minWidth: 0 }}>
         <If when={view() === "form"}>
           <View class="flex-col gap-2.5 px-3.5 py-3">
             <View class="flex-row gap-2.5">
@@ -458,7 +461,7 @@ export function McpTab(props: { s: AppState }) {
               </If>
               <If when={s.mcpError() !== ""}>
                 <InlineAlert tone="danger" text={s.mcpError()} testID="mcp-error">
-                  <Btn variant="pill" style={{ height: 26 }} onPress={() => void s.loadMcpServers()} testID="mcp-retry">
+                  <Btn variant="pill" onPress={() => void s.loadMcpServers()} testID="mcp-retry">
                     <Text class="text-[11.5px] text-foreground">{t("action.retryLoading")}</Text>
                   </Btn>
                 </InlineAlert>
@@ -480,10 +483,9 @@ export function McpTab(props: { s: AppState }) {
               <View class={"flex-col" + (i() > 0 ? " border-t border-border" : "")}>
                 <View class="flex-col gap-2 px-3.5 py-3">
                   <View class="flex-row items-center gap-2">
-                    <Text class="font-mono text-[13px] text-foreground" style={{ fontWeight: 600 }}>{m().name}</Text>
+                    <Text class="font-mono text-xs text-foreground font-semibold flex-1 min-w-0 truncate">{m().name}</Text>
                     <Chip label={m().source === "project" ? t("settings.projectMcpJson") : t("settings.globalMcpJson")} tone={m().source === "project" ? "accent" : "default"} />
                     <Chip label={m().enabled !== false ? t("status.enabledTitle") : t("status.disabledTitle")} tone={m().enabled !== false ? "default" : "warning"} />
-                    <View class="flex-1" />
                     <Switch
                       checked={m().enabled !== false}
                       onChange={(v) => void s.toggleMcpServer(m(), v)}
@@ -559,6 +561,7 @@ export function McpTab(props: { s: AppState }) {
             )}
           </Each>
         </If>
+        </SwitchView>
       </GroupSection>
     </SettingsPage>
   );

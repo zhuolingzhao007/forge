@@ -9,6 +9,7 @@ import type { VerificationItem } from "../types";
 import { formatDuration, outcomeLabel } from "../ui/format";
 import { PageHeader, PageScroll, PageView } from "../ui/page";
 import { Disclosure } from "../ui/Disclosure";
+import { OptionRow } from "../ui/choice";
 import { Btn, Chip } from "../ui/primitives";
 import { TeamConceptsPopover } from "./mission/TeamConceptsPopover";
 import { t } from "../i18n";
@@ -154,28 +155,14 @@ export function VerifyView(props: { state: Pick<AppState, "project" | "runVerify
               <SwitchView identity={level()} preset={DETAIL_IN} class="flex-col gap-1 border-t border-border pt-2.5" testID="verify-level-guide-list">
                 <Each of={VERIFY_LEVELS} key={(l) => l.value}>
                   {(l) => (
-                    <Btn
-                      variant="item"
-                      active={level() === l().value}
-                      onPress={() => level.set(l().value)}
-                      accessibilityLabel={t("verify.selectLevelAria", { v: l().value })}
+                    <OptionRow
+                      title={`${l().value} · ${t(l().shortTitle)}`}
+                      meta={l().cap}
+                      description={t(l().desc)}
+                      selected={level() === l().value}
                       testID={"verify-level-row-" + l().value}
-                      class="h-auto items-start justify-start gap-2.5 rounded-[8px] px-2.5 py-2"
-                    >
-                      <View
-                        class={"items-center justify-center rounded-[6px] " + (level() === l().value ? "bg-surface" : "bg-surface-2")}
-                        style={{ width: 32, height: 24, flexShrink: 0, marginTop: 1 }}
-                      >
-                        <Text class={"text-[12px] " + (level() === l().value ? "text-accent" : "text-foreground")} style={{ fontWeight: 650 }}>{l().value}</Text>
-                      </View>
-                      <View class="flex-1 flex-col gap-[2px]" style={{ minWidth: 0 }}>
-                        <View class="flex-row items-center gap-2 flex-wrap">
-                          <Text class="text-[12px] text-foreground" style={{ fontWeight: 600 }}>{t(l().shortTitle)}</Text>
-                          <Text class="font-mono text-[10.5px] text-faint">{l().cap}</Text>
-                        </View>
-                        <Text class="text-[11px] text-muted-foreground" style={{ lineHeight: 16 }}>{t(l().desc)}</Text>
-                      </View>
-                    </Btn>
+                      onPress={() => level.set(l().value)}
+                    />
                   )}
                 </Each>
                 <Text class="text-[11px] text-muted-foreground px-2.5 pt-2" style={{ lineHeight: 17 }}>{t(VERIFY_RULES_NOTE)}</Text>
