@@ -1,0 +1,3 @@
+# Forge
+
+@AGENTS.md
