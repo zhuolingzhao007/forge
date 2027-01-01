@@ -6,20 +6,12 @@
 
 function parseHex(hex: string): [number, number, number] | null {
   const s = hex.trim();
-  if (!s.startsWith("#")) return null;
-  if (s.length === 4) {
-    const r = parseInt(s[1] + s[1], 16);
-    const g = parseInt(s[2] + s[2], 16);
-    const b = parseInt(s[3] + s[3], 16);
-    return Number.isNaN(r + g + b) ? null : [r, g, b];
-  }
-  if (s.length === 7) {
-    const r = parseInt(s.slice(1, 3), 16);
-    const g = parseInt(s.slice(3, 5), 16);
-    const b = parseInt(s.slice(5, 7), 16);
-    return Number.isNaN(r + g + b) ? null : [r, g, b];
-  }
-  return null;
+  if (!/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(s)) return null;
+  // NSH tokens include an alpha channel. Derived opaque paints use their RGB channels.
+  const rgb = s.length <= 5
+    ? s.slice(1, 4).split("").map((digit) => digit + digit).join("")
+    : s.slice(1, 7);
+  return [parseInt(rgb.slice(0, 2), 16), parseInt(rgb.slice(2, 4), 16), parseInt(rgb.slice(4, 6), 16)];
 }
 
 const clamp255 = (n: number) => Math.min(255, Math.max(0, Math.round(n)));
@@ -101,5 +93,5 @@ export function lineColor(colors: CodeMapBaseColors, kind: "import" | "bridge", 
 
 export function arrowFillColor(colors: CodeMapBaseColors, kind: "import" | "bridge", highlighted: boolean): string {
   if (highlighted) return colors.accent;
-  return mixHex(colors.foreground, colors.background, 0.82);
+  return mixHex(colors.background, colors.foreground, 0.85);
 }

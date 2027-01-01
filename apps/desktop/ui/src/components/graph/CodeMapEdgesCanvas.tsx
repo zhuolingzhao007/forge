@@ -168,23 +168,6 @@ function traceSmoothPolyline(cx: DrawCtx, pts: Pt[], maxRadius: number) {
   cx.lineTo(last.x, last.y);
 }
 
-/** Arc-length midpoint on longest interior corridor segment for clean label placement. */
-function corridorMidpoint(pts: Pt[]): Pt {
-  let bestLen = -1;
-  let bestMid: Pt = pts[Math.floor(pts.length / 2)] || { x: 0, y: 0 };
-  for (let i = 1; i < pts.length; i++) {
-    const len = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
-    if (len > bestLen) {
-      bestLen = len;
-      bestMid = {
-        x: (pts[i].x + pts[i - 1].x) / 2,
-        y: (pts[i].y + pts[i - 1].y) / 2,
-      };
-    }
-  }
-  return bestMid;
-}
-
 /** Filled + thin-stroked dart arrowhead (beautiful-mermaid refX inset technique). */
 function drawArrowHead(
   cx: DrawCtx,
@@ -299,17 +282,22 @@ function drawRouteStroke(
   );
 }
 
-function drawWeightPill(cx: DrawCtx, route: CodeMapRoute, weight: number, colors: CodeMapBaseColors, highlighted: boolean) {
-  const mid = corridorMidpoint(route.points);
-  const label = String(weight);
+function drawWeightPill(cx: DrawCtx, label: NonNullable<CodeMapRoute["label"]>, colors: CodeMapBaseColors, highlighted: boolean) {
+  const { box, anchor, text } = label;
+  const mid = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
   cx.save();
   cx.font = "600 10px -apple-system, BlinkMacSystemFont, sans-serif";
   cx.textAlign = "center";
   cx.textBaseline = "middle";
-  const textW = cx.measureText(label).width;
-  const w = Math.max(20, textW + 12);
-  const h = 17;
-  roundedRectPath(cx, mid.x - w / 2, mid.y - h / 2, w, h, 8.5);
+  if (mid.x !== anchor.x || mid.y !== anchor.y) {
+    cx.beginPath();
+    cx.moveTo(anchor.x, anchor.y);
+    cx.lineTo(mid.x, mid.y);
+    cx.strokeStyle = highlighted ? colors.accent : laneBorder(colors);
+    cx.lineWidth = 0.9;
+    cx.stroke();
+  }
+  roundedRectPath(cx, box.x, box.y, box.w, box.h, 8.5);
   cx.fillStyle = colors.card;
   cx.globalAlpha = 1;
   cx.fill();
@@ -317,7 +305,7 @@ function drawWeightPill(cx: DrawCtx, route: CodeMapRoute, weight: number, colors
   cx.lineWidth = highlighted ? 1.2 : 0.9;
   cx.stroke();
   cx.fillStyle = highlighted ? colors.accent : colors.mutedForeground;
-  cx.fillText(label, mid.x, mid.y + 0.5);
+  cx.fillText(text, mid.x, mid.y + 0.5);
   cx.restore();
 }
 
@@ -330,7 +318,6 @@ export function CodeMapEdgesCanvas(props: {
   layout: CodeMapLayout;
   selectedId: string | null;
   colors: CodeMapBaseColors;
-  weights: Record<string, number>;
 }) {
   return (
     <Canvas
@@ -367,8 +354,7 @@ export function CodeMapEdgesCanvas(props: {
         for (const route of props.layout.routes) {
           const highlighted = !!selectedId && (route.from === selectedId || route.to === selectedId);
           if (selectedId && !highlighted) continue;
-          const w = props.weights[route.edgeKey] ?? 0;
-          if (w > 1) drawWeightPill(cx, route, w, colors, highlighted);
+          if (route.label) drawWeightPill(cx, route.label, colors, highlighted);
         }
       }}
     />
