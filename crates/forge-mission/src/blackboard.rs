@@ -234,6 +234,7 @@ pub fn post_events(
                         "merged" => {
                             let new_id = format!("{}-contract-{}", task.id, version);
                             let card = TaskCard {
+                                slot_id: None,
                                 id: new_id,
                                 objective: format!("适配契约变更 {} (v{})", key, version),
                                 kind: "feature".to_string(),

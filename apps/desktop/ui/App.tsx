@@ -17,6 +17,7 @@ import { ExportDialog } from "./src/components/ExportDialog";
 import { OnboardingDialog } from "./src/components/OnboardingDialog";
 import { ProjectDialog } from "./src/components/project/ProjectDialog";
 import { CodeMapView } from "./src/components/CodeMapView";
+import { TeamOrgView } from "./src/components/team/TeamOrgView";
 import { RightPanelHost } from "./src/components/rightpanel/RightPanelHost";
 
 function App() {
@@ -35,6 +36,7 @@ function App() {
       </View>
     ) },
     runs: { render: () => <RunsView state={state} /> },
+    team: { render: () => <TeamOrgView state={state} />, load: state.loadOrgTeams, reloadOn: state.project },
     git: { render: () => <GitView state={state} />, load: state.loadGitStatus, reloadOn: state.project },
     graph: {
       render: () => <CodeMapView state={state} />,

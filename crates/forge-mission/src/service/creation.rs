@@ -45,7 +45,7 @@ impl MissionService {
         objective: String,
         pipeline: Option<String>,
         autonomy: Option<u8>,
-        policy: Value,
+        mut policy: Value,
         budget: Value,
         actor: &str,
         idem_key: Option<&str>,
@@ -67,6 +67,7 @@ impl MissionService {
                 return self.load_state(&existing.mission_id);
             }
         }
+        policy = crate::org::with_org_snapshot(&self.forge().storage, policy)?;
         let command = Command::Create {
             project_id,
             title,

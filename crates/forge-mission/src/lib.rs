@@ -16,6 +16,8 @@ pub mod gates;
 pub mod guard;
 pub mod judge;
 pub mod learning;
+pub mod org;
+pub mod org_sched;
 pub mod pipeline;
 pub mod plan;
 pub mod plan_lint;

@@ -2,9 +2,11 @@
 
 mod attempt;
 mod merge;
+pub(crate) mod org_planner;
 mod planner;
 pub(crate) mod role_report;
 mod review_gate;
+pub(crate) mod workspace_ops;
 mod warm;
 
 use std::collections::{HashMap, HashSet};

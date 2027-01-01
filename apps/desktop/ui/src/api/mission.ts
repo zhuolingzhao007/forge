@@ -15,6 +15,7 @@ type Command<Fields = object> = Route<MissionId & Fields, MissionResult>;
 type GenerationSettings = { model?: string; thinkingLevel?: string; approvalPolicy?: string };
 type MissionPolicy = GenerationSettings & {
   agent?: string;
+  teamTemplateId?: string;
   confirmMode?: ConfirmMode;
   maxAgents?: number;
   attachments?: (AttachmentMeta & { text: string })[];

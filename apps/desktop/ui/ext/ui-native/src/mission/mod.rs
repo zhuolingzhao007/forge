@@ -4,6 +4,7 @@
 pub use forge_mission::*;
 
 pub(crate) mod approval;
+pub(crate) mod org_role;
 pub mod runner;
 
 #[cfg(test)]

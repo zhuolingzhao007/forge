@@ -30,7 +30,7 @@ pub(super) fn submit_integration(
     result
 }
 
-fn finish_merge(
+pub(super) fn finish_merge(
     forge: &Forge,
     service: &MissionService,
     id: &str,

@@ -237,6 +237,7 @@ pub(super) fn build_team_revision(
             )));
         }
         members.push(TeamMemberDefinition {
+            slot_id: None, parent_slot: None, max_swarm: None, overrides: None,
             agent_id: AgentId::from(agent.as_str()),
             revision: raw_member.revision,
             responsibility: raw_member
@@ -247,6 +248,7 @@ pub(super) fn build_team_revision(
         });
     }
     let mut revision = TeamRevision {
+        org_edges: Vec::new(), approver_title: None,
         team_id: TeamId::from(team_id),
         revision,
         identity: TeamIdentity { name, version: raw.team.version.unwrap_or_else(|| "1.0.0".into()), description },

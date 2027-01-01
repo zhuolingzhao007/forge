@@ -13,6 +13,7 @@ import { labEn } from "./en/lab";
 import { missionEn } from "./en/mission";
 import { navEn } from "./en/nav";
 import { onboardingEn } from "./en/onboarding";
+import { orgTeamEn } from "./en/orgTeam";
 import { projectEn } from "./en/project";
 import { settingsEn } from "./en/settings";
 import { skillsEn } from "./en/skills";
@@ -38,6 +39,7 @@ export const en: Record<keyof typeof zh, string> = {
   ...missionEn,
   ...navEn,
   ...onboardingEn,
+  ...orgTeamEn,
   ...projectEn,
   ...settingsEn,
   ...skillsEn,

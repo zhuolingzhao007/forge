@@ -31,194 +31,119 @@ pub(crate) fn resolve_role_execution(
     state: &MissionState,
     task: Option<&TaskState>,
 ) -> ExecutionProfile {
-        let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
-        let mut profile = resolve_execution(&settings, Some(&state.policy), None, None);
-        let context_mode = settings.context_mode.unwrap_or(false);
-        crate::services::profile::apply_evolved_model_preference(
-            &forge.data_dir,
-            Some(&state.policy),
-            &mut profile,
-        );
-        let effective_role_id = task
-            .and_then(|t| t.card.agent_id.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| {
-                state
-                    .policy
-                    .get("agent")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty() && *s != "auto")
-                    .map(str::to_owned)
-            });
-        let role_rev = effective_role_id.and_then(|rid| {
-            let def = forge.agents().get(&rid).ok()?;
-            if def.status == forge_domain::AgentDefinitionStatus::Archived {
-                return None;
-            }
-            forge
-                .evolution()
-                .agent_revision_for_project(def.id.as_str(), Some(state.project_id.as_str()))
-                .ok()
-        });
-        let isolation = state
-            .policy
-            .get("isolation")
-            .and_then(|v| v.as_str())
-            .and_then(|s| IsolationMode::parse(s).ok())
-            .unwrap_or(IsolationMode::Auto);
-        let explicit_policy_model = state
-            .policy
-            .get("model")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && *s != "auto")
-            .is_some();
-        let env_config = forge.projects.project_for_workspace(&state.project_id).ok()
-            .and_then(|p| forge_environment::load_config(Path::new(&p.root)).ok())
-            .unwrap_or_default();
-        let has_tiered_models = !env_config.models.is_empty();
-        let mut chosen_model = profile.model;
-        if !explicit_policy_model && has_tiered_models {
-            let mut router = forge_intelligence::ModelRouter::load(&forge.data_dir.join("model-stats.json"));
-            router.candidates = env_config
-                .models
-                .iter()
-                .filter_map(|m| {
-                    Some(forge_intelligence::ModelCandidate {
-                        tier: forge_intelligence::ModelTier::parse(&m.tier)?,
-                        provider: m.provider.clone(),
-                        id: m.model.clone(),
-                    })
+    let settings = crate::ui_settings::load_ui_settings(&forge.data_dir);
+    let mut base = resolve_execution(&settings, Some(&state.policy), None, None);
+    let context_mode = settings.context_mode.unwrap_or(false);
+    crate::services::profile::apply_evolved_model_preference(
+        &forge.data_dir,
+        Some(&state.policy),
+        &mut base,
+    );
+    let (role_rev, slot) = super::org_role::resolve_role_and_slot(forge, state, task);
+    let explicit_isolation = state
+        .policy
+        .get("isolation")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let isolation = match explicit_isolation {
+        Some(s) => IsolationMode::parse(s).unwrap_or(IsolationMode::Auto),
+        None if state.policy.get("org").is_some_and(Value::is_object) => IsolationMode::Worktree,
+        None => IsolationMode::Auto,
+    };
+    let explicit_policy_model = state
+        .policy
+        .get("model")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "auto")
+        .is_some();
+    let env_config = forge.projects.project_for_workspace(&state.project_id).ok()
+        .and_then(|p| forge_environment::load_config(Path::new(&p.root)).ok())
+        .unwrap_or_default();
+    let has_tiered_models = !env_config.models.is_empty();
+    let mut chosen_model = base.model;
+    if !explicit_policy_model && has_tiered_models {
+        let mut router = forge_intelligence::ModelRouter::load(&forge.data_dir.join("model-stats.json"));
+        router.candidates = env_config
+            .models
+            .iter()
+            .filter_map(|m| {
+                Some(forge_intelligence::ModelCandidate {
+                    tier: forge_intelligence::ModelTier::parse(&m.tier)?,
+                    provider: m.provider.clone(),
+                    id: m.model.clone(),
                 })
-                .collect();
-            let tier = if task.is_none_or(|t| t.risk == "high") {
-                forge_intelligence::ModelTier::Strong
-            } else {
-                forge_intelligence::ModelTier::Fast
-            };
-            if let Some(c) = router.choose(tier) {
-                chosen_model = forge_runtime::model_ref(&c.provider, &c.id);
-            }
-        }
-        if let Some(rev) = &role_rev {
-            if let (Some(provider), Some(model_id)) = (&rev.model_policy.provider, &rev.model_policy.model) {
-                let provider = provider.trim();
-                let model_id = model_id.trim();
-                if !provider.is_empty() && !model_id.is_empty() && provider != "auto" && model_id != "auto" {
-                    chosen_model = Some(forge_protocol::runtime::ModelRef {
-                        provider: provider.to_string(),
-                        id: model_id.to_string(),
-                    });
-                }
-            }
-        }
-        let fallback_models = forge_mission_runner::runtime::discover_fallback_models(
-            &forge.data_dir,
-            chosen_model.as_ref(),
-        );
-        let skills = if let Some(task) = task {
-            let mut requested: Vec<String> = [&state.policy["skills"], &task.card.contracts["skills"]]
-                .into_iter()
-                .filter_map(Value::as_array)
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect();
-            if let Some(rev) = &role_rev {
-                for skill in rev.skills.all() {
-                    if !requested.contains(&skill) {
-                        requested.push(skill);
-                    }
-                }
-            }
-            requested.truncate(8);
-            crate::skills::load_registry_for_project(&forge.data_dir, Some(&state.project_id))
-                .map(|reg| reg.task_skill_ids("implement", &requested))
-                .unwrap_or_default()
+            })
+            .collect();
+        let tier = if task.is_none_or(|t| t.risk == "high") {
+            forge_intelligence::ModelTier::Strong
         } else {
-            Vec::new()
+            forge_intelligence::ModelTier::Fast
         };
-        let policy_tools = state.policy["agentTools"].as_array().map(|allowed| {
-            let mut base = forge_tools::worker_tool_names(true, false);
-            if context_mode {
-                forge_tools::extend_context_tools(&mut base, false);
-            }
-            base
-                .into_iter()
-                .filter(|tool| allowed.iter().any(|v| v.as_str() == Some(tool.as_str())))
-                .collect::<Vec<String>>()
-        });
-        let mut approval_policy = profile.approval_policy;
-        let mut tools_override = policy_tools.clone();
-        let mut extra_instructions = None;
-        let mut report_only = false;
-        let mut thinking_level = profile.thinking_level;
-        if let Some(rev) = &role_rev {
-            let mut combined = rev.instructions.clone();
-            if let Some(resp) = rev.identity.role.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                if !combined.is_empty() {
-                    combined.push_str("\n\n");
-                }
-                combined.push_str(&format!("Role responsibility: {resp}"));
-            } else if !rev.identity.description.trim().is_empty() {
-                combined.push_str(&format!("\n\n{}", rev.identity.description));
-            }
-            extra_instructions = Some(combined);
-            report_only = task
-                .and_then(|t| t.card.output_kind)
-                .or(rev.output_kind)
-                .map(|k| k.is_report())
-                .unwrap_or(false);
-            if let Some(tl) = rev.thinking_level.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                thinking_level = tl.to_string();
-            }
-            if rev.role_write == Some(forge_domain::RoleWriteMode::ReadOnly) {
-                approval_policy = "readonly".into();
-                let mut base = forge_tools::readonly_mission_tool_names();
-                if context_mode {
-                    forge_tools::extend_context_tools(&mut base, false);
-                }
-                let resolved = if rev.tools.is_empty() {
-                    base.clone()
-                } else {
-                    let refs: Vec<&str> = base.iter().map(String::as_str).collect();
-                    let resolved = forge_application::resolve_agent_tools(rev, &refs).tools;
-                    base.iter().filter(|t| resolved.contains(t)).cloned().collect()
-                };
-                tools_override = Some(match &policy_tools {
-                    Some(policy) => resolved.into_iter().filter(|t| policy.contains(t)).collect(),
-                    None => resolved,
-                });
-            } else if !rev.tools.is_empty() {
-                let mut base = forge_tools::worker_tool_names(true, false);
-                if context_mode {
-                    forge_tools::extend_context_tools(&mut base, true);
-                }
-                let refs: Vec<&str> = base.iter().map(String::as_str).collect();
-                let allowed = forge_application::resolve_agent_tools(rev, &refs).tools;
-                tools_override = Some(match &policy_tools {
-                    Some(policy) => allowed.into_iter().filter(|t| policy.contains(t)).collect(),
-                    None => allowed,
-                });
-            }
-        }
-        ExecutionProfile {
-            model: chosen_model,
-            fallback_models,
-            thinking_level,
-            approval_policy,
-            sandbox_tier: SandboxTier::parse(&profile.sandbox_tier),
-            isolation,
-            extra_instructions,
-            tools_override,
-            skills,
-            context_mode,
-            report_only,
+        if let Some(c) = router.choose(tier) {
+            chosen_model = forge_runtime::model_ref(&c.provider, &c.id);
         }
     }
+    let skills = if let Some(task) = task {
+        let mut requested: Vec<String> = [&state.policy["skills"], &task.card.contracts["skills"]]
+            .into_iter()
+            .filter_map(Value::as_array)
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        if let Some(rev) = &role_rev {
+            for skill in rev.skills.all() {
+                if !requested.contains(&skill) {
+                    requested.push(skill);
+                }
+            }
+        }
+        requested.truncate(8);
+        crate::skills::load_registry_for_project(&forge.data_dir, Some(&state.project_id))
+            .map(|reg| reg.task_skill_ids("implement", &requested))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let policy_tools = state.policy["agentTools"].as_array().map(|allowed| {
+        let mut base_tools = forge_tools::worker_tool_names(true, false);
+        if context_mode {
+            forge_tools::extend_context_tools(&mut base_tools, false);
+        }
+        base_tools
+            .into_iter()
+            .filter(|tool| allowed.iter().any(|v| v.as_str() == Some(tool.as_str())))
+            .collect::<Vec<String>>()
+    });
+    let mut exec_profile = ExecutionProfile {
+        model: chosen_model,
+        fallback_models: Vec::new(),
+        thinking_level: base.thinking_level,
+        approval_policy: base.approval_policy,
+        sandbox_tier: SandboxTier::parse(&base.sandbox_tier),
+        isolation,
+        extra_instructions: None,
+        tools_override: policy_tools.clone(),
+        skills,
+        context_mode,
+        report_only: false,
+    };
+    super::org_role::apply_role_profile(
+        &mut exec_profile,
+        role_rev.as_ref(),
+        slot,
+        task,
+        policy_tools,
+        context_mode,
+    );
+    exec_profile.fallback_models = forge_mission_runner::runtime::discover_fallback_models(
+        &forge.data_dir,
+        exec_profile.model.as_ref(),
+    );
+    exec_profile
+}
 
 #[async_trait]
 impl RunnerHooks for DesktopRunnerHooks {

@@ -4,6 +4,7 @@ export const NAV_GROUPS = [
     label: msgKey("common.work"),
     items: [
       { id: "chat", label: msgKey("nav.chat"), icon: "message-square" },
+      { id: "team", label: msgKey("orgTeam.navLabel"), icon: "bot" },
     ],
   },
   {

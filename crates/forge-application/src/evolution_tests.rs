@@ -264,6 +264,7 @@ fn team_candidate_and_promotion_rollback_work() {
     let (_storage, _registry, service) = setup();
     let teams = TeamService::new(service.storage().clone());
     let members = vec![TeamMemberDefinition {
+        slot_id: None, parent_slot: None, max_swarm: None, overrides: None,
         agent_id: AgentId::from("builtin:general"),
         revision: None,
         responsibility: None,

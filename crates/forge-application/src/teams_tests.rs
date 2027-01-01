@@ -191,12 +191,14 @@ fn instantiate_rejects_duplicate_agents_after_alias_resolution() {
     let (dir, _storage, service) = setup("alias-dup");
     let members = vec![
         TeamMemberDefinition {
+            slot_id: None, parent_slot: None, max_swarm: None, overrides: None,
             agent_id: AgentId::from("rust-engineer"),
             revision: None,
             responsibility: None,
             required: true,
         },
         TeamMemberDefinition {
+            slot_id: None, parent_slot: None, max_swarm: None, overrides: None,
             agent_id: AgentId::from("builtin:rust-engineer"),
             revision: None,
             responsibility: None,
