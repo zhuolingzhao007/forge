@@ -17,7 +17,6 @@ import { CodeMapSection } from "./CodeMapSection";
 /** Right-hand inspector composing symbol, file and module views according to current selection. */
 export function CodeMapInspector(props: {
   s: GraphPanelState;
-  onGoVerify: () => void;
   onDiscuss: (node: CodeMapNode) => void;
 }) {
   const s = props.s;
@@ -80,7 +79,6 @@ export function CodeMapInspector(props: {
                     onSelectNode={(id) => s.selectCodeMapNode(id)}
                     onDrill={(path) => void s.setCodeMapScope(path)}
                     onOpenFile={(path) => void s.openFileReview(path)}
-                    onGoVerify={props.onGoVerify}
                     onDiscuss={props.onDiscuss}
                   />
                 )}

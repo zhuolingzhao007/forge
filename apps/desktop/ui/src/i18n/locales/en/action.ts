@@ -112,7 +112,6 @@ export const actionEn: Record<keyof typeof actionZh, string> = {
   "action.fork": "Fork",
   "action.generatePatch": "Generate code patch",
   "action.goToModels": "Go to Models",
-  "action.goToVerify": "Go to Verify",
   "action.handBack": "Hand back",
   "action.hideAdvancedOptions": "Hide advanced options",
   "action.hideDetails": "Hide details",

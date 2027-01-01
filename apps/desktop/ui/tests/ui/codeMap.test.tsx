@@ -537,16 +537,23 @@ describe("Code Map acceptance scenarios", () => {
     expect(mock.last("/file/content")?.body.path).toBe(target.path);
   });
 
-  test("AC-12 go-verify switches to the verify page", async () => {
+  test("AC-12 copy-verify copies module commands to clipboard without leaving the code map", async () => {
     const { app } = await openCodeMap({
-      "/graph/map": mapResp([mapNode("mod-a", { label: "Mod A" })]),
+      "/graph/map": mapResp([
+        mapNode("mod-a", {
+          label: "Mod A",
+          commands: [
+            { program: "cargo", args: ["test", "-p", "mod-a"], cwd: ".", source: "test", available: true },
+          ],
+        }),
+      ]),
     });
     await app.waitFor("id:code-map-node-mod-a");
     await app.press("id:code-map-node-mod-a");
-    await app.press("id:code-map-go-verify");
-    await app.waitFor("id:run-verify");
-    expect(app.shows("id:run-verify")).toBe(true);
-    expect(app.shows("id:code-map-node-mod-a")).toBe(false);
+    await app.press("id:code-map-copy-verify");
+    expect(app.clipboard()).toBe("cargo test -p mod-a");
+    expect(app.shows("id:code-map-node-mod-a")).toBe(true);
+    expect(app.shows("id:nav-verify")).toBe(false);
   });
 
   test("AC-12 discuss puts @ file mentions into chat draft and navigates without running", async () => {

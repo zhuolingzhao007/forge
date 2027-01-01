@@ -118,7 +118,6 @@ export function CodeMapView(props: { state: CodeMapViewState }) {
         />
         <CodeMapInspector
           s={s}
-          onGoVerify={() => s.selectNav("verify")}
           onDiscuss={discussNode}
         />
       </View>

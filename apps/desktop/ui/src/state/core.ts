@@ -136,7 +136,7 @@ export function createCore() {
   const experiences = signal<ExperienceItem[]>([]);
   const knowledgeBusy = signal(false);
   const verifyBusy = signal(false);
-  const verifyResult = signal<VerificationItem | null>(null);
+  const verifyTurnId = signal<string | null>(null);
   const expandedTools = signal<Record<string, boolean>>({});
   const pendingDelete = signal<TaskRow | null>(null);
   const pendingDeleteMission = signal<MissionSummary | null>(null);
@@ -201,7 +201,7 @@ export function createCore() {
     rightPanelClosed, toggleRightPanel,
     inspectorTab, inspectorTabChosen, approvalDetailOpen, approvalSideDismissed, approvalDetailItem, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
     reviewPath, reviewTarget, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, taskAlerts, backendOk,
-    knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyResult, expandedTools,
+    knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyTurnId, expandedTools,
     pendingDelete, pendingDeleteMission, deleteBusy, deleteError,
     missions, selectedMissionId, missionDetail, missionEvents, missionTrace, missionConfirmMode, missionAttemptTools,
     setNotice, anyBusy, modelSpec, filteredTasks, unifiedTasks,

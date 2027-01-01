@@ -110,7 +110,6 @@ export const actionZh = {
   "action.fork": "分叉",
   "action.generatePatch": "生成代码补丁",
   "action.goToModels": "前往模型",
-  "action.goToVerify": "前往验证",
   "action.handBack": "交还",
   "action.hideAdvancedOptions": "收起高级选项",
   "action.hideDetails": "收起详情",

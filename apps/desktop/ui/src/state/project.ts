@@ -4,7 +4,8 @@ import { api as desktopApi } from "../api";
 import type {
   ProjectAnalysis, ProjectOverview, ProjectPrepareRequest, ProjectRulePreview, ProjectRuleTarget,
 } from "../api/generated";
-import type { Project } from "../types";
+import type { Project, VerificationItem } from "../types";
+import { verifyRun } from "./verification";
 import type { StoreCore } from "./core";
 import type { ProjectSelection } from "./settings";
 
@@ -22,6 +23,26 @@ export function createProjectSetup(
   const projectError = signal("");
   const projectBusy = signal(false);
   const projectAnalysis = signal<ProjectAnalysis | null>(null);
+  const envVerifyResult = signal<VerificationItem | null>(null);
+  const envVerifyBusy = signal(false);
+  const envVerifyError = signal("");
+  let envVerifyRequest = 0;
+  const runEnvironmentVerify = async (level = "L2") => {
+    const project = core.project();
+    if (!project || envVerifyBusy()) return;
+    const projectId = project.id;
+    const req = ++envVerifyRequest;
+    envVerifyBusy.set(true);
+    envVerifyError.set("");
+    try {
+      const item = await verifyRun(project, "", level);
+      if (req === envVerifyRequest && core.project()?.id === projectId) envVerifyResult.set(item);
+    } catch (err) {
+      if (req === envVerifyRequest && core.project()?.id === projectId) envVerifyError.set(t("error.verificationFailed") + String(err));
+    } finally {
+      if (req === envVerifyRequest) envVerifyBusy.set(false);
+    }
+  };
   const projectDraft = signal("");
   const configDraft = signal("");
   const rulePreview = signal<RulePreview | null>(null);
@@ -84,6 +105,10 @@ export function createProjectSetup(
     projectBusy.set(false);
     projectSaving.set(false);
     projectOverview.set(null);
+    envVerifyRequest += 1;
+    envVerifyResult.set(null);
+    envVerifyError.set("");
+    envVerifyBusy.set(false);
     projectPanel.set(null);
     projectAnalysis.set(null);
     projectDraft.set("");
@@ -219,6 +244,7 @@ export function createProjectSetup(
 
   return {
     projectOverview, projectPanel, projectBusy, projectError, projectAnalysis, projectDraft, configDraft,
+    envVerifyResult, envVerifyBusy, envVerifyError, runEnvironmentVerify,
     projectFeedback, projectSaving, rulePreview, activateProjectOverview, prepareProject, openProjectPanel,
     rebindProject, syncProject, watchProject, analyzeProject, saveProjectKnowledge, editProjectDraft,
     previewProjectRule, applyProjectRule,

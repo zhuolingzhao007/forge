@@ -10,7 +10,6 @@ export const NAV_GROUPS = [
     label: msgKey("common.engineering"),
     items: [
       { id: "git", label: msgKey("nav.git"), icon: "git-branch" },
-      { id: "verify", label: msgKey("verify.title"), icon: "circle-check" },
       { id: "graph", label: msgKey("graph.mapTitle"), icon: "map" },
     ],
   },
