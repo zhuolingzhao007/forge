@@ -6,9 +6,13 @@ from __future__ import annotations
 import importlib.util
 import json
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+
+import agent_rules
 
 sys.dont_write_bytecode = True
 
@@ -152,6 +156,79 @@ class CheckArchTests(unittest.TestCase):
         with tmp:
             code = mod.main(["--root", str(root)])
             self.assertEqual(code, 1)
+
+
+class AgentRulesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = pathlib.Path(self.tmp.name).resolve()
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        write(self.root / "AGENTS.md", "[guide](docs/guide.md)\n")
+        write(self.root / "CLAUDE.md", "@AGENTS.md\n")
+        write(self.root / "CONTRIBUTING.md", "# Workflow\n")
+        write(self.root / "docs/guide.md", "[source](../src/module.ts#entry)\n")
+        write(self.root / "src/module.ts", "export const entry = 1;\n")
+        self.stage()
+
+    def stage(self) -> None:
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+
+    def test_clean_worktree_has_complete_reference_graph(self) -> None:
+        self.assertEqual(agent_rules.check_rules(self.root), [])
+
+    def test_untracked_entrypoint_fails(self) -> None:
+        subprocess.run(["git", "rm", "--cached", "-q", "AGENTS.md"], cwd=self.root, check=True)
+        self.assertIn("tracked file: AGENTS.md", "\n".join(agent_rules.check_rules(self.root)))
+
+    def test_nested_missing_reference_fails(self) -> None:
+        (self.root / "src/module.ts").unlink()
+        self.assertIn("docs/guide.md: reference must exist", "\n".join(agent_rules.check_rules(self.root)))
+
+    def test_external_links_fragments_and_code_examples_are_ignored(self) -> None:
+        write(self.root / "docs/guide.md", '[web](https://example.com) [heading](#example)\n'
+              '\x60\x60\x60md\n[sample](missing.md)\n\x60\x60\x60\n')
+        self.assertEqual(agent_rules.check_rules(self.root), [])
+
+    def test_reference_outside_repository_fails(self) -> None:
+        write(self.root / "docs/guide.md", "[outside](../../outside.md)\n")
+        self.assertIn("leaves the repository", "\n".join(agent_rules.check_rules(self.root)))
+
+    def test_claude_uses_single_shared_rules_source(self) -> None:
+        write(self.root / "CLAUDE.md", "Independent instructions\n")
+        self.assertIn("@AGENTS.md", "\n".join(agent_rules.check_rules(self.root)))
+
+    def test_omp_context_requires_complete_rules(self) -> None:
+        documents, _ = agent_rules.rule_files(self.root)
+        with mock.patch.object(agent_rules.subprocess, "run", return_value=mock.Mock(stdout="truncated")):
+            with self.assertRaisesRegex(ValueError, "complete repository AGENTS.md"):
+                agent_rules.verify_omp(self.root, documents)
+        rendered = f'<file path="{self.root / "AGENTS.md"}">\n{documents["AGENTS.md"]}\n</file>'
+        with mock.patch.object(agent_rules.subprocess, "run", return_value=mock.Mock(stdout=rendered)):
+            manifest = agent_rules.verify_omp(self.root, documents)
+        self.assertEqual(set(manifest["files"]), set(documents))
+
+    def test_omp_table_whitespace_is_normalized(self) -> None:
+        documents = {"AGENTS.md": "| Rule | Check |\n| --- | --- |\n| Shared rules | Required |"}
+        content = documents["AGENTS.md"].replace(" | ", "|")
+        rendered = f'<file path="{self.root / "AGENTS.md"}">\n{content}\n</file>'
+        with mock.patch.object(agent_rules.subprocess, "run", return_value=mock.Mock(stdout=rendered)):
+            agent_rules.verify_omp(self.root, documents)
+
+    def test_omp_ancestor_rules_cannot_substitute_project_rules(self) -> None:
+        documents, _ = agent_rules.rule_files(self.root)
+        rendered = f'<file path="/another/project/AGENTS.md">\n{documents["AGENTS.md"]}\n</file>'
+        with mock.patch.object(agent_rules.subprocess, "run", return_value=mock.Mock(stdout=rendered)):
+            with self.assertRaisesRegex(ValueError, "complete repository AGENTS.md"):
+                agent_rules.verify_omp(self.root, documents)
+
+    def test_omp_context_accepts_worktree_path_alias(self) -> None:
+        alias = self.root / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        documents, _ = agent_rules.rule_files(self.root)
+        rendered = f'<file path="{alias / "AGENTS.md"}">\n{documents["AGENTS.md"]}\n</file>'
+        with mock.patch.object(agent_rules.subprocess, "run", return_value=mock.Mock(stdout=rendered)):
+            agent_rules.verify_omp(self.root, documents)
 
 
 if __name__ == "__main__":
