@@ -93,7 +93,7 @@ export function ModelPopover(props: {
             placeholder={t("settings.searchModels")}
             accessibilityLabel={t("settings.models.searchModels")}
             testID="model-search"
-            class="bg-surface-2 text-xs h-8"
+            class="bg-surface-2 text-xs"
           />
         </If>
       }
