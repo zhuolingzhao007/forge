@@ -13,6 +13,16 @@ export type PluginIsolationInfo = {
   available: boolean;
 };
 
+export type PluginSettingInfo = {
+  key: string;
+  label: string;
+  description: string;
+  kind: string;
+  default: unknown;
+  options: string[];
+  secret: boolean;
+};
+
 export type PluginInfo = {
   id: string;
   name: string;
@@ -24,4 +34,10 @@ export type PluginInfo = {
   source: "builtin" | "user";
   tools: PluginToolInfo[];
   isolation: PluginIsolationInfo | null;
+  runtime?: "builtin" | "process";
+  permissions?: string[];
+  compatible?: boolean;
+  incompatibleReason?: string | null;
+  settings?: PluginSettingInfo[];
+  config?: Record<string, unknown>;
 };

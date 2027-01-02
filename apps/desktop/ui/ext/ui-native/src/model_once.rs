@@ -27,6 +27,7 @@ pub(crate) async fn prompt_model_once(
         thinking_level: Some(thinking_level),
         skills: vec![],
         tools: vec![],
+        custom_tools: vec![],
         persistence: None,
     };
     let invocation_id = format!("invocation-once-{}-{}", now_ms(), seq);

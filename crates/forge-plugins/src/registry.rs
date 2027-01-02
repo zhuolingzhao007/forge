@@ -43,9 +43,11 @@ pub struct PluginIsolationMode {
 struct PluginState {
     #[serde(default)]
     enabled: BTreeMap<String, bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    config: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
 }
 
-static TOGGLE_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static TOGGLE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Path to the persisted plugin enable-state file.
 pub fn plugin_state_path(data_dir: &Path) -> PathBuf {
@@ -57,13 +59,24 @@ pub fn user_plugins_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("plugins")
 }
 
+/// Per-plugin persistent key-value storage written through `host/storage/*`.
+pub fn plugin_data_path(data_dir: &Path, id: &str) -> PathBuf {
+    data_dir.join("plugin-data").join(format!("{id}.json"))
+}
+
+/// Per-plugin log file written through `host/log`.
+pub fn plugin_log_path(data_dir: &Path, id: &str) -> PathBuf {
+    data_dir.join("plugin-logs").join(format!("{id}.log"))
+}
+
 /// Loaded plugins and their enable state. Single writer for plugin toggles.
 #[derive(Debug, Clone, Default)]
 pub struct PluginRegistry {
-    entries: Vec<PluginEntry>,
-    enabled: BTreeMap<String, bool>,
-    errors: Vec<String>,
-    data_dir: PathBuf,
+    pub(crate) entries: Vec<PluginEntry>,
+    pub(crate) enabled: BTreeMap<String, bool>,
+    pub(crate) config: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
+    pub(crate) errors: Vec<String>,
+    pub(crate) data_dir: PathBuf,
 }
 
 impl PluginRegistry {
@@ -157,9 +170,11 @@ impl PluginRegistry {
 
         let state_path = plugin_state_path(data_dir);
         let mut saved_ids: BTreeSet<String> = BTreeSet::new();
+        let mut config: BTreeMap<String, BTreeMap<String, serde_json::Value>> = BTreeMap::new();
         match fs::read_to_string(&state_path) {
             Ok(text) => match serde_json::from_str::<PluginState>(&text) {
                 Ok(state) => {
+                    config = state.config;
                     for (id, on) in &state.enabled {
                         saved_ids.insert(id.clone());
                         if let Some(slot) = enabled.get_mut(id) {
@@ -192,6 +207,7 @@ impl PluginRegistry {
         let registry = Self {
             entries,
             enabled,
+            config,
             errors,
             data_dir: data_dir.to_path_buf(),
         };
@@ -228,6 +244,7 @@ impl PluginRegistry {
         Self {
             entries,
             enabled,
+            config: BTreeMap::new(),
             errors: Vec::new(),
             data_dir: PathBuf::new(),
         }
@@ -250,24 +267,7 @@ impl PluginRegistry {
 
     /// Whether a plugin is enabled (unknown ids are disabled).
     pub fn is_enabled(&self, id: &str) -> bool {
-        self.enabled.get(id).copied().unwrap_or(false)
-    }
-
-    /// Ids of enabled plugins, sorted.
-    pub fn enabled_ids(&self) -> Vec<String> {
-        self.enabled
-            .iter()
-            .filter_map(|(id, on)| on.then(|| id.clone()))
-            .collect()
-    }
-
-    /// Toggle a known plugin. Unknown ids are an error.
-    pub fn set_enabled(&mut self, id: &str, enabled: bool) -> Result<(), String> {
-        if self.get(id).is_none() {
-            return Err(format!("unknown plugin: {id}"));
-        }
-        self.enabled.insert(id.to_string(), enabled);
-        Ok(())
+        self.enabled.get(id).copied().unwrap_or(false) && self.is_compatible(id)
     }
 
     /// Persist the enable state to `<data_dir>/plugins.json`.
@@ -278,6 +278,7 @@ impl PluginRegistry {
                 .iter()
                 .map(|e| (e.manifest.id.clone(), self.is_enabled(&e.manifest.id)))
                 .collect(),
+            config: self.config.clone(),
         };
         let text = serde_json::to_string_pretty(&state)
             .map_err(|e| format!("failed to serialize plugin state: {e}"))?;

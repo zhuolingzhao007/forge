@@ -75,6 +75,7 @@ pub(crate) async fn compact_thread_route(data_dir: &Path, params: &Value) -> Res
         thinking_level: Some(thinking_level),
         skills: vec![],
         tools: vec![],
+        custom_tools: vec![],
         persistence: Some(SessionPersistence {
             mode: "persistent".into(),
             directory: Some(session_dir.to_string_lossy().into_owned()),

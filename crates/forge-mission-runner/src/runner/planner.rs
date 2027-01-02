@@ -7,12 +7,12 @@ use forge_mission::decide::Command;
 use forge_mission::events::TaskCard;
 use forge_mission::state::{MissionState, STATUS_RUNNING};
 use forge_tools::{ToolGateway, WritePolicy};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use super::{Execution, WorkerGuard};
 use crate::context::recent_messages;
 use crate::review::readonly_tools;
-use crate::runtime::{LoopControl, SessionSpec, record_usage_span, run_prompt_turn_with_failover};
+use crate::runtime::{record_usage_span, run_prompt_turn_with_failover, LoopControl, SessionSpec};
 use crate::{event_field, summarize_tool_detail};
 
 impl Execution {
@@ -155,7 +155,10 @@ impl Execution {
     ) -> Result<(), String> {
         let svc = &self.svc;
         let state = svc.state(&mission_id)?;
-        let project = forge.projects.project_for_workspace(&state.project_id).map_err(|e| e.to_string())?;
+        let project = forge
+            .projects
+            .project_for_workspace(&state.project_id)
+            .map_err(|e| e.to_string())?;
         let workspace = PathBuf::from(&project.root);
         let trace_id = format!("planner:{}", stage_id);
         // Zero-Planner fast path: when an initial focused objective explicitly names 1..=2
@@ -282,6 +285,7 @@ impl Execution {
                 thinking_level: Some(profile.thinking_level),
                 skills: vec![],
                 tools: readonly_tools(),
+                custom_tools: vec![],
                 persistence: None,
             };
             let runtime = self.hooks.runtime(&forge.data_dir).await?;

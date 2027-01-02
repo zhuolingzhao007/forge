@@ -4,8 +4,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::manifest_v2::validate_manifest_v2;
+
 pub const DEFAULT_DISABLED_CODE: &str = "PLUGIN_DISABLED";
 pub const DEFAULT_DISABLED_MESSAGE: &str = "plugin is disabled for this run";
+/// Permissions a plugin manifest may declare.
+pub const ALLOWED_PERMISSIONS: &[&str] = &["tools", "host.storage", "host.config", "host.log"];
+/// Supported setting value kinds for plugin settings schema.
+pub const ALLOWED_SETTING_KINDS: &[&str] = &["string", "boolean", "number", "select"];
+/// External plugin JSON-RPC protocol version.
+pub const PROTOCOL_VERSION: &str = "1.0";
+
+/// Host Forge version used for `engines.forge` compatibility checks.
+pub fn host_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
 
 /// Builtin plugin manifests compiled into the host binary.
 pub const BUILTIN_MANIFESTS: &[(&str, &str)] = &[
@@ -33,6 +46,57 @@ pub struct PluginToolDecl {
     pub readonly: bool,
     #[serde(default)]
     pub requires_exec: bool,
+    #[serde(default)]
+    pub input_schema: Option<String>,
+}
+
+/// Minimum host version requirements declared by a plugin.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginEngines {
+    #[serde(default)]
+    pub forge: Option<String>,
+}
+
+/// External process runtime declaration for a plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginRuntimeDecl {
+    #[serde(default = "default_runtime_kind")]
+    pub kind: String,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default = "default_timeout_ms")]
+    pub timeout_ms: u64,
+}
+
+fn default_runtime_kind() -> String {
+    "process".to_string()
+}
+
+fn default_timeout_ms() -> u64 {
+    30_000
+}
+
+/// One setting declared in a plugin's settings schema.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PluginSettingDecl {
+    pub key: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_setting_kind")]
+    pub kind: String,
+    #[serde(default)]
+    pub default: Option<serde_json::Value>,
+    #[serde(default)]
+    pub options: Vec<String>,
+    #[serde(default)]
+    pub secret: bool,
+}
+
+fn default_setting_kind() -> String {
+    "string".to_string()
 }
 
 /// Optional isolation mode declared by a plugin manifest.
@@ -50,7 +114,7 @@ pub struct PluginIsolationDecl {
 }
 
 /// Parsed `plugin.toml`: what the plugin contributes and how it is configured.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PluginManifest {
     pub id: String,
     pub name: String,
@@ -72,6 +136,14 @@ pub struct PluginManifest {
     pub tools: Vec<PluginToolDecl>,
     #[serde(default)]
     pub isolation: Option<PluginIsolationDecl>,
+    #[serde(default)]
+    pub engines: PluginEngines,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    #[serde(default)]
+    pub runtime: Option<PluginRuntimeDecl>,
+    #[serde(default)]
+    pub settings: Vec<PluginSettingDecl>,
 }
 
 impl PluginManifest {
@@ -83,7 +155,7 @@ impl PluginManifest {
 
 /// Slug rule shared by plugin ids, tool names and isolation modes/aliases:
 /// `[a-z0-9][a-z0-9_-]*`.
-fn is_valid_slug(value: &str) -> bool {
+pub(crate) fn is_valid_slug(value: &str) -> bool {
     let mut bytes = value.bytes();
     match bytes.next() {
         Some(first) if first.is_ascii_lowercase() || first.is_ascii_digit() => {}
@@ -156,6 +228,8 @@ pub fn parse_manifest(text: &str) -> Result<PluginManifest, String> {
             }
         }
     }
+
+    validate_manifest_v2(&mut manifest)?;
 
     Ok(manifest)
 }

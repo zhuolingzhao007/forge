@@ -703,7 +703,7 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
                 "modelConfigError": model_config_error(&data_dir),
             }).to_string())
         }
-        "/plugins" => plugins_admin::list_json(&data_dir), "/plugins/set" => plugins_admin::set_route(&data_dir, &params),
+        "/plugins" => plugins_admin::list_json(&data_dir), "/plugins/set" => plugins_admin::set_route(&data_dir, &params), "/plugins/config" => plugins_admin::config_route(&data_dir, &params), "/plugins/install" => plugins_admin::install_route(&data_dir, &params), "/plugins/remove" => plugins_admin::remove_route(&data_dir, &params),
         "/providers/import" => {
             let merge = params.get("merge").and_then(|v| v.as_bool()).unwrap_or(false);
             let (imported, skipped) = import_legacy_providers(&data_dir, merge)?;
@@ -947,7 +947,7 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
 #[cfg(test)] #[path = "lib_tests.rs"] mod tests;
 
 #[cfg(test)] #[path = "agent_team_m1_tests.rs"] mod agent_team_m1_tests;
-#[cfg(test)] #[path = "org_team_m2_tests.rs"] mod org_team_m2_tests; #[cfg(test)] #[path = "org_team_m3_tests.rs"] mod org_team_m3_tests; #[cfg(test)] #[path = "plugins_acceptance_tests.rs"] mod plugins_acceptance_tests;
+#[cfg(test)] #[path = "org_team_m2_tests.rs"] mod org_team_m2_tests; #[cfg(test)] #[path = "org_team_m3_tests.rs"] mod org_team_m3_tests; #[cfg(test)] #[path = "plugins_acceptance_tests.rs"] mod plugins_acceptance_tests; #[cfg(test)] #[path = "plugins_v2_acceptance_tests.rs"] mod plugins_v2_acceptance_tests;
 
 #[cfg(test)]
 #[path = "files_tests.rs"]

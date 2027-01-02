@@ -4,6 +4,24 @@ import type { AppState } from "../../store";
 import { Btn, Chip, Switch } from "../../ui/primitives";
 import { GroupSection, InlineAlert, InlineConfirm, SettingRow, SettingsPage } from "./parts";
 import { t } from "../../i18n";
+import type { PluginInfo } from "../../types/plugins";
+
+function runtimeLabel(plugin: PluginInfo): string {
+  return plugin.runtime === "process"
+    ? t("settings.pluginRuntimeProcess")
+    : t("settings.pluginRuntimeBuiltin");
+}
+
+function pluginDescription(plugin: PluginInfo): string {
+  const parts = [plugin.description, runtimeLabel(plugin)];
+  if (plugin.permissions && plugin.permissions.length > 0) {
+    parts.push(plugin.permissions.join(", "));
+  }
+  if (plugin.compatible === false && plugin.incompatibleReason) {
+    parts.push(plugin.incompatibleReason);
+  }
+  return parts.filter((part) => part !== "").join(" · ");
+}
 
 export function ContextTab(props: { s: AppState }) {
   const s = props.s;
@@ -32,18 +50,50 @@ export function ContextTab(props: { s: AppState }) {
       <GroupSection title={t("settings.pluginsTitle")} icon="layers" footnote={t("settings.pluginsDesc")}>
         <Each of={s.plugins()} key={(plugin) => plugin.id}>
           {(plugin, i) => (
-            <SettingRow
-              label={plugin().name}
-              description={plugin().description}
-              divided={i() > 0}
-            >
-              <Switch
-                checked={plugin().enabled}
-                onChange={(v) => void s.setPluginEnabled(plugin().id, v)}
+            <>
+              <SettingRow
                 label={plugin().name}
-                testID={"plugin-toggle-" + plugin().id}
-              />
-            </SettingRow>
+                description={pluginDescription(plugin())}
+                divided={i() > 0}
+              >
+                <View
+                  accessibilityState={{
+                    disabled: plugin().compatible === false,
+                    checked: plugin().enabled,
+                  }}
+                  style={plugin().compatible === false ? { opacity: 0.5 } : undefined}
+                >
+                  <Switch
+                    checked={plugin().enabled}
+                    testID={"plugin-toggle-" + plugin().id}
+                    onChange={(v) => {
+                      if (plugin().compatible === false) return;
+                      void s.setPluginEnabled(plugin().id, v);
+                    }}
+                    label={plugin().name}
+                  />
+                </View>
+              </SettingRow>
+              <Each
+                of={plugin().settings?.filter((setting) => setting.kind === "boolean") ?? []}
+                key={(setting) => setting.key}
+              >
+                {(setting) => (
+                  <SettingRow
+                    label={setting().label || setting().key}
+                    description={setting().description}
+                    divided
+                  >
+                    <Switch
+                      checked={(plugin().config?.[setting().key] ?? setting().default) === true}
+                      onChange={(v) => void s.setPluginConfig(plugin().id, setting().key, v)}
+                      label={setting().label || setting().key}
+                      testID={"plugin-setting-" + plugin().id + "-" + setting().key}
+                    />
+                  </SettingRow>
+                )}
+              </Each>
+            </>
           )}
         </Each>
         <SettingRow

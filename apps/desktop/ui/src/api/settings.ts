@@ -53,4 +53,5 @@ export type SettingsRoutes = {
   "/skills/delete": Route<{ id: string }, Success & { id: string; restoredBuiltin: boolean }>;
   "/plugins": Query<{ plugins: PluginInfo[]; errors: string[] }>;
   "/plugins/set": Route<{ id: string; enabled: boolean }, { plugins: PluginInfo[]; errors: string[] }>;
+  "/plugins/config": Route<{ id: string; key: string; value: unknown }, { plugins: PluginInfo[]; errors: string[] }>;
 };

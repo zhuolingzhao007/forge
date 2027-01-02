@@ -2,7 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use forge_protocol::runtime::{ModelRef, PromptImage, SessionCreateParams, SessionPersistence};
+use forge_protocol::runtime::{
+    CustomToolSchema, ModelRef, PromptImage, SessionCreateParams, SessionPersistence,
+};
 use serde_json::Value;
 
 use crate::PiRuntime;
@@ -17,6 +19,7 @@ pub struct SessionSpec {
     pub thinking_level: Option<String>,
     pub skills: Vec<String>,
     pub tools: Vec<String>,
+    pub custom_tools: Vec<CustomToolSchema>,
     pub persistence: Option<SessionPersistence>,
 }
 
@@ -31,6 +34,7 @@ impl SessionSpec {
             thinking_level: self.thinking_level,
             skills: self.skills,
             tools: self.tools,
+            custom_tools: self.custom_tools,
             persistence: self.persistence,
         }
     }
