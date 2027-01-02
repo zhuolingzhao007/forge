@@ -64,9 +64,6 @@ pub fn worker_tool_names(has_mcp: bool, has_memory: bool) -> Vec<String> {
         "list_files",
         "run_command",
         "get_file_outline",
-        "codegraph_context",
-        "codegraph_impact",
-        "engineering_context",
     ]
     .into_iter()
     .map(String::from)
@@ -93,13 +90,17 @@ pub fn readonly_mission_tool_names() -> Vec<String> {
         "list_files",
         "get_file_outline",
         "read_symbols",
-        "codegraph_context",
-        "codegraph_impact",
-        "engineering_context",
     ]
     .into_iter()
     .map(String::from)
     .collect()
+}
+
+/// Read-only mission toolset including enabled plugin tools (e.g. Code Graph).
+pub fn readonly_mission_tool_names_with_plugins(plugins: &PluginTools) -> Vec<String> {
+    let mut names = readonly_mission_tool_names();
+    plugins.extend_tools(&mut names, false);
+    names
 }
 
 /// Workspace-relative text files under `root`, sorted, skipping the same
@@ -125,9 +126,6 @@ pub const TOOL_NAMES: &[&str] = &[
     "read_symbols",
     "get_public_api",
     "read_reference",
-    "codegraph_context",
-    "codegraph_impact",
-    "engineering_context",
     "replace_symbol_body",
     "list_files",
     "search_code",
@@ -899,9 +897,6 @@ impl ToolGateway {
                 "read_symbols" => self.read_symbols(args),
                 "get_public_api" => self.get_public_api(args),
                 "read_reference" => self.read_reference(args, session_id),
-                "codegraph_context" => self.codegraph_context(args),
-                "codegraph_impact" => self.codegraph_impact(args),
-                "engineering_context" => self.engineering_context(args),
                 "list_files" => self.list_files(args),
                 "search_code" => self.search_code(args),
                 "write_file" => self.write_file(args, session_id).await,

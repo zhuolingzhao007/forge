@@ -188,7 +188,25 @@ fn pl_01_builtin_plugins_loaded_with_manifests_and_defaults() {
         registry.errors()
     );
     let ids: Vec<&str> = registry.list().iter().map(|e| e.manifest.id.as_str()).collect();
-    assert_eq!(ids, vec!["context-mode", "layerfs"], "sorted builtin plugins");
+    assert_eq!(
+        ids,
+        vec!["codegraph", "context-mode", "layerfs"],
+        "sorted builtin plugins"
+    );
+    let cg_entry = registry.get("codegraph").expect("codegraph builtin");
+    assert_eq!(cg_entry.source, PluginSource::Builtin);
+    assert!(cg_entry.manifest.default_enabled, "codegraph defaults on");
+    assert_eq!(cg_entry.manifest.disabled_code, "CODEGRAPH_DISABLED");
+    let cg_tools: Vec<&str> = cg_entry
+        .manifest
+        .tools
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect();
+    assert_eq!(
+        cg_tools,
+        vec!["codegraph_context", "codegraph_impact", "engineering_context"]
+    );
 
     let ctx_entry = registry.get("context-mode").expect("context-mode builtin");
     assert_eq!(ctx_entry.source, PluginSource::Builtin);
@@ -371,7 +389,16 @@ fn pl_03_plugin_toggle_persistence_and_declared_tools() {
     let registry = PluginRegistry::load(&data_dir);
     assert!(!registry.is_enabled("context-mode"), "context-mode defaults off");
     assert!(registry.is_enabled("layerfs"), "layerfs defaults on");
-    assert!(registry.declared_tools(true).is_empty(), "disabled plugins contribute no tools");
+    let cg_tools = vec![
+        "codegraph_context".to_string(),
+        "codegraph_impact".to_string(),
+        "engineering_context".to_string(),
+    ];
+    assert_eq!(
+        registry.declared_tools(true),
+        cg_tools,
+        "only default-on codegraph contributes tools while context-mode is off"
+    );
     assert!(
         registry
             .enabled_disabled_codes()
@@ -393,16 +420,20 @@ fn pl_03_plugin_toggle_persistence_and_declared_tools() {
     let reloaded = PluginRegistry::load(&data_dir);
     assert!(reloaded.is_enabled("context-mode"), "toggle persists across reload");
     let with_exec: Vec<String> = reloaded.declared_tools(true);
+    let mut expected_with_exec = cg_tools.clone();
+    expected_with_exec.extend(ALL_CONTEXT_TOOLS.iter().map(|s| s.to_string()));
     assert_eq!(
-        with_exec.iter().map(String::as_str).collect::<Vec<_>>(),
-        ALL_CONTEXT_TOOLS.to_vec(),
-        "allow_exec=true exposes all 8 declared ctx tools"
+        with_exec,
+        expected_with_exec,
+        "allow_exec=true exposes codegraph plus all 8 declared ctx tools"
     );
     let readonly: Vec<String> = reloaded.declared_tools(false);
+    let mut expected_readonly = cg_tools.clone();
+    expected_readonly.extend(READONLY_CONTEXT_TOOLS.iter().map(|s| s.to_string()));
     assert_eq!(
-        readonly.iter().map(String::as_str).collect::<Vec<_>>(),
-        READONLY_CONTEXT_TOOLS.to_vec(),
-        "allow_exec=false exposes only the 5 readonly ctx tools"
+        readonly,
+        expected_readonly,
+        "allow_exec=false exposes codegraph plus the 5 readonly ctx tools"
     );
     assert!(
         !reloaded
@@ -415,8 +446,8 @@ fn pl_03_plugin_toggle_persistence_and_declared_tools() {
     set_plugin_enabled(&data_dir, "context-mode", false).unwrap();
     let mut disabled = PluginRegistry::load(&data_dir);
     assert!(!disabled.is_enabled("context-mode"));
-    assert!(disabled.declared_tools(true).is_empty());
-    assert!(disabled.declared_tools(false).is_empty());
+    assert_eq!(disabled.declared_tools(true), cg_tools);
+    assert_eq!(disabled.declared_tools(false), cg_tools);
     assert!(disabled
         .enabled_disabled_codes()
         .contains(&"CONTEXT_MODE_DISABLED".to_string()));
@@ -623,10 +654,16 @@ fn ct_01_session_tool_names_and_readonly_filtering() {
 
     let on_plugins = PluginTools::builtin_with_enabled(&["context-mode"]);
     let declared = on_plugins.advertised_tools(true);
+    let mut expected_declared = vec![
+        "codegraph_context".to_string(),
+        "codegraph_impact".to_string(),
+        "engineering_context".to_string(),
+    ];
+    expected_declared.extend(ALL_CONTEXT_TOOLS.iter().map(|s| s.to_string()));
     assert_eq!(
-        declared.iter().map(String::as_str).collect::<Vec<_>>(),
-        ALL_CONTEXT_TOOLS.to_vec(),
-        "enabled context-mode declares exactly 8 tools"
+        declared,
+        expected_declared,
+        "enabled context-mode declares its 8 tools alongside default-on codegraph"
     );
     let on_names = forge_tools::session_tool_names(&on_plugins);
     for name in ALL_CONTEXT_TOOLS {
@@ -634,8 +671,8 @@ fn ct_01_session_tool_names_and_readonly_filtering() {
     }
     assert_eq!(
         on_names.len(),
-        forge_tools::TOOL_NAMES.len() + ALL_CONTEXT_TOOLS.len(),
-        "session tools are base tools plus exactly the 8 declared ctx tools"
+        forge_tools::TOOL_NAMES.len() + expected_declared.len(),
+        "session tools are base tools plus declared plugin tools"
     );
     for base in forge_tools::TOOL_NAMES {
         assert!(
@@ -645,10 +682,16 @@ fn ct_01_session_tool_names_and_readonly_filtering() {
     }
 
     let readonly = on_plugins.advertised_tools(false);
+    let mut expected_readonly = vec![
+        "codegraph_context".to_string(),
+        "codegraph_impact".to_string(),
+        "engineering_context".to_string(),
+    ];
+    expected_readonly.extend(READONLY_CONTEXT_TOOLS.iter().map(|s| s.to_string()));
     assert_eq!(
-        readonly.iter().map(String::as_str).collect::<Vec<_>>(),
-        READONLY_CONTEXT_TOOLS.to_vec(),
-        "readonly filter skips requires_exec tools"
+        readonly,
+        expected_readonly,
+        "readonly filter skips requires_exec tools while keeping codegraph"
     );
     assert!(!readonly.iter().any(|n| n == "ctx_execute"));
     assert!(!readonly.iter().any(|n| n == "ctx_batch"));
@@ -895,15 +938,24 @@ fn ct_06_extend_tools_readonly_vs_exec_and_no_duplicates() {
     let off = PluginTools::builtin_default();
     let mut untouched = vec!["read_file".to_string()];
     off.extend_tools(&mut untouched, true);
-    assert_eq!(untouched, vec!["read_file".to_string()], "disabled adds nothing");
+    assert_eq!(
+        untouched,
+        vec![
+            "read_file".to_string(),
+            "codegraph_context".to_string(),
+            "codegraph_impact".to_string(),
+            "engineering_context".to_string()
+        ],
+        "default-on codegraph adds its tools while context-mode stays off"
+    );
 
     let on = PluginTools::builtin_with_enabled(&["context-mode"]);
     let mut readonly = vec!["read_file".to_string(), "search_code".to_string()];
     on.extend_tools(&mut readonly, false);
     assert_eq!(
         readonly.len(),
-        2 + READONLY_CONTEXT_TOOLS.len(),
-        "readonly list gets exactly 5 plugin tools: {readonly:?}"
+        2 + 3 + READONLY_CONTEXT_TOOLS.len(),
+        "readonly list gets codegraph plus 5 readonly ctx tools: {readonly:?}"
     );
     for name in READONLY_CONTEXT_TOOLS {
         assert!(readonly.contains(&name.to_string()), "missing {name}");
@@ -916,8 +968,8 @@ fn ct_06_extend_tools_readonly_vs_exec_and_no_duplicates() {
     on.extend_tools(&mut allowed, true);
     assert_eq!(
         allowed.len(),
-        2 + ALL_CONTEXT_TOOLS.len(),
-        "allow-exec list gets all 8 plugin tools: {allowed:?}"
+        2 + 3 + ALL_CONTEXT_TOOLS.len(),
+        "allow-exec list gets codegraph plus all 8 ctx tools: {allowed:?}"
     );
     for name in ALL_CONTEXT_TOOLS {
         assert!(allowed.contains(&name.to_string()), "missing {name}");
@@ -931,9 +983,14 @@ fn ct_06_extend_tools_readonly_vs_exec_and_no_duplicates() {
         1,
         "existing plugin tool must not be appended twice: {existing:?}"
     );
-    assert_eq!(existing.len(), 2 + ALL_CONTEXT_TOOLS.len() - 1);
+    assert_eq!(existing.len(), 2 + 3 + ALL_CONTEXT_TOOLS.len() - 1);
 
     let mut complete: Vec<String> = ALL_CONTEXT_TOOLS.iter().map(|s| s.to_string()).collect();
+    complete.extend(
+        ["codegraph_context", "codegraph_impact", "engineering_context"]
+            .iter()
+            .map(|s| s.to_string()),
+    );
     let before = complete.len();
     on.extend_tools(&mut complete, true);
     assert_eq!(complete.len(), before, "no tools appended when all present");

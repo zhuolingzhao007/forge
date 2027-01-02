@@ -31,6 +31,9 @@ pub(crate) fn handle(route: &str, params: &Value, data_dir: &Path) -> Result<Str
         return Err(format!("unknown engineering route: {route}"));
     }
     let forge = forge_for(data_dir)?;
+    if !forge.codegraph_enabled() {
+        return Err("Code Graph 插件已禁用；请在设置 → 插件中启用".into());
+    }
     let root = super::resolve_workspace(&forge, params)?;
     let project = forge
         .storage

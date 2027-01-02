@@ -102,6 +102,21 @@ pub(crate) fn set_route(data_dir: &Path, params: &Value) -> Result<String, Strin
         .and_then(|v| v.as_bool())
         .ok_or_else(|| "missing enabled flag".to_string())?;
     forge_plugins::set_plugin_enabled(data_dir, id, enabled)?;
+    if id == "codegraph" {
+        if let Ok(forge) = crate::forge_for(data_dir) {
+            if let Ok(projects) = forge.projects.list() {
+                for project in projects {
+                    let _ = forge.prepare_project(forge_protocol::project::ProjectPrepareRequest {
+                        project_id: project.id.to_string(),
+                        action: Some(forge_protocol::project::ProjectAction::Check),
+                        module: None,
+                        collapsed: None,
+                        provider: None,
+                    });
+                }
+            }
+        }
+    }
     list_json(data_dir)
 }
 

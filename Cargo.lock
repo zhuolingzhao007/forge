@@ -181,6 +181,7 @@ dependencies = [
  "forge-evaluation",
  "forge-knowledge",
  "forge-observability",
+ "forge-plugins",
  "forge-project",
  "forge-protocol",
  "forge-store",

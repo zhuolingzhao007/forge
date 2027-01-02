@@ -1,0 +1,23 @@
+id = "codegraph"
+name = "Code Graph"
+version = "1.0.0"
+description = "Workspace symbol index, callers/impact queries, code map and graph-backed context."
+category = "engineering"
+default_enabled = true
+disabled_code = "CODEGRAPH_DISABLED"
+disabled_message = "Code Graph is disabled for this run; enable it in Settings → Plugins"
+
+[[tools]]
+name = "codegraph_context"
+description = "Look up a symbol's definition, callers, consumers and tests from the workspace code graph."
+readonly = true
+
+[[tools]]
+name = "codegraph_impact"
+description = "Find files and symbols affected by changing a symbol, up to a depth limit."
+readonly = true
+
+[[tools]]
+name = "engineering_context"
+description = "Aggregate code graph context for several symbols with missing-symbol diagnostics."
+readonly = true

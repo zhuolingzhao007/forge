@@ -1,11 +1,9 @@
 use super::*;
 use forge_protocol::desktop::{ExecutionMode, RunRequest, RunResponse};
-
 pub(crate) use crate::instructions::{
     extract_relevant_paths, nested_instruction_index, project_instruction_items_for,
     workspace_instruction_files, workspace_instruction_files_for,
 };
-
 pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, String> {
     let workspace = request.workspace;
     let raw_prompt = request.prompt.trim();
@@ -249,7 +247,9 @@ pub(crate) fn start_run(data_dir: &Path, request: RunRequest) -> Result<String, 
             policy["forkContext"] = json!(context_prefix);
         }
         if let Some(revision) = &agent {
-            let tools = forge_application::resolve_agent_tools(revision, forge_tools::TOOL_NAMES);
+            let available = forge_tools::session_tool_names(&plugins);
+            let refs: Vec<&str> = available.iter().map(String::as_str).collect();
+            let tools = forge_application::resolve_agent_tools(revision, &refs);
             policy["agentTools"] = json!(tools.tools);
         }
     }

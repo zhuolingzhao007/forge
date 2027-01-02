@@ -30,6 +30,10 @@ pub const BUILTIN_MANIFESTS: &[(&str, &str)] = &[
         "layerfs",
         include_str!("../../../resources/plugins/layerfs/plugin.toml"),
     ),
+    (
+        "codegraph",
+        include_str!("../../../resources/plugins/codegraph/plugin.toml"),
+    ),
 ];
 
 fn default_version() -> String {

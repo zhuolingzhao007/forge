@@ -276,6 +276,8 @@ impl Execution {
                 )
             };
 
+            let mut tools = readonly_tools();
+            profile.plugins.extend_tools(&mut tools, false);
             let spec = SessionSpec {
                 session_id: session_id.clone(),
                 workspace_id: state.project_id.clone(),
@@ -284,8 +286,8 @@ impl Execution {
                 model: profile.model,
                 thinking_level: Some(profile.thinking_level),
                 skills: vec![],
-                tools: readonly_tools(),
-                custom_tools: vec![],
+                tools,
+                custom_tools: profile.plugins.custom_tool_schemas(),
                 persistence: None,
             };
             let runtime = self.hooks.runtime(&forge.data_dir).await?;
