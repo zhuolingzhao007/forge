@@ -1,7 +1,15 @@
 //! Task history: a task is one conversation thread, grouping the runs created by
 //! follow-up messages and retries. Provides thread-aware run listing and deletion.
 
-use super::*;
+use crate::{delegation, mission};
+use crate::host_runtime::forge_for;
+use crate::ui_live::{
+    cancel_set, live_map, release_approvals_for_run, release_plans_for_run,
+    release_questions_for_run,
+};
+use forge_application::Forge;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 
 /// Resolves the conversation thread from a persisted agent transcript payload.
 pub(crate) fn transcript_thread_id(payload: &Value) -> Option<String> {

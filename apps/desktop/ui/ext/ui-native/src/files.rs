@@ -1,7 +1,11 @@
 //! Read-only workspace browsing routes: project tree and file content for the
 //! task-overview panel's "项目目录" tab and the in-app file review overlay.
 
-use super::*;
+use crate::project;
+use crate::host_runtime::forge_for;
+use forge_application::Forge;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use forge_tools::workspace_files;
 
 const MAX_TREE_FILES: usize = 5000;

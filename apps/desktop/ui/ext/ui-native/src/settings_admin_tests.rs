@@ -1,3 +1,4 @@
+use crate::ui_settings::save_ui_settings;
 use super::*;
 
 fn temp_base(tag: &str) -> PathBuf {

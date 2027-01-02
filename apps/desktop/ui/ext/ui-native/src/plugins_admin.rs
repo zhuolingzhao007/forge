@@ -1,6 +1,7 @@
 //! `/plugins` and `/plugins/set` routes: list installed plugins and toggle them.
 
-use super::*;
+use serde_json::{Value, json};
+use std::path::Path;
 
 fn plugin_json(
     registry: &forge_plugins::PluginRegistry,
@@ -103,7 +104,7 @@ pub(crate) fn set_route(data_dir: &Path, params: &Value) -> Result<String, Strin
         .ok_or_else(|| "missing enabled flag".to_string())?;
     forge_plugins::set_plugin_enabled(data_dir, id, enabled)?;
     if id == "codegraph" {
-        if let Ok(forge) = crate::forge_for(data_dir) {
+        if let Ok(forge) = crate::host_runtime::forge_for(data_dir) {
             if let Ok(projects) = forge.projects.list() {
                 for project in projects {
                     let _ = forge.prepare_project(forge_protocol::project::ProjectPrepareRequest {

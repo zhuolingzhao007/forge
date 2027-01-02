@@ -29,7 +29,7 @@ export type InspectorInput = {
   busy: boolean;
   selectedRun: string | null;
   runMeta: RunMeta | null;
-  turns: ChatTurn[];
+  turns: readonly ChatTurn[];
   report: Report | null;
   verification: VerificationItem[];
   files: FileItem[];

@@ -1,6 +1,6 @@
 import type { MissionDetail, MissionSummary } from "../../src/types";
 import { describe, expect, test } from "nsh/test";
-import { createCore } from "../../src/state/core";
+import { createStateFixture } from "../support/stateFixture";
 import { createMission } from "../../src/state/mission";
 import { createForgeMock, openForge, textIncludes, waitText } from "../support/forgeMock";
 
@@ -162,7 +162,7 @@ function detail(status = "draft", overrides: Partial<MissionDetail> = {}): Missi
 
 describe("Mission Control", () => {
   test("a completed task drains trace pages and retries missing events independently", async () => {
-    const core = createCore();
+    const { core } = createStateFixture();
     let eventReads = 0;
     const mock = createForgeMock({ routes: {
       "/mission/detail": { mission: detail("completed", { lastSeq: 42 }) },
@@ -193,7 +193,7 @@ describe("Mission Control", () => {
     const delayedDetail = new Promise<void>((resolve) => { finishDetail = resolve; });
     const delayedPause = new Promise<void>((resolve) => { finishPause = resolve; });
     // NSH waits for native mocks to settle after a press. Drive the same store directly to overlap requests.
-    const core = createCore();
+    const { core } = createStateFixture();
     let pausedId: string | undefined;
     const mock = createForgeMock({ routes: {
       "/mission/detail": async ({ id }) => {
@@ -382,7 +382,7 @@ describe("Mission Control", () => {
   test("a late delegation response cannot replace another thread's approvals", async () => {
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
-    const core = createCore();
+    const { core, conversation } = createStateFixture();
     const mock = createForgeMock({ routes: {
       "/mission/detail": async ({ id }) => {
         if (id === "first") await pending;
@@ -391,11 +391,13 @@ describe("Mission Control", () => {
     } });
     const state = createMission(core, { selectProject: core.project.set, refreshRunLists: async () => {} }, mock.api);
     core.project.set(PROJECT);
-    core.threadId.set("task-first");
-    core.currentRun.set("first");
+    conversation.restoreSession({
+      runId: "first", thread: "task-first", prompt: "", frame: null,
+    });
     const opening = state.openDelegation("first", "first");
-    core.threadId.set("task-second");
-    core.currentRun.set("second");
+    conversation.restoreSession({
+      runId: "second", thread: "task-second", prompt: "", frame: null,
+    });
     await state.openDelegation("second", "second");
     release();
     await opening;

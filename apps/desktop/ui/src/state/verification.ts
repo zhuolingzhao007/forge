@@ -2,6 +2,7 @@ import { api } from "../api";
 import { t } from "../i18n";
 import type { Project, VerificationItem } from "../types";
 import type { StoreCore } from "./core";
+import type { TimelineCommands } from "./conversation";
 
 let latestVerifyToken = 0;
 
@@ -24,7 +25,11 @@ export async function verifyRun(project: Project, runId: string, level: string):
 }
 
 /** Manual verification from a turn's own card: updates that turn and the right inspector, never navigates away. */
-export function createVerification(core: StoreCore, viewVersion: () => number) {
+type VerificationContext = Pick<StoreCore,
+  "project" | "turns" | "selectedRun" | "verifyBusy" | "verifyTurnId" | "verification" | "setNotice"
+>;
+
+export function createVerification(core: VerificationContext, viewVersion: () => number, conversation: Pick<TimelineCommands, "recordVerification">) {
   let verifyRequestSeq = 0;
   const runTurnVerify = async (turnId: string, level: string) => {
     const p = core.project();
@@ -41,9 +46,7 @@ export function createVerification(core: StoreCore, viewVersion: () => number) {
     try {
       const item = await verifyRun(p, runId, level);
       if (!stillMatches()) return;
-      core.turns.update((list) =>
-        list.map((t) => (t.id === turnId || t.runId === runId ? { ...t, verification: item } : t)),
-      );
+      conversation.recordVerification(turnId, runId, item);
       core.verification.update((list) => [...list, item]);
     } catch (err) {
       if (stillMatches()) core.setNotice(t("error.verificationFailed") + String(err));

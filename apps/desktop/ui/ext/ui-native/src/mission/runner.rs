@@ -21,7 +21,7 @@ use serde_json::Value;
 use super::approval::{self, MissionApprovalGate};
 use crate::services::context::rendered_workspace_context;
 use crate::services::profile::resolve_execution;
-use crate::{shared_runtime, tokio_rt, tool_router};
+use crate::host_runtime::{shared_runtime, tokio_rt, tool_router};
 
 struct DesktopRunnerHooks;
 

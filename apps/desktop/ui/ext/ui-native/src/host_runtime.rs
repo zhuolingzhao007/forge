@@ -1,5 +1,5 @@
 //! Host service cache, runtime lifetime and packaged resource discovery.
-use crate::{forge_pi_dir, ui_sync};
+use crate::{ui_settings::forge_pi_dir, ui_sync};
 use forge_application::Forge;
 use forge_runtime::{PiRuntime, RuntimeOptions};
 use forge_tools::SessionToolRouter;

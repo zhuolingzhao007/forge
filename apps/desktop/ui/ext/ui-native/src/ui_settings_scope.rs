@@ -1,6 +1,6 @@
 //! Scope stage setting helpers for ui-settings.json.
 
-use super::*;
+use serde_json::Value;
 
 pub(crate) fn valid_scope(v: &str) -> bool {
     matches!(v, "minimal" | "team" | "full")

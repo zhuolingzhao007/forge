@@ -29,7 +29,7 @@ pub(crate) fn start_code_agent_replay_job(
             .map_err(|e| e.to_string())?;
         let candidate_bin = desktop_test_path(&candidate).map_err(|e| e.to_string())?;
         let baseline_bin = baseline_test_host(&forge.lab(), &candidate, &log).await?;
-        let pi_runtime_dir = crate::runtime_dir();
+        let pi_runtime_dir = crate::host_runtime::runtime_dir();
         let fixture = resolve_independent_fixture(&data_dir, fixture_dir.as_deref())?;
         let prompt = fixture
             .request_text

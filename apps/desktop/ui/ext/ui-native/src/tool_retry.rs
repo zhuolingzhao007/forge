@@ -1,7 +1,16 @@
 //! Explicit retry of a failed historical tool call, re-executing its stored arguments
 //! through the same Rust ToolGateway policy and updating the persisted call in place.
 
-use super::*;
+use crate::approvals;
+use crate::handlers::tool_call_json;
+use crate::host_runtime::forge_for;
+use crate::ui_settings::{load_thread_policy, load_ui_settings};
+use forge_application::Forge;
+use forge_store::NewEvent;
+use forge_tools::{ToolGateway, WritePolicy};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 pub(crate) async fn retry_tool_route(data_dir: &Path, params: &Value) -> Result<String, String> {

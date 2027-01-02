@@ -2,7 +2,9 @@
 //! (`resources/file-icons/material.json`), optionally overridden by
 //! `<data_dir>/file-icons/material.json`.
 
-use super::*;
+use crate::host_runtime::resources_dir;
+use serde_json::Value;
+use std::path::Path;
 
 const PACK_REL: &str = "file-icons/material.json";
 

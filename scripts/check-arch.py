@@ -22,6 +22,9 @@ Checks:
    - Non-test, non-generated `.rs`/`.ts`/`.tsx` files must stay <= `DEFAULT_MAX_LINES` (800).
    - Review files over 500 lines; cover Rust crates, desktop entry/state/native bridge, and Pi.
    - Existing oversized files are frozen at their recorded line ceiling in `file_size`.
+5. Native bridge modules declare their top-level imports explicitly; only the
+   native framework prelude is allowed as a wildcard. Independent test files
+   and imports inside inline test modules are outside this rule.
 
 Existing debt is tracked by exact location in `scripts/arch-baseline.json` (never by count).
 Stale baseline entries print warnings so contributors can tighten the baseline when debt shrinks.
@@ -192,6 +195,26 @@ def check_ui_layers(root: pathlib.Path) -> list[str]:
                 errors.append(
                     f"[ui-layer] apps/desktop/ui/src/{rel} runtime-imports `{spec}`. "
                     f"`src/{top}/` must stay pure and not depend on `components/`, `state/`, or `api`."
+                )
+    return errors
+
+
+def check_native_imports(root: pathlib.Path) -> list[str]:
+    errors: list[str] = []
+    source = root / "apps/desktop/ui/ext/ui-native/src"
+    # Module-level imports start in column zero; inline test imports are indented.
+    imports = re.compile(r"^(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]+);", re.M)
+    for path in sorted(source.rglob("*.rs")):
+        rel = path.relative_to(root).as_posix()
+        if is_ignored_source_for_size(rel):
+            continue
+        text = strip_comments(path.read_text(encoding="utf-8"))
+        for match in imports.finditer(text):
+            spec = match.group(1).strip()
+            if "*" in spec and spec != "nsh_core::prelude::*":
+                errors.append(
+                    f"[native-import] {rel} imports `{spec}`. "
+                    "Import each dependency from its owning module instead of a parent wildcard."
                 )
     return errors
 
@@ -372,6 +395,7 @@ def run_checks(root: pathlib.Path, baseline: dict) -> tuple[list[str], list[str]
     warnings.extend(w)
 
     errors.extend(check_ui_layers(root))
+    errors.extend(check_native_imports(root))
 
     e, w = check_i18n(root, baseline)
     errors.extend(e)

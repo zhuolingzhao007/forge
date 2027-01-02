@@ -3,7 +3,8 @@
 //! shared Pi runtime (`model_once`); they only read git output and never modify
 //! the repository, bypass ToolGateway or alter approval policy.
 
-use super::*;
+use crate::model_once;
+use serde_json::{Value, json};
 use std::path::Path;
 
 const MAX_AI_DIFF_CHARS: usize = 48_000;

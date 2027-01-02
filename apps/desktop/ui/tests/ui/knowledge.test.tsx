@@ -1,6 +1,6 @@
 import type { ResponseBody } from "../../src/api";
 import { describe, expect, test } from "nsh/test";
-import { createCore } from "../../src/state/core";
+import { createStateFixture } from "../support/stateFixture";
 import { createKnowledge } from "../../src/state/knowledge";
 import { createForgeMock, proposal, type BootstrapOverrides, type MockRoutes, openForge, textIncludes, waitText } from "../support/forgeMock";
 
@@ -169,7 +169,7 @@ describe("Memory Center", () => {
   });
 
   test("late memory reads and saves cannot overwrite a reopened project", async () => {
-    const core = createCore();
+    const { core } = createStateFixture();
     core.project.set(PROJECT);
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });

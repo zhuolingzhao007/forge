@@ -1,7 +1,11 @@
 //! `@file` / `@symbol` mention autocomplete and context injection, plus the
 //! auto-generated repository map injected into chat/team prompts.
 
-use super::*;
+use crate::{files, project};
+use crate::host_runtime::forge_for;
+use forge_context::ContextItem;
+use serde_json::{Value, json};
+use std::path::Path;
 use forge_codegraph::CodeGraphProvider;
 use percent_encoding::percent_decode_str;
 use std::collections::BTreeMap;

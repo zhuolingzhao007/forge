@@ -1,6 +1,7 @@
 # Forge 仓库开发规范
 
 Forge 是本地优先的软件工程 Agent 平台。NSH 桌面端是产品入口，Rust 服务负责业务决策、工具执行和持久化，Pi 子进程负责模型调用。首次搭建见 [README](README.md#build--test)。
+模块归属、检查范围和剩余架构债见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务后，先核对当前规范与领域文档。可运行 `python3 scripts/agent_rules.py --verify-omp`，通过 `omp render-system` 检查新会话实际加载的规则并输出文件摘要。该命令在本地检查上下文。规范、领域说明及其本地引用均由架构门禁检查版本跟踪状态。
 
@@ -44,6 +45,7 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
 
 - **单向分层与复用。** `components/` 不运行时直连 `api`（允许 `import type`）；`state/` 不反引 `components/`；`lib/` 与 `ui/` 保持纯净。页面先查 `src/ui/` 与 `theme.json`，领域组件放 `src/components/<领域>/`；组件只声明用到的状态和回调（参考 `components/graph/SymbolDetail.tsx`）。
 - **页面与状态。** 主导航在 `src/lib/navigation.ts`、`App.tsx` 注册；设置页在 `src/lib/settings.ts`、`SettingsDialog.tsx` 注册。`PageOutlet` 用 `load`/`reloadOn` 声明加载与刷新。局部草稿归组件，纯转换归 `src/lib/`，领域状态和异步动作归 `src/state/<领域>.ts` 的 `createXxx`，跨域信号放 `core.ts` 并由 `createAppState` 组装。
+  对话身份、执行状态、时间线及待发送队列由 `state/conversation.ts` 持有；`core` 仅接收无 setter 的视图，跨域写入使用组合入口注入的窄命令，禁止重新暴露可写信号。
 - **国际化。** 新增或修改用户可见文案必须写入 `src/i18n/locales/zh/` 与 `en/` 对应命名空间（保持 key 对齐），代码里只用 `t(...)` / `msgKey(...)`，禁止新增裸中文或用中文原文做 key。
 - **动效与过渡（默认行为）。** 分段选择/Tab/开关切换、条件出现的工具栏或面板、展开收起、弹层进出、详情切换都必须有过渡，禁止无过渡硬切或颜色瞬跳。统一复用 `src/ui/motion.ts` 的 `MOTION` 时长常量与 `COLOR_MOTION_CLASS`/`CONTROL_MOTION_CLASS`、`src/ui/MotionView.tsx` 的 `EntryView`/`SwitchView`（如 `DETAIL_IN`/`CARD_IN`/`FADE_IN`）及 `src/ui/Disclosure.tsx`，不另写散落的 `duration-150` 或 `setTimeout` 假动画；内联 `style` 颜色/尺寸变化需显式给 `transitionProperty` 与 `transitionDuration`。所有动效必须支持 `reduceMotion()`（inline `transitionDuration: reduceMotion() ? 0 : ...` 或 `motion-reduce:transition-none`），只用 `opacity`/位移/颜色动画、不引起行高跳动，不阻塞点击且不丢失 `testID`。
 - **异步、路由与体量。** 请求前捕获项目/任务/选择标识，返回时核对标识与顺序；Mission 分离详情、事件、轨迹游标；`/live` 只请求活跃 ID 与已见版本，项目切换时在 `resetProjectState` 清理缓存。接口路径与类型放 `src/api/` 并同步 Rust 生成类型和 Mock。源文件超过 500 行审查职责边界，新增非测试源文件 ≤ 800 行；改动已超长基线文件时优先按职责拆分。
@@ -64,6 +66,8 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
 |---|---|
 | Rust 分层（`domain` 零内部依赖、`protocol`/`store` 仅依赖 `domain`、`application` 不依赖壳层、`forge-store` 不新增直连方） | `python3 scripts/check-arch.py`（CI `changes` job + 本地提 PR 前） |
 | 桌面端单向分层（`components` 不直连 `api`、`state` 不反引 `components`、`lib`/`ui` 保持纯净） | `python3 scripts/check-arch.py`（拦截运行时导入，`import type` 允许） |
+| 原生桥生产模块显式声明顶层导入，禁止父模块 wildcard 中转（NSH prelude 除外） | `python3 scripts/check-arch.py` 的 `native-import` 检查及反例回归 |
+| 对话视图不暴露 setter、时间线与队列数组只读、内部车道协调命令不导出给组件 | `nsh check`（`tests/support/stateContracts.ts` 类型反例） |
 | 国际化词典 `zh`/`en` key 对齐且不新增裸中文 UI 文案 | `python3 scripts/check-arch.py`（存量记录在 `scripts/arch-baseline.json`） |
 | Rust crate、桌面入口/前端/原生桥与 Pi 源文件超过 500 行提醒，≤ 800 行硬限制，存量超长文件只减不增 | `python3 scripts/check-arch.py`（`file_size` 基线棘轮；`--size-report` 查看审查清单；排除独立测试、词典、生成文件和构建目录，计入内联测试、注释和空行） |
 

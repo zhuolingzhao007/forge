@@ -3,14 +3,15 @@ import { t } from "../i18n";
 import { api } from "../api";
 import type { RunHunkState, RunStep } from "../types";
 import type { StoreCore } from "./core";
+import type { TimelineCommands } from "./conversation";
 
 /** Per-file hunk review state for finished chat runs (keyed by run id + path). */
 export function runHunkKey(runId: string, path: string): string {
   return runId + ":" + path;
 }
 
-export function createReview(core: StoreCore) {
-  const { turns, setNotice } = core;
+export function createReview(core: Pick<StoreCore, "setNotice">, conversation: Pick<TimelineCommands, "removeChanges">) {
+  const { setNotice } = core;
   const hunkReviews = signal<Record<string, RunHunkState>>({});
   const runSteps = signal<Record<string, RunStep[]>>({});
   const runStepsBusy = signal<Record<string, boolean>>({});
@@ -63,17 +64,7 @@ export function createReview(core: StoreCore) {
       if (res.clearsFile) {
         seqByKey.set(key, (seqByKey.get(key) || 0) + 1);
         setReview(key, null);
-        turns.update((list) =>
-          list.map((t) =>
-            t.runId === runId
-              ? {
-                  ...t,
-                  changes: t.changes.filter((c) => c.path !== path),
-                  files: t.files.filter((f) => f.path !== path),
-                }
-              : t,
-          ),
-        );
+        conversation.removeChanges(runId, [path]);
         setNotice(t("git.rejectedRemaining", { path }));
       } else {
         await loadRunHunks(runId, path);
@@ -110,17 +101,7 @@ export function createReview(core: StoreCore) {
       const res = await api("/run/rollback-step", { runId, step });
       const cleared = res.clearedPaths || [];
       if (cleared.length > 0) {
-        turns.update((list) =>
-          list.map((t) =>
-            t.runId === runId
-              ? {
-                  ...t,
-                  changes: t.changes.filter((c) => !cleared.includes(c.path)),
-                  files: t.files.filter((f) => !cleared.includes(f.path)),
-                }
-              : t,
-          ),
-        );
+        conversation.removeChanges(runId, cleared);
       }
       const paths = Object.keys(hunkReviews())
         .filter((key) => key.startsWith(runId + ":"))
@@ -146,19 +127,7 @@ export function createReview(core: StoreCore) {
       const res = await api("/run/undo", path ? { runId, paths: [path] } : { runId });
       const restored = Number(res.restored || 0);
       const removed = Number(res.removed || 0);
-      turns.update((list) =>
-        list.map((t) =>
-          t.runId === runId
-            ? path
-              ? {
-                  ...t,
-                  changes: t.changes.filter((c) => c.path !== path),
-                  files: t.files.filter((f) => f.path !== path),
-                }
-              : { ...t, changes: [], files: [] }
-            : t,
-        ),
-      );
+      conversation.removeChanges(runId, path ? [path] : undefined);
       const detail = t("git.restoredFiles", { count: restored }) + (removed > 0 ? t("mission.removedNewFilesCount", { n: removed }) : "");
       resetReviews();
       setNotice(path ? t("git.revertedChangesNotice", { path, detail }) : t("git.revertedTurnChanges", { detail }));

@@ -1,6 +1,15 @@
 //! Desktop binding between one leased conversation turn and its optional Mission.
 //! The Mission scheduler owns all worker state. Pi only receives the terminal result.
-use super::*;
+use async_trait::async_trait;
+use crate::{mission, ui_sync};
+use crate::ui_live::{UiPlanGate, is_cancelled, update_live};
+use crate::ui_settings::UiSettings;
+use forge_application::Forge;
+use forge_domain::RunStatus;
+use forge_tools::{PlanApprovalGate, PlanDecision};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use forge_domain::RunFence;
 use forge_domain::planning::ProposedPlan;
 use forge_mission::delegation::{DelegationRequest, outcome};

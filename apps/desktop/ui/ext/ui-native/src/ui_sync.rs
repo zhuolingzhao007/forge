@@ -43,7 +43,7 @@ pub(super) async fn wait_for_changes(body: &str) -> Result<String, String> {
         serde_json::from_str(body).map_err(|error| format!("invalid /sync/wait query: {error}"))?;
     // NSH drives this future outside Tokio. Only the timer and the receiver
     // need Tokio's executor. No blocking worker or SQLite lock is held.
-    let response = crate::tokio_rt()
+    let response = crate::host_runtime::tokio_rt()
         .spawn(wait(CHANGES.subscribe(), request))
         .await
         .map_err(|error| error.to_string())?;

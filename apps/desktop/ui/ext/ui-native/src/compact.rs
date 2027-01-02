@@ -2,7 +2,15 @@
 //! Pi session, summarizes older history via `session.compact`, and records the
 //! compaction marker so the timeline shows what happened.
 
-use super::*;
+use crate::{has_session_files, truncate_chars};
+use crate::host_runtime::{forge_for, shared_runtime};
+use crate::ui_live::live_map;
+use crate::ui_settings::{load_ui_settings, valid_thinking_level};
+use forge_application::Forge;
+use forge_protocol::runtime::SessionPersistence;
+use forge_store::NewEvent;
+use serde_json::{Value, json};
+use std::path::Path;
 
 fn latest_model_ref(forge: &Forge, run_ids: &[String]) -> Option<forge_protocol::runtime::ModelRef> {
     for id in run_ids {

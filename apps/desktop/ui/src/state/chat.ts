@@ -1,10 +1,12 @@
-import { api } from "../api";
+import { api as desktopApi } from "../api";
 import { t } from "../i18n";
 import { attachmentMetaOf, attachmentPayloadOf } from "../lib/attachments";
 import { emptyTurn, turnFromDetail, unsavedTurn } from "../lib/turns";
 import type { ChatAttachment, ChatTurn, LiveRun, Project, QueuedFollowUp, RunDetail } from "../types";
 import { approvalPolicyLabel } from "../ui/format";
 import type { StoreCore } from "./core";
+import type { ConversationCommands } from "./conversation";
+import type { AgentLane } from "../types/agentTeam";
 import type { ProjectSelection } from "./settings";
 import type { PlanSource } from "../api/generated";
 import { createTaskDeletion } from "./taskDeletion";
@@ -30,7 +32,7 @@ function isTerminal(status: string) {
 }
 
 /** Single-run chat lifecycle: sending, finishing, cancelling, loading history, parallel tasks. */
-export function createChat(core: StoreCore, deps: ChatDeps) {
+export function createChat(core: StoreCore, deps: ChatDeps, conversation: ConversationCommands, api = desktopApi) {
   const {
     runs, projects, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, followUps, live,
     activeRuns, liveRuns, attachments, nav, setNotice, taskAlerts, modelSpec,
@@ -49,9 +51,9 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   const threadConfigs = new Map<string, ThreadConfig>();
   let queueThread: string | null = null;
 
-  const saveQueueFor = (thread: string | null, list: QueuedFollowUp[]) => {
+  const saveQueueFor = (thread: string | null, list: readonly QueuedFollowUp[]) => {
     if (!thread) return;
-    if (list.length > 0) followUpQueues.set(thread, list);
+    if (list.length > 0) followUpQueues.set(thread, [...list]);
     else followUpQueues.delete(thread);
   };
 
@@ -81,25 +83,18 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     teamPipeline.set("quick");
     stashFollowUps();
     viewSeq += 1;
-    selectedRun.set(null);
-    threadId.set(null);
-    currentPrompt.set("");
+    conversation.reset();
     approvalPolicy.set(settings().defaultApprovalPolicy || "allow");
     model.set(settings().model || "auto");
     thinkingLevel.set(settings().thinkingLevel || "medium");
     agent.set("auto");
-    currentRun.set(null);
-    live.set(null);
-    busy.set(false);
-    turns.set([]);
-    followUps.set([]);
     applyDetail(null);
     deps.clearAttachments();
   };
 
   const restoreQueue = (thread: string | null) => {
     queueThread = thread;
-    followUps.set(thread ? followUpQueues.get(thread) || [] : []);
+    conversation.restoreFollowUps(thread ? followUpQueues.get(thread) || [] : []);
   };
 
   const bindQueueThread = (thread: string) => {
@@ -109,7 +104,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     } else if (queueThread !== thread) {
       stashFollowUps();
       queueThread = thread;
-      followUps.set(followUpQueues.get(thread) || []);
+      conversation.restoreFollowUps(followUpQueues.get(thread) || []);
     }
   };
 
@@ -171,19 +166,9 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       }
       if (paused) {
         const turn = turnFromDetail(detail, currentPrompt());
-        turns.update((list) => {
-          const idx = list.map((t) => t.live).lastIndexOf(true);
-          if (idx >= 0) {
-            const copy = list.slice();
-            copy[idx] = { ...turn, id: copy[idx].id };
-            return copy;
-          }
-          return list.concat([turn]);
-        });
+        conversation.finishTurn(turn);
         applyDetail(detail);
-        threadId.set(detail.threadId || threadId() || rid);
-        live.set(null);
-        busy.set(false);
+        conversation.settleRun(detail.threadId || threadId() || rid);
         await deps.refreshRunLists();
         return;
       }
@@ -196,19 +181,10 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       const fallbackPrompt = currentPrompt();
       const turn = turnFromDetail(detail, fallbackPrompt);
       const activeTurnId = turns().filter((t) => t.live).slice(-1)[0]?.id || turn.id;
-      turns.update((list) => {
-        const idx = list.map((t) => t.live).lastIndexOf(true);
-        if (idx >= 0) {
-          const copy = list.slice();
-          // Keep the live turn id so open trace/detail state survives the switch.
-          copy[idx] = { ...turn, id: copy[idx].id };
-          return copy;
-        }
-        return list.concat([turn]);
-      });
+      conversation.finishTurn(turn);
       applyDetail(detail);
       const finishedThread = detail.threadId || threadId() || rid;
-      threadId.set(finishedThread);
+      conversation.settleRun(finishedThread);
       const existing = threadConfigs.get(finishedThread);
       if (existing) {
         threadConfigs.set(finishedThread, {
@@ -221,8 +197,6 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
           agent: detail.agentId || existing.agent,
         });
       }
-      live.set(null);
-      busy.set(false);
       await deps.refreshRunLists();
       if (view === viewSeq) {
         dispatchFollowUps();
@@ -248,17 +222,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
    *  polling and keep the streamed text plus the save diagnostic visible. */
   const finishSaveFailure = async (rid: string, lv: LiveRun) => {
     removeActiveRun(rid);
-    if (currentRun() === rid && busy()) {
-      live.set(null);
-      busy.set(false);
-      turns.update((list) => {
-        const idx = list.map((t) => t.live).lastIndexOf(true);
-        if (idx < 0) return list;
-        const copy = list.slice();
-        copy[idx] = unsavedTurn(copy[idx], lv);
-        return copy;
-      });
-    }
+    conversation.failSave(rid, lv);
     await deps.refreshRunLists().catch(() => {});
   };
 
@@ -313,18 +277,18 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     const [next, ...rest] = list;
     if (rest.length > 0) followUpQueues.set(thread, rest);
     else followUpQueues.delete(thread);
-    if (queueThread === thread) followUps.set(rest);
+    if (queueThread === thread) conversation.restoreFollowUps(rest);
     void startBackgroundTurn(thread, next);
   }
 
   /** Loads a whole task: every run in its conversation thread, oldest first. */
-  const loadRun = async (taskId: string) => {
+  const loadRun = async (taskId: string, isCurrent = () => true) => {
     stashFollowUps();
     const view = ++viewSeq;
     deps.resetMission();
     executionMode.set("auto");
     teamPipeline.set("quick");
-    live.set(null);
+    conversation.beginHistory();
     try {
       const group = runs()
         .filter((r) => (r.threadId || r.id) === taskId)
@@ -332,9 +296,9 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       const runIds = group.length > 0 ? group.map((r) => r.id) : [taskId];
       // A terminal frame is published after commit. Read history after that frame.
       const liveData = await api("/live", { runIds });
-      if (view !== viewSeq) return;
+      if (view !== viewSeq || !isCurrent()) return;
       const details = await Promise.all(runIds.map((id) => api("/events", { run_id: id })));
-      if (view !== viewSeq) return;
+      if (view !== viewSeq || !isCurrent()) return;
       const liveMap = liveData.runs || {};
       const latest = details[details.length - 1];
       // Sidebar lists tasks from every project: opening one follows its project so
@@ -343,7 +307,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       const taskProject = projects().find((p) => p.id === taskProjectId);
       if (taskProject) deps.selectProject(taskProject);
       const latestId = runIds[runIds.length - 1];
-      selectedRun.set(latestId);
+      conversation.selectRun(latestId);
       nav.set("chat");
 
       const entries = details.map((detail, index) => {
@@ -377,7 +341,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       );
       thinkingLevel.set(latest.thinkingLevel || settings().thinkingLevel || "medium");
       agent.set(latest.agentId || "auto");
-      turns.set(loadedTurns);
+      conversation.restoreHistory(loadedTurns);
       applyDetail(latest);
       // Keep tool calls from every run of the task so team-run diffs stay reviewable.
       toolCalls.set(
@@ -392,11 +356,12 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
           ).values(),
         ),
       );
-      currentRun.set(runningEntry ? runningEntry.id : latestId);
-      currentPrompt.set(
-        runningEntry?.detail.run?.request || latest.run?.request || loadedTurns[loadedTurns.length - 1]?.prompt || "",
-      );
-      threadId.set(taskId);
+      conversation.restoreSession({
+        runId: runningEntry ? runningEntry.id : latestId,
+        prompt: runningEntry?.detail.run?.request || latest.run?.request || loadedTurns.at(-1)?.prompt || "",
+        thread: taskId,
+        frame: runningEntry ? liveMap[runningEntry.id] || null : null,
+      });
       restoreQueue(taskId);
       clearTaskAlert(taskId);
       if (taskProject) {
@@ -416,18 +381,13 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       if (runningEntry) {
         const lv = liveMap[runningEntry.id];
         liveRuns.update((prev) => ({ ...prev, [runningEntry.id]: lv }));
-        busy.set(true);
-        live.set(lv || null);
         addActiveRun(runningEntry.id);
-      } else {
-        busy.set(false);
-        live.set(null);
       }
       setNotice("");
       const linked = loadedTurns.at(-1)?.missionId;
       if (linked) await deps.openDelegation(linked, latestId);
     } catch (err) {
-      if (view === viewSeq) setNotice(t("error.runLoadFailed") + String(err));
+      if (view === viewSeq && isCurrent()) setNotice(t("error.runLoadFailed") + String(err));
     }
   };
 
@@ -456,13 +416,9 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     deps.resetMission();
     const view = viewSeq;
     const turnId = "turn-" + Date.now() + "-" + (++turnSeq);
-    currentPrompt.set(prompt);
-    busy.set(true);
-    currentRun.set(null);
-    live.set(null);
+    conversation.beginTurn(emptyTurn(turnId, prompt, pendingAtts.map(attachmentMetaOf)));
     setNotice("");
     applyDetail(null);
-    turns.update((list) => [...list, emptyTurn(turnId, prompt, pendingAtts.map(attachmentMetaOf))]);
     try {
       const res = await api("/run", {
         workspace: p.root,
@@ -508,29 +464,20 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       ]);
       if (view !== viewSeq) return true;
       if (mode === "team") executionMode.set("auto");
-      currentRun.set(res.runId);
-      selectedRun.set(res.runId);
-      threadId.set(runThread);
+      conversation.acceptTurn(turnId, res.runId, runThread);
       clearTaskAlert(runThread);
       bindQueueThread(runThread);
-      turns.update((list) => list.map((t) => (t.id === turnId ? { ...t, runId: res.runId } : t)));
       return true;
     } catch (err) {
       if (view !== viewSeq) {
         setNotice(t("error.startFailed") + String(err));
         return false;
       }
-      live.set(null);
-      busy.set(false);
       if (restoreText) draft.set(restoreText);
       const failMsg = t("error.startFailed") + String(err);
-      turns.update((list) =>
-        list.map((t) =>
-          t.id === turnId ? { ...t, live: false, running: false, status: "failed", error: failMsg } : t
-        )
-      );
+      conversation.failTurn(turnId, failMsg);
       if (options.queued && tid) {
-        followUps.update((list) => [options.queued!, ...list]);
+        conversation.retryFollowUp(options.queued);
         saveQueueFor(tid, followUps());
       } else {
         dispatchFollowUps();
@@ -618,7 +565,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     try {
       const item = await verifyRun(workspace, rid, "L1");
       if (view !== viewSeq || !isLatestVerifyToken(token)) return;
-      turns.update((list) => list.map((t) => (t.id === turnId || t.runId === rid ? { ...t, verification: item } : t)));
+      conversation.recordVerification(turnId, rid, item);
       const label = item.outcome === "passed" ? t("status.passedLabel") : item.outcome === "failed" ? t("status.failedTitle") : t("status.inconclusiveLabel");
       setNotice(t("verify.autoVerifyLabel", { label, level: item.level }));
     } catch (err) {
@@ -631,7 +578,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     if (busy() || core.activeDelegation() || queueThread !== threadId()) return;
     const next = followUps()[0];
     if (!next) return;
-    followUps.update((list) => list.slice(1));
+    conversation.shiftFollowUp();
     if (queueThread !== null) saveQueueFor(queueThread, followUps());
     void startTurn(next.text, next.attachments, undefined, undefined, next.skills, { queued: next });
   }
@@ -667,7 +614,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
       attachments: pendingAtts.map((att) => ({ ...att })),
       skills: skillIds && skillIds.length > 0 ? [...skillIds] : undefined,
     };
-    followUps.update((list) => [...list, item]);
+    conversation.enqueueFollowUp(item);
     if (queueThread !== null) saveQueueFor(queueThread, followUps());
     draft.set("");
     deps.clearAttachments();
@@ -675,7 +622,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   };
 
   const removeFollowUp = (id: string) => {
-    followUps.update((list) => list.filter((item) => item.id !== id));
+    conversation.removeFollowUp(id);
     if (queueThread !== null) saveQueueFor(queueThread, followUps());
   };
 
@@ -687,8 +634,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     const prompt = turn.plan.plan.objective || turn.prompt;
     const ok = await startTurn(prompt, [], undefined, undefined, turn.skills, { planSource });
     if (!ok || view !== viewSeq) return;
-    turns.update((items) => items.map((item) => item.runId === turn.runId && item.plan
-      ? { ...item, plan: { ...item.plan, delegated: true } } : item));
+    conversation.markDelegated(turn.runId);
   };
 
   const retry = (prompt: string) => {
@@ -734,13 +680,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         const detail = await api("/events", { run_id: latest });
         if (view !== viewSeq || selectedRun() !== latest) return;
         const turn = turnFromDetail(detail, currentPrompt());
-        turns.update((list) => {
-          const copy = list.slice();
-          const idx = copy.map((t) => t.runId).lastIndexOf(latest);
-          if (idx >= 0) copy[idx] = { ...turn, id: copy[idx].id };
-          else copy.push(turn);
-          return copy;
-        });
+        conversation.refreshTurn(latest, turn);
         applyDetail(detail);
       }
       const before = res.tokensBefore ? t("chat.preCompactTokens", { n: res.tokensBefore }) : "";
@@ -777,10 +717,29 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     }
   };
 
+  const openAgentConversation = async (lane: AgentLane, isCurrent: () => boolean) => {
+    if (!isCurrent()) return;
+    // Stash this thread's queue and invalidate pending reads before replacing its view.
+    resetChat();
+    draft.set("");
+    nav.set("chat");
+    agent.set(lane.agentId);
+    conversation.openEmptyThread(lane.threadId);
+    const hasRuns = runs().some((run) => (run.threadId || run.id) === lane.threadId);
+    if (hasRuns) {
+      const loading = loadRun(lane.threadId, isCurrent);
+      const view = viewSeq;
+      await loading;
+      if (!isCurrent() || view !== viewSeq) return;
+    }
+    agent.set(lane.agentId);
+    nav.set("chat");
+  };
+
   const viewVersion = () => viewSeq;
 
   return {
-    loadRun, finishRun, send, retry, cancel, newTask, setApprovalPolicy, compactContext, resumeInterrupted,
+    loadRun, finishRun, send, retry, cancel, newTask, openAgentConversation, setApprovalPolicy, compactContext, resumeInterrupted,
     forkFromTurn, delegatePlan,
     queueFollowUp, removeFollowUp, resetChat,
     ...createTaskDeletion(core, forgetThread, resetChat, deps.refreshRunLists),

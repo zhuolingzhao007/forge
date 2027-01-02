@@ -1,6 +1,8 @@
 //! Agent preset listing for the desktop composer selector and role catalog.
 
-use super::*;
+use crate::host_runtime::forge_for;
+use serde_json::json;
+use std::path::Path;
 
 /// `/agents` → active (non-archived) agent definitions in the full RoleInfo shape.
 pub(crate) fn list_route(data_dir: &Path) -> Result<String, String> {

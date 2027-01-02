@@ -38,7 +38,7 @@ pub(crate) fn resolve_model(forge: &Forge, policy: Option<&Value>) -> Option<Mod
 /// Verify a promoted model preference refers to an already-configured model.
 pub(crate) fn configured_model_ref(data_dir: &std::path::Path, raw: &str) -> Option<ModelRef> {
     let parsed = parse_model_ref(raw)?;
-    let (models, _) = crate::load_models(data_dir);
+    let (models, _) = crate::ui_settings::load_models(data_dir);
     if models
         .iter()
         .any(|m| m.provider == parsed.provider && m.id == parsed.id)

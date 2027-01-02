@@ -1,3 +1,4 @@
+use crate::now_ms;
 use super::*;
 
 #[test]

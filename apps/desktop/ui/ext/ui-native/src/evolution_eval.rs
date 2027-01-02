@@ -15,16 +15,15 @@ use std::time::{Duration, Instant};
 
 use forge_application::{EvolutionService, Forge, LabHarness, SubjectRuntime};
 use forge_evaluation::{
-    load_independent_fixture, prepare_fixture_workspace, IndependentFixture,
-    PromotionPolicy,
+    IndependentFixture, PromotionPolicy, load_independent_fixture, prepare_fixture_workspace,
 };
 use forge_protocol::runtime::ModelRef;
 use forge_tools::{SandboxTier, WritePolicy};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use crate::services::agent_session::{run_prompt_session, LoopControl, SessionSpec};
+use crate::services::agent_session::{LoopControl, SessionSpec, run_prompt_session};
 use crate::services::gateway::scoped_gateway_with_storage;
-use crate::tool_router;
+use crate::host_runtime::tool_router;
 
 static ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -129,7 +128,7 @@ where
             });
         })
     };
-    crate::tokio_rt().spawn(async move {
+    crate::host_runtime::tokio_rt().spawn(async move {
         let outcome = runner(log).await;
         update_job(&job_id, |v| {
             v.finished_at = Some(forge_domain::now_millis());
@@ -200,7 +199,7 @@ pub(crate) fn resolve_independent_fixture(
             .map_err(|e| format!("加载 fixture 失败（{}）: {e}", dir.display()));
     }
     // Prefer the repository's canonical concurrent-edits fixture when running inside the repo checkout.
-    let repo_fixture = crate::crate_root().join("benchmarks/fixtures/foundation/concurrent-edits");
+    let repo_fixture = crate::host_runtime::crate_root().join("benchmarks/fixtures/foundation/concurrent-edits");
     let chosen = if repo_fixture.join("fixture.toml").is_file() {
         repo_fixture
     } else {
@@ -210,7 +209,7 @@ pub(crate) fn resolve_independent_fixture(
 }
 
 pub(crate) fn default_fixture_display_dir(data_dir: &Path) -> String {
-    let repo_fixture = crate::crate_root().join("benchmarks/fixtures/foundation/concurrent-edits");
+    let repo_fixture = crate::host_runtime::crate_root().join("benchmarks/fixtures/foundation/concurrent-edits");
     if repo_fixture.join("fixture.toml").is_file() {
         repo_fixture.to_string_lossy().into_owned()
     } else {
@@ -222,7 +221,7 @@ pub(crate) fn default_fixture_display_dir(data_dir: &Path) -> String {
 }
 
 pub(crate) fn model_ref_for_replay(data_dir: &Path) -> Option<ModelRef> {
-    let (models, _providers) = crate::load_models(data_dir);
+    let (models, _providers) = crate::ui_settings::load_models(data_dir);
     models
         .first()
         .map(|m| ModelRef {

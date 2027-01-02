@@ -4,6 +4,7 @@ import type { Success } from "../api/routes";
 import type { LiveRun } from "../types";
 import type { createChat } from "./chat";
 import type { StoreCore } from "./core";
+import type { LiveCommands } from "./conversation";
 import type { FilesState } from "./files";
 
 function hasPendingInput(run?: LiveRun | null) {
@@ -18,7 +19,7 @@ const inputMessages = {
 
 export function createLiveRuns(
   core: StoreCore,
-  chat: Pick<ReturnType<typeof createChat>, "finishRun" | "finishSaveFailure" | "viewVersion"> & {
+  chat: Pick<ReturnType<typeof createChat>, "finishRun" | "finishSaveFailure" | "viewVersion"> & LiveCommands & {
     openDelegation?: (id: string, runId: string) => Promise<void>;
   },
   files: Pick<FilesState, "selectInspectorTab">,
@@ -59,9 +60,7 @@ export function createLiveRuns(
       const currentActive = new Set(core.activeRuns());
       const selected = core.busy() ? core.currentRun() : null;
       if (selected && currentActive.has(selected) && unchanged[selected] !== undefined) {
-        core.live.update((run) => run && run.revision === since[selected]
-          ? { ...run, elapsedMs: Math.max(run.elapsedMs, unchanged[selected]) }
-          : run);
+        chat.refreshElapsed(selected, unchanged[selected], since[selected]);
       }
       // An absent ID with no unchanged marker still needs the durable /events check.
       const targetIds = runIds.filter((id) => {
@@ -85,7 +84,7 @@ export function createLiveRuns(
         const run = runsMap[selected];
         if (run) {
           const newlyPending = hasPendingInput(run) && !hasPendingInput(core.live());
-          core.live.set(run);
+          chat.publishLive(run);
           if (run.missionId && run.missionId !== core.selectedMissionId()) {
             void chat.openDelegation?.(run.missionId, selected);
           }
@@ -157,7 +156,7 @@ export function createLiveRuns(
       if (successNotice) core.setNotice(successNotice);
       const live = core.live();
       if (live?.[field]?.id !== id) return;
-      core.live.set({ ...live, [field]: null });
+      chat.resolvePending(field, id);
       syncChatApprovalSidePanel();
     } catch (err) {
       if (stillSelected()) core.setNotice(t(inputMessages[field].failure) + ": " + String(err));

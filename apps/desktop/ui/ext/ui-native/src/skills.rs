@@ -1,7 +1,10 @@
 //! Skills management: built-in resources plus `<data_dir>/skills` overlay,
 //! with routes to list, save and delete user skills.
 
-use super::*;
+use crate::truncate_chars;
+use crate::host_runtime::resources_dir;
+use serde_json::{Value, json};
+use std::path::Path;
 use forge_context::{Skill, SkillRegistry};
 
 fn safe_skill_id(raw: &str) -> Result<String, String> {

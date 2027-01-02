@@ -27,7 +27,7 @@ pub(crate) fn start_draft_job(
         let forge = Forge::open(&data_dir).map_err(|e| format!("打开 Forge 失败: {e}"))?;
         let evo = forge.evolution();
         let model = model.or_else(|| default_model_tuple(&data_dir));
-        let thinking = crate::load_ui_settings(&data_dir)
+        let thinking = crate::ui_settings::load_ui_settings(&data_dir)
             .thinking_level
             .unwrap_or_else(|| "medium".into());
 

@@ -1,4 +1,6 @@
-use super::*;
+use crate::truncate_chars;
+use forge_context::ContextItem;
+use std::path::Path;
 use forge_application::workspaces::read_project_text;
 
 pub(crate) use forge_application::workspaces::RULE_PATHS as INSTRUCTION_FILES;

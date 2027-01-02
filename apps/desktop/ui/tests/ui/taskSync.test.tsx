@@ -1,6 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 import type { LiveQuery, SyncWaitResponse } from "../../src/api/generated";
-import { createCore } from "../../src/state/core";
+import { createStateFixture } from "../support/stateFixture";
+import { emptyTurn } from "../../src/lib/turns";
 import { createLiveRuns } from "../../src/state/live";
 import { createMission } from "../../src/state/mission";
 import { startTaskSync } from "../../src/state/polling";
@@ -79,10 +80,10 @@ describe("Incremental task sync", () => {
   });
 
   test("out-of-order live responses and old views cannot replace the newest frame", async () => {
-    const core = createCore();
-    core.currentRun.set("a");
+    const { core, conversation } = createStateFixture();
+    conversation.beginTurn(emptyTurn("turn-a", "prompt"));
+    conversation.acceptTurn("turn-a", "a", "thread");
     core.activeRuns.set(["a"]);
-    core.busy.set(true);
     let view = 1;
     const finished: string[] = [];
     const pending: ((snapshot: LiveSnapshot) => void)[] = [];
@@ -90,6 +91,7 @@ describe("Incremental task sync", () => {
       "/live": () => new Promise<LiveSnapshot>((resolve) => pending.push(resolve)),
     } });
     const { pollLive } = createLiveRuns(core, {
+      ...conversation,
       viewVersion: () => view,
       finishRun: async (id) => { finished.push(id); },
       finishSaveFailure: async (id) => { finished.push(id); },
@@ -113,10 +115,10 @@ describe("Incremental task sync", () => {
   });
 
   test("a new selection detects a restart and retries a failed live baseline without old revisions", async () => {
-    const core = createCore();
-    core.currentRun.set("a");
+    const { core, conversation } = createStateFixture();
+    conversation.beginTurn(emptyTurn("turn-a", "prompt"));
+    conversation.acceptTurn("turn-a", "a", "thread");
     core.activeRuns.set(["a"]);
-    core.busy.set(true);
     const reads: LiveQuery[] = [];
     const mock = createForgeMock({ routes: {
       "/live": (query) => {
@@ -126,6 +128,7 @@ describe("Incremental task sync", () => {
       },
     } });
     const { pollLive } = createLiveRuns(core, {
+      ...conversation,
       viewVersion: () => 1,
       finishRun: async () => {},
       finishSaveFailure: async () => {},
@@ -141,10 +144,10 @@ describe("Incremental task sync", () => {
   });
 
   test("expired approvals, plans and answers refresh without claiming success or clearing pending input", async () => {
-    const core = createCore();
-    core.currentRun.set("a");
+    const { core, conversation } = createStateFixture();
+    conversation.beginTurn(emptyTurn("turn-a", "prompt"));
+    conversation.acceptTurn("turn-a", "a", "thread");
     core.activeRuns.set(["a"]);
-    core.busy.set(true);
     const mock = createForgeMock({ routes: {
       "/approve": { ok: false, allow: true, remember: true },
       "/plan/decide": { ok: false, approved: true },
@@ -152,20 +155,21 @@ describe("Incremental task sync", () => {
       "/live": { runs: {}, unchanged: { a: 10 } },
     } });
     const actions = createLiveRuns(core, {
+      ...conversation,
       viewVersion: () => 1,
       finishRun: async () => {},
       finishSaveFailure: async () => {},
     }, { selectInspectorTab() {} }, mock.api);
-    core.live.set({ ...frame(1), pendingApproval: { id: "ap", tool: "edit", path: "a", summary: "edit a" } });
+    conversation.publishLive({ ...frame(1), pendingApproval: { id: "ap", tool: "edit", path: "a", summary: "edit a" } });
     await actions.approve("ap", true, true);
     expect(core.notice()).toBe("审批请求已过期，正在刷新对话");
     expect(core.live()?.pendingApproval?.id).toBe("ap");
-    core.live.set({ ...frame(2), pendingPlan: { id: "pl", plan: {} } });
+    conversation.publishLive({ ...frame(2), pendingPlan: { id: "pl", plan: {} } });
     await actions.decidePlan("pl", true, "");
     expect(core.notice()).toBe("计划审批已过期，正在刷新对话");
     expect(core.live()?.pendingPlan?.id).toBe("pl");
     const question = { id: "q", question: "Choose", options: ["A"], allowFreeText: true };
-    core.live.set({ ...frame(3), pendingQuestion: question });
+    conversation.publishLive({ ...frame(3), pendingQuestion: question });
     mock.set("/live", { runs: { a: { ...frame(4), pendingQuestion: { ...question, id: "new" } } } });
     await actions.answerQuestion("q", "A");
     expect(core.notice()).toBe("问题已过期，正在刷新对话");
@@ -175,14 +179,15 @@ describe("Incremental task sync", () => {
   });
 
   test("late approval results cannot affect a reopened view of the same run", async () => {
-    const core = createCore();
-    core.currentRun.set("a");
+    const { core, conversation } = createStateFixture();
+    conversation.beginTurn(emptyTurn("turn-a", "prompt"));
+    conversation.acceptTurn("turn-a", "a", "thread");
     core.activeRuns.set(["a"]);
-    core.busy.set(true);
-    core.live.set({ ...frame(1), pendingApproval: { id: "ap", tool: "edit", path: "a", summary: "edit a" } });
+    conversation.publishLive({ ...frame(1), pendingApproval: { id: "ap", tool: "edit", path: "a", summary: "edit a" } });
     let view = 1;
     const mock = createForgeMock({ routes: { "/approve": { ok: false, allow: true, remember: true } } });
     const actions = createLiveRuns(core, {
+      ...conversation,
       viewVersion: () => view,
       finishRun: async () => {},
       finishSaveFailure: async () => {},
@@ -204,7 +209,7 @@ describe("Incremental task sync", () => {
   });
 
   test("a terminal transition drains one late trace on the next trace wake and goes idle", async () => {
-    const core = createCore();
+    const { core } = createStateFixture();
     let seq = 0;
     let appended = false;
     const mock = createForgeMock({ routes: {
@@ -232,7 +237,7 @@ describe("Incremental task sync", () => {
   });
 
   test("a trace-only wake skips detail, and terminal trace failures retry from the last received ID", async () => {
-    const core = createCore();
+    const { core } = createStateFixture();
     const reads: number[] = [];
     let details = 0;
     const mock = createForgeMock({ routes: {

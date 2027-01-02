@@ -1,7 +1,9 @@
 //! Role catalog management bridge routes (`/agents/detail`, `/agents/save`,
 //! `/agents/duplicate`, `/agents/archive`).
 
-use super::*;
+use crate::host_runtime::forge_for;
+use serde_json::{Value, json};
+use std::path::Path;
 use forge_application::SaveAgentInput;
 
 fn required_str<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {

@@ -12,7 +12,10 @@ nsh run .
 
 `App.tsx` registers pages. `src/store.ts` composes feature state from `src/state/`. `src/api.ts` sends JSON through `ForgeApi.request` to the Rust bridge in `ext/ui-native/src/lib.rs`. The bridge is a path dependency in `nsh.json`. NSH generates declarations in `.nsh/types` and builds the native module separately from the root Cargo workspace.
 
+`state/conversation.ts` owns conversation signals. `createCore(view)` receives accessors without setters and read-only timeline/queue arrays; chat, live polling, review and verification receive their required mutation commands at composition time. Keep lane selection orchestration inside chat so switching lanes preserves the old thread's queue and rejects late history. `tests/support/stateContracts.ts` checks the public boundary during `nsh check`. The [architecture checklist](../../../ARCHITECTURE.md) records remaining boundaries to tighten.
+
 The native entry registers the API and controls; `routes.rs` dispatches requests, `host_runtime.rs` owns host/runtime lifetimes and resource discovery, and `icons.rs` renders native icons. Git branch, history and remote operations live in private `git/` modules and reuse the existing validated command helpers. Code proposal drafting, evaluation and replay live in `evolution_code/` and share one build lock and baseline builder. Preserve these owners when adding a route.
+Native modules import services, state and protocol types directly from their owner. The architecture gate rejects top-level wildcard imports other than the NSH framework prelude; root-level test imports do not provide dependencies for production modules.
 
 Run `scripts/agent-test.sh run arch` from the repository root before a change and after adjusting module boundaries. It checks layering and reports files over the 500-line review threshold; 800 lines remains the hard limit for new non-test source files, including the native bridge and Pi. `python3 scripts/check-arch.py --size-report` lists the files to review.
 

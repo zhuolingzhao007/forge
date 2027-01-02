@@ -1,7 +1,10 @@
 //! Multi-step checkpoint history: list write steps recorded by the tool gateway
 //! and roll the workspace back to the state after any recorded step.
 
-use super::*;
+use crate::review;
+use crate::tasks::{is_safe_id, resolve_run_checkpoint};
+use serde_json::{Value, json};
+use std::path::Path;
 
 fn safe_rel(raw: &str) -> Result<String, String> {
     if raw.is_empty()

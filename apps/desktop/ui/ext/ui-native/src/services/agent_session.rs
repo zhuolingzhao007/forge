@@ -4,10 +4,10 @@ use std::time::Duration;
 
 use forge_protocol::runtime::PromptImage;
 pub(crate) use forge_runtime::session::{LoopControl, SessionSpec};
-use forge_runtime::session::{run_prompt_turn, SessionRunState};
+use forge_runtime::session::{SessionRunState, run_prompt_turn};
 use serde_json::Value;
 
-use crate::shared_runtime;
+use crate::host_runtime::shared_runtime;
 
 /// Prompts and manual compaction share Pi's persisted session across desktop instances.
 /// Keep the lock outside the session directory so it cannot look like saved history.

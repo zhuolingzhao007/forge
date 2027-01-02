@@ -1,6 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import type { ProjectOverview, QueryMetadata } from "../../src/api/generated";
-import { createCore } from "../../src/state/core";
+import { createStateFixture } from "../support/stateFixture";
 import { symbolMention } from "../../src/state/mentions";
 import { createProjectSetup } from "../../src/state/project";
 import { createForgeMock, openForge, projectOverview, textIncludes, waitText } from "../support/forgeMock";
@@ -203,7 +203,7 @@ describe("Project initialization", () => {
   });
 
   test("late A → B → A responses cannot overwrite a reopened workspace or its editable draft", async () => {
-    const core = createCore();
+    const { core } = createStateFixture();
     const pending: ((data: ProjectOverview) => void)[] = [];
     const mock = createForgeMock({ routes: {
       "/project/prepare": () => new Promise<ProjectOverview>((resolve) => pending.push(resolve)),
@@ -231,7 +231,7 @@ describe("Project initialization", () => {
   });
 
   test("failed configuration writes keep the draft and require another preview", async () => {
-    const core = createCore();
+    const { core } = createStateFixture();
     core.project.set(second);
     const mock = createForgeMock({ bootstrap, routes: {
       "/project/rules/preview": { diff: "changed", expectedHash: "previous" },

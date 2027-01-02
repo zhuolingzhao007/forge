@@ -1,7 +1,14 @@
 //! Settings administration routes: MCP server management/probing, Context Mode
 //! index stats & purge, and local data/runtime diagnostics.
 
-use super::*;
+use crate::{files, project};
+use crate::host_runtime::{forge_for, runtime_dir};
+use crate::ui_settings::{
+    forge_pi_dir, load_models, load_ui_settings, model_config_error, settings_path,
+};
+use forge_application::Forge;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
 use std::collections::BTreeMap;
 use std::fs;
 use std::process::Command;

@@ -39,7 +39,7 @@ fn model_tuple(params: &Value) -> Option<(String, String)> {
 }
 
 fn default_model_tuple(data_dir: &Path) -> Option<(String, String)> {
-    let (models, _) = crate::load_models(data_dir);
+    let (models, _) = crate::ui_settings::load_models(data_dir);
     models.first().map(|m| (m.provider.clone(), m.id.clone()))
 }
 

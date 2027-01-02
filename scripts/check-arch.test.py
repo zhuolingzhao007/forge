@@ -111,6 +111,27 @@ class CheckArchTests(unittest.TestCase):
             errors, _ = mod.run_checks(root, baseline)
             self.assertTrue(any("[ui-layer]" in e and "lib/bad.ts" in e for e in errors))
 
+    def test_native_modules_require_explicit_imports_from_parent(self) -> None:
+        tmp, root = self.make_repo()
+        with tmp:
+            source = root / "apps/desktop/ui/ext/ui-native/src"
+            write(source / "route.rs", "use super::*;\n")
+            write(source / "lib.rs", "pub(crate) use crate::handlers::*;\n")
+            errors, _ = mod.run_checks(root, mod.build_baseline(root))
+            for path in ("route.rs", "lib.rs"):
+                self.assertTrue(any("[native-import]" in error and path in error for error in errors), errors)
+
+    def test_native_explicit_imports_and_test_globs_are_allowed(self) -> None:
+        tmp, root = self.make_repo()
+        with tmp:
+            source = root / "apps/desktop/ui/ext/ui-native/src"
+            write(source / "route.rs", 'use crate::host_runtime::forge_for;\n'
+                  'use serde_json::{Value, json};\n'
+                  '// use super::*;\n'
+                  '#[cfg(test)]\nmod tests {\n    use super::*;\n}\n')
+            write(source / "route_tests.rs", "use super::*;\n")
+            self.assertEqual(mod.run_checks(root, mod.build_baseline(root))[0], [])
+
     def test_i18n_key_mismatch_fails(self) -> None:
         tmp, root = self.make_repo()
         with tmp:

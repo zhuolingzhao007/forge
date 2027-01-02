@@ -1,4 +1,5 @@
 import { signal } from "nsh";
+import type { ConversationView } from "./conversation";
 import type { ExecutionMode } from "../api/generated";
 import { parseModelValue } from "../lib/models";
 import type { NavPage } from "../lib/navigation";
@@ -6,7 +7,6 @@ import { groupTasks, mergeUnifiedTasks } from "../lib/tasks";
 import type { SettingsSectionId } from "../lib/settings";
 import type {
   ChatAttachment,
-  ChatTurn,
   ContextUsage,
   EventItem,
   ExperienceItem,
@@ -20,7 +20,6 @@ import type {
   ModelInfo,
   Project,
   ProviderInfo,
-  QueuedFollowUp,
   Report,
   RunMeta,
   RunPlan,
@@ -53,7 +52,8 @@ export const DEFAULT_SETTINGS: UiSettings = {
 };
 
 /** Shared reactive state and derived selectors used by every store slice. */
-export function createCore() {
+export function createCore(conversation: ConversationView) {
+  const { busy, currentRun, selectedRun, threadId, currentPrompt, turns, followUps, live } = conversation;
   const projects = signal<Project[]>([]);
   const runs = signal<RunRow[]>([]);
   const models = signal<ModelInfo[]>([]);
@@ -70,15 +70,6 @@ export function createCore() {
   const executionMode = signal<ExecutionMode>("auto");
   const teamPipeline = signal("quick");
   const draft = signal("");
-  const busy = signal(false);
-  const currentRun = signal<string | null>(null);
-  const selectedRun = signal<string | null>(null);
-  const threadId = signal<string | null>(null);
-  const currentPrompt = signal("");
-  const turns = signal<ChatTurn[]>([]);
-  /** Follow-ups queued while the active run is executing; auto-sent in order when it finishes. */
-  const followUps = signal<QueuedFollowUp[]>([]);
-  const live = signal<LiveRun | null>(null);
   /** Run ids currently executing across all tasks (background-aware, drives live polling). */
   const activeRuns = signal<string[]>([]);
   /** Latest /live map of all runs, used to hydrate a running task when switching to it. */

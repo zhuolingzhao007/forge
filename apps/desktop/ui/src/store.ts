@@ -5,6 +5,7 @@ import { createAgentLanes } from "./state/agentLanes";
 import { createApprovals } from "./state/approvals";
 import { createAttachments } from "./state/attachments";
 import { createChat } from "./state/chat";
+import { createConversationState } from "./state/conversation";
 import { createCore, type NavPage } from "./state/core";
 import { createEvolution } from "./state/evolution";
 import { createExport } from "./state/export";
@@ -38,12 +39,13 @@ export type { NavPage };
  * public `AppState` contract consumed by TSX components.
  */
 export function createAppState() {
-  const core = createCore();
+  const conversation = createConversationState();
+  const core = createCore(conversation.view);
   const agents = createAgents(core);
   const { clearAttachments, ...attachments } = createAttachments(core, core.attachments, core.busy);
   const { resetFabric, ...fabric } = createFabric(core);
   const { resetProjectTree, ...files } = createFiles(core);
-  const { resetReviews, ...review } = createReview(core);
+  const { resetReviews, ...review } = createReview(core, conversation.commands);
   const graph = createGraph(core);
   const git = createGit(core);
   const skills = createSkills(core);
@@ -56,14 +58,14 @@ export function createAppState() {
   const projectSelection = { selectProject: settings.selectProject, refreshRunLists };
   const { resetMission, syncMissionId, forgetDelegations, openMission, ...mission } = createMission(core, projectSelection);
   const { activateProjectOverview, syncProject, watchProject, resetProjectSetup, ...projectSetup } = createProjectSetup(core, projectSelection);
-  const { resetChat, newTask, finishRun, finishSaveFailure, viewVersion, dispatchFollowUps, ...chat } = createChat(core, {
+  const { resetChat, newTask, finishRun, finishSaveFailure, viewVersion, dispatchFollowUps, openAgentConversation, ...chat } = createChat(core, {
     clearAttachments, resetMission, forgetDelegations, openDelegation: mission.openDelegation,
     ...projectSelection,
-  });
-  const agentLanesState = createAgentLanes(core, { loadRun: chat.loadRun, resetMission });
+  }, conversation.commands);
+  const agentLanesState = createAgentLanes(core, { openConversation: openAgentConversation });
   const roleAdminState = createRoleAdmin(core, { loadAgents: agents.loadAgents });
   const orgTeamsState = createOrgTeams(core);
-  const { pollLive, ...liveActions } = createLiveRuns(core, { finishRun, finishSaveFailure, viewVersion, openDelegation: mission.openDelegation }, files);
+  const { pollLive, ...liveActions } = createLiveRuns(core, { finishRun, finishSaveFailure, viewVersion, ...conversation.commands, openDelegation: mission.openDelegation }, files);
 
   function resetProjectState() {
     resetProjectSetup();
@@ -117,9 +119,7 @@ export function createAppState() {
     if (!id || !core.busy() || core.nav() !== "chat") return;
     const timer = setInterval(() => {
       if (id !== core.currentRun()) return;
-      core.live.update((run) => run?.running && run.startedAt
-        ? { ...run, elapsedMs: Math.max(run.elapsedMs, Date.now() - run.startedAt) }
-        : run);
+      conversation.commands.tick(id, Date.now());
     }, 250);
     return () => clearInterval(timer);
   });
@@ -186,7 +186,7 @@ export function createAppState() {
     ...knowledge,
     ...createLab(core),
     ...createMentions(),
-    ...createVerification(core, viewVersion),
+    ...createVerification(core, viewVersion, conversation.commands),
     setAgent,
     openOnboarding,
     selectNav,

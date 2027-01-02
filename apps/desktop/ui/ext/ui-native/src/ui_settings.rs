@@ -1,4 +1,8 @@
-use super::*;
+use serde_json::{Value, json};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
 // ---------------------------------------------------------------------------
 // UI settings (remembered model, project, theme, context mode, thinking level)
 // ---------------------------------------------------------------------------

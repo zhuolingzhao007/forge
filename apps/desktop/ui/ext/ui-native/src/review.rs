@@ -1,7 +1,9 @@
 //! Per-hunk review: recompute canonical diff hunks between a run's pre-edit
 //! backup and the current file, and revert a single hunk back to the backup.
 
-use super::*;
+use crate::tasks::{is_safe_id, resolve_run_checkpoint};
+use serde_json::{Value, json};
+use std::path::Path;
 use similar::{DiffOp, TextDiff};
 
 const CONTEXT_RADIUS: usize = 3;

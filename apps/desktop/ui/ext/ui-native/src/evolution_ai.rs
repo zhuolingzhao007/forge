@@ -1,7 +1,11 @@
 //! LLM evolution planner: turns opportunity draft inputs into structured
 //! proposal drafts using a single tool-less model session.
 
-use super::*;
+use crate::model_once;
+use crate::host_runtime::tokio_rt;
+use crate::ui_settings::{load_ui_settings, valid_thinking_level};
+use serde_json::Value;
+use std::path::Path;
 
 use forge_domain::{ProposalDraft, ProposalDraftInput};
 use std::collections::HashSet;

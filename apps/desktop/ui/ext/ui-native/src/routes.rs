@@ -1,7 +1,8 @@
 //! JSON route dispatch. Domain modules own decisions and durable writes.
 use crate::{
-    agent_lanes, agents, agents_admin, approvals, compact_thread_route, delegation, engineering,
-    export, file_icons, files, git,
+    agent_lanes, agents, agents_admin, approvals,
+    compact::compact_thread_route,
+    delegation, engineering, export, file_icons, files, git,
     handlers::{events_json, start_run, tool_call_json, verify},
     history,
     host_runtime::{forge_for, tokio_rt},

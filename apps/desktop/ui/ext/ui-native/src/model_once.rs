@@ -1,6 +1,10 @@
 //! One-shot, tool-less model prompt shared by desktop planners/curators.
 
-use super::*;
+use crate::now_ms;
+use crate::host_runtime::tokio_rt;
+use crate::ui_settings::{load_models, load_ui_settings, valid_thinking_level};
+use serde_json::Value;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 

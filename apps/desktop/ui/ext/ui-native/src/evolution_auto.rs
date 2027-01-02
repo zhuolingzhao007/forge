@@ -3,9 +3,11 @@
 //! concurrent task finishes never fan out into many concurrent model calls.
 //! Proposals are never auto-promoted — human review/approval stays mandatory.
 
-use super::*;
+use crate::ui_settings::load_ui_settings;
+use forge_application::Forge;
+use std::path::Path;
 use forge_domain::AutoEvolutionPolicy;
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, OnceLock};
 
 fn model_from_settings(data_dir: &Path) -> Option<(String, String)> {

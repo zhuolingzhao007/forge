@@ -1,3 +1,5 @@
+use forge_domain::{ExecutionStrategy, RiskLevel, RunStatus};
+use forge_store::NewEvent;
 use super::*;
 
 #[test]

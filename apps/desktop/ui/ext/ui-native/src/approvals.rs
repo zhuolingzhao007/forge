@@ -1,7 +1,13 @@
 //! Per-conversation approval memory: remembered command prefixes and `tool:path`
 //! actions that bypass the Ask gate for this thread.
 
-use super::*;
+use crate::truncate_chars;
+use crate::tasks::is_safe_id;
+use forge_application::Forge;
+use forge_tools::ApprovalRequest;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 const MAX_RULES: usize = 64;
 const MAX_RULE_CHARS: usize = 200;

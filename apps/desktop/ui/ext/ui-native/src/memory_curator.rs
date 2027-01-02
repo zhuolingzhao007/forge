@@ -2,7 +2,11 @@
 //! into a concise, sectioned playbook. The result becomes a playbook proposal
 //! (approval still happens in the Evolution Center).
 
-use super::*;
+use crate::{model_once, truncate_chars};
+use crate::host_runtime::tokio_rt;
+use crate::ui_settings::{load_ui_settings, valid_thinking_level};
+use serde_json::{Value, json};
+use std::path::Path;
 use forge_domain::{Experience, KnowledgeItem, PlaybookRevision};
 
 const CURATOR_SYSTEM_PROMPT: &str = r#"You maintain a compact engineering playbook for a coding-agent project. Given the active experiences, project knowledge and the current playbook, merge duplicates, rewrite vague or long rules into short imperative Chinese instructions (one sentence each), keep every distinct constraint, and group them under Markdown sections (## heading + "- " bullets). Return ONLY a JSON object: {"title": "<short title>", "content": "<markdown>"} with no prose or code fences. Do not invent rules that the inputs do not support; content must stay under 6000 characters."#;

@@ -7,9 +7,13 @@
 //! selected findings into human-reviewable evolution proposals. Proposals are
 //! never auto-promoted: promotion stays behind the existing human approval gate.
 
-use super::*;
+use crate::{model_once, now_ms, truncate_chars};
+use crate::host_runtime::forge_for;
+use forge_application::Forge;
+use serde_json::{Value, json};
+use std::sync::Arc;
 use forge_application::evolution::proposal_project_id;
-use forge_application::{workflow_policy_from_config, EvolutionService};
+use forge_application::{EvolutionService, workflow_policy_from_config};
 use forge_domain::evolution::EvolutionProposal;
 use forge_domain::OpportunityStatus;
 use forge_mission::service::MissionService;

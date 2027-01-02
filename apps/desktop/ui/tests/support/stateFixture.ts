@@ -1,0 +1,8 @@
+import { createConversationState } from "../../src/state/conversation";
+import { createCore } from "../../src/state/core";
+
+/** Tests arrange state through the same owner commands as production callers. */
+export function createStateFixture() {
+  const conversation = createConversationState();
+  return { core: createCore(conversation.view), conversation: conversation.commands };
+}

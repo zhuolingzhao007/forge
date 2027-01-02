@@ -1,33 +1,26 @@
 //! Forge native bridge: exposes a single JSON request interface to the TSX UI,
 //! keeping all agent execution, tools and persistence in Rust.
-use async_trait::async_trait;
-use forge_application::{Forge, default_data_dir};
-use forge_context::{ContextItem, assemble_context};
+use forge_application::default_data_dir;
 #[cfg(test)]
 use forge_domain::{ExecutionStrategy, RiskLevel};
-use forge_domain::{RunStatus, VerificationLevel};
-use forge_observability::build_run_report;
-use forge_protocol::desktop::decode;
-use forge_protocol::runtime::{PromptImage, SessionPersistence};
-use forge_store::NewEvent;
+#[cfg(test)]
 use forge_tools::{
-    ApprovalGate, ApprovalRequest, PlanApprovalGate, PlanDecision, PluginTools, ToolGateway,
-    UserQuestionGate, UserQuestionRequest, WritePolicy, session_tool_names,
+    ApprovalGate, ApprovalRequest, PlanApprovalGate, UserQuestionGate, UserQuestionRequest,
 };
 use nsh_core::prelude::*;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
+#[cfg(test)]
+use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 mod host_runtime;
 #[cfg(test)]
 pub(crate) use host_runtime::{TestRuntimeCleanup, find_ancestor_dir, install_test_runtime};
-pub(crate) use host_runtime::{
-    crate_root, forge_for, resources_dir, runtime_dir, shared_runtime, tokio_rt, tool_router,
-};
+#[cfg(test)]
+use host_runtime::{forge_for, tokio_rt};
 
 mod icons;
 mod routes;
@@ -121,11 +114,20 @@ mod ui_live;
 mod ui_settings;
 mod ui_sync;
 
-pub(crate) use compact::compact_thread_route;
-pub(crate) use handlers::*;
-pub(crate) use tasks::*;
-pub(crate) use ui_live::*;
-pub(crate) use ui_settings::*;
+#[cfg(test)]
+use handlers::{events_json, start_run};
+#[cfg(test)]
+use tasks::undo_run_route;
+#[cfg(test)]
+use ui_live::{
+    LiveRun, LiveTool, UiApprovalGate, UiPlanGate, UiQuestionGate, answer_pending_question,
+    decide_pending_plan, live_map, live_snapshot, update_live,
+};
+#[cfg(test)]
+use ui_settings::{
+    UiSettings, load_models, load_thread_policy, load_ui_settings, save_thread_policy,
+    save_ui_settings, settings_json,
+};
 
 // ---------------------------------------------------------------------------
 // Helpers: tool argument summaries, truncation, timestamps, session dirs.
