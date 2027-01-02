@@ -37,6 +37,7 @@ export type { NavPage };
 export const DEFAULT_SETTINGS: UiSettings = {
   model: "auto",
   projectId: null,
+  scope: "minimal",
   theme: null,
   codeTheme: "default",
   language: "zh",

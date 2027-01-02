@@ -15,7 +15,7 @@ import {
 } from "../ui/shadcn";
 import { Input } from "../ui/input";
 import { Icon } from "ui-native";
-import { NAV_GROUPS, type NavItem } from "../lib/navigation";
+import { visibleNavGroups, type NavItem } from "../lib/navigation";
 import { defaultGroupExpanded, groupUnifiedTasksByProject, type ProjectTaskGroup } from "../lib/tasks";
 import type { AppState } from "../store";
 import { missionStatusLabel, pipelineLabel, relativeTime, statusLabel } from "../ui/format";
@@ -76,7 +76,7 @@ export function Sidebar(props: { state: AppState }) {
 
       <View class="flex-1 flex-col" style={{ minHeight: 0, overflow: "hidden" }}>
         <View class="shrink-0 flex-col">
-        <Each of={NAV_GROUPS} key={(g) => g.label}>
+        <Each of={visibleNavGroups(s.settings().scope)} key={(g) => g.label}>
           {(group) => (
             <SidebarGroup class="py-1 px-2">
               <SidebarGroupLabel label={t(group().label)} class="px-2 text-[11px] text-faint" />

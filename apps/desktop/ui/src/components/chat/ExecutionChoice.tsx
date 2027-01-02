@@ -10,6 +10,7 @@ import { COLOR_MOTION_CLASS, DETAIL_IN } from "../../ui/motion";
 import { EntryView } from "../../ui/MotionView";
 import { SegmentedChoice } from "../../ui/primitives";
 import { t } from "../../i18n";
+import { allowsTeamExecution, normalizeScope } from "../../lib/scope";
 
 function dropdownTrigger(label: string, icon: string, testID: string) {
   return (
@@ -31,10 +32,13 @@ function dropdownTrigger(label: string, icon: string, testID: string) {
   );
 }
 
-export function ExecutionChoice(props: { s: Pick<AppState, "executionMode" | "teamPipeline" | "missionConfirmMode" | "setMissionConfirmMode"> }) {
+export function ExecutionChoice(props: { s: Pick<AppState, "executionMode" | "teamPipeline" | "missionConfirmMode" | "setMissionConfirmMode" | "settings"> }) {
   const s = props.s;
   const pipeline = s.teamPipeline;
   const openMenu = signal<"pipeline" | "supervision" | null>(null);
+  const scope = () => normalizeScope(s.settings().scope);
+  const teamAllowed = () => allowsTeamExecution(scope());
+  const mode = () => (!teamAllowed() && s.executionMode() === "team" ? "auto" : s.executionMode());
 
   return (
     <View
@@ -46,16 +50,16 @@ export function ExecutionChoice(props: { s: Pick<AppState, "executionMode" | "te
           options={[
             { value: "auto", label: t("chat.executionAuto") },
             { value: "single", label: t("chat.executionSingle") },
-            { value: "team", label: t("chat.executionTeam") },
+            ...(teamAllowed() ? [{ value: "team", label: t("chat.executionTeam") }] : []),
           ]}
           label={t("chat.executionMode")}
           testIDPrefix="execution"
-          value={s.executionMode()}
+          value={mode()}
           onChange={(mode) => {
-            if (mode === "auto" || mode === "single" || mode === "team") s.executionMode.set(mode);
+            if (mode === "auto" || mode === "single" || (mode === "team" && teamAllowed())) s.executionMode.set(mode);
           }}
         />
-        <If when={s.executionMode() === "team"}>
+        <If when={teamAllowed() && mode() === "team"}>
           <EntryView preset={DETAIL_IN} class="flex-row items-stretch gap-2" style={{ flexWrap: "nowrap" }}>
           <ChoicePopover
             open={openMenu() === "pipeline"}

@@ -22,6 +22,7 @@ import { AnimatedIcon, EntryView, SwitchView } from "../../ui/MotionView";
 import { CARD_IN, DETAIL_IN, FADE_IN } from "../../ui/motion";
 import { chatMotionPhase } from "../../ui/motionEntry";
 import { t } from "../../i18n";
+import { allowsTeamExecution, normalizeScope } from "../../lib/scope";
 
 /** One user/agent turn in the conversation thread. */
 export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animateEntry?: boolean }) {
@@ -229,6 +230,7 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
             <PlanCard
               plan={() => turn().plan as RunPlan}
               disabled={s.busy() || !!s.activeDelegation()}
+              allowTeam={allowsTeamExecution(normalizeScope(s.settings().scope))}
               onRunTeam={() => void s.delegatePlan(turn())}
             />
             </EntryView>

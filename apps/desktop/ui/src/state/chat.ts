@@ -8,15 +8,13 @@ import type { StoreCore } from "./core";
 import type { ProjectSelection } from "./settings";
 import type { PlanSource } from "../api/generated";
 import { createTaskDeletion } from "./taskDeletion";
-import { isLatestVerifyToken, nextVerifyToken, verifyRun } from "./verification";
-
+import { isLatestVerifyToken, nextVerifyToken, verifyRun } from "./verification"; import { allowsTeamExecution, normalizeScope } from "../lib/scope";
 type ChatDeps = ProjectSelection & {
   clearAttachments: () => void;
   resetMission: () => void;
   forgetDelegations: (thread: string) => void;
   openDelegation: (id: string, runId: string) => Promise<void>;
 };
-
 type ThreadConfig = {
   workspace: string;
   projectId: string;
@@ -453,7 +451,8 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
     const runPolicy = approvalPolicy();
     const runThinking = thinkingLevel();
     const runAgent = agent();
-    const mode = options.planSource ? "team" : options.queued?.executionMode || executionMode();
+    const scope = normalizeScope(settings().scope);
+    const mode = !allowsTeamExecution(scope) && (options.planSource || (options.queued?.executionMode || executionMode()) === "team") ? "auto" : options.planSource ? "team" : options.queued?.executionMode || executionMode();
     deps.resetMission();
     const view = viewSeq;
     const turnId = "turn-" + Date.now() + "-" + (++turnSeq);
@@ -471,7 +470,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
         prompt,
         model: runModel,
         executionMode: mode,
-        planSource: options.planSource,
+        planSource: allowsTeamExecution(scope) ? options.planSource : undefined,
         confirmMode: mode === "single" ? undefined : missionConfirmMode(),
         pipeline: mode === "team" ? teamPipeline() : undefined,
         threadId: tid || undefined,
@@ -681,6 +680,7 @@ export function createChat(core: StoreCore, deps: ChatDeps) {
   };
 
   const delegatePlan = async (turn: ChatTurn) => {
+    if (!allowsTeamExecution(normalizeScope(settings().scope))) return;
     if (busy() || core.activeDelegation() || !turn.runId || !turn.plan?.plan || turn.plan.delegated) return;
     const planSource = { runId: turn.runId, revision: turn.plan.revision };
     const view = viewSeq;

@@ -3,7 +3,6 @@ import { createApi, type Bootstrap, type Path, type RequestBody, type ResponseBo
 import type { ProjectOverview } from "../../src/api/generated";
 import type { Catalog } from "../../src/api/settings";
 import type { Project, UiSettings } from "../../src/types";
-
 export type MockHandler<P extends Path> = (body: RequestBody<P>) => ResponseBody<P> | Promise<ResponseBody<P>>;
 export type MockRoute<P extends Path> = ResponseBody<P> | MockHandler<P>;
 export type MockRoutes = { [P in Path]?: MockRoute<P> };
@@ -27,6 +26,7 @@ export const EMPTY_CATALOG: Catalog = { models: [], providers: [], piDir: "", mo
 export const DEFAULT_UI_SETTINGS = {
   model: "auto",
   projectId: null,
+  scope: "full" as const,
   theme: null,
   codeTheme: "default",
   contextMode: false,

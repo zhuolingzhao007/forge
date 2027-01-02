@@ -4,6 +4,7 @@ import { Button } from "../../ui/shadcn";
 import { COLOR_MOTION_CLASS } from "../../ui/motion";
 import { CODE_PREVIEW_MARKDOWN, CODE_THEME_ROWS, codeThemeById, paletteSwatches, type CodeTheme } from "../../lib/codeThemes";
 import { THEME_OPTIONS } from "../../lib/settings";
+import { SCOPE_STAGES, normalizeScope, scopeLabelKey } from "../../lib/scope";
 import type { AppState } from "../../store";
 import { projectPathLabel } from "../../ui/format";
 import { MarkdownText } from "../../ui/markdown";
@@ -66,6 +67,18 @@ export function GeneralTab(props: { s: AppState }) {
       error={s.settingsSaveError()}
       onDismissError={s.clearSettingsSaveError}
     >
+      <GroupSection title={t("settings.scopeTitle")} icon="layers" footnote={t("settings.scopeDesc")}>
+        <SettingRow label={t("settings.scopeLabel")} description={t("settings.scopeDesc")}>
+          <SegmentedChoice
+            options={SCOPE_STAGES.map((stage) => ({ value: stage, label: t(scopeLabelKey(stage)) }))}
+            value={normalizeScope(s.settings().scope)}
+            onChange={(v) => void s.setScope(normalizeScope(v))}
+            label={t("settings.scopeLabel")}
+            testIDPrefix="scope"
+          />
+        </SettingRow>
+      </GroupSection>
+
       <GroupSection title={t("settings.appearance")} icon="sun">
         <SettingRow label={t("settings.general.themeLabel")} description={t("settings.themeApplyNote")}>
           <SegmentedChoice

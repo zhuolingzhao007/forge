@@ -9,16 +9,18 @@ import type {
   ProviderActionResult,
   ProviderInput,
   SystemInfo,
+  ScopeStage,
   UiSettings,
 } from "../types";
 import { buildThemedAppTheme, codeThemeById, DEFAULT_CODE_THEME_ID } from "../lib/codeThemes";
 import type { McpImportConfig, McpScope, SettingsSectionId } from "../lib/settings";
-import { DEFAULT_SETTINGS, type StoreCore } from "./core";
+import { allowedSettingsSections, normalizeScope } from "../lib/scope";
+import { DEFAULT_SETTINGS, type StoreCore } from "./core"; import { applyScopeSideEffects } from "./scope";
 import { createPluginStore } from "./plugins"; import { t, setLocale } from "../i18n";
 import themeJson from "../../theme.json";
 
 export type SettingsPatch = {
-  model?: string;
+  model?: string; scope?: ScopeStage;
   theme?: string;
   codeTheme?: string;
   language?: string;
@@ -33,17 +35,12 @@ export type SettingsPatch = {
   onboardingDone?: boolean;
   autoEvolve?: boolean;
 };
-
 export type McpSaveInput = Omit<McpSaveRequest, "workspace">;
-
 export type SettingsActionResult = { ok: boolean; error?: string };
-
 export type ProjectSelection = Pick<ReturnType<typeof createSettings>, "selectProject" | "refreshRunLists">;
-
 function isMissionConfirmMode(v: string): v is "auto" | "key" | "strict" {
   return v === "auto" || v === "key" || v === "strict";
 }
-
 function applyThemeScheme(theme: string | null | undefined): void {
   if (theme === "light" || theme === "dark" || theme === "system") setColorScheme(theme);
 }
@@ -246,6 +243,7 @@ export function createSettings(core: StoreCore, deps: {
   let inFlightCount = 0;
 
   const applySideEffects = (patch: SettingsPatch) => {
+    if (patch.scope !== undefined) applyScopeSideEffects(core, patch.scope);
     if (patch.theme !== undefined) applyThemeScheme(patch.theme);
     if (patch.codeTheme !== undefined) applyCodeTheme(patch.codeTheme);
     if (patch.language !== undefined) setLocale(patch.language);
@@ -308,8 +306,10 @@ export function createSettings(core: StoreCore, deps: {
     }
   };
 
+  const setScope = async (scope: ScopeStage): Promise<boolean> => saveSettings({ scope: normalizeScope(scope) });
+
   const openSettings = (section?: SettingsSectionId) => {
-    if (section) core.settingsSection.set(section);
+    if (section) core.settingsSection.set(allowedSettingsSections(settings().scope).includes(section) ? section : "general");
     settingsSaveError.set("");
     core.settingsOpen.set(true);
   };
@@ -643,7 +643,7 @@ export function createSettings(core: StoreCore, deps: {
   };
 
   return {
-    refreshBootstrap, refreshRunLists, saveSettings, setModel, setThinkingLevel, selectProject, openProject, openPath, openProjectFile,
+    refreshBootstrap, refreshRunLists, saveSettings, setScope, setModel, setThinkingLevel, selectProject, openProject, openPath, openProjectFile,
     refreshModels, saveProvider, deleteProvider, importLegacyProviders, toggleTheme, openSettings, clearSettingsSaveError,
     settingsSaving, settingsSaveError,
     mcpServers, mcpError, mcpBusy, loadMcpServers, saveMcpServer, deleteMcpServer, toggleMcpServer, testMcpServer, testMcpDraft, importMcpServers,

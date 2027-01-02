@@ -1,6 +1,5 @@
 //! Forge native bridge: exposes a single JSON request interface to the TSX UI,
 //! keeping all agent execution, tools and persistence in Rust.
-
 use async_trait::async_trait;
 use forge_application::{default_data_dir, Forge};
 use forge_context::{assemble_context, ContextItem};
@@ -51,7 +50,7 @@ mod memory_curator;
 mod mission;
 mod services;
 mod model_once;
-mod project; mod org_teams; mod plugins_admin;
+mod project; mod org_teams; mod plugins_admin; mod ui_settings_scope;
 mod observability;
 mod review;
 mod settings_admin;
@@ -240,7 +239,7 @@ pub(crate) use compact::*;
 pub(crate) use handlers::*;
 pub(crate) use tasks::*;
 pub(crate) use ui_live::*;
-pub(crate) use ui_settings::*;
+pub(crate) use ui_settings::*; pub(crate) use ui_settings_scope::*;
 
 // ---------------------------------------------------------------------------
 // Shared Pi runtime across runs: each session gets its own ToolGateway.
@@ -685,6 +684,7 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
             if let Some(v) = params.get("onboardingDone").and_then(|x| x.as_bool()) {
                 settings.onboarding_done = Some(v);
             }
+            if let Some(v) = params.get("scope").and_then(|x| x.as_str()) { if !valid_scope(v) { return Err(format!("无效的工作范围: {v}")); } settings.scope = Some(v.to_string()); }
             if let Some(v) = params.get("autoEvolve").and_then(|x| x.as_bool()) {
                 settings.auto_evolve = Some(v);
             }
@@ -947,7 +947,7 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
 #[cfg(test)] #[path = "lib_tests.rs"] mod tests;
 
 #[cfg(test)] #[path = "agent_team_m1_tests.rs"] mod agent_team_m1_tests;
-#[cfg(test)] #[path = "org_team_m2_tests.rs"] mod org_team_m2_tests; #[cfg(test)] #[path = "org_team_m3_tests.rs"] mod org_team_m3_tests; #[cfg(test)] #[path = "plugins_acceptance_tests.rs"] mod plugins_acceptance_tests; #[cfg(test)] #[path = "plugins_v2_acceptance_tests.rs"] mod plugins_v2_acceptance_tests; #[cfg(test)] #[path = "codegraph_plugin_acceptance_tests.rs"] mod codegraph_plugin_acceptance_tests;
+#[cfg(test)] #[path = "org_team_m2_tests.rs"] mod org_team_m2_tests; #[cfg(test)] #[path = "org_team_m3_tests.rs"] mod org_team_m3_tests; #[cfg(test)] #[path = "plugins_acceptance_tests.rs"] mod plugins_acceptance_tests; #[cfg(test)] #[path = "plugins_v2_acceptance_tests.rs"] mod plugins_v2_acceptance_tests; #[cfg(test)] #[path = "codegraph_plugin_acceptance_tests.rs"] mod codegraph_plugin_acceptance_tests; #[cfg(test)] #[path = "scope_acceptance_tests.rs"] mod scope_acceptance_tests;
 
 #[cfg(test)]
 #[path = "files_tests.rs"]
