@@ -947,7 +947,7 @@ fn dispatch(route: &str, params: Value, data_dir: PathBuf) -> Result<String, Str
 #[cfg(test)] #[path = "lib_tests.rs"] mod tests;
 
 #[cfg(test)] #[path = "agent_team_m1_tests.rs"] mod agent_team_m1_tests;
-#[cfg(test)] #[path = "org_team_m2_tests.rs"] mod org_team_m2_tests; #[cfg(test)] #[path = "org_team_m3_tests.rs"] mod org_team_m3_tests; #[cfg(test)] #[path = "plugins_acceptance_tests.rs"] mod plugins_acceptance_tests; #[cfg(test)] #[path = "plugins_v2_acceptance_tests.rs"] mod plugins_v2_acceptance_tests;
+#[cfg(test)] #[path = "org_team_m2_tests.rs"] mod org_team_m2_tests; #[cfg(test)] #[path = "org_team_m3_tests.rs"] mod org_team_m3_tests; #[cfg(test)] #[path = "plugins_acceptance_tests.rs"] mod plugins_acceptance_tests; #[cfg(test)] #[path = "plugins_v2_acceptance_tests.rs"] mod plugins_v2_acceptance_tests; #[cfg(test)] #[path = "codegraph_plugin_acceptance_tests.rs"] mod codegraph_plugin_acceptance_tests;
 
 #[cfg(test)]
 #[path = "files_tests.rs"]

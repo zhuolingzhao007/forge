@@ -25,6 +25,8 @@ use crate::tools_context::{
 };
 use crate::{ToolExecuteResult, ToolFailure, ToolGateway};
 
+#[path = "plugin_codegraph.rs"]
+mod plugin_codegraph;
 #[path = "plugin_reserved.rs"]
 mod plugin_reserved;
 
@@ -217,6 +219,11 @@ impl PluginTools {
         providers.insert(
             context_mode.plugin_id().to_string(),
             Arc::new(context_mode) as Arc<dyn ToolPlugin>,
+        );
+        let codegraph = plugin_codegraph::CodeGraphPlugin;
+        providers.insert(
+            codegraph.plugin_id().to_string(),
+            Arc::new(codegraph) as Arc<dyn ToolPlugin>,
         );
         Arc::new(Self {
             registry,

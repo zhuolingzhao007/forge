@@ -2,6 +2,7 @@
 //! the graph can always be rebuilt from the registered directory.
 mod analysis;
 pub mod codemap;
+mod disabled;
 mod discovery;
 pub use discovery::RULE_PATHS;
 mod external;
@@ -97,8 +98,10 @@ struct Preferences {
 struct Workspace {
     root: PathBuf,
     cache: PathBuf,
+    data_dir: PathBuf,
     projects: Arc<ProjectService>,
     graph: IndexedCodeGraphProvider,
+    disabled: forge_codegraph::EmptyCodeGraphProvider,
     external: external::ExternalGraph,
     state: Mutex<ProjectOverview>,
     send: mpsc::Sender<worker::Job>,
@@ -167,6 +170,11 @@ fn initial(project: &Project, prefs: Preferences) -> ProjectOverview {
 }
 
 impl Forge {
+    /// Whether the built-in `codegraph` plugin is enabled for this data directory.
+    pub fn codegraph_enabled(&self) -> bool {
+        forge_plugins::PluginRegistry::load(&self.data_dir).is_enabled("codegraph")
+    }
+
     fn workspace(&self, project: &Project) -> Result<Arc<Workspace>, ForgeError> {
         let mut entries = self.workspaces.entries.lock().unwrap();
         if let Some(index) = entries.iter().position(|ws| {
@@ -203,21 +211,25 @@ impl Forge {
         };
         state.external_available = external::initialized(&root);
         let graph = IndexedCodeGraphProvider::new(root.clone(), cache.clone());
-        let published = graph.status();
-        state.revision = published.metadata.graph_revision;
-        state.freshness = published.metadata.freshness;
-        state.files = published.files;
-        state.total = published.files + published.skipped;
-        state.symbols = published.symbols;
-        state.skipped = published.skipped;
+        if self.codegraph_enabled() {
+            let published = graph.status();
+            state.revision = published.metadata.graph_revision;
+            state.freshness = published.metadata.freshness;
+            state.files = published.files;
+            state.total = published.files + published.skipped;
+            state.symbols = published.symbols;
+            state.skipped = published.skipped;
+        }
         let (send, recv) = mpsc::channel();
         let ws = Arc::new(Workspace {
             projects: self.projects.clone(),
             external: external::ExternalGraph::new(root.clone()),
             root,
             cache,
+            data_dir: self.data_dir.clone(),
             state: Mutex::new(state),
             graph,
+            disabled: forge_codegraph::EmptyCodeGraphProvider::new(),
             send,
             changed: self.workspaces.changed.get().copied().unwrap_or(|| {}),
         });
@@ -318,9 +330,11 @@ impl Forge {
             state.generation = (state.generation + 1).max(now_millis() as u64);
             state.current_path.clear();
             if prefs.paused && !old.paused {
-                match state.active_provider {
-                    ProjectProvider::Builtin => ws.graph.invalidate(&[]),
-                    ProjectProvider::External => ws.external.invalidate(&[]),
+                if ws.codegraph_enabled() {
+                    match state.active_provider {
+                        ProjectProvider::Builtin => ws.graph.invalidate(&[]),
+                        ProjectProvider::External => ws.external.invalidate(&[]),
+                    }
                 }
             }
             state.phase = if prefs.paused {
@@ -374,6 +388,9 @@ impl Forge {
         &self,
         project: &Project,
     ) -> Result<Arc<dyn CodeGraphProvider>, ForgeError> {
+        if !self.codegraph_enabled() {
+            return Ok(Arc::new(forge_codegraph::EmptyCodeGraphProvider::new()));
+        }
         Ok(self.active_workspace(project)?)
     }
 
@@ -383,6 +400,9 @@ impl Forge {
         workspace: &Path,
         attempt_id: &str,
     ) -> Result<Arc<dyn CodeGraphProvider>, ForgeError> {
+        if !self.codegraph_enabled() {
+            return Ok(Arc::new(forge_codegraph::EmptyCodeGraphProvider::new()));
+        }
         let ws = self.active_workspace(project)?;
         let hash = blake3::hash(attempt_id.as_bytes());
         let generation = u64::from_le_bytes(hash.as_bytes()[..8].try_into().unwrap());

@@ -8,13 +8,13 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-mod edit;
+mod edit; mod empty;
 mod engineering_service;
 pub mod imports;
 mod indexed;
 mod overlay;
 mod source;
-pub use edit::{replace_symbol_body_text, symbol_body_range};
+pub use edit::{replace_symbol_body_text, symbol_body_range}; pub use empty::EmptyCodeGraphProvider;
 pub use engineering_service::EngineeringGraphService;
 pub use imports::FileImport;
 pub use indexed::{GraphProgress, GraphStatus, IndexedCodeGraphProvider};

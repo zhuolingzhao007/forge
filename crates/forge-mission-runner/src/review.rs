@@ -420,8 +420,8 @@ Rules:\n\
                 model: profile.model.clone(),
                 thinking_level: Some("medium".into()),
                 skills: vec![],
-                tools: readonly_tools(),
-                custom_tools: vec![],
+                tools: forge_tools::readonly_mission_tool_names_with_plugins(&profile.plugins),
+                custom_tools: profile.plugins.custom_tool_schemas(),
                 persistence: None,
             };
             match run_readonly_session_text(
@@ -578,8 +578,8 @@ Reply ONLY with compact JSON (no markdown): either {\"ok\":true} or {\"ok\":fals
             model: profile.model.clone(),
             thinking_level: Some("low".into()),
             skills: vec![],
-            tools: readonly_tools(),
-            custom_tools: vec![],
+            tools: forge_tools::readonly_mission_tool_names_with_plugins(&profile.plugins),
+            custom_tools: profile.plugins.custom_tool_schemas(),
             persistence: None,
         };
         match run_readonly_session_text(

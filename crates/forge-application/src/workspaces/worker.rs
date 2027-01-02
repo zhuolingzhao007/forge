@@ -3,7 +3,6 @@ use forge_codegraph::{excluded_path, GraphProgress, GraphStatus};
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
-
 pub(super) enum Job {
     Prepare(u64, Option<ProjectAction>),
     Changes(Vec<String>),
@@ -356,6 +355,7 @@ impl Workspace {
         pending: &Pending,
         paths: &[String],
     ) -> Result<GraphStatus, ForgeError> {
+        if !self.codegraph_enabled() { return Ok(super::disabled::disabled_graph_status(&self.root)); }
         let rebuild = pending.rebuild;
         overview
             .issues

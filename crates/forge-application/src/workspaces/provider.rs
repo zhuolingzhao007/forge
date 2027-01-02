@@ -6,7 +6,14 @@ use forge_codegraph::{
 };
 
 impl Workspace {
+    pub(super) fn codegraph_enabled(&self) -> bool {
+        forge_plugins::PluginRegistry::load(&self.data_dir).is_enabled("codegraph")
+    }
+
     fn provider(&self) -> &dyn CodeGraphProvider {
+        if !self.codegraph_enabled() {
+            return &self.disabled;
+        }
         match self.state.lock().unwrap().active_provider {
             ProjectProvider::Builtin => &self.graph,
             ProjectProvider::External => &self.external,

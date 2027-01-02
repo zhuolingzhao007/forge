@@ -280,10 +280,10 @@ impl PiReplaySubject {
     ) -> Result<forge_application::SubjectExecution, forge_domain::ForgeError> {
         let started = Instant::now();
         let session_id = format!("evo-replay-{}", unique_tag());
-        let mut tools: Vec<String> = forge_tools::TOOL_NAMES
-            .iter()
+        let plugins = forge_tools::PluginTools::load(&self.data_dir);
+        let mut tools: Vec<String> = forge_tools::session_tool_names(&plugins)
+            .into_iter()
             .filter(|t| !t.starts_with("mcp_"))
-            .map(|s| s.to_string())
             .collect();
         tools.sort();
         tools.dedup();

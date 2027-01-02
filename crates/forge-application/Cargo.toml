@@ -15,6 +15,7 @@ forge-verification = { path = "../forge-verification" }
 forge-knowledge = { path = "../forge-knowledge" }
 forge-artifacts = { path = "../forge-artifacts" }
 forge-observability = { path = "../forge-observability" }
+forge-plugins = { path = "../forge-plugins" }
 forge-evaluation = { path = "../forge-evaluation" }
 forge-workspace = { path = "../forge-workspace" }
 forge-environment = { path = "../forge-environment" }
