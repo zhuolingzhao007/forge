@@ -1,40 +1,23 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use forge_application::Forge;
 use forge_mission::decide::Command;
-use forge_mission::service::MissionService;
-use forge_mission::state::{MissionState, STATUS_RUNNING};
-use forge_tools::{ToolGateway, WriteGuard};
+use forge_mission::state::STATUS_RUNNING;
+use forge_tools::ToolGateway;
 use super::warm::{park_warm_session, pop_warm_session};
 use super::Execution;
+use write_guard::MissionWriteGuard;
+
+mod handoffs;
+mod write_guard;
 use crate::context::{mission_context, task_context_items, worker_prompt_and_tools};
 use crate::isolation::TaskWorkspace;
 use crate::runtime::{record_usage_span, run_prompt_turn_with_failover, LoopControl, SessionSpec};
 use crate::verification;
 use crate::{event_field, summarize_tool_detail};
-
-struct MissionWriteGuard {
-    service: Weak<MissionService>,
-    projects: Arc<forge_application::ProjectService>,
-    project_id: String,
-    mission_id: String,
-    attempt_id: String,
-}
-
-impl WriteGuard for MissionWriteGuard {
-    fn check_write(&self, _tool: &str, _path: &str) -> Result<(), String> {
-        self.projects
-            .project_for_workspace(&self.project_id)
-            .map_err(|e| e.to_string())?;
-        self.service
-            .upgrade()
-            .ok_or("mission execution ended")?
-            .check_attempt(&self.mission_id, &self.attempt_id)
-    }
-}
 
 impl Execution {
     pub(crate) async fn run_attempt(
@@ -225,13 +208,13 @@ impl Execution {
         let write_policy = self
             .hooks
             .write_policy(svc, &mission_id, &attempt_id, &profile);
-        let write_guard = MissionWriteGuard {
-            service: Arc::downgrade(svc),
-            projects: forge.projects.clone(),
-            project_id: state.project_id.clone(),
-            mission_id: mission_id.clone(),
-            attempt_id: attempt_id.clone(),
-        };
+        let write_guard = MissionWriteGuard::new(
+            svc,
+            forge.projects.clone(),
+            state.project_id.clone(),
+            mission_id.clone(),
+            attempt_id.clone(),
+        );
         let gateway_builder = ToolGateway::new(&workspace, write_policy)
             .map_err(|e| e.to_string())?
             .with_codegraph(graph.clone())
@@ -267,7 +250,7 @@ impl Execution {
             } else {
                 format!("\n\n[User conversation / follow-up instructions]\n{convo}")
             };
-            let upstream = format!("{}{}", upstream_handoffs(&state, &task.card.depends_on), super::role_report::reports_block(&state));
+            let upstream = format!("{}{}", handoffs::upstream_handoffs(&state, &task.card.depends_on), super::role_report::reports_block(&state));
             let role_instr = profile.extra_instructions.as_deref().filter(|s| !s.trim().is_empty()).map(|s| format!("\n\n[Role instructions]\n{s}")).unwrap_or_default();
             let extra_instr = format!("{role_instr}{}", super::role_report::prompt_instruction(report_only));
             let (create_spec, user_prompt) = if reusing_warm {
@@ -428,7 +411,7 @@ impl Execution {
                                     .unwrap_or(name)
                                     .to_string();
                                 if let Some(path) = pending_writes.remove(&call_id) {
-                                    record_changed_path(&mut changed, &path);
+                                    handoffs::record_changed_path(&mut changed, &path);
                                 }
                             }
                         }
@@ -751,54 +734,5 @@ impl Execution {
             }
         }
         result
-    }
-}
-
-fn record_changed_path(changed: &mut Vec<String>, raw: &str) {
-    // Fold repeated separators and /./ without resolving .. or following symlinks.
-    let path = Path::new(raw);
-    let path = path.strip_prefix(".").unwrap_or(path);
-    if !changed.iter().any(|seen| Path::new(seen) == path) {
-        changed.push(path.to_string_lossy().into_owned());
-    }
-}
-
-#[test]
-fn writes_to_the_same_path_have_one_merge_entry() {
-    let mut changed = Vec::new();
-    for raw in ["./src/a", "src//a", "src/./a", "src/b", "src/../a"] {
-        record_changed_path(&mut changed, raw);
-    }
-    assert_eq!(changed, ["src/a", "src/b", "src/../a"]);
-}
-
-pub(super) fn upstream_handoffs(state: &MissionState, depends_on: &[String]) -> String {
-    if depends_on.is_empty() {
-        return String::new();
-    }
-    let mut lines = Vec::new();
-    for dep in depends_on {
-        if let Some(att) = state
-            .attempts
-            .iter()
-            .rev()
-            .find(|a| a.task_id.as_deref() == Some(dep.as_str()) && a.status == "accepted")
-        {
-            let files = if att.changed_files.is_empty() {
-                "none".to_string()
-            } else {
-                att.changed_files.join(", ")
-            };
-            let sum = att.summary.trim();
-            lines.push(format!("- [{dep}] changed: {files} — {sum}"));
-        }
-    }
-    if lines.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "\n\n[Completed upstream dependencies]\n{}",
-            lines.join("\n")
-        )
     }
 }
