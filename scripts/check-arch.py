@@ -6,12 +6,16 @@ Checks:
    - `forge-domain` must not depend on any other `forge-*` crate.
    - `forge-protocol` must only depend on `forge-domain` among `forge-*` crates.
    - `forge-store` must only depend on `forge-domain` among `forge-*` crates.
+   - Workspace crates stay inside their explicit allowed internal dependency sets.
    - `forge-application` must not depend on outer shells (`forge-host`, `forge-nsh`,
      `forge-mission`, `forge-mission-runner`).
+   - Production dependencies between workspace crates must be acyclic.
    - Production (`[dependencies]`) dependencies on `forge-store` are frozen to `scripts/arch-baseline.json`
      (`rust_store_deps`) so new modules depend on narrow traits/services instead.
 2. Frontend unidirectional layering and cycles (`apps/desktop/ui/src/`, `App.tsx`):
    - `components/**` and `App.tsx` must not runtime-import `api` or `state/**`.
+   - `components/**` and `App.tsx` must not mutate state/store signals through
+     `.set` / `.update`; they call domain actions supplied by `store.ts`.
    - `state/**` must not runtime-import `components/**`, `ui/**`, or `store`.
    - `lib/**` must not runtime-import `components/**`, `state/**`, `api`, `ui/**`, or `store`.
    - `ui/**` must not runtime-import `components/**`, `state/**`, `api`, or `store`.
@@ -55,11 +59,77 @@ SOURCE_ROOTS = (
 BUILD_DIRS = {"target", "node_modules", "dist", ".nsh", ".git"}
 BASELINE_REL = pathlib.Path("scripts/arch-baseline.json")
 
-FORBIDDEN_RUST_DEPS: dict[str, set[str] | None] = {
-    # None means "no forge-* deps allowed except the allowset below".
+# Exact allowlists for every current workspace crate. A new internal dependency
+# is an explicit architecture decision instead of an accidental transitive edge.
+ALLOWED_RUST_DEPS: dict[str, set[str]] = {
+    "forge-application": {
+        "forge-artifacts",
+        "forge-codegraph",
+        "forge-domain",
+        "forge-environment",
+        "forge-evaluation",
+        "forge-knowledge",
+        "forge-observability",
+        "forge-plugins",
+        "forge-project",
+        "forge-protocol",
+        "forge-store",
+        "forge-verification",
+        "forge-workspace",
+    },
+    "forge-artifacts": {"forge-domain"},
+    "forge-codegraph": {"forge-domain", "forge-protocol"},
+    "forge-context": set(),
     "forge-domain": set(),
+    "forge-environment": set(),
+    "forge-evaluation": {"forge-domain"},
+    "forge-host": {"forge-application", "forge-domain", "forge-nsh", "forge-protocol"},
+    "forge-intelligence": {"forge-domain"},
+    "forge-knowledge": {"forge-domain", "forge-store"},
+    "forge-mission": {"forge-application", "forge-domain", "forge-protocol", "forge-store"},
+    "forge-mission-runner": {
+        "forge-application",
+        "forge-codegraph",
+        "forge-context",
+        "forge-domain",
+        "forge-knowledge",
+        "forge-mission",
+        "forge-observability",
+        "forge-plugins",
+        "forge-protocol",
+        "forge-runtime",
+        "forge-tools",
+        "forge-verification",
+        "forge-workspace",
+    },
+    "forge-nsh": {"forge-application", "forge-domain", "forge-protocol"},
+    "forge-observability": {"forge-domain"},
+    "forge-plugins": set(),
+    "forge-project": {"forge-domain"},
     "forge-protocol": {"forge-domain"},
+    "forge-provider-sdk": set(),
+    "forge-runtime": {"forge-protocol"},
     "forge-store": {"forge-domain"},
+    "forge-tools": {
+        "forge-codegraph",
+        "forge-domain",
+        "forge-environment",
+        "forge-intelligence",
+        "forge-knowledge",
+        "forge-observability",
+        "forge-plugins",
+        "forge-project",
+        "forge-protocol",
+        "forge-store",
+    },
+    "forge-verification": {
+        "forge-codegraph",
+        "forge-domain",
+        "forge-environment",
+        "forge-intelligence",
+        "forge-provider-sdk",
+    },
+    "forge-workspace": {"forge-artifacts", "forge-domain"},
 }
 
 FORBIDDEN_RUST_EDGES: dict[str, set[str]] = {
@@ -74,6 +144,36 @@ IMPORT_STMT_RE = re.compile(
 DYNAMIC_IMPORT_RE = re.compile(r"\bimport\s*\(\s*(['\"])([^'\"]+)\1\s*\)")
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 LOCALE_KEY_RE = re.compile(r'^\s*"([^"]+)":\s*', re.M)
+STORE_ROOTS = ("props.s", "props.state", "s")
+UI_PROP_SIGNAL_WRITE_RE = re.compile(
+    r"\bprops\.(?P<field>[A-Za-z_$][\w$]*)\.(?:set|update)\b"
+)
+UI_STORE_ALIAS_RE = re.compile(
+    r"\b(?:const|let|var)\s+(?P<alias>[A-Za-z_$][\w$]*)"
+    r"(?:\s*:\s*[^=;\n]+)?\s*=\s*"
+    r"(?P<root>props\.(?:s|state)|s)(?:\s+as\s+[^;]+)?\s*;"
+)
+UI_CREATE_APP_STATE_RE = re.compile(
+    r"\b(?:const|let|var)\s+(?P<alias>[A-Za-z_$][\w$]*)"
+    r"(?:\s*:\s*[^=;\n]+)?\s*=\s*createAppState\s*\(\s*\)"
+)
+UI_PROPS_STORE_DESTRUCTURE_RE = re.compile(
+    r"\b(?:const|let|var)\s*\{(?P<fields>[^}]*)\}"
+    r"(?:\s*:\s*[^=;\n]+)?\s*=\s*props\s*;",
+    re.S,
+)
+UI_COMMAND_WRITE_RE = re.compile(
+    r"\b(?:core\.)?commands\.(?P<field>[A-Za-z_$][\w$]*)\.(?:set|update)\b"
+)
+UI_COMMAND_ALIAS_RE = re.compile(
+    r"\b(?:const|let|var)\s+(?P<alias>[A-Za-z_$][\w$]*)"
+    r"(?:\s*:\s*[^=;\n]+)?\s*=\s*core\.commands\.(?P<field>[A-Za-z_$][\w$]*)\s*;"
+)
+UI_COMMAND_DESTRUCTURE_RE = re.compile(
+    r"\b(?:const|let|var)\s*\{(?P<fields>[^}]*)\}"
+    r"(?:\s*:\s*[^=;\n]+)?\s*=\s*core\.commands\s*;",
+    re.S,
+)
 
 
 def normalize_spec(spec: str) -> str:
@@ -187,6 +287,70 @@ def parse_crate_internal_deps(cargo_toml: pathlib.Path) -> set[str]:
     return {name for name in deps if name.startswith("forge-")}
 
 
+def rust_crate_graph(root: pathlib.Path) -> dict[str, set[str]]:
+    crates_dir = root / "crates"
+    if not crates_dir.is_dir():
+        return {}
+    cargo_files = sorted(crates_dir.glob("*/Cargo.toml"))
+    crate_names = {path.parent.name for path in cargo_files}
+    return {
+        path.parent.name: parse_crate_internal_deps(path) & crate_names
+        for path in cargo_files
+    }
+
+
+def check_rust_cycles(root: pathlib.Path) -> list[str]:
+    graph = rust_crate_graph(root)
+    errors: list[str] = []
+    for crate, deps in sorted(graph.items()):
+        if crate in deps:
+            errors.append(
+                f"[rust-cycle] crates/{crate}/Cargo.toml depends on itself."
+            )
+
+    index = 0
+    indices: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    cycles: list[list[str]] = []
+
+    def strongconnect(node: str) -> None:
+        nonlocal index
+        indices[node] = index
+        lowlink[node] = index
+        index += 1
+        stack.append(node)
+        on_stack.add(node)
+
+        for dep in sorted(graph.get(node, set())):
+            if dep not in indices:
+                strongconnect(dep)
+                lowlink[node] = min(lowlink[node], lowlink[dep])
+            elif dep in on_stack:
+                lowlink[node] = min(lowlink[node], indices[dep])
+
+        if lowlink[node] == indices[node]:
+            component: list[str] = []
+            while True:
+                item = stack.pop()
+                on_stack.remove(item)
+                component.append(item)
+                if item == node:
+                    break
+            if len(component) > 1:
+                cycles.append(sorted(component))
+
+    for node in sorted(graph):
+        if node not in indices:
+            strongconnect(node)
+    for cycle in sorted(cycles):
+        errors.append(
+            f"[rust-cycle] Cargo dependency cycle detected among: {', '.join(cycle)}."
+        )
+    return errors
+
+
 def check_rust_layers(root: pathlib.Path, baseline: dict) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -201,8 +365,8 @@ def check_rust_layers(root: pathlib.Path, baseline: dict) -> tuple[list[str], li
         crate = cargo_toml.parent.name
         deps = parse_crate_internal_deps(cargo_toml)
 
-        if crate in FORBIDDEN_RUST_DEPS:
-            allowed = FORBIDDEN_RUST_DEPS[crate] or set()
+        if crate in ALLOWED_RUST_DEPS:
+            allowed = ALLOWED_RUST_DEPS[crate]
             bad = sorted(deps - allowed)
             for dep in bad:
                 errors.append(
@@ -231,6 +395,162 @@ def check_rust_layers(root: pathlib.Path, baseline: dict) -> tuple[list[str], li
             f"remove it from {BASELINE_REL.as_posix()}."
         )
     return errors, warnings
+
+
+def ui_state_write_violations(cleaned: str) -> list[tuple[int, str, str]]:
+    roots: dict[str, str] = {root: root for root in STORE_ROOTS}
+    for match in UI_STORE_ALIAS_RE.finditer(cleaned):
+        roots[match.group("alias")] = match.group("root")
+    for match in UI_CREATE_APP_STATE_RE.finditer(cleaned):
+        roots[match.group("alias")] = match.group("alias")
+    for match in UI_PROPS_STORE_DESTRUCTURE_RE.finditer(cleaned):
+        for item in match.group("fields").split(","):
+            entry = item.strip()
+            if not entry or entry.startswith("..."):
+                continue
+            if ":" in entry:
+                field, alias = entry.split(":", 1)
+            else:
+                field = alias = entry
+            field = field.strip().split("=", 1)[0].strip()
+            alias = alias.strip().split("=", 1)[0].strip()
+            if field in {"s", "state"} and re.fullmatch(
+                r"[A-Za-z_$][\w$]*", alias
+            ):
+                roots[alias] = f"props.{field}"
+    aliases: dict[str, str] = {}
+    # Follow local aliases such as `const pipeline = s.teamPipeline` and
+    # `const name = store.roleDraftName` before looking for mutations.
+    while True:
+        before = (len(roots), len(aliases))
+        for root, source_root in list(roots.items()):
+            escaped = re.escape(root)
+            signal_alias_re = re.compile(
+                rf"\b(?:const|let|var)\s+(?P<alias>[A-Za-z_$][\w$]*)"
+                rf"(?:\s*:\s*[^=;\n]+)?\s*=\s*"
+                rf"{escaped}\.(?P<field>[A-Za-z_$][\w$]*)"
+                rf"(?:\s+as\s+[^;]+)?\s*;"
+            )
+            for match in signal_alias_re.finditer(cleaned):
+                aliases[match.group("alias")] = f"{source_root}.{match.group('field')}"
+
+            destructure_re = re.compile(
+                rf"\b(?:const|let|var)\s*\{{(?P<fields>[^}}]*)\}}"
+                rf"(?:\s*:\s*[^=;\n]+)?\s*=\s*{escaped}"
+                rf"(?:\s+as\s+[^;]+)?\s*;",
+                re.S,
+            )
+            for match in destructure_re.finditer(cleaned):
+                for item in match.group("fields").split(","):
+                    entry = item.strip()
+                    if not entry or entry.startswith("..."):
+                        continue
+                    if ":" in entry:
+                        field, alias = entry.split(":", 1)
+                    else:
+                        field = alias = entry
+                    field = field.strip().split("=", 1)[0].strip()
+                    alias = alias.strip().split("=", 1)[0].strip()
+                    if re.fullmatch(r"[A-Za-z_$][\w$]*", alias) and re.fullmatch(
+                        r"[A-Za-z_$][\w$]*", field
+                    ):
+                        aliases[alias] = f"{source_root}.{field}"
+        if (len(roots), len(aliases)) == before:
+            break
+
+    violations: list[tuple[int, str, str]] = []
+    seen: set[tuple[int, str, str]] = set()
+
+    def add(offset: int, root: str, field: str) -> None:
+        item = (cleaned.count("\n", 0, offset) + 1, root, field)
+        if item not in seen:
+            seen.add(item)
+            violations.append(item)
+
+    for root, source_root in sorted(roots.items()):
+        escaped = re.escape(root)
+        direct_write_re = re.compile(
+            rf"(?<![\w$.]){escaped}\.(?P<field>[A-Za-z_$][\w$]*)\.(?:set|update)\b"
+        )
+        for match in direct_write_re.finditer(cleaned):
+            owner, _, prefix = source_root.partition(".")
+            field = f"{prefix}.{match.group('field')}" if prefix else match.group("field")
+            add(match.start(), owner, field)
+    for match in UI_PROP_SIGNAL_WRITE_RE.finditer(cleaned):
+        add(match.start(), "props", match.group("field"))
+    for alias, source in sorted(aliases.items()):
+        pattern = re.compile(rf"\b{re.escape(alias)}\.(?:set|update)\b")
+        for match in pattern.finditer(cleaned):
+            owner, _, field = source.partition(".")
+            add(match.start(), owner, field or source)
+    return violations
+
+
+def check_ui_state_writes(root: pathlib.Path) -> list[str]:
+    errors: list[str] = []
+    ui_root = root / "apps/desktop/ui"
+    for path in ui_source_files(root):
+        if path == ui_root / "App.tsx":
+            pass
+        else:
+            rel = path.relative_to(ui_root / "src").as_posix()
+            if not rel.startswith("components/"):
+                continue
+        rel_root = path.relative_to(root).as_posix()
+        cleaned = strip_comments(path.read_text(encoding="utf-8"))
+        for line, owner, field in ui_state_write_violations(cleaned):
+            errors.append(
+                f"[ui-state-write] {rel_root}:{line} directly mutates `{owner}.{field}`. "
+                "Components must call a semantic action owned by the state module instead of `.set` / `.update`."
+            )
+    return errors
+
+
+def ui_command_writes(cleaned: str) -> set[str]:
+    fields = {match.group("field") for match in UI_COMMAND_WRITE_RE.finditer(cleaned)}
+    for match in UI_COMMAND_ALIAS_RE.finditer(cleaned):
+        alias = re.escape(match.group("alias"))
+        if re.search(rf"\b{alias}\.(?:set|update)\b", cleaned):
+            fields.add(match.group("field"))
+    for match in UI_COMMAND_DESTRUCTURE_RE.finditer(cleaned):
+        for item in match.group("fields").split(","):
+            entry = item.strip()
+            if not entry or entry.startswith("..."):
+                continue
+            if ":" in entry:
+                field, alias = entry.split(":", 1)
+            else:
+                field = alias = entry
+            field = field.strip().split("=", 1)[0].strip()
+            alias = alias.strip().split("=", 1)[0].strip()
+            if re.fullmatch(r"[A-Za-z_$][\w$]*", alias) and re.search(
+                rf"\b{re.escape(alias)}\.(?:set|update)\b", cleaned
+            ):
+                fields.add(field)
+    return fields
+
+
+def check_ui_command_owners(root: pathlib.Path) -> list[str]:
+    state_root = root / "apps/desktop/ui/src/state"
+    if not state_root.is_dir():
+        return []
+    writers: dict[str, set[str]] = {}
+    for path in sorted(state_root.glob("*.ts")):
+        if path.name == "publicState.ts":
+            continue
+        cleaned = strip_comments(path.read_text(encoding="utf-8"))
+        for field in ui_command_writes(cleaned):
+            writers.setdefault(field, set()).add(path.name)
+    errors: list[str] = []
+    for field, files in sorted(writers.items()):
+        if len(files) <= 1:
+            continue
+        names = ", ".join(sorted(files))
+        errors.append(
+            f"[ui-state-owner] `commands.{field}` is mutated by multiple state modules ({names}). "
+            "Keep one writer module and expose a semantic command from its owner."
+        )
+    return errors
 
 
 def check_ui_layers(root: pathlib.Path) -> list[str]:
@@ -549,9 +869,12 @@ def run_checks(root: pathlib.Path, baseline: dict) -> tuple[list[str], list[str]
     e, w = check_rust_layers(root, baseline)
     errors.extend(e)
     warnings.extend(w)
+    errors.extend(check_rust_cycles(root))
 
     errors.extend(check_ui_layers(root))
     errors.extend(check_ui_cycles(root))
+    errors.extend(check_ui_state_writes(root))
+    errors.extend(check_ui_command_owners(root))
     errors.extend(check_native_imports(root))
 
     e, w = check_i18n(root, baseline)

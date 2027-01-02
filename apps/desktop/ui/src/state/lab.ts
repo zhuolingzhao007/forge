@@ -2,6 +2,7 @@ import { signal } from "nsh";
 import { t } from "../i18n";
 import { api } from "../api";
 import type { ProjectContext } from "./core";
+import type { PublicState } from "./publicState";
 import { listSnapshots } from "./fabric";
 import { LOCAL_APPROVER } from "../lib/evolutionPlan";
 import type { ActiveRevision, LabCandidate, RuntimeBundle } from "../types";
@@ -101,4 +102,4 @@ export function createLab(core: ProjectContext) {
   return { labCandidates, labBundles, labActive, labBusy, loadLab, createLabCandidate, buildLabCandidate, promoteBundle, rollbackBundle };
 }
 
-export type LabState = ReturnType<typeof createLab>;
+export type LabState = PublicState<ReturnType<typeof createLab>>;

@@ -26,11 +26,11 @@ export function RoleEditorDialog(props: { state: AppState }) {
     const trimmedName = name().trim();
     const trimmedInstructions = instructions().trim();
     if (!trimmedName || !trimmedInstructions) {
-      error.set(t("agentLanes.errorRequired"));
+      s.setRoleEditorError(t("agentLanes.errorRequired"));
       return;
     }
-    saving.set(true);
-    error.set("");
+    s.setRoleEditorSaving(true);
+    s.setRoleEditorError("");
     const agentId = s.roleEditorAgentId();
     try {
       await s.saveRole({
@@ -43,11 +43,11 @@ export function RoleEditorDialog(props: { state: AppState }) {
         thinkingLevel: thinkingLevel(),
         canDelegate: canDelegate(),
       });
-      saving.set(false);
+      s.setRoleEditorSaving(false);
       s.closeRoleEditor();
     } catch (err) {
-      error.set(t("agentLanes.errorSaveFailed", { message: errorMessage(err) }));
-      saving.set(false);
+      s.setRoleEditorError(t("agentLanes.errorSaveFailed", { message: errorMessage(err) }));
+      s.setRoleEditorSaving(false);
     }
   };
 
@@ -55,15 +55,15 @@ export function RoleEditorDialog(props: { state: AppState }) {
     if (saving()) return;
     const agentId = s.roleEditorAgentId();
     if (!agentId) return;
-    saving.set(true);
-    error.set("");
+    s.setRoleEditorSaving(true);
+    s.setRoleEditorError("");
     try {
       await s.duplicateRole(agentId);
-      saving.set(false);
+      s.setRoleEditorSaving(false);
       s.closeRoleEditor();
     } catch (err) {
-      error.set(errorMessage(err));
-      saving.set(false);
+      s.setRoleEditorError(errorMessage(err));
+      s.setRoleEditorSaving(false);
     }
   };
 
@@ -71,14 +71,14 @@ export function RoleEditorDialog(props: { state: AppState }) {
     if (saving()) return;
     const agentId = s.roleEditorAgentId();
     if (!agentId) return;
-    saving.set(true);
-    error.set("");
+    s.setRoleEditorSaving(true);
+    s.setRoleEditorError("");
     try {
       await s.archiveRole(agentId);
-      saving.set(false);
+      s.setRoleEditorSaving(false);
     } catch (err) {
-      error.set(errorMessage(err));
-      saving.set(false);
+      s.setRoleEditorError(errorMessage(err));
+      s.setRoleEditorSaving(false);
     }
   };
 
@@ -120,7 +120,7 @@ export function RoleEditorDialog(props: { state: AppState }) {
             <Field label={t("agentLanes.nameLabel")}>
               <Input
                 value={name()}
-                onChange={(e) => name.set(e.value)}
+                onChange={(e) => s.patchRoleDraft({ name: e.value })}
                 placeholder={t("agentLanes.namePlaceholder")}
                 accessibilityLabel={t("agentLanes.nameLabel")}
                 testID="role-editor-name"
@@ -130,7 +130,7 @@ export function RoleEditorDialog(props: { state: AppState }) {
             <Field label={t("agentLanes.descriptionLabel")}>
               <Input
                 value={description()}
-                onChange={(e) => description.set(e.value)}
+                onChange={(e) => s.patchRoleDraft({ description: e.value })}
                 placeholder={t("agentLanes.descriptionPlaceholder")}
                 accessibilityLabel={t("agentLanes.descriptionLabel")}
                 testID="role-editor-description"
@@ -140,7 +140,7 @@ export function RoleEditorDialog(props: { state: AppState }) {
             <Field label={t("agentLanes.instructionsLabel")}>
               <Textarea
                 value={instructions()}
-                onChange={(e) => instructions.set(e.value)}
+                onChange={(e) => s.patchRoleDraft({ instructions: e.value })}
                 placeholder={t("agentLanes.instructionsPlaceholder")}
                 accessibilityLabel={t("agentLanes.instructionsLabel")}
                 testID="role-editor-instructions"
@@ -153,7 +153,7 @@ export function RoleEditorDialog(props: { state: AppState }) {
                 label={t("agentLanes.writeLabel")}
                 testIDPrefix="role-editor-write"
                 value={roleWrite()}
-                onChange={roleWrite.set}
+                onChange={(value) => s.patchRoleDraft({ roleWrite: value })}
                 options={[
                   { value: "inherit", label: t("agentLanes.writeInherit") },
                   { value: "readOnly", label: t("agentLanes.writeReadOnly") },
@@ -168,7 +168,7 @@ export function RoleEditorDialog(props: { state: AppState }) {
                 label={t("agentLanes.outputLabel")}
                 testIDPrefix="role-editor-output"
                 value={outputKind()}
-                onChange={outputKind.set}
+                onChange={(value) => s.patchRoleDraft({ outputKind: value })}
                 options={[
                   { value: "patch", label: t("agentLanes.outputPatch") },
                   { value: "report", label: t("agentLanes.outputReport") },
@@ -183,7 +183,7 @@ export function RoleEditorDialog(props: { state: AppState }) {
                 label={t("agentLanes.thinkingLabel")}
                 testIDPrefix="role-editor-thinking"
                 value={thinkingLevel()}
-                onChange={thinkingLevel.set}
+                onChange={(value) => s.patchRoleDraft({ thinkingLevel: value })}
                 options={[
                   { value: "low", label: t("agentLanes.thinkingLow") },
                   { value: "medium", label: t("agentLanes.thinkingMedium") },
@@ -196,7 +196,7 @@ export function RoleEditorDialog(props: { state: AppState }) {
               <Text class="text-[12px] text-foreground font-medium">{t("agentLanes.canDelegateLabel")}</Text>
               <Switch
                 checked={canDelegate()}
-                onChange={canDelegate.set}
+                onChange={(value) => s.patchRoleDraft({ canDelegate: value })}
                 label={t("agentLanes.canDelegateLabel")}
                 testID="role-editor-can-delegate"
               />

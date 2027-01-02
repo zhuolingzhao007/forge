@@ -2,10 +2,15 @@ import { signal } from "nsh";
 import { t } from "../i18n";
 import { api as desktopApi } from "../api";
 import type { ContextManifest, MemoryInstruction, MemoryPlaybook } from "../types";
-import type { StoreCore } from "./core";
+import type { StoreCommands, StoreCore } from "./core";
+
+type KnowledgeContext = Pick<StoreCore, "project" | "setNotice"> & {
+  commands: Pick<StoreCommands, "knowledgeItems" | "experiences" | "knowledgeBusy">;
+};
 
 /** Memory Center slice: project knowledge, experiences, playbook and curation. */
-export function createKnowledge(core: StoreCore, api = desktopApi) {
+export function createKnowledge(core: KnowledgeContext, api = desktopApi) {
+  const commands = core.commands;
   const knowledgeInstructions = signal<MemoryInstruction[]>([]);
   const knowledgeManifest = signal<ContextManifest | null>(null);
   const memoryPlaybook = signal<MemoryPlaybook | null>(null);
@@ -15,9 +20,9 @@ export function createKnowledge(core: StoreCore, api = desktopApi) {
   const resetKnowledge = () => {
     selection += 1;
     readSequence += 1;
-    core.knowledgeItems.set([]);
-    core.experiences.set([]);
-    core.knowledgeBusy.set(false);
+    commands.knowledgeItems.set([]);
+    commands.experiences.set([]);
+    commands.knowledgeBusy.set(false);
     knowledgeInstructions.set([]);
     knowledgeManifest.set(null);
     memoryPlaybook.set(null);
@@ -30,8 +35,8 @@ export function createKnowledge(core: StoreCore, api = desktopApi) {
     try {
       const data = await api("/knowledge", { project_id: p ? p.id : undefined });
       if (!current()) return;
-      core.knowledgeItems.set(data.items || []);
-      core.experiences.set(data.experiences || []);
+      commands.knowledgeItems.set(data.items || []);
+      commands.experiences.set(data.experiences || []);
       knowledgeInstructions.set(data.instructions || []);
       knowledgeManifest.set(data.lastManifest || null);
       memoryPlaybook.set(data.playbook || null);
@@ -43,7 +48,7 @@ export function createKnowledge(core: StoreCore, api = desktopApi) {
   // A completed write belongs to its original selection, including across A → B → A.
   const mutate = async (action: () => Promise<string>, failure: string, busy = false) => {
     const version = selection;
-    if (busy) core.knowledgeBusy.set(true);
+    if (busy) commands.knowledgeBusy.set(true);
     try {
       const message = await action();
       if (version !== selection) return false;
@@ -55,7 +60,7 @@ export function createKnowledge(core: StoreCore, api = desktopApi) {
       if (version === selection) core.setNotice(failure + ": " + String(err));
       return false;
     } finally {
-      if (busy && version === selection) core.knowledgeBusy.set(false);
+      if (busy && version === selection) commands.knowledgeBusy.set(false);
     }
   };
 

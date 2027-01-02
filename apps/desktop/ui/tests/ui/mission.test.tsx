@@ -177,8 +177,8 @@ describe("Mission Control", () => {
         })) };
       },
     } });
-    core.projects.set([PROJECT]);
-    const state = createMission(core, { selectProject: core.project.set, refreshRunLists: async () => {} }, mock.api);
+    core.commands.projects.set([PROJECT]);
+    const state = createMission(core, { selectProject: core.setProject, refreshRunLists: async () => {} }, mock.api);
     await state.openMission("m1");
     await state.refreshActiveMission();
     await state.refreshActiveMission();
@@ -206,8 +206,8 @@ describe("Mission Control", () => {
         return { mission: detail("paused", { id, lastSeq: 2 }) };
       },
     } });
-    core.projects.set([PROJECT]);
-    const state = createMission(core, { selectProject: core.project.set, refreshRunLists: async () => {} }, mock.api);
+    core.commands.projects.set([PROJECT]);
+    const state = createMission(core, { selectProject: core.setProject, refreshRunLists: async () => {} }, mock.api);
     const first = state.openMission("m1");
     await state.openMission("m2");
     finishDetail();
@@ -389,8 +389,8 @@ describe("Mission Control", () => {
         return { mission: detail("running", { id, runId: id, threadId: "task-" + id }) };
       },
     } });
-    const state = createMission(core, { selectProject: core.project.set, refreshRunLists: async () => {} }, mock.api);
-    core.project.set(PROJECT);
+    const state = createMission(core, { selectProject: core.setProject, refreshRunLists: async () => {} }, mock.api);
+    core.setProject(PROJECT);
     conversation.restoreSession({
       runId: "first", thread: "task-first", prompt: "", frame: null,
     });

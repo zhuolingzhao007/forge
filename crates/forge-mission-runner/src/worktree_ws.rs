@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use forge_store::MergeVersion;
+use forge_domain::MergeVersion;
 
 static WORKTREE_SEQ: AtomicU64 = AtomicU64::new(1);
 

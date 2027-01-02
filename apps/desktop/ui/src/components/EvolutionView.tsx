@@ -46,7 +46,7 @@ function KpiCard(props: { label: string; value: () => string; hint?: () => strin
 }
 
 type EvolutionViewState = EvolutionState & Pick<AppState,
-  "project" | "projects" | "notice" | "settings" | "settingsSection" | "saveSettings" | "rollbackBundle"
+  "project" | "projects" | "notice" | "settings" | "settingsSection" | "selectSettingsSection" | "saveSettings" | "rollbackBundle"
 >;
 
 export function EvolutionView(props: { state: EvolutionViewState }) {
@@ -139,7 +139,7 @@ export function EvolutionView(props: { state: EvolutionViewState }) {
             {t("knowledge.autoExperienceDesc")}
           </Text>
           <View class="flex-row">
-            <Btn variant="pill" onPress={() => s.settingsSection.set("memory")} testID="evolution-goto-memory">
+            <Btn variant="pill" onPress={() => s.selectSettingsSection("memory")} testID="evolution-goto-memory">
               <Text class="text-[11.5px] text-foreground">{t("knowledge.viewProjectMemory")}</Text>
             </Btn>
           </View>

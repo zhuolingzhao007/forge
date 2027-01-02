@@ -490,3 +490,51 @@ impl forge_domain::VerificationStore for Storage {
         .map_err(|e| forge_domain::ForgeError::Storage(e.to_string()))
     }
 }
+
+impl forge_domain::ObservabilityStore for Storage {
+    fn get_run(&self, run_id: &str) -> Result<Option<forge_domain::Run>, forge_domain::ForgeError> {
+        Storage::get_run(self, run_id).map_err(forge_error)
+    }
+
+    fn list_spans(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<forge_domain::SpanRecord>, forge_domain::ForgeError> {
+        Storage::list_spans(self, run_id).map_err(forge_error)
+    }
+
+    fn list_tool_calls(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<forge_domain::ToolCallRecord>, forge_domain::ForgeError> {
+        Storage::list_tool_calls(self, run_id).map_err(forge_error)
+    }
+
+    fn list_verification_results(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<(String, String, String)>, forge_domain::ForgeError> {
+        Storage::list_verification_results(self, run_id).map_err(forge_error)
+    }
+
+    fn list_task_ids_by_status(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<(String, String)>, forge_domain::ForgeError> {
+        Storage::list_task_ids_by_status(self, run_id).map_err(forge_error)
+    }
+
+    fn list_task_dependencies(
+        &self,
+        run_id: &str,
+    ) -> Result<Vec<(String, String)>, forge_domain::ForgeError> {
+        Storage::list_task_dependencies(self, run_id).map_err(forge_error)
+    }
+
+    fn insert_span(
+        &self,
+        span: &forge_domain::SpanRecord,
+    ) -> Result<(), forge_domain::ForgeError> {
+        Storage::insert_span(self, span).map_err(forge_error)
+    }
+}

@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use forge_domain::ForgeError;
-use forge_store::MergeVersion;
+use forge_domain::MergeVersion;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

@@ -6,6 +6,7 @@ use crate::ids::{ProjectId, SnapshotId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 /// 32-byte BLAKE3 content digest. Serialized as a lowercase hex string so it
@@ -62,6 +63,24 @@ impl FromStr for ContentId {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::parse_hex(s.trim()).ok_or_else(|| format!("invalid BLAKE3 content id: {s}"))
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CasObjectRecord {
+    pub content_id: ContentId,
+    pub object_kind: String,
+    pub size_bytes: u64,
+    pub storage_kind: String,
+    pub created_at: i64,
+    pub last_accessed_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CasReferenceRecord {
+    pub owner_kind: String,
+    pub owner_id: String,
+    pub content_id: ContentId,
+    pub created_at: i64,
 }
 
 impl Serialize for ContentId {
@@ -237,6 +256,42 @@ pub struct SnapshotDiff {
     pub fingerprint: ContentId,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeVersion {
+    pub content: ContentId,
+    pub mode: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MergeFile {
+    pub path: String,
+    pub before: Option<MergeVersion>,
+    pub after: Option<MergeVersion>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WorkspaceMerge {
+    pub root: PathBuf,
+    pub root_identity: Option<(u64, u64)>,
+    pub files: Vec<MergeFile>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MissionMerge {
+    pub mission_id: String,
+    pub attempt_id: String,
+    pub project_id: String,
+    pub generation: i64,
+    pub workspace: WorkspaceMerge,
+}
+
+impl MissionMerge {
+    pub fn id(&self) -> Result<ContentId, crate::ForgeError> {
+        let bytes = serde_json::to_vec(self)?;
+        Ok(ContentId::from_bytes(&bytes))
+    }
+}
+
 impl SnapshotDiff {
     pub fn new(from: SnapshotId, to: SnapshotId, changes: Vec<SnapshotChange>) -> Self {
         let canonical = serde_json::to_string(&changes).unwrap_or_default();
@@ -306,6 +361,32 @@ pub struct WorkspaceLayer {
     pub revision: u64,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+/// Persistence boundary used by copy-on-write workspace layers.
+pub trait WorkspaceRepository: Send + Sync {
+    fn insert_workspace_layer(&self, layer: &WorkspaceLayer) -> Result<(), crate::ForgeError>;
+    fn get_workspace_layer(
+        &self,
+        id: &str,
+    ) -> Result<Option<WorkspaceLayer>, crate::ForgeError>;
+    fn update_workspace_layer(
+        &self,
+        id: &str,
+        expected_revision: u64,
+        overlay: &BTreeMap<String, OverlayEntry>,
+        root_tree: Option<ContentId>,
+        status: LayerStatus,
+        updated_at: i64,
+    ) -> Result<bool, crate::ForgeError>;
+    fn set_workspace_layer_root_tree(
+        &self,
+        id: &str,
+        root_tree: &ContentId,
+        updated_at: i64,
+    ) -> Result<bool, crate::ForgeError>;
+    fn insert_project_snapshot(&self, snapshot: &ProjectSnapshot)
+        -> Result<(), crate::ForgeError>;
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

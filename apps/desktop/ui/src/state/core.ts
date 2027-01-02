@@ -1,156 +1,105 @@
-import { signal } from "nsh";
-import type { ConversationView } from "./conversation";
 import type { ExecutionMode } from "../api/generated";
+import type { ReviewItem } from "../lib/approvalReview";
 import { parseModelValue } from "../lib/models";
 import type { NavPage } from "../lib/navigation";
-import { groupTasks, mergeUnifiedTasks } from "../lib/tasks";
 import type { SettingsSectionId } from "../lib/settings";
-import type {
-  ChatAttachment,
-  ContextUsage,
-  EventItem,
-  ExperienceItem,
-  FileItem,
-  KnowledgeItem,
-  LiveRun,
-  MissionDetail,
-  MissionEventItem,
-  MissionSummary,
-  MissionTraceItem,
-  ModelInfo,
-  Project,
-  ProviderInfo,
-  Report,
-  RunMeta,
-  RunPlan,
-  RunRow,
-  TaskRow,
-  ToolCallItem,
-  UiSettings,
-  Usage,
-  VerificationItem,
-} from "../types";
+import { groupTasks, mergeUnifiedTasks } from "../lib/tasks";
+import type { Project, RunRow, VerificationItem } from "../types";
+import type { ConversationView } from "./conversation";
+import { createApprovalState } from "./owners/approval";
+import { createAttachmentState } from "./owners/attachments";
+import { createCatalogState } from "./owners/catalog";
+import { createChatState } from "./owners/chat";
+import { createDeletionState } from "./owners/deletion";
+import { createKnowledgeState } from "./owners/knowledge";
+import { createMissionState } from "./owners/mission";
+import { createVerificationState } from "./owners/verification";
+import { createWorkspaceState } from "./owners/workspace";
 
 export type { NavPage };
+export { DEFAULT_SETTINGS } from "./owners/catalog";
 
-export const DEFAULT_SETTINGS: UiSettings = {
-  model: "auto",
-  projectId: null,
-  scope: "minimal",
-  theme: null,
-  codeTheme: "default",
-  language: "zh",
-  contextMode: false,
-  showShortcutHints: false,
-  thinkingLevel: "medium",
-  sandboxTier: "workspace",
-  defaultApprovalPolicy: "allow",
-  defaultMaxAgents: 3,
-  missionConfirmMode: "auto",
-  onboardingDone: true,
-  autoEvolve: true,
-};
-
-/** Shared reactive state and derived selectors used by every store slice. */
+/**
+ * Composes domain-owned state views and the commands needed by state slices.
+ * Writable signals never leave their owner modules.
+ */
 export function createCore(conversation: ConversationView) {
   const { busy, currentRun, selectedRun, threadId, currentPrompt, turns, followUps, live } = conversation;
-  const projects = signal<Project[]>([]);
-  const runs = signal<RunRow[]>([]);
-  const models = signal<ModelInfo[]>([]);
-  const providers = signal<ProviderInfo[]>([]);
-  const settings = signal<UiSettings>(DEFAULT_SETTINGS);
-  const project = signal<Project | null>(null);
-  const model = signal("auto");
-  /** Approval policy of the current conversation thread (not global). */
-  const approvalPolicy = signal("allow");
-  /** Reasoning effort of the current conversation (not global). */
-  const thinkingLevel = signal("medium");
-  /** Active agent preset id for the current conversation (not global). */
-  const agent = signal("auto");
-  const executionMode = signal<ExecutionMode>("auto");
-  const teamPipeline = signal("quick");
-  const draft = signal("");
-  /** Run ids currently executing across all tasks (background-aware, drives live polling). */
-  const activeRuns = signal<string[]>([]);
-  /** Latest /live map of all runs, used to hydrate a running task when switching to it. */
-  const liveRuns = signal<Record<string, LiveRun>>({});
-  const events = signal<EventItem[]>([]);
-  const toolCalls = signal<ToolCallItem[]>([]);
-  const files = signal<FileItem[]>([]);
-  const report = signal<Report | null>(null);
-  const verification = signal<VerificationItem[]>([]);
-  const plan = signal<RunPlan | null>(null);
-  const runMeta = signal<RunMeta | null>(null);
-  const usage = signal<Usage | null>(null);
-  const contextUsage = signal<ContextUsage | null>(null);
-  const settingsOpen = signal(false);
-  const settingsSection = signal<SettingsSectionId>("general");
-  const onboardingOpen = signal(false);
-  const dataDir = signal("");
-  const appVersion = signal("");
-  const piDir = signal("");
-  const legacyPiDir = signal("");
-  const modelConfigError = signal<string | null>(null);
-  const attachments = signal<ChatAttachment[]>([]);
-  // Reselecting the current page refreshes its data without remounting it.
-  const nav = signal<NavPage>("chat", { equals: false });
-  /** Right panels closed per page; chat starts closed until opened from the toggle. */
-  const rightPanelClosed = signal<Record<string, boolean>>({ chat: true });
-  /** Right panel tab on chat/team: task cockpit or project file tree. */
-  const inspectorTab = signal<"overview" | "tree" | "approval">("overview");
-  /** Whether the person picked a tab explicitly (otherwise the default follows the state). */
-  const inspectorTabChosen = signal(false);
-  const approvalDetailOpen = signal(false);
-  const approvalSideDismissed = signal(false);
-  const approvalDetailItem = signal<import("../lib/approvalReview").ReviewItem | null>(null);
-  /** Workspace-relative file list for the project tree tab (null = not loaded yet). */
-  const projectTree = signal<string[] | null>(null);
-  const projectTreeBusy = signal(false);
-  const projectTreeError = signal("");
-  const projectTreeTruncated = signal(false);
-  /** Expanded folder paths in the project tree. */
-  const treeExpanded = signal<Record<string, boolean>>({});
-  /** Optional target line range to reveal when opening a file in the review overlay. */
-  const reviewTarget = signal<{ line: number; endLine?: number } | null>(null);
-  /** File open in the in-app review overlay (path + optional change info). */
-  const reviewPath = signal<string | null>(null);
-  /** Full text of the file being reviewed; null while loading or unavailable. */
-  const reviewContent = signal<string | null>(null);
-  const reviewBinary = signal(false);
-  const reviewTruncated = signal(false);
-  const reviewError = signal("");
-  const reviewLoading = signal(false);
-  const notice = signal("");
-  /** Attention markers for background tasks: finished, failed, or waiting for input. */
-  const taskAlerts = signal<Record<string, "done" | "failed" | "needs_input">>({});
-  const backendOk = signal(true);
-  const knowledgeItems = signal<KnowledgeItem[]>([]);
-  const experiences = signal<ExperienceItem[]>([]);
-  const knowledgeBusy = signal(false);
-  const verifyBusy = signal(false);
-  const verifyTurnId = signal<string | null>(null);
-  const expandedTools = signal<Record<string, boolean>>({});
-  const pendingDelete = signal<TaskRow | null>(null);
-  const pendingDeleteMission = signal<MissionSummary | null>(null);
-  const deleteBusy = signal(false);
-  const deleteError = signal("");
-  // Mission Control state (Mission 2.0)
-  const missions = signal<MissionSummary[]>([]);
-  const selectedMissionId = signal<string | null>(null);
-  const standaloneMission = () => !!selectedMissionId() && !threadId();
-  const missionDetail = signal<MissionDetail | null>(null);
-  const missionEvents = signal<MissionEventItem[]>([]);
-  const missionTrace = signal<MissionTraceItem[]>([]);
-  const missionConfirmMode = signal<"auto" | "key" | "strict">("auto");
-  const missionAttemptTools = signal<Record<string, import("../types").UiTool[]>>({});
+  const catalog = createCatalogState();
+  const chat = createChatState();
+  const workspace = createWorkspaceState();
+  const mission = createMissionState();
+  const approval = createApprovalState();
+  const knowledge = createKnowledgeState();
+  const verification = createVerificationState();
+  const attachments = createAttachmentState();
+  const deletion = createDeletionState();
 
-  let noticeTimer: number | undefined = undefined;
-  const setNotice = (msg: string) => {
+  const view = {
+    ...catalog.view,
+    ...chat.view,
+    ...workspace.view,
+    ...mission.view,
+    ...approval.view,
+    ...knowledge.view,
+    ...verification.view,
+    ...attachments.view,
+    ...deletion.view,
+  };
+  const {
+    project: projectCommand,
+    runs: runsCommand,
+    ...catalogCommands
+  } = catalog.commands;
+  const {
+    activeRuns: activeRunsCommand,
+    agent: agentCommand,
+    approvalPolicy: approvalPolicyCommand,
+    draft: draftCommand,
+    executionMode: executionModeCommand,
+    liveRuns: liveRunsCommand,
+    model: modelCommand,
+    taskAlerts: taskAlertsCommand,
+    teamPipeline: teamPipelineCommand,
+    thinkingLevel: thinkingLevelCommand,
+    verification: verificationCommand,
+    ...chatCommands
+  } = chat.commands;
+  const {
+    nav: navCommand,
+    notice: noticeCommand,
+    onboardingOpen: onboardingOpenCommand,
+    rightPanelClosed: rightPanelClosedCommand,
+    settingsOpen: settingsOpenCommand,
+    settingsSection: settingsSectionCommand,
+    treeExpanded: treeExpandedCommand,
+    ...workspaceCommands
+  } = workspace.commands;
+  const {
+    missionConfirmMode: missionConfirmModeCommand,
+    ...missionCommands
+  } = mission.commands;
+  const commands = {
+    ...catalogCommands,
+    ...chatCommands,
+    ...workspaceCommands,
+    ...missionCommands,
+    ...knowledge.commands,
+    ...verification.commands,
+    ...attachments.commands,
+    ...deletion.commands,
+  };
+
+  const { project, model, activeRuns, runs, missions, selectedMissionId, missionDetail, notice } = view;
+  const deleteBusy = () => deletion.view.taskDeleteBusy() || deletion.view.missionDeleteBusy();
+  const deleteError = () => deletion.view.taskDeleteError() || deletion.view.missionDeleteError();
+  let noticeTimer: number | undefined;
+  const setNotice = (message: string) => {
     if (noticeTimer !== undefined) clearTimeout(noticeTimer);
-    notice.set(msg);
-    if (msg !== "") {
+    noticeCommand.set(message);
+    if (message !== "") {
       noticeTimer = setTimeout(() => {
-        if (notice() === msg) notice.set("");
+        if (notice() === message) noticeCommand.set("");
       }, 6000);
     }
   };
@@ -161,45 +110,122 @@ export function createCore(conversation: ConversationView) {
       && !["completed", "cancelled", "failed"].includes(detail.status) ? detail : null;
   };
   const anyBusy = () => busy() || activeRuns().length > 0 || !!activeDelegation();
-
   const modelSpec = (): { provider: string; id: string } | null => parseModelValue(model());
 
   /** Recent tasks across every project (one task per thread), so switching projects keeps history visible. */
   const filteredTasks = () =>
-    groupTasks(runs()).map((t) => {
+    groupTasks(runs()).map((task) => {
       // A run still marked executing/running in SQLite after hours without a live
       // pump is an orphaned post-crash leftover — show it as interrupted, not live.
-      const st = t.status;
-      if (["executing", "verifying", "recovering", "created"].includes(st)) {
-        const latest = t.latestRunId ? activeRuns().some((id) => id === t.latestRunId) : false;
-        if (!busy() || !selectedRun() || t.latestRunId !== selectedRun()) {
-          if (!latest && Date.now() - t.updatedAt > 15 * 60_000) {
-            return { ...t, status: "interrupted" };
+      if (["executing", "verifying", "recovering", "created"].includes(task.status)) {
+        const latest = task.latestRunId ? activeRuns().some((id) => id === task.latestRunId) : false;
+        if (!busy() || !selectedRun() || task.latestRunId !== selectedRun()) {
+          if (!latest && Date.now() - task.updatedAt > 15 * 60_000) {
+            return { ...task, status: "interrupted" };
           }
         }
       }
-      return t;
+      return task;
     });
   const unifiedTasks = () => mergeUnifiedTasks(filteredTasks(), missions());
+  const standaloneMission = () => !!selectedMissionId() && !threadId();
 
+  const setRightPanelOpen = (page: string, open: boolean) => {
+    rightPanelClosedCommand.update((map) => ({ ...map, [page]: !open }));
+  };
   const toggleRightPanel = (page: string) => {
-    rightPanelClosed.update((map) => ({ ...map, [page]: map[page] !== true }));
+    setRightPanelOpen(page, view.rightPanelClosed()[page] === true);
+  };
+  const navigate = (page: NavPage) => navCommand.set(page);
+  const selectSettingsSection = (section: SettingsSectionId) => settingsSectionCommand.set(section);
+  const setSettingsOpen = (open: boolean) => settingsOpenCommand.set(open);
+  const setOnboardingOpen = (open: boolean) => onboardingOpenCommand.set(open);
+  const setDraft = (value: string) => draftCommand.set(value);
+  const updateDraft = (update: (value: string) => string) => draftCommand.update(update);
+  const setExecutionMode = (value: ExecutionMode) => executionModeCommand.set(value);
+  const setTeamPipeline = (value: string) => teamPipelineCommand.set(value);
+  const setAgent = (value: string) => agentCommand.set(value);
+  const setModel = (value: string) => modelCommand.set(value);
+  const setThinkingLevel = (value: string) => thinkingLevelCommand.set(value);
+  const setApprovalPolicy = (value: string) => approvalPolicyCommand.set(value);
+  const setMissionConfirmMode = (value: "auto" | "key" | "strict") => missionConfirmModeCommand.set(value);
+  const setProject = (value: Project | null) => projectCommand.set(value);
+  const replaceRuns = (value: RunRow[]) => runsCommand.set(value);
+  const addRun = (run: RunRow) => runsCommand.update((list) => [run, ...list]);
+  const removeRuns = (ids: Set<string>) => runsCommand.update((list) => list.filter((run) => !ids.has(run.id)));
+  const setActiveRuns = (value: string[]) => activeRunsCommand.set(value);
+  const addActiveRuns = (ids: string[]) => {
+    activeRunsCommand.update((current) => Array.from(new Set([...current, ...ids])));
+  };
+  const addActiveRun = (id: string) => addActiveRuns([id]);
+  const removeActiveRun = (id: string) => {
+    activeRunsCommand.update((list) => list.filter((current) => current !== id));
+  };
+  const removeActiveRuns = (ids: Set<string>) => {
+    activeRunsCommand.update((list) => list.filter((id) => !ids.has(id)));
+  };
+  const setLiveRuns = (value: Record<string, import("../types").LiveRun>) => liveRunsCommand.set(value);
+  const updateLiveRuns = (
+    update: (current: Record<string, import("../types").LiveRun>) => Record<string, import("../types").LiveRun>,
+  ) => liveRunsCommand.update(update);
+  const mergeLiveRuns = (value: Record<string, import("../types").LiveRun>) => {
+    liveRunsCommand.update((current) => ({ ...value, ...current }));
+  };
+  const setLiveRun = (id: string, run: import("../types").LiveRun) => {
+    liveRunsCommand.update((current) => ({ ...current, [id]: run }));
+  };
+  const removeLiveRuns = (ids: Set<string>) => {
+    liveRunsCommand.update((current) => {
+      const next = { ...current };
+      for (const id of ids) delete next[id];
+      return next;
+    });
+  };
+  const setTaskAlert = (thread: string, kind: "done" | "failed" | "needs_input") => {
+    taskAlertsCommand.update((map) => ({ ...map, [thread]: kind }));
+  };
+  const removeTaskAlert = (thread: string) => {
+    taskAlertsCommand.update((map) => {
+      if (!(thread in map)) return map;
+      const next = { ...map };
+      delete next[thread];
+      return next;
+    });
+  };
+  const replaceVerification = (items: VerificationItem[]) => verificationCommand.set(items);
+  const appendVerification = (item: VerificationItem) => {
+    verificationCommand.update((list) => [...list, item]);
+  };
+  const setExpandedTool = (key: string, value: boolean) => {
+    commands.expandedTools.update((map) => ({ ...map, [key]: value }));
+  };
+  const setTreeExpanded = (value: Record<string, boolean>) => treeExpandedCommand.set(value);
+  const openApprovalDetail = (item: ReviewItem, missionSide = false) => {
+    approval.commands.show(item, missionSide);
+  };
+  const dismissApprovalSide = () => {
+    approval.commands.dismiss();
   };
 
   return {
-    projects, runs, models, providers, settings, project, model, approvalPolicy, thinkingLevel, agent, draft, busy, currentRun, selectedRun,
-    threadId, currentPrompt, turns, followUps, live, activeRuns, liveRuns, events, toolCalls, files, report, verification, plan, runMeta, usage, contextUsage,
-    settingsOpen, settingsSection, onboardingOpen, dataDir, appVersion, piDir, legacyPiDir, modelConfigError, attachments, nav,
-    rightPanelClosed, toggleRightPanel,
-    inspectorTab, inspectorTabChosen, approvalDetailOpen, approvalSideDismissed, approvalDetailItem, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
-    reviewPath, reviewTarget, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, notice, taskAlerts, backendOk,
-    knowledgeItems, experiences, knowledgeBusy, verifyBusy, verifyTurnId, expandedTools,
-    pendingDelete, pendingDeleteMission, deleteBusy, deleteError,
-    missions, selectedMissionId, missionDetail, missionEvents, missionTrace, missionConfirmMode, missionAttemptTools,
-    setNotice, anyBusy, modelSpec, filteredTasks, unifiedTasks,
-    executionMode, teamPipeline, standaloneMission, activeDelegation,
+    ...view,
+    commands,
+    approval: approval.commands,
+    deleteBusy, deleteError,
+    busy, currentRun, selectedRun, threadId, currentPrompt, turns, followUps, live,
+    toggleRightPanel, setRightPanelOpen, setNotice, anyBusy, modelSpec, filteredTasks, unifiedTasks,
+    standaloneMission, activeDelegation,
+    navigate, selectSettingsSection, setSettingsOpen, setOnboardingOpen,
+    setDraft, updateDraft, setExecutionMode, setTeamPipeline, setAgent,
+    setModel, setThinkingLevel, setApprovalPolicy, setMissionConfirmMode, setProject,
+    replaceRuns, addRun, removeRuns, setActiveRuns, addActiveRuns, addActiveRun, removeActiveRun,
+    removeActiveRuns, setLiveRuns, updateLiveRuns, mergeLiveRuns, setLiveRun, removeLiveRuns,
+    setTaskAlert, removeTaskAlert, replaceVerification, appendVerification,
+    setExpandedTool, setTreeExpanded,
+    openApprovalDetail, dismissApprovalSide,
   };
 }
 
 export type StoreCore = ReturnType<typeof createCore>;
+export type StoreCommands = StoreCore["commands"];
 export type ProjectContext = Pick<StoreCore, "project" | "setNotice">;

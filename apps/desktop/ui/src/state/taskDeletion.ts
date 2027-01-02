@@ -1,17 +1,34 @@
 import { api } from "../api";
 import { t } from "../i18n";
 import type { TaskRow } from "../types";
-import type { StoreCore } from "./core";
+import type { StoreCommands, StoreCore } from "./core";
+
+type TaskDeletionContext = Pick<StoreCore,
+  "pendingDelete" | "taskDeleteBusy" | "taskDeleteError" | "runs" | "selectedRun" | "threadId" |
+  "setNotice" |
+  "removeRuns" | "removeActiveRuns" | "removeLiveRuns" | "removeTaskAlert" |
+  "setDraft" | "navigate"
+> & {
+  commands: Pick<StoreCommands,
+    "pendingDelete" | "taskDeleteBusy" | "taskDeleteError"
+  >;
+};
 
 /** Only discard live state and linked history after the parent transaction succeeds. */
 export function createTaskDeletion(
-  core: StoreCore,
+  core: TaskDeletionContext,
   onDeleted: (thread: string, ids: Set<string>) => void,
   resetChat: () => void,
   refresh: () => Promise<void>,
 ) {
-  const { pendingDelete, deleteBusy, deleteError, setNotice } = core;
-  const { runs, selectedRun, threadId, liveRuns, activeRuns, taskAlerts } = core;
+  const { pendingDelete, taskDeleteBusy, taskDeleteError } = core;
+  const { runs, selectedRun, threadId } = core;
+  const { setNotice } = core;
+  const {
+    pendingDelete: pendingDeleteCommand,
+    taskDeleteBusy: taskDeleteBusyCommand,
+    taskDeleteError: taskDeleteErrorCommand,
+  } = core.commands;
 
   const removeThread = (task: TaskRow) => {
     const ids = new Set([
@@ -20,53 +37,44 @@ export function createTaskDeletion(
     ]);
     const sel = selectedRun();
     const wasSelected = (sel !== null && ids.has(sel)) || threadId() === task.id;
-    runs.update((list) => list.filter((r) => !ids.has(r.id)));
-    activeRuns.update((list) => list.filter((id) => !ids.has(id)));
-    liveRuns.update((prev) => {
-      const next = { ...prev };
-      for (const id of ids) delete next[id];
-      return next;
-    });
-    taskAlerts.update((map) => {
-      if (!(task.id in map)) return map;
-      const next = { ...map };
-      delete next[task.id];
-      return next;
-    });
+    core.removeRuns(ids);
+    core.removeActiveRuns(ids);
+    core.removeLiveRuns(ids);
+    core.removeTaskAlert(task.id);
     onDeleted(task.id, ids);
     if (wasSelected) {
       resetChat();
-      core.draft.set("");
-      core.nav.set("chat");
+      core.setDraft("");
+      core.navigate("chat");
     }
   };
 
   const askDeleteTask = (task: TaskRow) => {
-    deleteError.set("");
-    pendingDelete.set(task);
+    taskDeleteErrorCommand.set("");
+    pendingDeleteCommand.set(task);
   };
 
   const cancelDeleteTask = () => {
-    if (deleteBusy()) return;
-    pendingDelete.set(null);
-    deleteError.set("");
+    if (taskDeleteBusy()) return;
+    pendingDeleteCommand.set(null);
+    taskDeleteErrorCommand.set("");
   };
 
   const confirmDeleteTask = async () => {
     const task = pendingDelete();
-    if (!task || deleteBusy()) return;
-    deleteBusy.set(true);
-    deleteError.set("");
+    if (!task || taskDeleteBusy()) return;
+    taskDeleteBusyCommand.set(true);
+    taskDeleteErrorCommand.set("");
     try {
       await api("/task/delete", { taskId: task.id });
       removeThread(task);
       await refresh();
-      pendingDelete.set(null);
+      pendingDeleteCommand.set(null);
       setNotice(t("mission.taskDeleted"));
     } catch (err) {
-      deleteError.set(String(err));
+      taskDeleteErrorCommand.set(String(err));
     } finally {
-      deleteBusy.set(false);
+      taskDeleteBusyCommand.set(false);
     }
   };
 

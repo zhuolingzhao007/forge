@@ -5,7 +5,7 @@ import type { ObservabilityResponse } from "../types";
 import type { StoreCore } from "./core";
 
 /** Cost/observability panel state: aggregate runs, waste metrics and per-request spans. */
-export function createObservability(core: StoreCore) {
+export function createObservability(core: Pick<StoreCore, "setNotice">) {
   const observability = signal<ObservabilityResponse | null>(null);
   const observabilityBusy = signal(false);
   let seq = 0;

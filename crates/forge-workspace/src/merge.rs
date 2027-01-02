@@ -7,19 +7,28 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use forge_artifacts::ObjectStore;
-use forge_domain::{ContentId, ForgeError};
-use forge_store::{MergeFile, MergeVersion, MissionMerge, Storage, WorkspaceMerge};
+use forge_domain::{
+    ArtifactRepository, ContentId, ForgeError, MergeFile, MergeVersion, MissionMerge,
+    ProjectIndexStore, WorkspaceMerge,
+};
 
 pub struct MergeWorkspace {
     data_dir: PathBuf,
     objects: ObjectStore,
+    projects: Arc<dyn ProjectIndexStore>,
 }
 
 impl MergeWorkspace {
-    pub fn new(data_dir: &Path, storage: Arc<Storage>) -> Self {
+    pub fn new<R>(data_dir: &Path, storage: Arc<R>) -> Self
+    where
+        R: ArtifactRepository + ProjectIndexStore + 'static,
+    {
+        let projects: Arc<dyn ProjectIndexStore> = storage.clone();
+        let artifacts: Arc<dyn ArtifactRepository> = storage;
         Self {
             data_dir: data_dir.to_path_buf(),
-            objects: ObjectStore::new(data_dir, storage).with_max_bytes(u64::MAX),
+            objects: ObjectStore::new(data_dir, artifacts).with_max_bytes(u64::MAX),
+            projects,
         }
     }
 
@@ -82,8 +91,7 @@ impl MergeWorkspace {
     ) -> Result<T, ForgeError> {
         let root = &merge.workspace.root;
         let project = self
-            .objects
-            .storage()
+            .projects
             .find_project_by_root(&root.to_string_lossy())?
             .ok_or_else(|| ForgeError::InvalidInput("merge project missing".into()))?;
         if project.id.as_str() != merge.project_id {

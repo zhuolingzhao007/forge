@@ -139,7 +139,7 @@ export function GeneralTab(props: { s: AppState }) {
           />
         </SettingRow>
         <SettingRow label={t("onboarding.title")} description={t("onboarding.reviewIntroDesc")} divided>
-          <Btn variant="pill" onPress={() => { s.settingsOpen.set(false); s.openOnboarding(); }} testID="settings-open-onboarding">
+          <Btn variant="pill" onPress={() => { s.closeSettings(); s.openOnboarding(); }} testID="settings-open-onboarding">
             <Text class="text-[12px] text-foreground">{t("action.openOnboarding")}</Text>
           </Btn>
         </SettingRow>
@@ -165,7 +165,7 @@ export function GeneralTab(props: { s: AppState }) {
         <SettingRow label={t("settings.newChatDefaultModel")} description={t("settings.models.manageInModelsHint")} divided>
           <View class="flex-row items-center gap-2" style={{ maxWidth: 280 }}>
             <Text class="font-mono text-[11.5px] text-muted-foreground truncate">{s.settings().model || "auto"}</Text>
-            <Btn variant="pill" onPress={() => s.settingsSection.set("models")} testID="settings-goto-models">
+            <Btn variant="pill" onPress={() => s.selectSettingsSection("models")} testID="settings-goto-models">
               <Text class="text-[12px] text-foreground">{t("action.goToModels")}</Text>
             </Btn>
           </View>

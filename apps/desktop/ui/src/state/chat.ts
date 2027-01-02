@@ -4,7 +4,7 @@ import { attachmentMetaOf, attachmentPayloadOf } from "../lib/attachments";
 import { emptyTurn, turnFromDetail, unsavedTurn } from "../lib/turns";
 import type { ChatAttachment, ChatTurn, LiveRun, Project, QueuedFollowUp, RunDetail } from "../types";
 import { approvalPolicyLabel } from "../lib/labels";
-import type { StoreCore } from "./core";
+import type { StoreCommands, StoreCore } from "./core";
 import type { ConversationCommands } from "./conversation";
 import type { AgentLane } from "../types/agentTeam";
 import type { ProjectSelection } from "./settings";
@@ -31,8 +31,27 @@ function isTerminal(status: string) {
   return status === "completed" || status === "failed" || status === "cancelled";
 }
 
+type ChatContext = Pick<StoreCore,
+  "runs" | "projects" | "project" | "draft" | "busy" | "currentRun" | "selectedRun" | "threadId" |
+  "currentPrompt" | "turns" | "followUps" | "live" | "activeRuns" | "liveRuns" | "attachments" |
+  "nav" | "setNotice" | "taskAlerts" | "modelSpec" | "approvalPolicy" | "executionMode" |
+  "teamPipeline" | "missionConfirmMode" | "model" | "thinkingLevel" | "agent" | "settings" |
+  "files" | "toolCalls" | "runMeta" | "activeDelegation" | "selectedMissionId" |
+  "pendingDelete" | "taskDeleteBusy" | "taskDeleteError" |
+  "navigate" | "setDraft" | "setExecutionMode" | "setTeamPipeline" | "setAgent" |
+  "setModel" | "setThinkingLevel" | "setApprovalPolicy" | "addRun" | "addActiveRun" |
+  "removeActiveRun" | "setTaskAlert" | "removeTaskAlert" | "setLiveRun" |
+  "replaceVerification" | "removeRuns" | "removeActiveRuns" | "removeLiveRuns"
+> & {
+  commands: Pick<StoreCommands,
+    "contextUsage" | "events" | "files" | "plan" | "report" | "runMeta" | "toolCalls" |
+    "usage" | "pendingDelete" | "taskDeleteBusy" | "taskDeleteError"
+  >;
+};
+
 /** Single-run chat lifecycle: sending, finishing, cancelling, loading history, parallel tasks. */
-export function createChat(core: StoreCore, deps: ChatDeps, conversation: ConversationCommands, api = desktopApi) {
+export function createChat(core: ChatContext, deps: ChatDeps, conversation: ConversationCommands, api = desktopApi) {
+  const commands = core.commands;
   const {
     runs, projects, project, draft, busy, currentRun, selectedRun, threadId, currentPrompt, turns, followUps, live,
     activeRuns, liveRuns, attachments, nav, setNotice, taskAlerts, modelSpec,
@@ -66,28 +85,28 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
   };
 
   const applyDetail = (detail: RunDetail | null) => {
-    core.events.set(detail?.events || []);
-    toolCalls.set(detail?.toolCalls || []);
-    files.set(detail?.files || []);
-    core.report.set(detail?.report || null);
-    core.verification.set(detail?.verification || []);
-    core.plan.set(detail?.plan || null);
-    runMeta.set(detail?.run || null);
-    core.usage.set(detail?.usage || null);
-    core.contextUsage.set(detail?.contextUsage || null);
+    commands.events.set(detail?.events || []);
+    commands.toolCalls.set(detail?.toolCalls || []);
+    commands.files.set(detail?.files || []);
+    commands.report.set(detail?.report || null);
+    core.replaceVerification(detail?.verification || []);
+    commands.plan.set(detail?.plan || null);
+    commands.runMeta.set(detail?.run || null);
+    commands.usage.set(detail?.usage || null);
+    commands.contextUsage.set(detail?.contextUsage || null);
   };
 
   const resetChat = () => {
     deps.resetMission();
-    executionMode.set("auto");
-    teamPipeline.set("quick");
+    core.setExecutionMode("auto");
+    core.setTeamPipeline("quick");
     stashFollowUps();
     viewSeq += 1;
     conversation.reset();
-    approvalPolicy.set(settings().defaultApprovalPolicy || "allow");
-    model.set(settings().model || "auto");
-    thinkingLevel.set(settings().thinkingLevel || "medium");
-    agent.set("auto");
+    core.setApprovalPolicy(settings().defaultApprovalPolicy || "allow");
+    core.setModel(settings().model || "auto");
+    core.setThinkingLevel(settings().thinkingLevel || "medium");
+    core.setAgent("auto");
     applyDetail(null);
     deps.clearAttachments();
   };
@@ -109,11 +128,11 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
   };
 
   const addActiveRun = (rid: string) => {
-    activeRuns.update((list) => (list.includes(rid) ? list : [...list, rid]));
+    core.addActiveRun(rid);
   };
 
   const removeActiveRun = (rid: string) => {
-    activeRuns.update((list) => list.filter((id) => id !== rid));
+    core.removeActiveRun(rid);
   };
 
   const threadOfRun = (rid: string, fallback?: string | null) =>
@@ -121,16 +140,11 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
 
   const markTaskAlert = (thread: string, kind: "done" | "failed") => {
     if (threadId() === thread) return;
-    taskAlerts.update((map) => ({ ...map, [thread]: kind }));
+    core.setTaskAlert(thread, kind);
   };
 
   const clearTaskAlert = (thread: string) => {
-    taskAlerts.update((map) => {
-      if (!(thread in map)) return map;
-      const next = { ...map };
-      delete next[thread];
-      return next;
-    });
+    core.removeTaskAlert(thread);
   };
 
   const finishRun = async (rid: string) => {
@@ -172,12 +186,12 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
         await deps.refreshRunLists();
         return;
       }
-      if (detail.approvalPolicy) approvalPolicy.set(detail.approvalPolicy);
+      if (detail.approvalPolicy) core.setApprovalPolicy(detail.approvalPolicy);
       if (detail.modelRef && detail.modelRef.provider && detail.modelRef.id) {
-        model.set(detail.modelRef.provider + "::" + detail.modelRef.id);
+        core.setModel(detail.modelRef.provider + "::" + detail.modelRef.id);
       }
-      if (detail.thinkingLevel) thinkingLevel.set(detail.thinkingLevel);
-      agent.set(detail.agentId || "auto");
+      if (detail.thinkingLevel) core.setThinkingLevel(detail.thinkingLevel);
+      core.setAgent(detail.agentId || "auto");
       const fallbackPrompt = currentPrompt();
       const turn = turnFromDetail(detail, fallbackPrompt);
       const activeTurnId = turns().filter((t) => t.live).slice(-1)[0]?.id || turn.id;
@@ -248,20 +262,17 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
       });
       const runThread = res.threadId || thread;
       addActiveRun(res.runId);
-      runs.update((list) => [
-        {
-          id: res.runId,
-          projectId: cfg.projectId,
-          project: cfg.projectName,
-          status: "executing",
-          strategy: "focused",
-          request: item.text,
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-          threadId: runThread,
-        },
-        ...list,
-      ]);
+      core.addRun({
+        id: res.runId,
+        projectId: cfg.projectId,
+        project: cfg.projectName,
+        status: "executing",
+        strategy: "focused",
+        request: item.text,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        threadId: runThread,
+      });
     } catch (err) {
       setNotice(t("error.followUpFailed") + String(err));
       const rest = followUpQueues.get(thread) || [];
@@ -286,8 +297,8 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
     stashFollowUps();
     const view = ++viewSeq;
     deps.resetMission();
-    executionMode.set("auto");
-    teamPipeline.set("quick");
+    core.setExecutionMode("auto");
+    core.setTeamPipeline("quick");
     conversation.beginHistory();
     try {
       const group = runs()
@@ -308,7 +319,7 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
       if (taskProject) deps.selectProject(taskProject);
       const latestId = runIds[runIds.length - 1];
       conversation.selectRun(latestId);
-      nav.set("chat");
+      core.navigate("chat");
 
       const entries = details.map((detail, index) => {
         const id = runIds[index];
@@ -333,23 +344,23 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
         const saved = turnFromDetail(entry.detail, "");
         return entry.snapshot?.saveFailed ? unsavedTurn(saved, entry.snapshot) : saved;
       });
-      approvalPolicy.set(latest.approvalPolicy || "allow");
-      model.set(
+      core.setApprovalPolicy(latest.approvalPolicy || "allow");
+      core.setModel(
         latest.modelRef && latest.modelRef.provider && latest.modelRef.id
           ? latest.modelRef.provider + "::" + latest.modelRef.id
           : settings().model || "auto",
       );
-      thinkingLevel.set(latest.thinkingLevel || settings().thinkingLevel || "medium");
-      agent.set(latest.agentId || "auto");
+      core.setThinkingLevel(latest.thinkingLevel || settings().thinkingLevel || "medium");
+      core.setAgent(latest.agentId || "auto");
       conversation.restoreHistory(loadedTurns);
       applyDetail(latest);
       // Keep tool calls from every run of the task so team-run diffs stay reviewable.
-      toolCalls.set(
+      commands.toolCalls.set(
         Array.from(
           new Map(details.flatMap((detail) => detail.toolCalls || []).map((c) => [c.id, c])).values(),
         ),
       );
-      files.set(
+      commands.files.set(
         Array.from(
           new Map(
             details.flatMap((detail) => detail.files || []).map((file) => [file.path, file]),
@@ -380,7 +391,7 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
       }
       if (runningEntry) {
         const lv = liveMap[runningEntry.id];
-        liveRuns.update((prev) => ({ ...prev, [runningEntry.id]: lv }));
+        core.setLiveRun(runningEntry.id, lv);
         addActiveRun(runningEntry.id);
       }
       setNotice("");
@@ -448,22 +459,19 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
         thinkingLevel: runThinking,
         agent: runAgent,
       });
-      runs.update((list) => [
-        {
-          id: res.runId,
-          projectId: p.id,
-          project: p.name,
-          status: "executing",
-          strategy: "focused",
-          request: prompt,
-          createdAt: Date.now(),
-          updatedAt: Date.now(),
-          threadId: runThread,
-        },
-        ...list,
-      ]);
+      core.addRun({
+        id: res.runId,
+        projectId: p.id,
+        project: p.name,
+        status: "executing",
+        strategy: "focused",
+        request: prompt,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        threadId: runThread,
+      });
       if (view !== viewSeq) return true;
-      if (mode === "team") executionMode.set("auto");
+      if (mode === "team") core.setExecutionMode("auto");
       conversation.acceptTurn(turnId, res.runId, runThread);
       clearTaskAlert(runThread);
       bindQueueThread(runThread);
@@ -473,7 +481,7 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
         setNotice(t("error.startFailed") + String(err));
         return false;
       }
-      if (restoreText) draft.set(restoreText);
+      if (restoreText) core.setDraft(restoreText);
       const failMsg = t("error.startFailed") + String(err);
       conversation.failTurn(turnId, failMsg);
       if (options.queued && tid) {
@@ -532,12 +540,12 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
     const keepAgent = agent();
     const keepPolicy = approvalPolicy();
     resetChat();
-    model.set(keepModel);
-    thinkingLevel.set(keepThinking);
-    agent.set(keepAgent);
-    approvalPolicy.set(keepPolicy);
-    draft.set("");
-    nav.set("chat");
+    core.setModel(keepModel);
+    core.setThinkingLevel(keepThinking);
+    core.setAgent(keepAgent);
+    core.setApprovalPolicy(keepPolicy);
+    core.setDraft("");
+    core.navigate("chat");
     const ok = await startTurn(prompt, [], undefined, context);
     if (ok) setNotice(editedPrompt !== undefined ? t("chat.editedMessageBranchNote") : t("status.regeneratedNewBranch"));
     return ok;
@@ -553,7 +561,7 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
     const prompt = original
       ? `上次任务在执行中被中断（状态：${meta.status}）。请先检查工作区和已有进度，然后继续完成原任务：${original}`
       : "上次任务在执行中被中断。请检查工作区和已有进度并继续完成任务。";
-    draft.set("");
+    core.setDraft("");
     const ok = await startTurn(prompt, []);
     if (!ok) setNotice(t("error.resumeTaskFailed"));
   };
@@ -592,7 +600,7 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
       setNotice(t("composer.selectProjectFirst"));
       return;
     }
-    draft.set("");
+    core.setDraft("");
     const ok = await startTurn(prompt, pendingAtts, text || undefined, undefined, skillIds);
     if (ok && attachments() === pendingAtts) deps.clearAttachments();
   }
@@ -616,7 +624,7 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
     };
     conversation.enqueueFollowUp(item);
     if (queueThread !== null) saveQueueFor(queueThread, followUps());
-    draft.set("");
+    core.setDraft("");
     deps.clearAttachments();
     setNotice(t("chat.followUpQueued", { n: followUps().length }));
   };
@@ -654,8 +662,8 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
 
   const newTask = () => {
     resetChat();
-    draft.set("");
-    nav.set("chat");
+    core.setDraft("");
+    core.navigate("chat");
     setNotice(t("chat.taskInputHint"));
   };
 
@@ -695,14 +703,14 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
     const prev = approvalPolicy();
     const tid = threadId();
     const seq = ++policySeq;
-    approvalPolicy.set(policy);
+    core.setApprovalPolicy(policy);
     try {
       if (tid) await api("/thread/policy", { threadId: tid, policy });
       if (seq !== policySeq || threadId() !== tid) return;
       setNotice(t("chat.approvalPolicySwitched", { label: approvalPolicyLabel(policy) }));
     } catch (err) {
       if (seq !== policySeq || threadId() !== tid || approvalPolicy() !== policy) return;
-      approvalPolicy.set(prev);
+      core.setApprovalPolicy(prev);
       setNotice(t("error.saveApprovalPolicyFailed") + String(err));
     }
   };
@@ -721,9 +729,9 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
     if (!isCurrent()) return;
     // Stash this thread's queue and invalidate pending reads before replacing its view.
     resetChat();
-    draft.set("");
-    nav.set("chat");
-    agent.set(lane.agentId);
+    core.setDraft("");
+    core.navigate("chat");
+    core.setAgent(lane.agentId);
     conversation.openEmptyThread(lane.threadId);
     const hasRuns = runs().some((run) => (run.threadId || run.id) === lane.threadId);
     if (hasRuns) {
@@ -732,8 +740,8 @@ export function createChat(core: StoreCore, deps: ChatDeps, conversation: Conver
       await loading;
       if (!isCurrent() || view !== viewSeq) return;
     }
-    agent.set(lane.agentId);
-    nav.set("chat");
+    core.setAgent(lane.agentId);
+    core.navigate("chat");
   };
 
   const viewVersion = () => viewSeq;

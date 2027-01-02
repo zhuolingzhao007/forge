@@ -101,6 +101,7 @@ export function MissionDetailView(props: { s: AppState; mission: MissionDetail; 
         <Composer
           s={s}
           draft={messageDraft}
+          onDraftChange={messageDraft.set}
           inputRef={messageInputRef}
           placeholder={composerPlaceholder()}
           submitLabel={t("action.send")}
@@ -631,7 +632,7 @@ function WorkerSegment(props: {
       expanded={props.getExpanded}
       onExpandedChange={props.setExpanded}
       expandedShared={(key) => props.s.expandedTools()[key]}
-      onExpandedShared={(k, v) => props.s.expandedTools.update((map) => ({ ...map, [k]: v }))}
+      onExpandedShared={(k, v) => props.s.setExpandedTool(k, v)}
       onSteer={(id, msg) => void props.s.steerAttempt(id, msg)}
       onTakeover={(id) => void props.s.takeoverAttempt(id)}
       onHandback={(id, sum) => void props.s.handbackAttempt(id, sum)}

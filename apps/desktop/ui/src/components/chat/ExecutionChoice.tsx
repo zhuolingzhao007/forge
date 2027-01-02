@@ -32,7 +32,13 @@ function dropdownTrigger(label: string, icon: string, testID: string) {
   );
 }
 
-export function ExecutionChoice(props: { s: Pick<AppState, "executionMode" | "teamPipeline" | "missionConfirmMode" | "setMissionConfirmMode" | "settings"> }) {
+export function ExecutionChoice(props: {
+  s: Pick<
+    AppState,
+    "executionMode" | "setExecutionMode" | "teamPipeline" | "setTeamPipeline" |
+    "missionConfirmMode" | "setMissionConfirmMode" | "settings"
+  >;
+}) {
   const s = props.s;
   const pipeline = s.teamPipeline;
   const openMenu = signal<"pipeline" | "supervision" | null>(null);
@@ -56,7 +62,7 @@ export function ExecutionChoice(props: { s: Pick<AppState, "executionMode" | "te
           testIDPrefix="execution"
           value={mode()}
           onChange={(mode) => {
-            if (mode === "auto" || mode === "single" || (mode === "team" && teamAllowed())) s.executionMode.set(mode);
+            if (mode === "auto" || mode === "single" || (mode === "team" && teamAllowed())) s.setExecutionMode(mode);
           }}
         />
         <If when={teamAllowed() && mode() === "team"}>
@@ -78,7 +84,7 @@ export function ExecutionChoice(props: { s: Pick<AppState, "executionMode" | "te
                   selected={pipeline() === item().id}
                   testID={"pipeline-option-" + item().id}
                   onPress={() => {
-                    pipeline.set(item().id);
+                    s.setTeamPipeline(item().id);
                     openMenu.set(null);
                   }}
                 />

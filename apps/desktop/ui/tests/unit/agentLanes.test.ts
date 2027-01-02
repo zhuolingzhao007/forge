@@ -29,7 +29,7 @@ describe("roleAdmin.saveRole re-entry protection (M1-25)", () => {
   test("M1-25 concurrent saveRole calls coalesce into a single save request while completion still refreshes and allows next save", async () => {
     let calls = 0;
     let agentsLoads = 0;
-    const admin = createRoleAdmin({} as never, {
+    const admin = createRoleAdmin({
       loadAgents: async () => {
         agentsLoads += 1;
       },
@@ -57,7 +57,7 @@ describe("roleAdmin.saveRole re-entry protection (M1-25)", () => {
 
   test("M1-25 failed save releases lock so retry can succeed", async () => {
     let calls = 0;
-    const admin = createRoleAdmin({} as never, {
+    const admin = createRoleAdmin({
       loadAgents: async () => {},
       saveAgent: async (body) => {
         calls += 1;

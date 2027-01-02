@@ -15,7 +15,6 @@ forge-observability = { path = "../forge-observability" }
 forge-plugins = { path = "../forge-plugins" }
 forge-protocol = { path = "../forge-protocol" }
 forge-runtime = { path = "../forge-runtime" }
-forge-store = { path = "../forge-store" }
 forge-tools = { path = "../forge-tools" }
 forge-verification = { path = "../forge-verification" }
 forge-workspace = { path = "../forge-workspace" }
@@ -23,3 +22,6 @@ async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+forge-store = { path = "../forge-store" }

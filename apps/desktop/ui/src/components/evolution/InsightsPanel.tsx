@@ -2,7 +2,7 @@ import { EntryView, SwitchView } from "../../ui/MotionView";
 import { CARD_IN, DETAIL_IN } from "../../ui/motion";
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
-import type { StoreCore } from "../../state/core";
+import type { AppState } from "../../store";
 import type { EvolutionState } from "../../state/evolution";
 import { relativeTime } from "../../ui/format";
 import { Btn, Chip } from "../../ui/primitives";
@@ -15,7 +15,7 @@ import {
 import { t } from "../../i18n";
 
 /** Evolution Center panel: AI analysis over historical runs and missions. */
-export function InsightsPanel(props: { state: EvolutionState & Pick<StoreCore, "project"> }) {
+export function InsightsPanel(props: { state: EvolutionState & Pick<AppState, "project"> }) {
   const s = props.state;
   const result = () => s.evolutionInsights();
   const appliedId = (index: number): string => s.evolutionInsightsApplied()[index] || "";

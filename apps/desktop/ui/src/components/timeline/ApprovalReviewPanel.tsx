@@ -53,10 +53,11 @@ export function ApprovalReviewPanel(props: {
 
   const syncDetail = (item?: ReviewItem) => {
     if (item) {
-      props.s.approvalDetailItem.set(item);
-      props.s.approvalDetailOpen.set(true);
-      if (props.mission) props.s.approvalSideDismissed.set(false);
-      else props.s.syncChatApprovalSidePanel(undefined, true);
+      if (props.mission) props.s.openApprovalDetail(item, true);
+      else {
+        props.s.openApprovalDetail(item);
+        props.s.syncChatApprovalSidePanel(undefined, true);
+      }
     }
   };
 
@@ -158,7 +159,7 @@ export function ApprovalReviewPanel(props: {
         <Text class="text-[11px] text-muted-foreground flex-1">
           {t("evolution.reviewItemHint")}
         </Text>
-        <Btn variant="pill" onPress={() => { props.s.approvalSideDismissed.set(false); syncDetail(activeItem()); }} testID="approval-open-side-detail">
+        <Btn variant="pill" onPress={() => syncDetail(activeItem())} testID="approval-open-side-detail">
           <Text class="text-[11px] text-accent">{t("action.viewDetailsRight")}</Text>
         </Btn>
         <Btn variant="pill" onPress={props.onClose} accessibilityLabel={t("action.collapseApprovalPanel")} testID="approval-panel-collapse">

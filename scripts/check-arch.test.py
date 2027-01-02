@@ -83,6 +83,141 @@ class CheckArchTests(unittest.TestCase):
             errors, _ = mod.run_checks(root, baseline)
             self.assertTrue(any("[rust-store-boundary]" in e and "forge-clean" in e for e in errors))
 
+    def test_rust_crate_dependency_cycle_fails(self) -> None:
+        tmp, root = self.make_repo()
+        with tmp:
+            write(
+                root / "crates/forge-a/Cargo.toml",
+                '[package]\nname = "forge-a"\n[dependencies]\nforge-b = { path = "../forge-b" }\n',
+            )
+            write(
+                root / "crates/forge-b/Cargo.toml",
+                '[package]\nname = "forge-b"\n[dependencies]\nforge-a = { path = "../forge-a" }\n',
+            )
+            errors, _ = mod.run_checks(root, mod.build_baseline(root))
+            self.assertTrue(
+                any("[rust-cycle]" in e and "forge-a" in e and "forge-b" in e for e in errors),
+                errors,
+            )
+
+    def test_rust_low_level_crate_outside_allowed_dependencies_fails(self) -> None:
+        tmp, root = self.make_repo()
+        with tmp:
+            write(
+                root / "crates/forge-context/Cargo.toml",
+                '[package]\nname = "forge-context"\n[dependencies]\nforge-domain = { path = "../forge-domain" }\n',
+            )
+            errors, _ = mod.run_checks(root, mod.build_baseline(root))
+            self.assertTrue(
+                any("[rust-layer]" in e and "forge-context" in e and "forge-domain" in e for e in errors),
+                errors,
+            )
+
+    def test_ui_component_store_mutations_fail_with_aliases_and_prop_signals(self) -> None:
+        tmp, root = self.make_repo()
+        with tmp:
+            baseline = mod.build_baseline(root)
+            write(
+                root / "apps/desktop/ui/src/components/BadWrites.tsx",
+                'export function BadWrites(props: { state: Store; draft: Signal<string>; s: Store }) {\n'
+                '  const s = props.state;\n'
+                '  const store = props.s;\n'
+                '  const pipeline = s.teamPipeline;\n'
+                '  const { roleDraftName: name } = s;\n'
+                '  s.draft.set("x");\n'
+                '  store.settingsOpen.update((v) => !v);\n'
+                '  pipeline.set("quick");\n'
+                '  name.set("agent");\n'
+                '  props.draft.set("y");\n'
+                '  const roleCallback = s.roleDraftInstructions.set;\n'
+                '  // s.commentWrite.set("ignored");\n'
+                '  return [roleCallback];\n'
+                '}\n',
+            )
+            write(
+                root / "apps/desktop/ui/App.tsx",
+                'export function App(props: { state: Store }) {\n'
+                '  const state = createAppState();\n'
+                '  props.state.nav.set("chat");\n'
+                '  state.draft.set("from-app");\n'
+                '}\n',
+            )
+            errors, _ = mod.run_checks(root, baseline)
+            state_errors = [e for e in errors if "[ui-state-write]" in e]
+            self.assertEqual(len(state_errors), 8, state_errors)
+            for field in (
+                "draft",
+                "settingsOpen",
+                "teamPipeline",
+                "roleDraftName",
+                "roleDraftInstructions",
+                "nav",
+            ):
+                self.assertTrue(any(field in e for e in state_errors), state_errors)
+            self.assertTrue(any("App.tsx" in e for e in state_errors), state_errors)
+            self.assertFalse(any("commentWrite" in e for e in state_errors), state_errors)
+
+    def test_ui_components_may_call_actions_and_mutate_local_signals(self) -> None:
+        tmp, root = self.make_repo()
+        with tmp:
+            baseline = mod.build_baseline(root)
+            write(
+                root / "apps/desktop/ui/src/components/GoodWrites.tsx",
+                'import { signal } from "nsh";\n'
+                'export function GoodWrites(props: { state: Store }) {\n'
+                '  const s = props.state;\n'
+                '  const local = signal("");\n'
+                '  const open = () => {\n'
+                '    local.set("ok");\n'
+                '    s.openSettings("models");\n'
+                '    const current = s.draft();\n'
+                '    return current;\n'
+                '  };\n'
+                '  return open;\n'
+                '}\n',
+            )
+            errors, _ = mod.run_checks(root, baseline)
+            self.assertFalse(any("[ui-state-write]" in e for e in errors), errors)
+
+    def test_ui_generic_command_must_have_one_writer_module(self) -> None:
+        tmp, root = self.make_repo()
+        with tmp:
+            write(
+                root / "apps/desktop/ui/src/state/chat.ts",
+                'const commands = core.commands;\ncommands.draft.set("x");\n',
+            )
+            write(
+                root / "apps/desktop/ui/src/state/mission.ts",
+                'const { draft: draftCommand } = core.commands;\ndraftCommand.update((value) => value);\n',
+            )
+            errors, _ = mod.run_checks(root, mod.build_baseline(root))
+            owner_errors = [error for error in errors if "[ui-state-owner]" in error]
+            self.assertEqual(len(owner_errors), 1, owner_errors)
+            self.assertIn("commands.draft", owner_errors[0])
+            self.assertIn("chat.ts", owner_errors[0])
+            self.assertIn("mission.ts", owner_errors[0])
+
+    def test_ui_component_typed_store_aliases_and_props_destructuring_fail(self) -> None:
+        tmp, root = self.make_repo()
+        with tmp:
+            baseline = mod.build_baseline(root)
+            write(
+                root / "apps/desktop/ui/src/components/TypedWrites.tsx",
+                'export function TypedWrites(props: { state: Store }) {\n'
+                '  const typed: Store = props.state as Store;\n'
+                '  const { state: destructured } = props;\n'
+                '  const typedDraft: Signal<string> = typed.draft as Signal<string>;\n'
+                '  typed.settingsOpen.set(true);\n'
+                '  destructured.nav.set("chat");\n'
+                '  typedDraft.update((value) => value + "!");\n'
+                '}\n',
+            )
+            errors, _ = mod.run_checks(root, baseline)
+            state_errors = [e for e in errors if "[ui-state-write]" in e]
+            self.assertEqual(len(state_errors), 3, state_errors)
+            for field in ("settingsOpen", "nav", "draft"):
+                self.assertTrue(any(field in e for e in state_errors), state_errors)
+
     def test_ui_component_runtime_api_import_fails_but_type_import_passes(self) -> None:
         tmp, root = self.make_repo()
         with tmp:

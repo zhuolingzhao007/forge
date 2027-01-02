@@ -151,3 +151,160 @@ impl Storage {
         Ok(count as u64)
     }
 }
+
+impl ArtifactRepository for Storage {
+    fn insert_artifact(&self, artifact: &Artifact) -> Result<(), ForgeError> {
+        Ok(Storage::insert_artifact(self, artifact)?)
+    }
+
+    fn get_artifact(&self, id: &str) -> Result<Option<Artifact>, ForgeError> {
+        Ok(Storage::get_artifact(self, id)?)
+    }
+
+    fn find_artifact_by_content(
+        &self,
+        content_id: &str,
+        kind: ArtifactKind,
+    ) -> Result<Option<Artifact>, ForgeError> {
+        Ok(Storage::find_artifact_by_content(self, content_id, kind)?)
+    }
+
+    fn list_artifacts(&self, limit: usize) -> Result<Vec<Artifact>, ForgeError> {
+        Ok(Storage::list_artifacts(self, limit)?)
+    }
+
+    fn retain_artifact(
+        &self,
+        artifact_id: &str,
+        owner_kind: &str,
+        owner_id: &str,
+        created_at: i64,
+    ) -> Result<(), ForgeError> {
+        Ok(Storage::retain_artifact(
+            self,
+            artifact_id,
+            owner_kind,
+            owner_id,
+            created_at,
+        )?)
+    }
+
+    fn release_artifact(
+        &self,
+        artifact_id: &str,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> Result<bool, ForgeError> {
+        Ok(Storage::release_artifact(
+            self,
+            artifact_id,
+            owner_kind,
+            owner_id,
+        )?)
+    }
+
+    fn artifact_reference_count(&self, artifact_id: &str) -> Result<u64, ForgeError> {
+        Ok(Storage::artifact_reference_count(self, artifact_id)?)
+    }
+
+    fn ensure_cas_object(
+        &self,
+        content_id: &ContentId,
+        object_kind: &str,
+        size_bytes: u64,
+        storage_kind: &str,
+    ) -> Result<bool, ForgeError> {
+        Ok(Storage::ensure_cas_object(
+            self,
+            content_id,
+            object_kind,
+            size_bytes,
+            storage_kind,
+        )?)
+    }
+
+    fn get_cas_object(
+        &self,
+        content_id: &ContentId,
+    ) -> Result<Option<CasObjectRecord>, ForgeError> {
+        Ok(Storage::get_cas_object(self, content_id)?)
+    }
+
+    fn touch_cas_object(&self, content_id: &ContentId, at: i64) -> Result<bool, ForgeError> {
+        Ok(Storage::touch_cas_object(self, content_id, at)?)
+    }
+
+    fn list_cas_objects(
+        &self,
+        kind: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<CasObjectRecord>, ForgeError> {
+        Ok(Storage::list_cas_objects(self, kind, limit)?)
+    }
+
+    fn delete_unreferenced_cas_object(
+        &self,
+        content_id: &ContentId,
+    ) -> Result<bool, ForgeError> {
+        Ok(Storage::delete_unreferenced_cas_object(self, content_id)?)
+    }
+
+    fn insert_cas_reference(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+        content_id: &ContentId,
+    ) -> Result<(), ForgeError> {
+        Ok(Storage::insert_cas_reference(
+            self,
+            owner_kind,
+            owner_id,
+            content_id,
+        )?)
+    }
+
+    fn release_cas_reference(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+        content_id: &ContentId,
+    ) -> Result<bool, ForgeError> {
+        Ok(Storage::release_cas_reference(
+            self,
+            owner_kind,
+            owner_id,
+            content_id,
+        )?)
+    }
+
+    fn list_cas_references_for_content(
+        &self,
+        content_id: &ContentId,
+    ) -> Result<Vec<CasReferenceRecord>, ForgeError> {
+        Ok(Storage::list_cas_references_for_content(self, content_id)?)
+    }
+
+    fn insert_project_snapshot(&self, snapshot: &ProjectSnapshot) -> Result<(), ForgeError> {
+        Ok(Storage::insert_project_snapshot(self, snapshot)?)
+    }
+
+    fn get_project_snapshot(&self, id: &str) -> Result<Option<ProjectSnapshot>, ForgeError> {
+        Ok(Storage::get_project_snapshot(self, id)?)
+    }
+
+    fn list_project_snapshots(
+        &self,
+        project_id: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<ProjectSnapshot>, ForgeError> {
+        Ok(Storage::list_project_snapshots(self, project_id, limit)?)
+    }
+
+    fn latest_project_snapshot(
+        &self,
+        project_id: &str,
+    ) -> Result<Option<ProjectSnapshot>, ForgeError> {
+        Ok(Storage::latest_project_snapshot(self, project_id)?)
+    }
+
+}

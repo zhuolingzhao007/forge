@@ -117,17 +117,17 @@ export function ChatPanel(props: { state: AppState }) {
   const doSend = () => {
     const command = s.draft().trim();
     if (command === "/compact") {
-      s.draft.set("");
+      s.setDraft("");
       void s.compactContext();
       return;
     }
     if (command === "/new") {
-      s.draft.set("");
+      s.setDraft("");
       s.newTask();
       return;
     }
     if (command === "/stop") {
-      s.draft.set("");
+      s.setDraft("");
       if (s.busy()) void s.cancel();
       else if (s.activeDelegation()) void s.cancelMission();
       return;
@@ -138,7 +138,7 @@ export function ChatPanel(props: { state: AppState }) {
         s.setNotice(t("chat.skillTaskHint", { skill: skillIds[0] }));
         return;
       }
-      s.draft.set("");
+      s.setDraft("");
       autoScroll.set(true);
       void s.send(rest, skillIds);
       return;
@@ -158,7 +158,7 @@ export function ChatPanel(props: { state: AppState }) {
         s.setNotice(t("skills.taskDescriptionRequired"));
         return;
       }
-      s.draft.set(rest);
+      s.setDraft(rest);
       s.queueFollowUp(ids);
       return;
     }
@@ -166,7 +166,7 @@ export function ChatPanel(props: { state: AppState }) {
   };
 
   const suggest = (prompt: string) => {
-    s.draft.set(prompt);
+    s.setDraft(prompt);
     inputRef()?.focus();
   };
 
@@ -314,6 +314,7 @@ export function ChatPanel(props: { state: AppState }) {
         <Composer
           s={s}
           draft={s.draft}
+          onDraftChange={s.setDraft}
           inputRef={inputRef}
           placeholder={lane() !== null
             ? t("agentLanes.lanePlaceholder")

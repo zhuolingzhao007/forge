@@ -1,7 +1,7 @@
 import { signal, Text, View } from "nsh";
 import type { ProjectPhase } from "../../api/generated";
 import type { Project } from "../../types";
-import type { StoreCore } from "../../state/core";
+import type { AppState } from "../../store";
 import type { ProjectSetup } from "../../state/project";
 import { Btn, Chip } from "../../ui/primitives";
 import { SurfaceCard } from "../../ui/shadcn";
@@ -65,7 +65,7 @@ export function ProjectRecovery(props: { state: ProjectSetup }) {
 }
 
 export function ProjectCard(props: {
-  state: ProjectSetup & Pick<StoreCore, "project"> & { requestRemoveProject: (p: Project) => void };
+  state: ProjectSetup & Pick<AppState, "project"> & { requestRemoveProject: (p: Project) => void };
   describe: () => void;
 }) {
   const s = props.state;

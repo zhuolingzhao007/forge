@@ -8,6 +8,7 @@ import type {
   SymbolInfo,
 } from "../api/generated";
 import type { ProjectContext } from "./core";
+import type { PublicState } from "./publicState";
 import type { CodeSymbol, GraphContextResponse, GraphImpactResponse } from "../types";
 
 export type CodeMapAiEntry = { summary: string; revision: number };
@@ -372,4 +373,4 @@ export function createGraph(core: ProjectContext, api = desktopApi) {
   };
 }
 
-export type GraphState = ReturnType<typeof createGraph>;
+export type GraphState = PublicState<ReturnType<typeof createGraph>>;

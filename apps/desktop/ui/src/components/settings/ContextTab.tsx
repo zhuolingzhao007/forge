@@ -172,7 +172,7 @@ export function ContextTab(props: { s: AppState }) {
         <SettingRow label={t("evolution.memoryExperience")} description={t("project.memoryManagedNote")}>
           <Btn
             variant="pill"
-            onPress={() => s.settingsSection.set("memory")}
+            onPress={() => s.selectSettingsSection("memory")}
             testID="context-goto-knowledge"
           >
             <Text class="text-[12px] text-foreground">{t("knowledge.projectMemory")}</Text>
@@ -181,7 +181,7 @@ export function ContextTab(props: { s: AppState }) {
         <SettingRow label={t("skills.titleFull")} description={t("skills.editInSkillsHint")} divided>
           <Btn
             variant="pill"
-            onPress={() => s.settingsSection.set("skills")}
+            onPress={() => s.selectSettingsSection("skills")}
             testID="context-goto-skills"
           >
             <Text class="text-[12px] text-foreground">{t("skills.title")}</Text>
@@ -190,7 +190,7 @@ export function ContextTab(props: { s: AppState }) {
         <SettingRow label={t("settings.contextBudgetTitle")} description={t("settings.contextPolicyGovernanceNote")} divided>
           <Btn
             variant="pill"
-            onPress={() => s.settingsSection.set("evolution")}
+            onPress={() => s.selectSettingsSection("evolution")}
             testID="context-goto-evolution"
           >
             <Text class="text-[12px] text-foreground">{t("evolution.centerTitle")}</Text>

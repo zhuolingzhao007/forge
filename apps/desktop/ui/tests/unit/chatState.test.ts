@@ -24,10 +24,10 @@ const detail = (id: string, threadId: string, status = "completed"): RunDetail =
 function fixture(routes: MockRoutes = {}) {
   const { core, conversation } = createStateFixture();
   const mock = createForgeMock({ routes });
-  core.projects.set([project]);
-  core.project.set(project);
+  core.commands.projects.set([project]);
+  core.setProject(project);
   const chat = createChat(core, {
-    clearAttachments: () => core.attachments.set([]), resetMission() {}, forgetDelegations() {},
+    clearAttachments: () => core.commands.attachments.set([]), resetMission() {}, forgetDelegations() {},
     openDelegation: async () => {}, selectProject: () => {}, refreshRunLists: async () => {},
   }, conversation, mock.api);
   return { core, conversation, mock, chat };
@@ -38,11 +38,11 @@ describe("Chat state boundaries", () => {
     const { core, conversation, chat } = fixture({
       "/events": ({ run_id }) => detail(run_id, run_id === "run-a" ? "a" : "b"),
     });
-    core.runs.set([row("run-a", "a"), row("run-b", "b")]);
+    core.replaceRuns([row("run-a", "a"), row("run-b", "b")]);
     await chat.loadRun("a");
     conversation.beginTurn(emptyTurn("live-a", "working"));
     conversation.acceptTurn("live-a", "active-a", "a");
-    core.draft.set("continue a");
+    core.setDraft("continue a");
     chat.queueFollowUp();
     await chat.openAgentConversation(lane("b"), () => true);
     expect(core.threadId()).toBe("b");
@@ -60,7 +60,7 @@ describe("Chat state boundaries", () => {
         return detail(run_id, run_id === "run-a" ? "a" : "b");
       },
     });
-    core.runs.set([row("run-a", "a"), row("run-b", "b")]);
+    core.replaceRuns([row("run-a", "a"), row("run-b", "b")]);
     const opening = chat.openAgentConversation(lane("a"), () => true);
     await chat.openAgentConversation(lane("b"), () => true);
     release();
@@ -76,7 +76,7 @@ describe("Chat state boundaries", () => {
     const { core, chat } = fixture({
       "/events": async () => { await pending; return detail("run-a", "a"); },
     });
-    core.runs.set([row("run-a", "a")]);
+    core.replaceRuns([row("run-a", "a")]);
     let selected = true;
     const opening = chat.openAgentConversation(lane("a"), () => selected);
     selected = false;
@@ -92,7 +92,7 @@ describe("Chat state boundaries", () => {
     });
     conversation.beginTurn(emptyTurn("card-a", "question"));
     conversation.acceptTurn("card-a", "run-a", "a");
-    core.activeRuns.set(["run-a"]);
+    core.setActiveRuns(["run-a"]);
     await chat.cancel();
     expect(mock.last("/cancel")?.body.run_id).toBe("run-a");
     expect(core.busy()).toBe(true);

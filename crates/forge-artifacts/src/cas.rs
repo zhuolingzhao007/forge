@@ -8,7 +8,6 @@
 //! user-facing artifacts.
 
 use forge_domain::*;
-use forge_store::Storage;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
@@ -54,12 +53,12 @@ pub struct SnapshotIntegrity {
 
 pub struct ObjectStore {
     root: PathBuf,
-    storage: Arc<Storage>,
+    storage: Arc<dyn ArtifactRepository>,
     max_bytes: u64,
 }
 
 impl ObjectStore {
-    pub fn new(data_dir: impl AsRef<Path>, storage: Arc<Storage>) -> Self {
+    pub fn new(data_dir: impl AsRef<Path>, storage: Arc<dyn ArtifactRepository>) -> Self {
         Self {
             root: data_dir.as_ref().join("objects"),
             storage,
@@ -76,7 +75,7 @@ impl ObjectStore {
         &self.root
     }
 
-    pub fn storage(&self) -> &Arc<Storage> {
+    pub fn storage(&self) -> &Arc<dyn ArtifactRepository> {
         &self.storage
     }
 

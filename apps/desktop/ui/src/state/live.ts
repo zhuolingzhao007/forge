@@ -4,6 +4,7 @@ import type { Success } from "../api/routes";
 import type { LiveRun } from "../types";
 import type { createChat } from "./chat";
 import type { StoreCore } from "./core";
+import type { ApprovalCommands } from "./owners/approval";
 import type { LiveCommands } from "./conversation";
 import type { FilesState } from "./files";
 
@@ -18,13 +19,20 @@ const inputMessages = {
 };
 
 export function createLiveRuns(
-  core: StoreCore,
+  core: Pick<StoreCore,
+    "activeRuns" | "liveRuns" | "currentRun" | "live" | "busy" | "selectedMissionId" | "nav" |
+    "runs" | "threadId" | "taskAlerts" | "approvalDetailOpen" |
+    "approvalSideDismissed" | "inspectorTab" | "setNotice" | "updateLiveRuns" | "setTaskAlert"
+  > & {
+    approval: ApprovalCommands;
+  },
   chat: Pick<ReturnType<typeof createChat>, "finishRun" | "finishSaveFailure" | "viewVersion"> & LiveCommands & {
     openDelegation?: (id: string, runId: string) => Promise<void>;
   },
   files: Pick<FilesState, "selectInspectorTab">,
   api = desktopApi,
 ) {
+  const approval = core.approval;
   const finish = (id: string, run?: LiveRun) => {
     if (run?.saveFailed) {
       return chat.finishSaveFailure(id, run);
@@ -71,7 +79,7 @@ export function createLiveRuns(
       });
       const changedIds = targetIds.filter((id) => unchanged[id] === undefined);
       if (changedIds.length) {
-        core.liveRuns.update((prev) => {
+        core.updateLiveRuns((prev) => {
           const next = { ...prev };
           for (const id of changedIds) {
             if (runsMap[id]?.running) next[id] = runsMap[id];
@@ -101,7 +109,7 @@ export function createLiveRuns(
         } else if (hasPendingInput(run)) {
           const thread = core.runs().find((r) => r.id === id)?.threadId || id;
           if (thread !== core.threadId() && core.taskAlerts()[thread] !== "needs_input") {
-            core.taskAlerts.update((map) => ({ ...map, [thread]: "needs_input" }));
+            core.setTaskAlert(thread, "needs_input");
           }
         }
       }
@@ -113,23 +121,20 @@ export function createLiveRuns(
   const syncChatApprovalSidePanel = (live?: LiveRun | null, forceOpen = false) => {
     const lv = live !== undefined ? live : core.live();
     if (core.nav() !== "chat" || !lv) {
-      core.approvalDetailOpen.set(false);
-      core.approvalDetailItem.set(null);
+      approval.clear();
       if (core.inspectorTab() === "approval") files.selectInspectorTab("overview");
       return;
     }
     if (!hasPendingInput(lv)) {
-      core.approvalDetailOpen.set(false);
-      core.approvalDetailItem.set(null);
-      core.approvalSideDismissed.set(false);
+      approval.clear();
+      approval.resetDismissed();
       if (core.inspectorTab() === "approval") {
         files.selectInspectorTab("overview");
       }
       return;
     }
     if (forceOpen) {
-      core.approvalSideDismissed.set(false);
-      core.approvalDetailOpen.set(true);
+      approval.open();
       files.selectInspectorTab("approval");
     } else if (!core.approvalSideDismissed() && core.approvalDetailOpen()) {
       files.selectInspectorTab("approval");

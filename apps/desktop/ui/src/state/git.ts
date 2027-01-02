@@ -2,6 +2,7 @@ import { signal } from "nsh";
 import { t, msgKey, type MessageKey } from "../i18n";
 import { api } from "../api";
 import type { StoreCore } from "./core";
+import type { PublicState } from "./publicState";
 import type {
   GitAiReview,
   GitBranches,
@@ -17,7 +18,7 @@ export type GitTab = "changes" | "branches" | "history";
 const SYNC_LABELS: Record<GitSyncOp, MessageKey> = { fetch: msgKey("action.fetch"), pull: msgKey("action.pull"), push: msgKey("action.push") };
 
 /** Git panel state: working tree, diffs, branches, commit history and remote sync. */
-export function createGit(core: StoreCore) {
+export function createGit(core: Pick<StoreCore, "project" | "setNotice">) {
   const gitStatus = signal<GitStatus | null>(null);
   const gitBusy = signal(false);
   const gitError = signal("");
@@ -490,6 +491,18 @@ export function createGit(core: StoreCore) {
     gitAiExplainKind.set("");
   };
 
+  const setGitNewBranch = (value: string): void => {
+    gitNewBranch.set(value);
+  };
+
+  const setGitSelectedBranch = (name: string): void => {
+    gitSelectedBranch.set(name);
+  };
+
+  const setGitCommitMessage = (value: string): void => {
+    gitCommitMessage.set(value);
+  };
+
   return {
     gitStatus, gitBusy, gitError, gitSelectedPath, gitDiff, gitDiffBusy,
     gitCommitMessage, gitCommitBusy,
@@ -504,7 +517,8 @@ export function createGit(core: StoreCore) {
     requestDiscardGit, cancelDiscardGit, discardGitPath, syncGit,
     generateGitCommitMessage, reviewGitDiff, setGitReviewScope, clearGitAiReview,
     explainGitFile, explainGitCommit, clearGitAiExplanation,
+    setGitNewBranch, setGitSelectedBranch, setGitCommitMessage,
   };
 }
 
-export type GitState = ReturnType<typeof createGit>;
+export type GitState = PublicState<ReturnType<typeof createGit>>;

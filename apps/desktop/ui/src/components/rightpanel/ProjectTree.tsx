@@ -250,7 +250,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
   const toggleFolder = (path: string) => {
     if (!reduceMotion()) treeLayout()?.animateLayout({ type: "easeInEaseOut", duration: MOTION.slow });
     const base = expandedMap();
-    s.treeExpanded.update((map) => ({ ...base, ...map, [path]: !(base[path] === true) }));
+    s.setTreeExpanded({ ...base, [path]: !(base[path] === true) });
   };
   /** Badge (A/M) for a tree file, from the changed-file list or the run's merged diffs. */
   const changeBadge = (path: string): string | null => {

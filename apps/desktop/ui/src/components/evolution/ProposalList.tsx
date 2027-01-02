@@ -3,7 +3,7 @@ import { EntryView, SwitchView } from "../../ui/MotionView";
 import { CARD_IN, DETAIL_IN } from "../../ui/motion";
 import { computed, signal, Text, View } from "nsh";
 import { Input } from "../../ui/input";
-import type { StoreCore } from "../../state/core";
+import type { AppState } from "../../store";
 import type { EvolutionState } from "../../state/evolution";
 import type { EvolutionProposal } from "../../types";
 import { DEFAULT_OVERRIDE_REASON, proposalActionState, promotionImpact } from "../../lib/evolutionPlan";
@@ -28,7 +28,7 @@ const FILTERS: { id: "all" | "pending" | "promoted" | "closed"; label: MessageKe
 const PENDING_STATUSES = ["proposed", "candidate", "experimenting", "eligible", "awaiting_approval", "inconclusive"];
 const CLOSED_STATUSES = ["rejected", "rolled_back"];
 
-export function ProposalList(props: { state: EvolutionState & Pick<StoreCore, "project" | "projects"> }) {
+export function ProposalList(props: { state: EvolutionState & Pick<AppState, "project" | "projects"> }) {
   const s = props.state;
   const openDetailId = signal<string | null>(null);
   const advancedOpenId = signal<string | null>(null);

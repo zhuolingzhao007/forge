@@ -35,7 +35,7 @@ export function CodeBootstrapPanel(props: { state: EvolutionState }) {
   const submitDraft = () => {
     const text = instruction().trim();
     if (!text) {
-      s.codeNotice.set(t("evolution.selfChangePromptHint"));
+      s.setCodeNotice(t("evolution.selfChangePromptHint"));
       return;
     }
     const paths = pathsInput()

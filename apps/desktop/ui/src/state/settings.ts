@@ -15,7 +15,7 @@ import type {
 import { buildThemedAppTheme, codeThemeById, DEFAULT_CODE_THEME_ID } from "../lib/codeThemes";
 import type { McpImportConfig, McpScope, SettingsSectionId } from "../lib/settings";
 import { allowedSettingsSections, normalizeScope } from "../lib/scope";
-import { DEFAULT_SETTINGS, type StoreCore } from "./core"; import { applyScopeSideEffects } from "./scope";
+import { DEFAULT_SETTINGS, type StoreCommands, type StoreCore } from "./core"; import { applyScopeSideEffects } from "./scope";
 import { createPluginStore } from "./plugins"; import { t, setLocale } from "../i18n";
 import themeJson from "../../theme.json";
 
@@ -121,11 +121,27 @@ function normalizeContextStats(raw: unknown): ContextIndexStats | null {
   };
 }
 
+type SettingsContext = Pick<StoreCore,
+  "projects" | "runs" | "models" | "providers" | "settings" | "project" | "model" |
+  "thinkingLevel" | "dataDir" | "appVersion" | "piDir" | "legacyPiDir" | "modelConfigError" |
+  "backendOk" | "activeRuns" | "liveRuns" | "turns" | "threadId" | "busy" | "onboardingOpen" |
+  "setNotice" | "missionConfirmMode" | "approvalPolicy" | "nav" | "settingsSection" | "executionMode" |
+  "setModel" | "setThinkingLevel" | "setApprovalPolicy" | "setMissionConfirmMode" | "setProject" |
+  "replaceRuns" | "mergeLiveRuns" | "addActiveRuns" | "selectSettingsSection" | "setSettingsOpen" |
+  "setOnboardingOpen" | "navigate" | "setExecutionMode"
+> & {
+  commands: Pick<StoreCommands,
+    "appVersion" | "backendOk" | "dataDir" | "legacyPiDir" | "modelConfigError" | "models" |
+    "piDir" | "projects" | "providers" | "settings"
+  >;
+};
+
 /** Bootstrap, persisted preferences, model catalogue and project switching. */
-export function createSettings(core: StoreCore, deps: {
+export function createSettings(core: SettingsContext, deps: {
   resetProjectState: () => void;
   activateProjectOverview: (project: Project, reopen?: boolean) => void;
 }) {
+  const commands = core.commands;
   const {
     projects, runs, models, providers, settings, project, model, thinkingLevel, dataDir, appVersion, piDir, legacyPiDir,
     modelConfigError, backendOk, activeRuns, liveRuns, turns, threadId, busy,
@@ -146,7 +162,7 @@ export function createSettings(core: StoreCore, deps: {
   const contextIndexBusy = signal(false);
   const contextIndexError = signal("");
 
-  const { plugins, pluginsBusy, pluginsError, loadPlugins, setPluginEnabled, setPluginConfig } = createPluginStore((enabled) => settings.set({ ...settings(), contextMode: enabled }));
+  const { plugins, pluginsBusy, pluginsError, loadPlugins, setPluginEnabled, setPluginConfig } = createPluginStore((enabled) => commands.settings.set({ ...settings(), contextMode: enabled }));
   const systemInfo = signal<SystemInfo | null>(null);
   const systemInfoBusy = signal(false);
   const systemInfoError = signal("");
@@ -167,11 +183,11 @@ export function createSettings(core: StoreCore, deps: {
   };
 
   const applyCatalogData = (data: Catalog & { legacyPiDir?: string }) => {
-    if (Array.isArray(data.models)) models.set(data.models);
-    if (Array.isArray(data.providers)) providers.set(data.providers);
-    if (data.modelConfigError !== undefined) modelConfigError.set(typeof data.modelConfigError === "string" ? data.modelConfigError : null);
-    if (typeof data.piDir === "string" && data.piDir !== "") piDir.set(data.piDir);
-    if (typeof data.legacyPiDir === "string") legacyPiDir.set(data.legacyPiDir);
+    if (Array.isArray(data.models)) commands.models.set(data.models);
+    if (Array.isArray(data.providers)) commands.providers.set(data.providers);
+    if (data.modelConfigError !== undefined) commands.modelConfigError.set(typeof data.modelConfigError === "string" ? data.modelConfigError : null);
+    if (typeof data.piDir === "string" && data.piDir !== "") commands.piDir.set(data.piDir);
+    if (typeof data.legacyPiDir === "string") commands.legacyPiDir.set(data.legacyPiDir);
   };
 
   let bootstrapped = false;
@@ -196,24 +212,24 @@ export function createSettings(core: StoreCore, deps: {
       const data = await api("/bootstrap");
       if (request !== bootstrapSeq) return;
       if (lists === listSeq) {
-        projects.set(data.projects || []);
-        runs.set(data.runs || []);
+        commands.projects.set(data.projects || []);
+        core.replaceRuns(data.runs || []);
       }
       const nextProjects = projects();
       applyCatalogData(data);
-      dataDir.set(data.dataDir || "");
-      appVersion.set(data.appVersion || "");
-      backendOk.set(true);
+      commands.dataDir.set(data.dataDir || "");
+      commands.appVersion.set(data.appVersion || "");
+      commands.backendOk.set(true);
       if (savedAt === saveSeq && !inFlightCount) {
-        settings.set({ ...DEFAULT_SETTINGS, ...(data.settings || {}) });
+        commands.settings.set({ ...DEFAULT_SETTINGS, ...(data.settings || {}) });
       }
       if (!bootstrapped) {
         bootstrapped = true;
         const nextSettings = settings();
-        model.set(nextSettings.model || "auto");
-        thinkingLevel.set(nextSettings.thinkingLevel || "medium");
-        approvalPolicy.set(nextSettings.defaultApprovalPolicy || "allow");
-        if (isMissionConfirmMode(nextSettings.missionConfirmMode)) missionConfirmMode.set(nextSettings.missionConfirmMode);
+        core.setModel(nextSettings.model || "auto");
+        core.setThinkingLevel(nextSettings.thinkingLevel || "medium");
+        core.setApprovalPolicy(nextSettings.defaultApprovalPolicy || "allow");
+        if (isMissionConfirmMode(nextSettings.missionConfirmMode)) core.setMissionConfirmMode(nextSettings.missionConfirmMode);
         applyThemeScheme(nextSettings.theme);
         applyCodeTheme(nextSettings.codeTheme);
         setLocale(nextSettings.language);
@@ -222,18 +238,18 @@ export function createSettings(core: StoreCore, deps: {
         const initial = data.live || {};
         const runningIds = Object.keys(initial).filter((id) => initial[id]?.running);
         if (runningIds.length) {
-          liveRuns.update((current) => ({ ...initial, ...current }));
-          activeRuns.update((ids) => Array.from(new Set([...ids, ...runningIds])));
+          core.mergeLiveRuns(initial);
+          core.addActiveRuns(runningIds);
         }
       } else {
         const cur = project();
         const fresh = cur ? nextProjects.find((p) => p.id === cur.id) : undefined;
         if (fresh && fresh.root !== cur?.root) activateProject(fresh);
-        else if (fresh) project.set(fresh);
+        else if (fresh) core.setProject(fresh);
       }
     } catch (err) {
       if (request !== bootstrapSeq) return;
-      backendOk.set(false);
+      commands.backendOk.set(false);
       setNotice(t("error.connectBackendFailed") + String(err));
     }
   };
@@ -248,15 +264,15 @@ export function createSettings(core: StoreCore, deps: {
     if (patch.codeTheme !== undefined) applyCodeTheme(patch.codeTheme);
     if (patch.language !== undefined) setLocale(patch.language);
     if (patch.missionConfirmMode && isMissionConfirmMode(patch.missionConfirmMode)) {
-      missionConfirmMode.set(patch.missionConfirmMode);
+      core.setMissionConfirmMode(patch.missionConfirmMode);
     }
     const freshConversation = turns().length === 0 && !threadId() && !busy();
     if (freshConversation) {
       if (patch.defaultApprovalPolicy && (patch.defaultApprovalPolicy === "allow" || patch.defaultApprovalPolicy === "ask" || patch.defaultApprovalPolicy === "readonly")) {
-        approvalPolicy.set(patch.defaultApprovalPolicy);
+        core.setApprovalPolicy(patch.defaultApprovalPolicy);
       }
-      if (patch.model !== undefined) model.set(patch.model || "auto");
-      if (patch.thinkingLevel !== undefined) thinkingLevel.set(patch.thinkingLevel || "medium");
+      if (patch.model !== undefined) core.setModel(patch.model || "auto");
+      if (patch.thinkingLevel !== undefined) core.setThinkingLevel(patch.thinkingLevel || "medium");
     }
   };
 
@@ -266,7 +282,7 @@ export function createSettings(core: StoreCore, deps: {
     const prevApproval = approvalPolicy();
     const prevModel = model();
     const prevThinking = thinkingLevel();
-    settings.set({ ...prevSettings, ...patch });
+    commands.settings.set({ ...prevSettings, ...patch });
     applySideEffects(patch);
 
     inFlightCount += 1;
@@ -277,23 +293,23 @@ export function createSettings(core: StoreCore, deps: {
       applyCatalogData(data);
       if (seq === saveSeq && data.settings && typeof data.settings === "object") {
         const next: UiSettings = { ...DEFAULT_SETTINGS, ...data.settings };
-        settings.set(next);
+        commands.settings.set(next);
         if (next.theme === "light" || next.theme === "dark" || next.theme === "system") applyThemeScheme(next.theme);
         applyCodeTheme(next.codeTheme);
         setLocale(next.language);
-        if (isMissionConfirmMode(next.missionConfirmMode)) missionConfirmMode.set(next.missionConfirmMode);
+        if (isMissionConfirmMode(next.missionConfirmMode)) core.setMissionConfirmMode(next.missionConfirmMode);
       }
       return true;
     } catch (err) {
       if (seq === saveSeq) {
-        settings.set(prevSettings);
+        commands.settings.set(prevSettings);
         applyThemeScheme(prevSettings.theme);
         applyCodeTheme(prevSettings.codeTheme);
         setLocale(prevSettings.language);
-        if (isMissionConfirmMode(prevSettings.missionConfirmMode)) missionConfirmMode.set(prevSettings.missionConfirmMode);
-        approvalPolicy.set(prevApproval);
-        model.set(prevModel);
-        thinkingLevel.set(prevThinking);
+        if (isMissionConfirmMode(prevSettings.missionConfirmMode)) core.setMissionConfirmMode(prevSettings.missionConfirmMode);
+        core.setApprovalPolicy(prevApproval);
+        core.setModel(prevModel);
+        core.setThinkingLevel(prevThinking);
         settingsSaveError.set(String(err));
       }
       return false;
@@ -308,10 +324,21 @@ export function createSettings(core: StoreCore, deps: {
 
   const setScope = async (scope: ScopeStage): Promise<boolean> => saveSettings({ scope: normalizeScope(scope) });
 
+  const selectSettingsSection = (section: SettingsSectionId) => {
+    core.selectSettingsSection(
+      allowedSettingsSections(settings().scope).includes(section) ? section : "general",
+    );
+  };
+
   const openSettings = (section?: SettingsSectionId) => {
-    if (section) core.settingsSection.set(allowedSettingsSections(settings().scope).includes(section) ? section : "general");
+    if (section) selectSettingsSection(section);
     settingsSaveError.set("");
-    core.settingsOpen.set(true);
+    core.setSettingsOpen(true);
+  };
+
+  const closeSettings = () => {
+    settingsSaveError.set("");
+    core.setSettingsOpen(false);
   };
 
   const clearSettingsSaveError = () => {
@@ -529,7 +556,7 @@ export function createSettings(core: StoreCore, deps: {
       });
       applyCatalogData(data);
       if (data.settings && typeof data.settings === "object") {
-        settings.set({ ...DEFAULT_SETTINGS, ...data.settings });
+        commands.settings.set({ ...DEFAULT_SETTINGS, ...data.settings });
       }
       setNotice(t("settings.providerSavedTitle", { id: input.id }));
       return { ok: true, message: t("settings.providerSavedTitle", { id: input.id }) };
@@ -543,7 +570,7 @@ export function createSettings(core: StoreCore, deps: {
       const data = await writeSettings({ deleteProvider: id });
       applyCatalogData(data);
       if (data.settings && typeof data.settings === "object") {
-        settings.set({ ...DEFAULT_SETTINGS, ...data.settings });
+        commands.settings.set({ ...DEFAULT_SETTINGS, ...data.settings });
       }
       setNotice(t("settings.providerDeleted", { id }));
       return { ok: true, message: t("settings.providerDeleted", { id }) };
@@ -573,11 +600,11 @@ export function createSettings(core: StoreCore, deps: {
   };
 
   const setThinkingLevel = (value: string) => {
-    thinkingLevel.set(value);
+    core.setThinkingLevel(value);
   };
 
   const setModel = (value: string) => {
-    model.set(value);
+    core.setModel(value);
   };
 
   const activateProject = (p: Project, reopen = false) => {
@@ -585,7 +612,7 @@ export function createSettings(core: StoreCore, deps: {
     // Tree loading reacts immediately to cache invalidation and needs the new root in the same update.
     batch(() => {
       if (changed && project()) deps.resetProjectState();
-      if (changed) project.set(p);
+      if (changed) core.setProject(p);
       deps.activateProjectOverview(p, reopen);
     });
   };
@@ -625,8 +652,8 @@ export function createSettings(core: StoreCore, deps: {
     try {
       const data = await api("/bootstrap", { listsOnly: true });
       if (request !== listSeq) return;
-      if (data.runs) runs.set(data.runs);
-      if (data.projects) projects.set(data.projects);
+      if (data.runs) core.replaceRuns(data.runs);
+      if (data.projects) commands.projects.set(data.projects);
     } catch {
       // The write succeeded. A stale list refreshes on the next action.
     }
@@ -638,17 +665,22 @@ export function createSettings(core: StoreCore, deps: {
   };
 
   const completeOnboarding = async () => {
-    onboardingOpen.set(false);
+    core.setOnboardingOpen(false);
     await saveSettings({ onboardingDone: true });
+  };
+
+  const closeOnboarding = () => {
+    core.setOnboardingOpen(false);
   };
 
   return {
     refreshBootstrap, refreshRunLists, saveSettings, setScope, setModel, setThinkingLevel, selectProject, openProject, openPath, openProjectFile,
-    refreshModels, saveProvider, deleteProvider, importLegacyProviders, toggleTheme, openSettings, clearSettingsSaveError,
+    refreshModels, saveProvider, deleteProvider, importLegacyProviders, toggleTheme, openSettings, closeSettings,
+    selectSettingsSection, clearSettingsSaveError,
     settingsSaving, settingsSaveError,
     mcpServers, mcpError, mcpBusy, loadMcpServers, saveMcpServer, deleteMcpServer, toggleMcpServer, testMcpServer, testMcpDraft, importMcpServers,
     approvalOverview, approvalOverviewBusy, approvalOverviewError, loadApprovalOverview, mutateApprovalOverview,
     contextIndexStats, contextIndexBusy, contextIndexError, loadContextIndexStats, purgeContextIndex, plugins, pluginsBusy, pluginsError, loadPlugins, setPluginEnabled, setPluginConfig, systemInfo, systemInfoBusy, systemInfoError, loadSystemInfo,
-    completeOnboarding,
+    completeOnboarding, closeOnboarding,
   };
 }

@@ -1,17 +1,6 @@
 use super::*;
 use rusqlite::{params, OptionalExtension};
 
-/// A scan is computed outside the SQLite lock and published at one generation.
-pub struct IndexUpdate {
-    pub project_id: String,
-    pub root: String,
-    pub base_generation: i64,
-    pub components: Vec<ComponentRecord>,
-    pub changed: Vec<(IndexedFileRecord, Vec<SymbolRecord>)>,
-    pub removed: Vec<String>,
-    pub fingerprint: String,
-}
-
 impl Storage {
     // Offline index callers can supply an unregistered id. Once either the id
     // or root has been registered, both must refer to the same live checkout.
@@ -239,5 +228,44 @@ impl Storage {
     fn generation(conn: &Connection, project_id: &str) -> Result<i64, StorageError> {
         let gen: Option<i64> = conn.query_row("SELECT generation FROM project_index_meta WHERE project_id=?1", params![project_id], |r| r.get(0)).optional()?;
         Ok(gen.unwrap_or(0))
+    }
+}
+
+impl forge_domain::ProjectIndexStore for Storage {
+    fn index_checkpoint(
+        &self,
+        project_id: &str,
+        root: &str,
+    ) -> Result<(i64, bool), forge_domain::ForgeError> {
+        Storage::index_checkpoint(self, project_id, root).map_err(forge_error)
+    }
+
+    fn list_indexed_files(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<forge_domain::IndexedFileRecord>, forge_domain::ForgeError> {
+        Storage::list_indexed_files(self, project_id).map_err(forge_error)
+    }
+
+    fn publish_index(
+        &self,
+        update: &forge_domain::IndexUpdate,
+    ) -> Result<(), forge_domain::ForgeError> {
+        Storage::publish_index(self, update).map_err(forge_error)
+    }
+
+    fn find_project_by_root(
+        &self,
+        root: &str,
+    ) -> Result<Option<forge_domain::Project>, forge_domain::ForgeError> {
+        Storage::find_project_by_root(self, root).map_err(forge_error)
+    }
+
+    fn remove_indexed_file(
+        &self,
+        project_id: &str,
+        relative_path: &str,
+    ) -> Result<(), forge_domain::ForgeError> {
+        Storage::remove_indexed_file(self, project_id, relative_path).map_err(forge_error)
     }
 }

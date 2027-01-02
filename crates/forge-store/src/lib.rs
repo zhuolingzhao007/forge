@@ -1,4 +1,8 @@
 use forge_domain::*;
+pub use forge_domain::{
+    CasObjectRecord, CasReferenceRecord, ComponentRecord, IndexUpdate, IndexedFileRecord,
+    SpanRecord, SymbolRecord, ToolCallRecord,
+};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -16,7 +20,6 @@ mod evolution;
 mod execution_store;
 mod fabric;
 mod index_store;
-pub use index_store::IndexUpdate;
 mod knowledge_store;
 mod lab;
 mod layers;
@@ -25,7 +28,7 @@ mod mission_changes;
 pub use mission_changes::MissionChange;
 mod mission_learning_store;
 mod mission_merge;
-pub use mission_merge::{MergeFile, MergeVersion, MissionMerge, WorkspaceMerge};
+pub use forge_domain::{MergeFile, MergeVersion, MissionMerge, WorkspaceMerge};
 mod mission_store;
 mod project_delete;
 mod projects;
@@ -289,37 +292,6 @@ pub struct EvaluationRunRecord {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct IndexedFileRecord {
-    pub project_id: String,
-    pub relative_path: String,
-    pub content_hash: String,
-    pub size_bytes: i64,
-    pub language: Option<String>,
-    pub component_id: Option<String>,
-    pub indexed_at: i64,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct ComponentRecord {
-    pub project_id: String,
-    pub id: String,
-    pub name: String,
-    pub root: String,
-    pub language: Option<String>,
-    pub manifest: Option<String>,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct SymbolRecord {
-    pub project_id: String,
-    pub path: String,
-    pub line: i64,
-    pub name: String,
-    pub kind: String,
-    pub container: Option<String>,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct MissionRecord {
     pub id: String,
     pub project_id: String,
@@ -343,34 +315,6 @@ pub struct HandoffRecord {
     pub contracts_json: String,
     pub evidence_json: String,
     pub workspace_revision: String,
-    pub created_at: i64,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct SpanRecord {
-    pub id: String,
-    pub run_id: String,
-    pub task_id: Option<String>,
-    pub attempt_id: Option<String>,
-    pub parent_id: Option<String>,
-    pub kind: String,
-    pub started_at_ms: u64,
-    pub finished_at_ms: Option<u64>,
-    pub attributes_json: String,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct ToolCallRecord {
-    pub id: String,
-    pub session_id: String,
-    pub run_id: Option<String>,
-    pub invocation_id: Option<String>,
-    pub tool_call_id: Option<String>,
-    pub name: String,
-    pub arguments_json: String,
-    pub result_json: String,
-    pub success: bool,
-    pub duration_ms: i64,
     pub created_at: i64,
 }
 
@@ -495,6 +439,10 @@ impl Storage {
         )?;
         Ok(())
     }
+}
+
+pub(crate) fn forge_error(error: StorageError) -> ForgeError {
+    ForgeError::Storage(error.to_string())
 }
 
 fn map_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {

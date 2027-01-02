@@ -7,6 +7,7 @@ import type {
 import type { Project, VerificationItem } from "../types";
 import { verifyRun } from "./verification";
 import type { StoreCore } from "./core";
+import type { PublicState } from "./publicState";
 import type { ProjectSelection } from "./settings";
 
 export type ProjectPanel = "structure" | "commands" | "graph" | "rules";
@@ -14,7 +15,7 @@ type Preferences = Omit<ProjectPrepareRequest, "projectId">;
 type RulePreview = ProjectRulePreview & { target: ProjectRuleTarget; content: string };
 
 export function createProjectSetup(
-  core: StoreCore,
+  core: Pick<StoreCore, "project" | "modelSpec" | "thinkingLevel">,
   deps: ProjectSelection,
   api = desktopApi,
 ) {
@@ -266,14 +267,25 @@ export function createProjectSetup(
     await prepareProject({ action: "check" });
   });
 
+  const closeProjectPanel = () => {
+    projectPanel.set(null);
+  };
+
+  const clearRulePreview = () => {
+    rulePreview.set(null);
+  };
+
   return {
     projectOverview, projectPanel, projectBusy, projectError, projectAnalysis, projectDraft, configDraft,
     envVerifyResult, envVerifyBusy, envVerifyError, runEnvironmentVerify,
     projectFeedback, projectSaving, rulePreview, activateProjectOverview, prepareProject, openProjectPanel,
+    closeProjectPanel, clearRulePreview,
     rebindProject, syncProject, watchProject, analyzeProject, saveProjectKnowledge, editProjectDraft,
     previewProjectRule, applyProjectRule,
     resetProjectSetup,
   };
 }
 
-export type ProjectSetup = Omit<ReturnType<typeof createProjectSetup>, "activateProjectOverview" | "syncProject" | "watchProject" | "resetProjectSetup">;
+export type ProjectSetup = PublicState<
+  Omit<ReturnType<typeof createProjectSetup>, "activateProjectOverview" | "syncProject" | "watchProject" | "resetProjectSetup">
+>;

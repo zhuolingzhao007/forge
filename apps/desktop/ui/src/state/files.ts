@@ -1,7 +1,7 @@
 import { api } from "../api";
 import { t } from "../i18n";
 import { normalizeIconPack, type FileIconPack } from "../lib/fileIcons";
-import type { StoreCore } from "./core";
+import type { StoreCommands, StoreCore } from "./core";
 
 let cachedIconPack: FileIconPack | null = null;
 let pendingIconPack: Promise<FileIconPack | null> | null = null;
@@ -23,12 +23,22 @@ export function loadFileIconPack(): Promise<FileIconPack | null> {
   return pendingIconPack;
 }
 
+type FilesContext = Pick<StoreCore,
+  "project" | "projectTree" | "projectTreeBusy" | "setNotice" |
+  "setRightPanelOpen" | "setTreeExpanded"
+> & {
+  commands: Pick<StoreCommands,
+    "projectTree" | "projectTreeBusy" | "projectTreeError" | "projectTreeTruncated" |
+    "inspectorTab" | "inspectorTabChosen" |
+    "reviewPath" | "reviewTarget" | "reviewContent" | "reviewBinary" | "reviewTruncated" |
+    "reviewError" | "reviewLoading"
+  >;
+};
+
 /** Project tree loading and the in-app read-only file review overlay. */
-export function createFiles(core: StoreCore) {
-  const {
-    project, inspectorTab, inspectorTabChosen, projectTree, projectTreeBusy, projectTreeError, projectTreeTruncated, treeExpanded,
-    reviewPath, reviewTarget, reviewContent, reviewBinary, reviewTruncated, reviewError, reviewLoading, setNotice,
-  } = core;
+export function createFiles(core: FilesContext) {
+  const { project, projectTree, projectTreeBusy, setNotice } = core;
+  const commands = core.commands;
   let treeRequest = 0;
   let fileRequest = 0;
 
@@ -39,35 +49,35 @@ export function createFiles(core: StoreCore) {
     if (projectTreeBusy()) return;
     if (!force && projectTree() !== null) return;
     const request = ++treeRequest;
-    projectTreeBusy.set(true);
-    projectTreeError.set("");
+    commands.projectTreeBusy.set(true);
+    commands.projectTreeError.set("");
     try {
       const res = await api("/project/tree", { projectId: p.id, workspace: p.root });
       if (request !== treeRequest) return;
-      projectTree.set(res.files || []);
-      projectTreeTruncated.set(!!res.truncated);
+      commands.projectTree.set(res.files || []);
+      commands.projectTreeTruncated.set(!!res.truncated);
     } catch (err) {
-      if (request === treeRequest) projectTreeError.set(t("error.loadProjectDirFailed") + String(err));
+      if (request === treeRequest) commands.projectTreeError.set(t("error.loadProjectDirFailed") + String(err));
     } finally {
-      if (request === treeRequest) projectTreeBusy.set(false);
+      if (request === treeRequest) commands.projectTreeBusy.set(false);
     }
   };
 
   /** Resets the cached tree when the project changes. */
   const resetProjectTree = () => {
     treeRequest += 1;
-    projectTreeBusy.set(false);
-    projectTree.set(null);
-    projectTreeTruncated.set(false);
-    projectTreeError.set("");
-    treeExpanded.set({});
+    commands.projectTreeBusy.set(false);
+    commands.projectTree.set(null);
+    commands.projectTreeTruncated.set(false);
+    commands.projectTreeError.set("");
+    core.setTreeExpanded({});
   };
 
   const selectInspectorTab = (tab: "overview" | "tree" | "approval") => {
-    inspectorTab.set(tab);
-    inspectorTabChosen.set(true);
+    commands.inspectorTab.set(tab);
+    commands.inspectorTabChosen.set(true);
     if (tab === "approval") {
-      core.rightPanelClosed.update((m) => ({ ...m, chat: false }));
+      core.setRightPanelOpen("chat", true);
     }
     if (tab === "tree") void loadProjectTree();
   };
@@ -77,34 +87,34 @@ export function createFiles(core: StoreCore) {
     const p = project();
     if (!p || !relPath) return;
     const request = ++fileRequest;
-    reviewPath.set(relPath);
-    reviewTarget.set(target ? { line: Math.max(1, Math.floor(target.line)), endLine: target.endLine } : null);
-    reviewContent.set(null);
-    reviewBinary.set(false);
-    reviewTruncated.set(false);
-    reviewError.set("");
-    reviewLoading.set(true);
+    commands.reviewPath.set(relPath);
+    commands.reviewTarget.set(target ? { line: Math.max(1, Math.floor(target.line)), endLine: target.endLine } : null);
+    commands.reviewContent.set(null);
+    commands.reviewBinary.set(false);
+    commands.reviewTruncated.set(false);
+    commands.reviewError.set("");
+    commands.reviewLoading.set(true);
     try {
       const res = await api("/file/content", { projectId: p.id, workspace: p.root, path: relPath });
       if (request !== fileRequest) return;
-      reviewBinary.set(!!res.binary);
-      reviewTruncated.set(!!res.truncated);
-      reviewContent.set(typeof res.content === "string" ? res.content : "");
+      commands.reviewBinary.set(!!res.binary);
+      commands.reviewTruncated.set(!!res.truncated);
+      commands.reviewContent.set(typeof res.content === "string" ? res.content : "");
     } catch (err) {
       if (request !== fileRequest) return;
-      reviewError.set(t("error.fileLoadFailed") + String(err));
+      commands.reviewError.set(t("error.fileLoadFailed") + String(err));
     } finally {
-      if (request === fileRequest) reviewLoading.set(false);
+      if (request === fileRequest) commands.reviewLoading.set(false);
     }
   };
 
   const closeFileReview = () => {
     fileRequest += 1;
-    reviewPath.set(null);
-    reviewTarget.set(null);
-    reviewContent.set(null);
-    reviewError.set("");
-    reviewLoading.set(false);
+    commands.reviewPath.set(null);
+    commands.reviewTarget.set(null);
+    commands.reviewContent.set(null);
+    commands.reviewError.set("");
+    commands.reviewLoading.set(false);
   };
 
   const openReviewInEditor = async (relPath: string): Promise<void> => {

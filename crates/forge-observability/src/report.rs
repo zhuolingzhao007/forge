@@ -1,5 +1,5 @@
 use super::union_duration;
-use forge_store::{Storage, ToolCallRecord};
+use forge_domain::{ObservabilityStore, ToolCallRecord};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -70,7 +70,10 @@ pub fn duplicate_reads(calls: &[ToolCallRecord]) -> (usize, usize, usize) {
     (files_read, seen.len(), duplicates)
 }
 
-pub fn build_run_report(storage: &Storage, run_id: &str) -> Result<RunReport, String> {
+pub fn build_run_report(
+    storage: &dyn ObservabilityStore,
+    run_id: &str,
+) -> Result<RunReport, String> {
     let run = storage
         .get_run(run_id)
         .map_err(|e| e.to_string())?
@@ -184,7 +187,10 @@ pub struct TimelineEntry {
     pub attributes: serde_json::Value,
 }
 
-pub fn build_timeline(storage: &Storage, run_id: &str) -> Result<Vec<TimelineEntry>, String> {
+pub fn build_timeline(
+    storage: &dyn ObservabilityStore,
+    run_id: &str,
+) -> Result<Vec<TimelineEntry>, String> {
     let mut entries: Vec<TimelineEntry> = storage
         .list_spans(run_id)
         .map_err(|e| e.to_string())?

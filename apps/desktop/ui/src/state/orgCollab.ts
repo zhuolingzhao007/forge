@@ -1,12 +1,11 @@
 import { signal } from "nsh";
 import { api } from "../api";
 import type { DirectedNoteView } from "../types/orgTeam";
-import type { StoreCore } from "./core";
 
 type LimitInboxItem = { id: string; kind: string; status: string; payload: unknown };
 
 /** Directed slot-to-slot collaboration notes and send actions for an active org mission. */
-export function createOrgCollab(_core: StoreCore) {
+export function createOrgCollab() {
   const collabNotes = signal<DirectedNoteView[]>([]);
   const collabLimitInbox = signal<LimitInboxItem[]>([]);
   const collabTargetSlot = signal<string | null>(null);

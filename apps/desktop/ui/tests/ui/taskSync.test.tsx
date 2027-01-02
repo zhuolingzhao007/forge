@@ -83,7 +83,7 @@ describe("Incremental task sync", () => {
     const { core, conversation } = createStateFixture();
     conversation.beginTurn(emptyTurn("turn-a", "prompt"));
     conversation.acceptTurn("turn-a", "a", "thread");
-    core.activeRuns.set(["a"]);
+    core.setActiveRuns(["a"]);
     let view = 1;
     const finished: string[] = [];
     const pending: ((snapshot: LiveSnapshot) => void)[] = [];
@@ -118,7 +118,7 @@ describe("Incremental task sync", () => {
     const { core, conversation } = createStateFixture();
     conversation.beginTurn(emptyTurn("turn-a", "prompt"));
     conversation.acceptTurn("turn-a", "a", "thread");
-    core.activeRuns.set(["a"]);
+    core.setActiveRuns(["a"]);
     const reads: LiveQuery[] = [];
     const mock = createForgeMock({ routes: {
       "/live": (query) => {
@@ -134,7 +134,7 @@ describe("Incremental task sync", () => {
       finishSaveFailure: async () => {},
     }, { selectInspectorTab() {} }, mock.api);
     await pollLive("host-1");
-    core.activeRuns.set(["a", "b"]);
+    core.setActiveRuns(["a", "b"]);
     await pollLive("host-2");
     expect(core.live()?.revision).toBe(9);
     await pollLive();
@@ -147,7 +147,7 @@ describe("Incremental task sync", () => {
     const { core, conversation } = createStateFixture();
     conversation.beginTurn(emptyTurn("turn-a", "prompt"));
     conversation.acceptTurn("turn-a", "a", "thread");
-    core.activeRuns.set(["a"]);
+    core.setActiveRuns(["a"]);
     const mock = createForgeMock({ routes: {
       "/approve": { ok: false, allow: true, remember: true },
       "/plan/decide": { ok: false, approved: true },
@@ -182,7 +182,7 @@ describe("Incremental task sync", () => {
     const { core, conversation } = createStateFixture();
     conversation.beginTurn(emptyTurn("turn-a", "prompt"));
     conversation.acceptTurn("turn-a", "a", "thread");
-    core.activeRuns.set(["a"]);
+    core.setActiveRuns(["a"]);
     conversation.publishLive({ ...frame(1), pendingApproval: { id: "ap", tool: "edit", path: "a", summary: "edit a" } });
     let view = 1;
     const mock = createForgeMock({ routes: { "/approve": { ok: false, allow: true, remember: true } } });
@@ -219,8 +219,8 @@ describe("Incremental task sync", () => {
         ? [{ id: 1, attemptId: "a1", ts: 1, kind: "status", text: "merged" }]
         : [] }),
     } });
-    core.projects.set([{ id: "p", name: "P", root: "/tmp/p" }]);
-    const state = createMission(core, { selectProject: core.project.set, refreshRunLists: async () => {} }, mock.api);
+    core.commands.projects.set([{ id: "p", name: "P", root: "/tmp/p" }]);
+    const state = createMission(core, { selectProject: core.setProject, refreshRunLists: async () => {} }, mock.api);
     await state.openMission("m1");
     await state.refreshActiveMission(true, false);
     expect(core.missionDetail()?.status).toBe("completed");
@@ -249,8 +249,8 @@ describe("Incremental task sync", () => {
         return { trace: [{ id: reads.length, attemptId: "a1", ts: 1, kind: "text", text: "step" }] };
       },
     } });
-    core.projects.set([{ id: "p", name: "P", root: "/tmp/p" }]);
-    const state = createMission(core, { selectProject: core.project.set, refreshRunLists: async () => {} }, mock.api);
+    core.commands.projects.set([{ id: "p", name: "P", root: "/tmp/p" }]);
+    const state = createMission(core, { selectProject: core.setProject, refreshRunLists: async () => {} }, mock.api);
     await state.openMission("m1");
     await state.refreshActiveMission(false, true);
     expect(details).toBe(1);

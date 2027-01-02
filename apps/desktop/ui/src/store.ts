@@ -29,6 +29,7 @@ import { createSettings } from "./state/settings";
 import { createSkills } from "./state/skills";
 import { createVerification } from "./state/verification";
 import { createProjectRemoval } from "./state/projectRemoval";
+import { toPublicState } from "./state/publicState";
 import { allowsNavPage, normalizeScope } from "./lib/scope";
 
 export type { NavPage };
@@ -38,11 +39,11 @@ export type { NavPage };
  * with explicit dependencies, wires cross-cutting actions, and exposes the
  * public `AppState` contract consumed by TSX components.
  */
-export function createAppState() {
+function buildAppState() {
   const conversation = createConversationState();
   const core = createCore(conversation.view);
   const agents = createAgents(core);
-  const { clearAttachments, ...attachments } = createAttachments(core, core.attachments, core.busy);
+  const { clearAttachments, ...attachments } = createAttachments(core);
   const { resetFabric, ...fabric } = createFabric(core);
   const { resetProjectTree, ...files } = createFiles(core);
   const { resetReviews, ...review } = createReview(core, conversation.commands);
@@ -63,7 +64,7 @@ export function createAppState() {
     ...projectSelection,
   }, conversation.commands);
   const agentLanesState = createAgentLanes(core, { openConversation: openAgentConversation });
-  const roleAdminState = createRoleAdmin(core, { loadAgents: agents.loadAgents });
+  const roleAdminState = createRoleAdmin({ loadAgents: agents.loadAgents });
   const orgTeamsState = createOrgTeams(core);
   const { pollLive, ...liveActions } = createLiveRuns(core, { finishRun, finishSaveFailure, viewVersion, ...conversation.commands, openDelegation: mission.openDelegation }, files);
 
@@ -81,16 +82,15 @@ export function createAppState() {
 
   const selectNav = (id: NavPage) => {
     if (!allowsNavPage(normalizeScope(core.settings().scope), id)) {
-      core.nav.set("chat");
+      core.navigate("chat");
       return;
     }
-    core.nav.set(id);
+    core.navigate(id);
     if (id === "chat" && core.selectedMissionId()) {
       mission.syncSideApprovalPanel();
       void mission.refreshActiveMission();
     } else {
-      core.approvalDetailOpen.set(false);
-      core.approvalDetailItem.set(null);
+      core.approval.clear();
     }
   };
 
@@ -100,10 +100,10 @@ export function createAppState() {
   };
 
   const setAgent = (value: string) => {
-    core.agent.set(value);
+    core.setAgent(value);
   };
   const openOnboarding = () => {
-    core.onboardingOpen.set(true);
+    core.setOnboardingOpen(true);
   };
 
   void settings.refreshBootstrap();
@@ -158,9 +158,10 @@ export function createAppState() {
     refreshMissions: mission.refreshMissions,
     saveSettings: settings.saveSettings,
   });
+  const { commands: _coreCommands, approval: _approvalCommands, ...coreView } = core;
 
   return {
-    ...core,
+    ...coreView,
     ...agents,
     ...chat,
     ...attachments,
@@ -178,7 +179,7 @@ export function createAppState() {
     ...agentLanesState,
     ...roleAdminState,
     ...orgTeamsState,
-    ...createOrgCollab(core),
+    ...createOrgCollab(),
     ...createApprovals(core),
     ...createEvolution(core),
     ...createExport(core),
@@ -197,6 +198,11 @@ export function createAppState() {
       return openMission(id);
     },
   };
+}
+
+/** Public application state exposes reactive readers and owner commands only. */
+export function createAppState() {
+  return toPublicState(buildAppState());
 }
 
 export type AppState = ReturnType<typeof createAppState>;
