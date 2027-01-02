@@ -1,5 +1,5 @@
 import { describe, expect, test } from "nsh/test";
-import { MAX_ATTACHMENT_BYTES, buildTextPreview, isLargePastedText } from "../../src/state/attachments";
+import { MAX_ATTACHMENT_BYTES, buildTextPreview, isLargePastedText } from "../../src/lib/attachments";
 
 describe("paste attachment helpers", () => {
   test("MAX_ATTACHMENT_BYTES is 4 MiB", () => {

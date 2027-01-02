@@ -10,11 +10,13 @@ Checks:
      `forge-mission`, `forge-mission-runner`).
    - Direct dependencies on `forge-store` are frozen to `scripts/arch-baseline.json`
      (`rust_store_deps`) so new modules depend on narrow traits/services instead.
-2. Frontend unidirectional layering (`apps/desktop/ui/src/`):
-   - `components/**` must not runtime-import `api` (`src/api.ts` or `src/api/*`).
-   - `state/**` must not runtime-import `components/**`.
-   - `lib/**` and `ui/**` must not runtime-import `components/**`, `state/**`, or `api`.
-   (Type-only `import type` / `export type` imports are allowed.)
+2. Frontend unidirectional layering and cycles (`apps/desktop/ui/src/`, `App.tsx`):
+   - `components/**` and `App.tsx` must not runtime-import `api` or `state/**`.
+   - `state/**` must not runtime-import `components/**`, `ui/**`, or `store`.
+   - `lib/**` must not runtime-import `components/**`, `state/**`, `api`, `ui/**`, or `store`.
+   - `ui/**` must not runtime-import `components/**`, `state/**`, `api`, or `store`.
+   - Relative imports within `apps/desktop/ui/src/` and `App.tsx` must be acyclic.
+   (Type-only `import type` / `export type` / `{ type X }` imports are allowed for layering.)
 3. i18n integrity (`apps/desktop/ui/src/i18n/`):
    - `locales/zh/*.ts` and `locales/en/*.ts` must share identical namespaces and keys.
    - Outside `i18n/`, new bare CJK literals are blocked against `i18n_bare_cjk` baseline.
@@ -65,24 +67,93 @@ FORBIDDEN_RUST_EDGES: dict[str, set[str]] = {
 }
 
 COMMENT_RE = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
-RUNTIME_IMPORT_RE = re.compile(
-    r"(?:^|\n)\s*(?:import|export)\s+(?!type\b)(?:[^;'\"`]*?\s+from\s+)?['\"]([^'\"]+)['\"]",
+IMPORT_STMT_RE = re.compile(
+    r"(?:^|[;\n])\s*(?:import|export)\s+([^;]*?)(?:\s+from\s+)?(['\"])([^'\"]+)\2",
     re.S,
 )
+DYNAMIC_IMPORT_RE = re.compile(r"\bimport\s*\(\s*(['\"])([^'\"]+)\1\s*\)")
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 LOCALE_KEY_RE = re.compile(r'^\s*"([^"]+)":\s*', re.M)
 
 
+def normalize_spec(spec: str) -> str:
+    return re.sub(r"\.(?:tsx?|jsx?|mjs|cjs)$", "", spec)
+
+
 def is_api_spec(spec: str) -> bool:
-    return bool(re.search(r"(^|/)api($|/)", spec))
+    return bool(re.search(r"(^|/)api($|/)", normalize_spec(spec)))
 
 
 def is_components_spec(spec: str) -> bool:
-    return "components/" in spec or spec.endswith("/components")
+    norm = normalize_spec(spec)
+    return bool(re.search(r"(^|/)components($|/)", norm))
 
 
 def is_state_spec(spec: str) -> bool:
-    return "state/" in spec or spec.endswith("/state")
+    norm = normalize_spec(spec)
+    return bool(re.search(r"(^|/)state($|/)", norm))
+
+
+def is_ui_spec(spec: str) -> bool:
+    norm = normalize_spec(spec)
+    return bool(re.search(r"(^|/)ui($|/)", norm))
+
+
+def is_store_spec(spec: str) -> bool:
+    return bool(re.search(r"(^|/)store$", normalize_spec(spec)))
+
+
+def is_type_only_clause(clause: str) -> bool:
+    stripped = re.sub(r"\s*from\s*$", "", clause.strip())
+    if stripped.startswith("type ") or stripped.startswith("type{") or stripped.startswith("type *"):
+        return True
+    if stripped.startswith("{") and stripped.endswith("}"):
+        inner = stripped[1:-1].strip()
+        if not inner:
+            return True
+        items = [part.strip() for part in inner.split(",") if part.strip()]
+        return all(item.startswith("type ") for item in items)
+    return False
+
+
+def runtime_import_specs(cleaned: str) -> list[str]:
+    specs: list[str] = []
+    for match in IMPORT_STMT_RE.finditer(cleaned):
+        clause = match.group(1)
+        spec = match.group(3)
+        if not is_type_only_clause(clause):
+            specs.append(spec)
+    specs.extend(match.group(2) for match in DYNAMIC_IMPORT_RE.finditer(cleaned))
+    return specs
+
+
+def ui_source_files(root: pathlib.Path) -> list[pathlib.Path]:
+    ui_root = root / "apps/desktop/ui"
+    ui_src = ui_root / "src"
+    files: list[pathlib.Path] = []
+    app_tsx = ui_root / "App.tsx"
+    if app_tsx.is_file():
+        files.append(app_tsx)
+    if ui_src.is_dir():
+        for path in sorted(ui_src.rglob("*.ts*")):
+            if path.is_file() and ".test." not in path.name:
+                files.append(path)
+    return files
+
+
+def resolve_ui_import(source: pathlib.Path, spec: str) -> pathlib.Path | None:
+    base = (source.parent / spec).resolve()
+    candidates = [
+        base,
+        base.with_suffix(".ts"),
+        base.with_suffix(".tsx"),
+        base / "index.ts",
+        base / "index.tsx",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def is_ignored_source_for_size(rel: str) -> bool:
@@ -164,39 +235,124 @@ def check_rust_layers(root: pathlib.Path, baseline: dict) -> tuple[list[str], li
 
 def check_ui_layers(root: pathlib.Path) -> list[str]:
     errors: list[str] = []
-    ui_src = root / "apps/desktop/ui/src"
+    ui_root = root / "apps/desktop/ui"
+    ui_src = ui_root / "src"
     if not ui_src.is_dir():
         return errors
 
-    for path in sorted(ui_src.rglob("*.ts*")):
-        if not path.is_file() or ".test." in path.name:
-            continue
-        rel = path.relative_to(ui_src).as_posix()
-        top = rel.split("/", 1)[0]
+    for path in ui_source_files(root):
+        rel_root = path.relative_to(root).as_posix()
+        if path == ui_root / "App.tsx":
+            top = "components"
+        else:
+            rel = path.relative_to(ui_src).as_posix()
+            top = rel.split("/", 1)[0]
         if top not in ("components", "state", "lib", "ui"):
             continue
 
         cleaned = strip_comments(path.read_text(encoding="utf-8"))
-        for match in RUNTIME_IMPORT_RE.finditer(cleaned):
-            spec = match.group(1)
+        for spec in runtime_import_specs(cleaned):
             if top == "components" and is_api_spec(spec):
                 errors.append(
-                    f"[ui-layer] apps/desktop/ui/src/{rel} runtime-imports `{spec}`. "
+                    f"[ui-layer] {rel_root} runtime-imports `{spec}`. "
                     f"Route API calls through `src/state/<domain>.ts` (type-only `import type` is allowed)."
                 )
-            elif top == "state" and is_components_spec(spec):
+            elif top == "components" and is_state_spec(spec):
                 errors.append(
-                    f"[ui-layer] apps/desktop/ui/src/{rel} runtime-imports `{spec}`. "
-                    f"`src/state/` must not depend on `src/components/`."
+                    f"[ui-layer] {rel_root} runtime-imports `{spec}`. "
+                    f"Pass state/actions from `store.ts` or move pure helpers into `src/lib/`."
                 )
-            elif top in ("lib", "ui") and (
-                is_components_spec(spec) or is_state_spec(spec) or is_api_spec(spec)
+            elif top == "state" and (is_components_spec(spec) or is_ui_spec(spec) or is_store_spec(spec)):
+                errors.append(
+                    f"[ui-layer] {rel_root} runtime-imports `{spec}`. "
+                    f"`src/state/` must not depend on `components/`, `ui/`, or `store`."
+                )
+            elif top == "lib" and (
+                is_components_spec(spec)
+                or is_state_spec(spec)
+                or is_api_spec(spec)
+                or is_ui_spec(spec)
+                or is_store_spec(spec)
             ):
                 errors.append(
-                    f"[ui-layer] apps/desktop/ui/src/{rel} runtime-imports `{spec}`. "
-                    f"`src/{top}/` must stay pure and not depend on `components/`, `state/`, or `api`."
+                    f"[ui-layer] {rel_root} runtime-imports `{spec}`. "
+                    f"`src/lib/` must stay pure and not depend on `components/`, `state/`, `ui/`, `api`, or `store`."
+                )
+            elif top == "ui" and (
+                is_components_spec(spec)
+                or is_state_spec(spec)
+                or is_api_spec(spec)
+                or is_store_spec(spec)
+            ):
+                errors.append(
+                    f"[ui-layer] {rel_root} runtime-imports `{spec}`. "
+                    f"`src/ui/` must stay pure and not depend on `components/`, `state/`, `api`, or `store`."
                 )
     return errors
+
+
+def check_ui_cycles(root: pathlib.Path) -> list[str]:
+    root = root.resolve()
+    files = ui_source_files(root)
+    if not files:
+        return []
+    resolved_set = {path.resolve() for path in files}
+    graph: dict[pathlib.Path, list[pathlib.Path]] = {}
+    for path in files:
+        src = path.resolve()
+        cleaned = strip_comments(src.read_text(encoding="utf-8"))
+        edges: set[pathlib.Path] = set()
+        specs = [match.group(3) for match in IMPORT_STMT_RE.finditer(cleaned)]
+        specs += [match.group(2) for match in DYNAMIC_IMPORT_RE.finditer(cleaned)]
+        for spec in specs:
+            if not spec.startswith("."):
+                continue
+            target = resolve_ui_import(src, spec)
+            if target and target in resolved_set and target != src:
+                edges.add(target)
+        graph[src] = sorted(edges)
+
+    index = 0
+    indices: dict[pathlib.Path, int] = {}
+    lowlink: dict[pathlib.Path, int] = {}
+    stack: list[pathlib.Path] = []
+    on_stack: set[pathlib.Path] = set()
+    cycles: list[list[str]] = []
+
+    def strongconnect(node: pathlib.Path) -> None:
+        nonlocal index
+        indices[node] = index
+        lowlink[node] = index
+        index += 1
+        stack.append(node)
+        on_stack.add(node)
+
+        for dep in graph.get(node, []):
+            if dep not in indices:
+                strongconnect(dep)
+                lowlink[node] = min(lowlink[node], lowlink[dep])
+            elif dep in on_stack:
+                lowlink[node] = min(lowlink[node], indices[dep])
+
+        if lowlink[node] == indices[node]:
+            component: list[pathlib.Path] = []
+            while True:
+                item = stack.pop()
+                on_stack.remove(item)
+                component.append(item)
+                if item == node:
+                    break
+            if len(component) > 1:
+                cycles.append(sorted(item.relative_to(root).as_posix() for item in component))
+
+    for node in sorted(graph):
+        if node not in indices:
+            strongconnect(node)
+
+    return [
+        f"[ui-cycle] Import cycle detected among: {', '.join(cycle)}."
+        for cycle in sorted(cycles)
+    ]
 
 
 def check_native_imports(root: pathlib.Path) -> list[str]:
@@ -395,6 +551,7 @@ def run_checks(root: pathlib.Path, baseline: dict) -> tuple[list[str], list[str]
     warnings.extend(w)
 
     errors.extend(check_ui_layers(root))
+    errors.extend(check_ui_cycles(root))
     errors.extend(check_native_imports(root))
 
     e, w = check_i18n(root, baseline)

@@ -111,6 +111,48 @@ class CheckArchTests(unittest.TestCase):
             errors, _ = mod.run_checks(root, baseline)
             self.assertTrue(any("[ui-layer]" in e and "lib/bad.ts" in e for e in errors))
 
+    def test_ui_same_line_extension_and_app_imports_fail(self) -> None:
+        tmp, root = self.make_repo()
+        with tmp:
+            baseline = mod.build_baseline(root)
+            write(
+                root / "apps/desktop/ui/src/components/SameLine.tsx",
+                'import type { Foo } from "../types"; import { api } from "../api.ts";\n'
+                'import { type Bar } from "../api";\n',
+            )
+            write(
+                root / "apps/desktop/ui/App.tsx",
+                'import { api } from "./src/api";\n',
+            )
+            errors, _ = mod.run_checks(root, baseline)
+            self.assertTrue(any("SameLine.tsx" in e and "../api.ts" in e for e in errors), errors)
+            self.assertFalse(any("SameLine.tsx" in e and '"../api"' in e for e in errors), errors)
+            self.assertTrue(any("App.tsx" in e and "./src/api" in e for e in errors), errors)
+
+    def test_ui_components_state_and_lib_ui_boundaries_fail(self) -> None:
+        tmp, root = self.make_repo()
+        with tmp:
+            baseline = mod.build_baseline(root)
+            write(root / "apps/desktop/ui/src/components/UseState.tsx", 'import { x } from "../state/app";\n')
+            write(root / "apps/desktop/ui/src/lib/useUi.ts", 'import { fmt } from "../ui/format";\n')
+            write(root / "apps/desktop/ui/src/state/useUi.ts", 'import { fmt } from "../ui/format";\n')
+            write(root / "apps/desktop/ui/src/state/useStore.ts", 'import { s } from "../store.ts";\n')
+            errors, _ = mod.run_checks(root, baseline)
+            for marker in ("UseState.tsx", "lib/useUi.ts", "state/useUi.ts", "state/useStore.ts"):
+                self.assertTrue(any("[ui-layer]" in e and marker in e for e in errors), errors)
+
+    def test_ui_import_cycle_fails(self) -> None:
+        tmp, root = self.make_repo()
+        with tmp:
+            baseline = mod.build_baseline(root)
+            write(root / "apps/desktop/ui/src/lib/a.ts", 'import { b } from "./b";\nexport const a = b;\n')
+            write(root / "apps/desktop/ui/src/lib/b.ts", 'import type { A } from "./a";\nexport const b = 1;\n')
+            errors, _ = mod.run_checks(root, baseline)
+            self.assertTrue(
+                any("[ui-cycle]" in e and "lib/a.ts" in e and "lib/b.ts" in e for e in errors),
+                errors,
+            )
+
     def test_native_modules_require_explicit_imports_from_parent(self) -> None:
         tmp, root = self.make_repo()
         with tmp:

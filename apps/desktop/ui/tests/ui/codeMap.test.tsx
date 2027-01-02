@@ -7,7 +7,7 @@ import type {
   QueryMetadata,
   SymbolInfo,
 } from "../../src/api/generated";
-import { fileMention } from "../../src/state/mentions";
+import { fileMention } from "../../src/lib/mentions";
 import {
   createForgeMock,
   openForge,

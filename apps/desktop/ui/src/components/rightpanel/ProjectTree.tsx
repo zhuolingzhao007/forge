@@ -14,7 +14,6 @@ import { isNewFileDiff } from "../../lib/diff";
 import { iconMarkup, resolveFileIcon, resolveFolderIcon, type FileIconPack } from "../../lib/fileIcons";
 import { buildFileTree, defaultExpanded, visibleTreeRowsWithGuides, type FileTreeNode } from "../../lib/fileTree";
 import { mergeChanges, uiToolsFromCalls } from "../../lib/turns";
-import { fetchFileIconPack } from "../../state/fileIcons";
 import type { AppState } from "../../store";
 import type { FileRow } from "./presenter";
 import { t } from "../../i18n";
@@ -214,7 +213,7 @@ export function ProjectTree(props: { s: AppState; files: () => FileRow[] }) {
   effect(() => {
     if (iconPack()) return;
     const timer = setTimeout(() => {
-      void fetchFileIconPack().then((pack) => {
+      void s.loadFileIconPack().then((pack) => {
         if (pack) iconPack.set(pack);
       });
     }, 0);

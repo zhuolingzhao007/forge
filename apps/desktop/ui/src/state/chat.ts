@@ -3,7 +3,7 @@ import { t } from "../i18n";
 import { attachmentMetaOf, attachmentPayloadOf } from "../lib/attachments";
 import { emptyTurn, turnFromDetail, unsavedTurn } from "../lib/turns";
 import type { ChatAttachment, ChatTurn, LiveRun, Project, QueuedFollowUp, RunDetail } from "../types";
-import { approvalPolicyLabel } from "../ui/format";
+import { approvalPolicyLabel } from "../lib/labels";
 import type { StoreCore } from "./core";
 import type { ConversationCommands } from "./conversation";
 import type { AgentLane } from "../types/agentTeam";

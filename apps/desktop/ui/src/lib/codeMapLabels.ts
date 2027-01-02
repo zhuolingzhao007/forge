@@ -1,5 +1,5 @@
 import type { CodeMapEdge } from "../api/generated";
-import type { CodeMapBox, CodeMapRoute } from "./codeMapLayout";
+import type { CodeMapBox, CodeMapRoute } from "./codeMapTypes";
 
 type Point = { x: number; y: number };
 

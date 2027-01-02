@@ -1,7 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 import type { ProjectOverview, QueryMetadata } from "../../src/api/generated";
 import { createStateFixture } from "../support/stateFixture";
-import { symbolMention } from "../../src/state/mentions";
+import { symbolMention } from "../../src/lib/mentions";
 import { createProjectSetup } from "../../src/state/project";
 import { createForgeMock, openForge, projectOverview, textIncludes, waitText } from "../support/forgeMock";
 

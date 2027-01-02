@@ -1,22 +1,14 @@
 import type { CodeMapEdge, CodeMapNode } from "../api/generated";
 import { routeCodeMapEdges } from "./codeMapRoute";
 import { labelCodeMapRoutes } from "./codeMapLabels";
+import type { CodeMapBox, CodeMapDirection, CodeMapRoute } from "./codeMapTypes";
+
+export type { CodeMapBox, CodeMapDirection, CodeMapRoute } from "./codeMapTypes";
 
 export const CODE_MAP_OTHER_ID = "__other__";
 export const CODE_MAP_CARD_W = 212;
 export const CODE_MAP_CARD_H = 144;
 
-export type CodeMapDirection = "rows" | "columns";
-
-export type CodeMapBox = { x: number; y: number; w: number; h: number };
-export type CodeMapRoute = {
-  edgeKey: string;
-  from: string;
-  to: string;
-  kind: CodeMapEdge["kind"];
-  points: { x: number; y: number }[];
-  label?: { text: string; box: CodeMapBox; anchor: { x: number; y: number } };
-};
 export type CodeMapColumn = { layer: number; x: number; w: number };
 /** Layer lane background rect (includes header strip of `headerH` at top). */
 export type CodeMapLayerBand = { layer: number; x: number; y: number; w: number; h: number; headerH: number };

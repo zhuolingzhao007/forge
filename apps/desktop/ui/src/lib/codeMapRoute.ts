@@ -1,5 +1,5 @@
 import type { CodeMapEdge } from "../api/generated";
-import type { CodeMapBox, CodeMapRoute } from "./codeMapLayout";
+import type { CodeMapBox, CodeMapRoute } from "./codeMapTypes";
 
 export type RouteObstacles = {
   cards: { id: string; box: CodeMapBox }[];

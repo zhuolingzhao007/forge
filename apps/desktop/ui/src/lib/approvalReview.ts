@@ -1,5 +1,5 @@
 import type { MissionDetail, PendingApproval, PendingPlan, PendingQuestion } from "../types";
-import { gateNameLabel, inboxKindLabel } from "../ui/format";
+import { gateNameLabel, inboxKindLabel } from "./labels";
 import { t } from "../i18n";
 
 export type ReviewItem = {

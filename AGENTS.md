@@ -43,7 +43,7 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
 
 ### 桌面功能（纵向样板：`GraphView.tsx` → `state/graph.ts` → `/graph/search` → `engineering/graph.rs` → `EngineeringGraphService`）
 
-- **单向分层与复用。** `components/` 不运行时直连 `api`（允许 `import type`）；`state/` 不反引 `components/`；`lib/` 与 `ui/` 保持纯净。页面先查 `src/ui/` 与 `theme.json`，领域组件放 `src/components/<领域>/`；组件只声明用到的状态和回调（参考 `components/graph/SymbolDetail.tsx`）。
+- **单向分层与复用。** `components/` 与 `App.tsx` 不运行时直连 `api` 或 `state/`（纯函数与常量放 `lib/`，加载动作经 `store.ts` 下发；`import type` 允许）；`state/` 不反引 `components/`、`ui/` 或 `store`；`lib/` 不引 `ui/` 或 `store`，`lib/` 与 `ui/` 不引 `state/`、`components/` 或 `api`；`src/` 与 `App.tsx` 的相对导入保持无环。页面先查 `src/ui/` 与 `theme.json`，领域组件放 `src/components/<领域>/`；组件只声明用到的状态和回调（参考 `components/graph/SymbolDetail.tsx`）。
 - **页面与状态。** 主导航在 `src/lib/navigation.ts`、`App.tsx` 注册；设置页在 `src/lib/settings.ts`、`SettingsDialog.tsx` 注册。`PageOutlet` 用 `load`/`reloadOn` 声明加载与刷新。局部草稿归组件，纯转换归 `src/lib/`，领域状态和异步动作归 `src/state/<领域>.ts` 的 `createXxx`，跨域信号放 `core.ts` 并由 `createAppState` 组装。
   对话身份、执行状态、时间线及待发送队列由 `state/conversation.ts` 持有；`core` 仅接收无 setter 的视图，跨域写入使用组合入口注入的窄命令，禁止重新暴露可写信号。
 - **国际化。** 新增或修改用户可见文案必须写入 `src/i18n/locales/zh/` 与 `en/` 对应命名空间（保持 key 对齐），代码里只用 `t(...)` / `msgKey(...)`，禁止新增裸中文或用中文原文做 key。
@@ -65,7 +65,7 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
 | 规则 | 由什么强制 |
 |---|---|
 | Rust 分层（`domain` 零内部依赖、`protocol`/`store` 仅依赖 `domain`、`application` 不依赖壳层、`forge-store` 不新增直连方） | `python3 scripts/check-arch.py`（CI `changes` job + 本地提 PR 前） |
-| 桌面端单向分层（`components` 不直连 `api`、`state` 不反引 `components`、`lib`/`ui` 保持纯净） | `python3 scripts/check-arch.py`（拦截运行时导入，`import type` 允许） |
+| 桌面端单向分层与导入无环（`components`/`App.tsx` 不运行时引 `api`/`state`，`state` 不引 `ui`/`store`，`lib` 不引 `ui`/`store`，相对导入无环） | `python3 scripts/check-arch.py` 的 `ui-layer`、`ui-cycle` 检查及反例回归（`import type` 与 `{ type X }` 不触发分层拦截，仍计入无环检查） |
 | 原生桥生产模块显式声明顶层导入，禁止父模块 wildcard 中转（NSH prelude 除外） | `python3 scripts/check-arch.py` 的 `native-import` 检查及反例回归 |
 | 对话视图不暴露 setter、时间线与队列数组只读、内部车道协调命令不导出给组件 | `nsh check`（`tests/support/stateContracts.ts` 类型反例） |
 | 国际化词典 `zh`/`en` key 对齐且不新增裸中文 UI 文案 | `python3 scripts/check-arch.py`（存量记录在 `scripts/arch-baseline.json`） |

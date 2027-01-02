@@ -2,7 +2,7 @@ import { Text, View, signal } from "nsh";
 import { Icon } from "ui-native";
 import type { CodeMapNode } from "../api/generated";
 import type { NavPage, StoreCore } from "../state/core";
-import { fileMention } from "../state/mentions";
+import { fileMention } from "../lib/mentions";
 import { codeMapCardSummary } from "../lib/codeMapModel";
 import { t } from "../i18n";
 import { NoticeBar, PageView } from "../ui/page";

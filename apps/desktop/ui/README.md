@@ -16,6 +16,7 @@ nsh run .
 
 The native entry registers the API and controls; `routes.rs` dispatches requests, `host_runtime.rs` owns host/runtime lifetimes and resource discovery, and `icons.rs` renders native icons. Git branch, history and remote operations live in private `git/` modules and reuse the existing validated command helpers. Code proposal drafting, evaluation and replay live in `evolution_code/` and share one build lock and baseline builder. Preserve these owners when adding a route.
 Native modules import services, state and protocol types directly from their owner. The architecture gate rejects top-level wildcard imports other than the NSH framework prelude; root-level test imports do not provide dependencies for production modules.
+UI dependencies are acyclic and one-way: `components/` and `App.tsx` call store actions rather than importing runtime values from `state/`, pure formatters and label helpers live in `src/lib/` (so `lib/` and `state/` do not import `ui/format`), and shared code-map geometry types live in `src/lib/codeMapTypes.ts`.
 
 Run `scripts/agent-test.sh run arch` from the repository root before a change and after adjusting module boundaries. It checks layering and reports files over the 500-line review threshold; 800 lines remains the hard limit for new non-test source files, including the native bridge and Pi. `python3 scripts/check-arch.py --size-report` lists the files to review.
 

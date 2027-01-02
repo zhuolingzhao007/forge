@@ -3,27 +3,11 @@ import { t } from "../i18n";
 import type { Signal } from "nsh";
 import type { AttachmentKind, ChatAttachment } from "../types";
 import type { StoreCore } from "./core";
+import { MAX_ATTACHMENT_BYTES, buildTextPreview, isLargePastedText } from "../lib/attachments";
 
 const MAX_ATTACHMENTS = 5;
-export const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
 const MAX_ATTACHMENTS_TOTAL = 8 * 1024 * 1024;
-const LARGE_PASTE_CHARS = 800;
-const LARGE_PASTE_LINES = 12;
 let attachmentSeq = 0;
-
-/** Text pasted into the composer becomes a text attachment when it is long or multi-line. */
-export function isLargePastedText(text: string): boolean {
-  return text.length >= LARGE_PASTE_CHARS || text.split("\n").length > LARGE_PASTE_LINES;
-}
-
-/** Bounded composer preview: first 2 lines, each capped at 80 chars. */
-export function buildTextPreview(text: string): string {
-  return text
-    .split("\n")
-    .slice(0, 2)
-    .map((line) => (line.length > 80 ? line.slice(0, 80) + "…" : line))
-    .join("\n");
-}
 
 function isVisionImage(mime: string): boolean {
   return mime.startsWith("image/") && !mime.includes("svg");

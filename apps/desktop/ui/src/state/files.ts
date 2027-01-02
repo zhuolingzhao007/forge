@@ -1,6 +1,27 @@
 import { api } from "../api";
 import { t } from "../i18n";
+import { normalizeIconPack, type FileIconPack } from "../lib/fileIcons";
 import type { StoreCore } from "./core";
+
+let cachedIconPack: FileIconPack | null = null;
+let pendingIconPack: Promise<FileIconPack | null> | null = null;
+
+/** Loads the file icon resource pack once per app session (`/file-icons`). */
+export function loadFileIconPack(): Promise<FileIconPack | null> {
+  if (cachedIconPack) return Promise.resolve(cachedIconPack);
+  if (!pendingIconPack) {
+    pendingIconPack = api("/file-icons")
+      .then((raw) => {
+        cachedIconPack = normalizeIconPack(raw);
+        return cachedIconPack;
+      })
+      .catch(() => null)
+      .finally(() => {
+        pendingIconPack = null;
+      });
+  }
+  return pendingIconPack;
+}
 
 /** Project tree loading and the in-app read-only file review overlay. */
 export function createFiles(core: StoreCore) {
@@ -102,7 +123,7 @@ export function createFiles(core: StoreCore) {
 
   return {
     loadProjectTree, resetProjectTree, selectInspectorTab,
-    openFileReview, closeFileReview, openReviewInEditor,
+    openFileReview, closeFileReview, openReviewInEditor, loadFileIconPack,
   };
 }
 

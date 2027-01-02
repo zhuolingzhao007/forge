@@ -38,6 +38,8 @@ Rust 沿用现有 crate 分层，在需要隔离的领域/存储边界引入窄�
 
 原生桥的生产模块显式导入其使用的 `host_runtime`、`ui_live`、`ui_settings`、协议与标准库符号。根模块只为独立测试保留有限的 `cfg(test)` 兼容导入；生产模块不再依赖 `use super::*`。新增顶层 wildcard 导入会被架构门禁拒绝，NSH 框架 prelude 除外。测试在需要时直接导入其依赖，不让生产模块为测试承担无关依赖。
 
+前端纯转换函数与标签映射归属 `src/lib/`（如 `lib/mentions.ts`、`lib/attachments.ts`、`lib/labels.ts`），文件图标资源包加载归属 `state/files.ts` 并经 `store.ts` 暴露给组件。`codeMap` 共享几何类型独立在 `lib/codeMapTypes.ts`，布局、路由与标签标注之间不再形成类型导入环。`ui-layer` 与 `ui-cycle` 门禁覆盖 `src/` 与 `App.tsx`，同时拦截同行多条 import、`.ts` 后缀和动态 import 绕过。
+
 ## 文件体量与检查左移
 
 500 行作为职责审查信号，800 行作为新生产源文件的硬上限。按完整物理行统计，计入注释、空行及内联测试；排除独立测试、词典、生成代码和构建目录。存量超长文件使用逐文件上限，禁止扩大基线。拆分的验收依据是职责、依赖和可见性，不能用多一层转发或暴露内部状态来换取行数。
