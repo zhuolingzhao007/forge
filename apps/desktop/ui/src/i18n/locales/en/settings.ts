@@ -71,6 +71,8 @@ export const settingsEn: Record<keyof typeof settingsZh, string> = {
   "settings.contextModeIndexDesc": "Context Mode, this project's local index, and related settings.",
   "settings.pluginsTitle": "Plugins",
   "settings.pluginsDesc": "Toggle built-in and user plugins; changes apply immediately and are saved.",
+  "settings.pluginRuntimeProcess": "External process",
+  "settings.pluginRuntimeBuiltin": "Built-in",
   "settings.contextPolicy": "Context policy",
   "settings.contextPolicyGovernanceNote": "Global context_policy changes take effect after review and promotion in Evolution Center, keeping changes governed.",
   "settings.dataDiagnostics": "Data & Diagnostics",

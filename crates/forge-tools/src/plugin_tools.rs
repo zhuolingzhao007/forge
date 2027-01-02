@@ -9,17 +9,24 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use forge_plugins::PluginRegistry;
 use serde_json::Value;
+
+#[path = "plugin_runtime.rs"]
+mod plugin_runtime;
+use plugin_runtime::{ExternalProcess, ExternalProcesses};
 
 use crate::tools_context::{
     context_mode_network_hint, CONTEXT_COMMAND_PREVIEW_BYTES, CONTEXT_OUTPUT_CAP,
     CONTEXT_READ_CAP_BYTES,
 };
 use crate::{ToolExecuteResult, ToolFailure, ToolGateway};
+
+#[path = "plugin_reserved.rs"]
+mod plugin_reserved;
 
 /// Output transformation returned by a plugin after a command ran.
 pub(crate) struct CommandOutputRewrite {
@@ -180,12 +187,19 @@ impl ToolPlugin for ContextModePlugin {
 pub struct PluginTools {
     registry: PluginRegistry,
     providers: BTreeMap<String, Arc<dyn ToolPlugin>>,
+    external: Arc<ExternalProcesses>,
 }
 
 impl fmt::Debug for PluginTools {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let external: Vec<String> = self
+            .external
+            .lock()
+            .map(|map| map.keys().cloned().collect())
+            .unwrap_or_default();
         f.debug_struct("PluginTools")
             .field("registry", &self.registry)
+            .field("external", &external)
             .finish()
     }
 }
@@ -207,6 +221,7 @@ impl PluginTools {
         Arc::new(Self {
             registry,
             providers,
+            external: Arc::new(Mutex::new(BTreeMap::new())),
         })
     }
 
@@ -248,7 +263,16 @@ impl PluginTools {
 
     /// Tools contributed by enabled plugins; skips exec tools when `!allow_exec`.
     pub fn advertised_tools(&self, allow_exec: bool) -> Vec<String> {
-        self.registry.declared_tools(allow_exec)
+        plugin_reserved::advertised_tools(self, allow_exec)
+    }
+
+    pub(crate) fn providers(&self) -> &BTreeMap<String, Arc<dyn ToolPlugin>> {
+        &self.providers
+    }
+
+    /// Custom tool schemas to forward to the model runtime for enabled plugins.
+    pub fn custom_tool_schemas(&self) -> Vec<forge_protocol::runtime::CustomToolSchema> {
+        plugin_reserved::custom_tool_schemas(self)
     }
 
     /// Append enabled plugin tools not already present in `tools`.
@@ -266,7 +290,7 @@ impl PluginTools {
     }
 
     pub(crate) fn gate(&self, name: &str) -> Option<ToolExecuteResult> {
-        let owner = self.registry.tool_owner(name)?;
+        let owner = plugin_reserved::owner_for(self, name)?;
         if self.registry.is_enabled(&owner.manifest.id) {
             return None;
         }
@@ -277,15 +301,23 @@ impl PluginTools {
     }
 
     pub(crate) fn claims(&self, name: &str) -> bool {
-        let Some(owner) = self.registry.tool_owner(name) else {
+        if plugin_reserved::core_tool(name) {
+            return false;
+        };
+        let Some(owner) = plugin_reserved::owner_for(self, name) else {
             return false;
         };
         if !self.registry.is_enabled(&owner.manifest.id) {
             return false;
         }
-        self.providers
+        if self
+            .providers
             .get(&owner.manifest.id)
             .is_some_and(|provider| provider.tools().iter().any(|tool| *tool == name))
+        {
+            return true;
+        }
+        owner.manifest.runtime.is_some() && owner.manifest.tool(name).is_some()
     }
 
     pub(crate) async fn execute(
@@ -295,11 +327,20 @@ impl PluginTools {
         args: Value,
         session_id: &str,
     ) -> Result<ToolExecuteResult, ToolFailure> {
-        let owner = self.registry.tool_owner(name);
+        if plugin_reserved::core_tool(name) {
+            return Err(ToolFailure::new(
+                "UNKNOWN_TOOL",
+                format!("unknown tool: {name}"),
+            ));
+        }
+        let owner = plugin_reserved::owner_for(self, name);
         if let Some(owner) = owner {
             if self.registry.is_enabled(&owner.manifest.id) {
                 if let Some(provider) = self.providers.get(&owner.manifest.id) {
                     return provider.execute(gateway, name, args, session_id).await;
+                }
+                if owner.manifest.runtime.is_some() && owner.manifest.tool(name).is_some() {
+                    return self.execute_external(owner, name, args, session_id).await;
                 }
             }
         }
@@ -307,6 +348,44 @@ impl PluginTools {
             "UNKNOWN_TOOL",
             format!("unknown tool: {name}"),
         ))
+    }
+
+    async fn execute_external(
+        &self,
+        owner: &forge_plugins::PluginEntry,
+        name: &str,
+        args: Value,
+        session_id: &str,
+    ) -> Result<ToolExecuteResult, ToolFailure> {
+        let id = owner.manifest.id.clone();
+        let manifest = owner.manifest.clone();
+        let data_dir = self.registry.data_dir().to_path_buf();
+        let plugin_dir = self
+            .registry
+            .plugin_dir(&id)
+            .unwrap_or_else(|| data_dir.join("plugins").join(&id));
+        let config = self.registry.config_for(&id);
+        let processes = Arc::clone(&self.external);
+        let tool_name = name.to_string();
+        let session = session_id.to_string();
+        let joined = tokio::task::spawn_blocking(move || {
+            let mut map = processes
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let process = map.entry(id.clone()).or_insert_with(move || {
+                ExternalProcess::new(id, manifest, plugin_dir, data_dir, config)
+            });
+            process.execute(&tool_name, args, &session)
+        })
+        .await;
+        match joined {
+            Ok(Ok(result)) => Ok(result),
+            Ok(Err(err)) => Err(err.into_failure()),
+            Err(err) => Err(ToolFailure::new(
+                "PLUGIN_ERROR",
+                format!("plugin task failed: {err}"),
+            )),
+        }
     }
 
     pub(crate) fn full_read_rejection(

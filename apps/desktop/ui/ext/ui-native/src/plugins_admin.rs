@@ -37,6 +37,27 @@ fn plugin_json(
             "available": available,
         })
     });
+    let runtime = if manifest.runtime.is_some() {
+        "process"
+    } else {
+        "builtin"
+    };
+    let settings: Vec<Value> = manifest
+        .settings
+        .iter()
+        .map(|setting| {
+            json!({
+                "key": setting.key,
+                "label": setting.label,
+                "description": setting.description,
+                "kind": setting.kind,
+                "default": setting.default,
+                "options": setting.options,
+                "secret": setting.secret,
+            })
+        })
+        .collect();
+    let config = registry.config_for(&manifest.id);
     json!({
         "id": manifest.id,
         "name": manifest.name,
@@ -48,6 +69,12 @@ fn plugin_json(
         "source": source,
         "tools": tools,
         "isolation": isolation,
+        "runtime": runtime,
+        "permissions": manifest.permissions,
+        "compatible": registry.is_compatible(&manifest.id),
+        "incompatibleReason": registry.incompatible_reason(&manifest.id),
+        "settings": settings,
+        "config": config,
     })
 }
 
@@ -76,4 +103,40 @@ pub(crate) fn set_route(data_dir: &Path, params: &Value) -> Result<String, Strin
         .ok_or_else(|| "missing enabled flag".to_string())?;
     forge_plugins::set_plugin_enabled(data_dir, id, enabled)?;
     list_json(data_dir)
+}
+
+/// Validate and persist one plugin setting value, returning the updated list.
+pub(crate) fn config_route(data_dir: &Path, params: &Value) -> Result<String, String> {
+    let id = required_string(params, "id", "missing plugin id")?;
+    let key = required_string(params, "key", "missing plugin setting key")?;
+    let value = params
+        .get("value")
+        .cloned()
+        .ok_or_else(|| "missing plugin setting value".to_string())?;
+    forge_plugins::set_plugin_config(data_dir, &id, &key, value)?;
+    list_json(data_dir)
+}
+
+/// Install a local plugin directory, returning the updated plugin list.
+pub(crate) fn install_route(data_dir: &Path, params: &Value) -> Result<String, String> {
+    let path = required_string(params, "path", "missing plugin source path")?;
+    forge_plugins::install_plugin_from_dir(data_dir, Path::new(&path))?;
+    list_json(data_dir)
+}
+
+/// Remove an installed user plugin, returning the updated plugin list.
+pub(crate) fn remove_route(data_dir: &Path, params: &Value) -> Result<String, String> {
+    let id = required_string(params, "id", "missing plugin id")?;
+    forge_plugins::remove_plugin(data_dir, &id)?;
+    list_json(data_dir)
+}
+
+fn required_string(params: &Value, field: &str, missing: &str) -> Result<String, String> {
+    params
+        .get(field)
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| missing.to_string())
 }

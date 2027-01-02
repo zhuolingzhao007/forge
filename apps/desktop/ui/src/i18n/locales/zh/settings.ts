@@ -69,6 +69,8 @@ export const settingsZh = {
   "settings.contextModeIndexDesc": "Context Mode、当前项目的本地索引与相关配置入口。",
   "settings.pluginsTitle": "插件",
   "settings.pluginsDesc": "内置与用户插件的开关；切换后立即生效并保存。",
+  "settings.pluginRuntimeProcess": "外部进程",
+  "settings.pluginRuntimeBuiltin": "内置",
   "settings.contextPolicy": "上下文策略",
   "settings.contextPolicyGovernanceNote": "全局上下文预算（context_policy）由「进化中心」评审晋升后生效，避免绕过治理直改。",
   "settings.dataDiagnostics": "数据与诊断",

@@ -8,7 +8,6 @@ use forge_mission::decide::Command;
 use forge_mission::service::MissionService;
 use forge_mission::state::{MissionState, STATUS_RUNNING};
 use forge_tools::{ToolGateway, WriteGuard};
-
 use super::warm::{park_warm_session, pop_warm_session};
 use super::Execution;
 use crate::context::{mission_context, task_context_items, worker_prompt_and_tools};
@@ -323,6 +322,7 @@ impl Execution {
                     thinking_level: Some(profile.thinking_level.clone()),
                     skills: profile.skills.clone(),
                     tools,
+                    custom_tools: profile.plugins.custom_tool_schemas(),
                     persistence: None,
                 };
                 (Some(spec), prompt)

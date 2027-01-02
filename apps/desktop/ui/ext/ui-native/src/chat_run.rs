@@ -2,7 +2,6 @@ use super::*;
 use forge_knowledge::MemoryBriefOptions;
 
 use forge_protocol::desktop::{ExecutionMode, PlanSource};
-
 pub(crate) struct ChatInput {
     pub handoff: forge_mission::delegation::DelegationRequest,
     pub plan_source: Option<PlanSource>,
@@ -212,6 +211,7 @@ pub(crate) async fn run_agent_background(
             thinking_level: Some(thinking_level.clone()),
             skills: vec![],
             tools,
+            custom_tools: plugins.custom_tool_schemas(),
             persistence: Some(SessionPersistence {
                 mode: "persistent".into(),
                 directory: Some(session_dir.to_string_lossy().into_owned()),

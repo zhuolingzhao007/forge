@@ -87,10 +87,14 @@ rl.on('line', async (line) => {
         workspace_id: "ws".into(),
         cwd: base.to_string_lossy().into_owned(),
         system_prompt: "test".into(),
-        model: Some(ModelRef { provider: "fake".into(), id: "primary-429".into() }),
+        model: Some(ModelRef {
+            provider: "fake".into(),
+            id: "primary-429".into(),
+        }),
         thinking_level: None,
         skills: vec![],
         tools: vec![],
+        custom_tools: vec![],
         persistence: None,
     };
     let rt_a = runtime.clone();
@@ -122,7 +126,10 @@ rl.on('line', async (line) => {
         runtime.clone(),
         "s-b",
         Some(spec_b),
-        &[ModelRef { provider: "fake".into(), id: "backup-ok".into() }],
+        &[ModelRef {
+            provider: "fake".into(),
+            id: "backup-ok".into(),
+        }],
         "inv-b",
         "go",
         vec![],
@@ -141,7 +148,10 @@ rl.on('line', async (line) => {
         |_| None,
         |_| Vec::new(),
         move |m, err| {
-            fo_clone.lock().unwrap().push(format!("{}:{}", m.id, &err[..3]));
+            fo_clone
+                .lock()
+                .unwrap()
+                .push(format!("{}:{}", m.id, &err[..3]));
         },
     )
     .await
@@ -177,11 +187,19 @@ rl.on('line', async (line) => {
     assert!(warm.text.is_empty());
     assert_eq!(warm.usage.total_tokens(), 8);
     let log = std::fs::read_to_string(&log_file).unwrap();
-    assert_eq!(log.lines().collect::<Vec<_>>(), [
-        "create:s-a:primary-429", "session.abort:s-a", "session.close:s-a",
-        "create:s-b:primary-429", "session.abort:s-b", "session.close:s-b",
-        "create:s-b:backup-ok", "session.close:s-b",
-    ]);
+    assert_eq!(
+        log.lines().collect::<Vec<_>>(),
+        [
+            "create:s-a:primary-429",
+            "session.abort:s-a",
+            "session.close:s-a",
+            "create:s-b:primary-429",
+            "session.abort:s-b",
+            "session.close:s-b",
+            "create:s-b:backup-ok",
+            "session.close:s-b",
+        ]
+    );
 
     runtime.stop().await;
     let _ = std::fs::remove_dir_all(&base);
@@ -193,10 +211,14 @@ fn spec_b_builder(session_id: &str) -> SessionSpec {
         workspace_id: "ws".into(),
         cwd: std::env::temp_dir().to_string_lossy().into_owned(),
         system_prompt: "test".into(),
-        model: Some(ModelRef { provider: "fake".into(), id: "primary-429".into() }),
+        model: Some(ModelRef {
+            provider: "fake".into(),
+            id: "primary-429".into(),
+        }),
         thinking_level: None,
         skills: vec![],
         tools: vec![],
+        custom_tools: vec![],
         persistence: None,
     }
 }

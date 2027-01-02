@@ -1,5 +1,4 @@
 //! Unified read-only review gate execution (`architect_review` and `redteam`).
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,7 +15,6 @@ use serde_json::Value;
 
 use crate::runtime::{record_usage_span, run_prompt_turn, LoopControl, SessionSpec};
 use crate::{event_field, summarize_tool_detail, RunnerHooks};
-
 pub fn readonly_tools() -> Vec<String> {
     forge_tools::readonly_mission_tool_names()
 }
@@ -423,6 +421,7 @@ Rules:\n\
                 thinking_level: Some("medium".into()),
                 skills: vec![],
                 tools: readonly_tools(),
+                custom_tools: vec![],
                 persistence: None,
             };
             match run_readonly_session_text(
@@ -580,6 +579,7 @@ Reply ONLY with compact JSON (no markdown): either {\"ok\":true} or {\"ok\":fals
             thinking_level: Some("low".into()),
             skills: vec![],
             tools: readonly_tools(),
+            custom_tools: vec![],
             persistence: None,
         };
         match run_readonly_session_text(

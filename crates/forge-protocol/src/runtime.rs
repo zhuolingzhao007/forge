@@ -36,6 +36,16 @@ pub struct SessionPersistence {
     pub restore: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomToolSchema {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub parameters: Value,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionCreateParams {
@@ -51,6 +61,8 @@ pub struct SessionCreateParams {
     pub skills: Vec<String>,
     #[serde(default)]
     pub tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub custom_tools: Vec<CustomToolSchema>,
     #[serde(default)]
     pub persistence: Option<SessionPersistence>,
 }
@@ -122,6 +134,7 @@ mod tests {
             thinking_level: thinking_level.map(str::to_string),
             skills: vec![],
             tools: vec![],
+            custom_tools: vec![],
             persistence: None,
         }
     }

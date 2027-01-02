@@ -19,6 +19,7 @@ import { IdleWatchdog, resolveIdleTimeoutMs } from "./idle-watchdog.js";
 import { formatToolResultContent } from "./tool-result.js";
 import { syncProviderAuthEnv } from "./provider-auth.js";
 import { CONTEXT_TOOL_SCHEMAS } from "./context-tools.js";
+import { mergeCustomToolSchemasInto } from "./custom-tools.js";
 import { ModelConfigStampCache } from "./model-config.js";
 import { parseThinkingLevel, type ThinkingLevel } from "./thinking.js";
 
@@ -60,6 +61,7 @@ interface SessionCreateParams {
   thinkingLevel?: string;
   skills?: string[];
   tools?: string[];
+  customTools?: Array<{ name: string; description?: string; parameters?: unknown }>;
   persistence?: { mode: string; directory?: string; restore?: boolean };
 }
 
@@ -361,12 +363,14 @@ const TOOL_SCHEMAS: Record<string, { description: string; parameters: TSchema }>
   },
   ...CONTEXT_TOOL_SCHEMAS,
 };
-const ALLOWED_TOOLS = new Set(Object.keys(TOOL_SCHEMAS));
-
+/** Merge plugin-provided custom tool schemas into the builtin schema map. */
+export function mergeCustomToolSchemas(customTools: unknown): Record<string, { description: string; parameters: TSchema }> {
+  return mergeCustomToolSchemasInto(TOOL_SCHEMAS, customTools);
+}
 type ToolBridge = (toolCallId: string, params: any) => Promise<any>;
 
-function bridgeTool(record: SessionRecord, peer: RpcPeer, name: string): ReturnType<typeof defineTool> {
-  const schema = TOOL_SCHEMAS[name];
+function bridgeTool(record: SessionRecord, peer: RpcPeer, name: string, toolSchemas: Record<string, { description: string; parameters: TSchema }>): ReturnType<typeof defineTool> {
+  const schema = toolSchemas[name];
   return defineTool({
     name,
     label: name,
@@ -501,12 +505,9 @@ export class PiRuntimeAdapter {
       throw new RpcError(-32001, `session already exists: ${sessionId}`);
     }
 
+    const toolSchemas = mergeCustomToolSchemas(params.customTools);
     const requestedTools = params.tools ?? [];
-    for (const tool of requestedTools) {
-      if (!ALLOWED_TOOLS.has(tool)) {
-        throw new RpcError(-32602, `tool not allowed: ${tool}`);
-      }
-    }
+    for (const tool of requestedTools) { if (!Object.prototype.hasOwnProperty.call(toolSchemas, tool)) throw new RpcError(-32602, `tool not allowed: ${tool}`); }
     let thinkingLevel: ThinkingLevel | undefined;
     try {
       thinkingLevel = parseThinkingLevel(params.thinkingLevel);
@@ -554,8 +555,7 @@ export class PiRuntimeAdapter {
       void record.session.abort().catch(() => {});
     });
 
-    const customTools = requestedTools.map((name) => bridgeTool(record, this.peer, name));
-
+    const customTools = requestedTools.map((name) => bridgeTool(record, this.peer, name, toolSchemas));
     let sessionManager;
     if (params.persistence?.mode === "persistent") {
       const directory = params.persistence.directory;

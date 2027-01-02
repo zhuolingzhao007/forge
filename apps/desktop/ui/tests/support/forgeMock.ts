@@ -1,5 +1,4 @@
 import { open, type App, type OpenOptions } from "nsh/test";
-
 import { createApi, type Bootstrap, type Path, type RequestBody, type ResponseBody } from "../../src/api";
 import type { ProjectOverview } from "../../src/api/generated";
 import type { Catalog } from "../../src/api/settings";
@@ -76,6 +75,7 @@ export function createForgeMock(options: ForgeMockOptions = {}): ForgeMock {
       : bootstrap,
     "/agents": { agents: [] },
     "/skills": { skills: [] }, "/plugins": { plugins: [], errors: [] }, "/plugins/set": { plugins: [], errors: [] },
+    "/plugins/config": { plugins: [], errors: [] },
     "/live": { runs: {} },
     "/sync/wait": { version: { epoch: "mock", runs: 0, mission: 0, trace: 0, project: 0 }, timedOut: true },
     "/mission/list": { missions: [] },

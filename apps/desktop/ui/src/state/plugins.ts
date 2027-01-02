@@ -1,6 +1,6 @@
 import { signal } from "nsh";
 import { api } from "../api";
-import type { PluginInfo, PluginIsolationInfo, PluginToolInfo } from "../types";
+import type { PluginInfo, PluginIsolationInfo, PluginSettingInfo, PluginToolInfo } from "../types";
 
 function normalizePlugins(raw: unknown): PluginInfo[] {
   if (!Array.isArray(raw)) return [];
@@ -39,6 +39,44 @@ function normalizePlugins(raw: unknown): PluginInfo[] {
         };
       }
     }
+    const permissions =
+      "permissions" in item && Array.isArray(item.permissions)
+        ? item.permissions.filter((permission: unknown): permission is string => typeof permission === "string")
+        : [];
+    const settings: PluginSettingInfo[] = [];
+    if ("settings" in item && Array.isArray(item.settings)) {
+      for (const rawSetting of item.settings) {
+        if (typeof rawSetting !== "object" || rawSetting === null) continue;
+        const key = "key" in rawSetting && typeof rawSetting.key === "string" ? rawSetting.key : "";
+        if (!key) continue;
+        const options =
+          "options" in rawSetting && Array.isArray(rawSetting.options)
+            ? rawSetting.options.filter((option: unknown): option is string => typeof option === "string")
+            : [];
+        settings.push({
+          key,
+          label:
+            "label" in rawSetting && typeof rawSetting.label === "string" && rawSetting.label
+              ? rawSetting.label
+              : key,
+          description:
+            "description" in rawSetting && typeof rawSetting.description === "string"
+              ? rawSetting.description
+              : "",
+          kind: "kind" in rawSetting && typeof rawSetting.kind === "string" ? rawSetting.kind : "",
+          default: "default" in rawSetting ? rawSetting.default : null,
+          options,
+          secret: "secret" in rawSetting && rawSetting.secret === true,
+        });
+      }
+    }
+    const rawConfig =
+      "config" in item &&
+      typeof item.config === "object" &&
+      item.config !== null &&
+      !Array.isArray(item.config)
+        ? item.config
+        : {};
     out.push({
       id,
       name,
@@ -50,6 +88,20 @@ function normalizePlugins(raw: unknown): PluginInfo[] {
       source: "source" in item && item.source === "user" ? "user" : "builtin",
       tools,
       isolation,
+      runtime:
+        "runtime" in item && typeof item.runtime === "string"
+          ? item.runtime === "process"
+            ? "process"
+            : "builtin"
+          : undefined,
+      permissions,
+      compatible: !("compatible" in item && item.compatible === false),
+      incompatibleReason:
+        "incompatibleReason" in item && typeof item.incompatibleReason === "string"
+          ? item.incompatibleReason
+          : null,
+      settings,
+      config: { ...(rawConfig as Record<string, unknown>) },
     });
   }
   return out;
@@ -105,5 +157,35 @@ export function createPluginStore(onContextModeChange: (enabled: boolean) => voi
     }
   };
 
-  return { plugins, pluginsBusy, pluginsError, loadPlugins, setPluginEnabled };
+  const setPluginConfig = async (
+    id: string,
+    key: string,
+    value: unknown,
+  ): Promise<boolean> => {
+    const pendingKey = `${id}:${key}`;
+    if (!id || !key || pending.has(pendingKey)) return false;
+    pending.add(pendingKey);
+    syncBusy();
+    pluginsError.set("");
+    const previous = plugins();
+    plugins.set(
+      previous.map((plugin) =>
+        plugin.id === id ? { ...plugin, config: { ...(plugin.config ?? {}), [key]: value } } : plugin,
+      ),
+    );
+    try {
+      const res = await api("/plugins/config", { id, key, value });
+      plugins.set(normalizePlugins(res?.plugins));
+      return true;
+    } catch (err) {
+      plugins.set(previous);
+      pluginsError.set(String(err));
+      return false;
+    } finally {
+      pending.delete(pendingKey);
+      syncBusy();
+    }
+  };
+
+  return { plugins, pluginsBusy, pluginsError, loadPlugins, setPluginEnabled, setPluginConfig };
 }

@@ -5,7 +5,6 @@
 //! `CommandIndependentEvaluator` outside the workspace), persisted through
 //! `EvolutionService::record_sample` and compared by `compare_experiment`.
 //! No sample or pass rate is ever fabricated here.
-
 use std::collections::BTreeMap;
 use std::fs;
 use std::future::Future;
@@ -323,6 +322,7 @@ impl PiReplaySubject {
             thinking_level: None,
             skills: Vec::new(),
             tools,
+            custom_tools: Vec::new(),
             persistence: None,
         };
         let invocation_id = format!("inv-{}", session_id);

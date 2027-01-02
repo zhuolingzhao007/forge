@@ -149,7 +149,7 @@ export function createSettings(core: StoreCore, deps: {
   const contextIndexBusy = signal(false);
   const contextIndexError = signal("");
 
-  const { plugins, pluginsBusy, pluginsError, loadPlugins, setPluginEnabled } = createPluginStore((enabled) => settings.set({ ...settings(), contextMode: enabled }));
+  const { plugins, pluginsBusy, pluginsError, loadPlugins, setPluginEnabled, setPluginConfig } = createPluginStore((enabled) => settings.set({ ...settings(), contextMode: enabled }));
   const systemInfo = signal<SystemInfo | null>(null);
   const systemInfoBusy = signal(false);
   const systemInfoError = signal("");
@@ -648,7 +648,7 @@ export function createSettings(core: StoreCore, deps: {
     settingsSaving, settingsSaveError,
     mcpServers, mcpError, mcpBusy, loadMcpServers, saveMcpServer, deleteMcpServer, toggleMcpServer, testMcpServer, testMcpDraft, importMcpServers,
     approvalOverview, approvalOverviewBusy, approvalOverviewError, loadApprovalOverview, mutateApprovalOverview,
-    contextIndexStats, contextIndexBusy, contextIndexError, loadContextIndexStats, purgeContextIndex, plugins, pluginsBusy, pluginsError, loadPlugins, setPluginEnabled, systemInfo, systemInfoBusy, systemInfoError, loadSystemInfo,
+    contextIndexStats, contextIndexBusy, contextIndexError, loadContextIndexStats, purgeContextIndex, plugins, pluginsBusy, pluginsError, loadPlugins, setPluginEnabled, setPluginConfig, systemInfo, systemInfoBusy, systemInfoError, loadSystemInfo,
     completeOnboarding,
   };
 }
