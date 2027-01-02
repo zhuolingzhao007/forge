@@ -13,6 +13,7 @@ pub mod lab;
 pub mod observations;
 pub mod paths;
 pub mod planning;
+pub mod verification;
 pub mod models;
 pub mod task_graph;
 pub mod teams;
@@ -32,6 +33,7 @@ pub use models::*;
 pub use observations::*;
 pub use task_graph::*;
 pub use teams::*;
+pub use verification::*;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

@@ -680,7 +680,6 @@ dependencies = [
  "forge-environment",
  "forge-intelligence",
  "forge-provider-sdk",
- "forge-store",
  "serde",
  "serde_json",
  "tokio",

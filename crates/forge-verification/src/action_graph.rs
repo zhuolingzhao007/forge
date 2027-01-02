@@ -5,9 +5,10 @@ use crate::{VerificationCheck, VerificationEngine};
 use forge_codegraph::{CodeGraphProvider, LocalCodeGraphProvider};
 use forge_domain::paths::path_matches;
 use forge_domain::{now_millis, ForgeError, VerificationLevel};
+#[cfg(test)]
+use forge_store::Storage;
 use forge_environment::{ProcessSpec, ProcessSupervisor};
 use forge_intelligence::{build_fingerprint, BuildFingerprint};
-use forge_store::Storage;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -502,7 +503,7 @@ fn action_tail(text: &str, max_chars: usize) -> String {
 /// snapshots/environment/arguments reuse previous outcomes; any input change
 /// produces a new fingerprint and reruns only affected nodes.
 pub async fn execute_action_graph(
-    storage: Option<Arc<Storage>>,
+    storage: Option<Arc<dyn forge_domain::VerificationStore>>,
     root: &Path,
     plan: &ActionGraphPlan,
     data_dir: Option<PathBuf>,

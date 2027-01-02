@@ -464,3 +464,29 @@ impl Storage {
         Ok(mapped.collect::<Result<Vec<_>, _>>()?)
     }
 }
+
+impl forge_domain::VerificationStore for Storage {
+    fn cache_get(&self, key: &str) -> Result<Option<(String, String)>, forge_domain::ForgeError> {
+        Storage::cache_get(self, key)
+            .map_err(|e| forge_domain::ForgeError::Storage(e.to_string()))
+    }
+
+    fn cache_put(&self, key: &str, outcome: &str, result_json: &str) -> Result<(), forge_domain::ForgeError> {
+        Storage::cache_put(self, key, outcome, result_json)
+            .map_err(|e| forge_domain::ForgeError::Storage(e.to_string()))
+    }
+
+    fn insert_verification(&self, record: &forge_domain::VerificationRecord) -> Result<(), forge_domain::ForgeError> {
+        self.insert_verification_result(&VerificationResultRecord {
+            id: record.id.clone(),
+            project_id: record.project_id.clone(),
+            run_id: record.run_id.clone(),
+            outcome: record.outcome.clone(),
+            executed_level: record.executed_level.clone(),
+            plan_json: record.plan_json.clone(),
+            result_json: record.result_json.clone(),
+            created_at: record.created_at,
+        })
+        .map_err(|e| forge_domain::ForgeError::Storage(e.to_string()))
+    }
+}

@@ -1,7 +1,6 @@
 use forge_codegraph::{CodeGraphProvider, LocalCodeGraphProvider};
 use forge_domain::ForgeError;
-use forge_domain::{now_millis, VerificationLevel};
-use forge_store::{Storage, VerificationResultRecord};
+use forge_domain::{VerificationLevel, VerificationRecord, VerificationStore, now_millis};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -11,6 +10,18 @@ use tokio::sync::watch;
 
 pub mod action_graph;
 pub use action_graph::*;
+
+mod config;
+mod fingerprint;
+mod runner;
+
+#[cfg(test)]
+use forge_store::Storage;
+
+pub use config::validate_project_config;
+pub(crate) use config::{check_directory, load_project_config};
+use fingerprint::*;
+use runner::run_check;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct VerificationCheck {
@@ -93,85 +104,9 @@ pub struct VerificationResult {
     pub feedback: Option<forge_intelligence::VerificationFeedback>,
 }
 
-#[derive(Debug, Deserialize, Default)]
-struct ProjectConfig {
-    #[serde(default)]
-    commands: Vec<CommandConfig>,
-    #[serde(default)]
-    verification: VerificationRules,
-    #[serde(default)]
-    test_targets: Vec<TestTarget>,
-}
-
-fn parse_project_config(text: &str) -> Result<ProjectConfig, ForgeError> {
-    toml::from_str(text).map_err(|e| ForgeError::InvalidInput(format!(".agent/project.toml: {e}")))
-}
-
-pub fn validate_project_config(text: &str) -> Result<(), ForgeError> {
-    parse_project_config(text).map(|_| ())
-}
-
-fn load_project_config(root: &Path) -> Result<ProjectConfig, ForgeError> {
-    let path = root.join(".agent/project.toml");
-    if !path.try_exists()? {
-        return Ok(ProjectConfig::default());
-    }
-    if !path.canonicalize()?.starts_with(root.canonicalize()?) {
-        return Err(ForgeError::InvalidInput(
-            "project config outside workspace".into(),
-        ));
-    }
-    parse_project_config(&std::fs::read_to_string(path)?)
-}
-
-fn check_directory(root: &Path, cwd: &str) -> Result<PathBuf, ForgeError> {
-    let rel = forge_environment::config::safe_relative(cwd).map_err(ForgeError::InvalidInput)?;
-    let dir = root.join(rel).canonicalize()?;
-    if !dir.starts_with(root) || !dir.is_dir() {
-        return Err(ForgeError::InvalidInput(format!(
-            "invalid verification directory: {cwd}"
-        )));
-    }
-    Ok(dir)
-}
-
-#[derive(Debug, Deserialize, Default)]
-struct VerificationRules {
-    #[serde(default)]
-    rules: Vec<VerificationRule>,
-}
-
-#[derive(Debug, Deserialize)]
-struct VerificationRule {
-    name: String,
-    #[serde(default)]
-    paths: Vec<String>,
-    minimum_level: u8,
-}
-
-#[derive(Debug, Deserialize)]
-struct CommandConfig {
-    id: String,
-    capability: String,
-    program: String,
-    #[serde(default)]
-    args: Vec<String>,
-    #[serde(default = "default_cwd")]
-    cwd: String,
-    #[serde(default = "default_timeout")]
-    timeout_seconds: u64,
-}
-
-fn default_cwd() -> String {
-    ".".into()
-}
-fn default_timeout() -> u64 {
-    300
-}
-
 #[derive(Clone)]
 pub struct VerificationEngine {
-    storage: Option<Arc<Storage>>,
+    storage: Option<Arc<dyn VerificationStore>>,
     codegraph: Option<Arc<dyn CodeGraphProvider>>,
     cache_enabled: bool,
     inflight: Arc<tokio::sync::Mutex<HashMap<String, watch::Receiver<Option<VerificationResult>>>>>,
@@ -179,7 +114,7 @@ pub struct VerificationEngine {
 }
 
 impl VerificationEngine {
-    pub fn new(storage: Option<Arc<Storage>>) -> Self {
+    pub fn new(storage: Option<Arc<dyn VerificationStore>>) -> Self {
         Self {
             storage,
             codegraph: None,
@@ -569,7 +504,7 @@ impl VerificationEngine {
             );
         }
         if let Some(storage) = &self.storage {
-            let record = VerificationResultRecord {
+            let record = VerificationRecord {
                 id: uuid::Uuid::new_v4().to_string(),
                 project_id: project_id.map(|s| s.to_string()),
                 run_id: run_id.map(|s| s.to_string()),
@@ -579,7 +514,7 @@ impl VerificationEngine {
                 result_json: serde_json::to_string(&result).unwrap_or_default(),
                 created_at: now_millis(),
             };
-            if let Err(err) = storage.insert_verification_result(&record) {
+            if let Err(err) = storage.insert_verification(&record) {
                 eprintln!("[forge] failed to record verification result: {err}");
             }
         }
@@ -591,329 +526,6 @@ impl VerificationEngine {
 /// git revision/diff plus untracked file contents, or a deterministic tree hash
 /// outside git or before the first commit. Untracked contents matter because
 /// agents create files before the integrator commits them.
-fn project_fingerprint_with_state(state_fp: &str, plan: &VerificationPlan) -> String {
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(plan.revision.as_bytes());
-    hasher.update(plan.level.as_str().as_bytes());
-    hasher.update(state_fp.as_bytes());
-    hasher.finalize().to_hex().to_string()
-}
-
-fn check_cache_key(check: &VerificationCheck, state_fp: &str) -> String {
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(serde_json::to_string(check).unwrap_or_default().as_bytes());
-    hasher.update(state_fp.as_bytes());
-    format!("check:{}", hasher.finalize().to_hex())
-}
-
-fn workspace_state_hash(root: &Path) -> String {
-    let mut hasher = blake3::Hasher::new();
-    // Without HEAD, repeated edits to a staged file have identical porcelain status.
-    let head = git_output(root, &["rev-parse", "--is-inside-work-tree"])
-        .filter(|out| String::from_utf8_lossy(out).trim() == "true")
-        .and_then(|_| git_output(root, &["rev-parse", "--verify", "HEAD"]));
-    if let Some(head) = head {
-        hasher.update(b"git\0");
-        hasher.update(b"head\0");
-        hasher.update(&head);
-        if let Some(diff) = git_output(root, &["diff", "HEAD"]) {
-            hasher.update(b"diff\0");
-            hasher.update(&diff);
-        }
-        if let Some(status) = git_output(root, &["status", "--porcelain"]) {
-            hasher.update(b"status\0");
-            hasher.update(&status);
-        }
-        if let Some(list) = git_output(root, &["ls-files", "--others", "--exclude-standard", "-z"]) {
-            let mut files: Vec<Vec<u8>> = list
-                .split(|b| *b == 0)
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_vec())
-                .collect();
-            files.sort();
-            for file in files {
-                hasher.update(b"untracked\0");
-                hasher.update(&file);
-                let path = root.join(String::from_utf8_lossy(&file).as_ref());
-                if path.is_symlink() {
-                    if let Ok(link) = path.read_link() { hasher.update(link.as_os_str().as_encoded_bytes()); }
-                } else if let Ok(bytes) = std::fs::read(&path) {
-                    hasher.update(&bytes);
-                }
-            }
-        }
-    } else {
-        hasher.update(b"tree\0");
-        hash_workspace_tree(&mut hasher, root, root);
-    }
-    if let Ok(config) = std::fs::read(root.join(".agent/project.toml")) {
-        hasher.update(&config);
-    }
-    hasher.finalize().to_hex().to_string()
-}
-
-fn detected_sccache() -> Option<&'static str> {
-    static SCCACHE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    SCCACHE
-        .get_or_init(|| {
-            if std::env::var_os("FORGE_DISABLE_SCCACHE").is_some() {
-                return None;
-            }
-            for candidate in ["sccache", "/opt/homebrew/bin/sccache", "/usr/local/bin/sccache"] {
-                if let Ok(out) = std::process::Command::new(candidate)
-                    .arg("--version")
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .status()
-                {
-                    if out.success() {
-                        return Some(candidate.to_string());
-                    }
-                }
-            }
-            None
-        })
-        .as_deref()
-}
-
-/// Maps `changed` file paths to 1..=3 Cargo workspace member crate names when the root is a
-/// Cargo workspace and no root manifest/lockfile was edited. Returns `None` to fall back to
-/// full-workspace verification when scope is broad or ambiguous.
-fn affected_cargo_workspace_crates(root: &Path, changed: &[String]) -> Option<Vec<String>> {
-    if changed.is_empty() {
-        return None;
-    }
-    let root_toml = std::fs::read_to_string(root.join("Cargo.toml")).ok()?;
-    if !root_toml.contains("[workspace]") {
-        return None;
-    }
-    let mut crates = std::collections::BTreeSet::new();
-    for raw in changed {
-        let rel = raw.trim().trim_start_matches("./");
-        if rel.is_empty() || rel == "Cargo.toml" || rel == "Cargo.lock" {
-            return None;
-        }
-        // Only scope when every changed file belongs to a workspace member crate.
-        let mut dir = root.join(rel);
-        if dir.is_file() || !dir.is_dir() {
-            dir = dir.parent()?.to_path_buf();
-        }
-        let mut found = None;
-        while dir.starts_with(root) && dir != root {
-            let candidate = dir.join("Cargo.toml");
-            if candidate.is_file() {
-                if let Ok(text) = std::fs::read_to_string(&candidate) {
-                    if let Ok(val) = toml::from_str::<toml::Value>(&text) {
-                        if let Some(name) = val
-                            .get("package")
-                            .and_then(|p| p.get("name"))
-                            .and_then(|n| n.as_str())
-                        {
-                            found = Some(name.to_string());
-                            break;
-                        }
-                    }
-                }
-            }
-            if !dir.pop() {
-                break;
-            }
-        }
-        let pkg = found?;
-        crates.insert(pkg);
-        if crates.len() > 3 {
-            return None;
-        }
-    }
-    if crates.is_empty() {
-        None
-    } else {
-        Some(crates.into_iter().collect())
-    }
-}
-
-/// Drops redundant `cargo check` when `cargo test` is already planned for the exact same
-/// working directory and `-p` package selector (`cargo test` already type-checks).
-fn deduplicate_subsumed_cargo_checks(checks: &mut Vec<VerificationCheck>) {
-    let test_targets: Vec<(String, Vec<String>)> = checks
-        .iter()
-        .filter(|c| c.program == "cargo" && c.args.first().map(String::as_str) == Some("test"))
-        .map(|c| (c.cwd.clone(), c.args[1..].to_vec()))
-        .collect();
-    if test_targets.is_empty() {
-        return;
-    }
-    checks.retain(|c| {
-        if c.program == "cargo" && c.args.first().map(String::as_str) == Some("check") {
-            let rest = &c.args[1..];
-            !test_targets.iter().any(|(cwd, t_rest)| cwd == &c.cwd && t_rest.as_slice() == rest)
-        } else {
-            true
-        }
-    });
-}
-
-fn git_output(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    std::process::Command::new("git")
-        .args(args)
-        .current_dir(root)
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| output.stdout)
-}
-
-fn hash_workspace_tree(hasher: &mut blake3::Hasher, root: &Path, dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut paths: Vec<PathBuf> = entries.filter_map(|entry| entry.ok().map(|e| e.path())).collect();
-    paths.sort();
-    for path in paths {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if path.is_symlink() {
-            hasher.update(path.as_os_str().as_encoded_bytes());
-            if let Ok(link) = path.read_link() { hasher.update(link.as_os_str().as_encoded_bytes()); }
-        } else if path.is_dir() {
-            if matches!(
-                name,
-                ".git" | "node_modules" | "target" | "dist" | ".forge" | ".nsh" | ".codegraph" | ".build" | "DerivedData" | ".venv" | ".cache"
-            ) {
-                continue;
-            }
-            hash_workspace_tree(hasher, root, &path);
-        } else if let Ok(rel) = path.strip_prefix(root) {
-            hasher.update(rel.to_string_lossy().as_bytes());
-            if let Ok(bytes) = std::fs::read(&path) {
-                hasher.update(&bytes);
-            }
-        }
-    }
-}
-
-async fn run_check(
-    root: &Path,
-    check: &VerificationCheck,
-    env_config: &forge_environment::ProjectConfig,
-    coordinator: &forge_environment::ResourceCoordinator,
-    supervisor: &forge_environment::ProcessSupervisor,
-) -> CheckResult {
-    let started = Instant::now();
-    let cwd = root.join(&check.cwd);
-    if let Err(reason) = forge_environment::validate_command(env_config, &check.program, &check.args) {
-        return CheckResult {
-            check_id: check.id.clone(),
-            kind: check.kind.clone(),
-            outcome: VerificationOutcome::Failed,
-            exit_code: None,
-            duration_ms: 0,
-            stdout_tail: String::new(),
-            stderr_tail: String::new(),
-            error: Some(reason),
-            resource_wait_ms: 0,
-            resources: Vec::new(),
-            cached: false,
-        };
-    }
-    let keys = coordinator.classify(&check.program, &check.args, &cwd);
-    let lease = if keys.is_empty() {
-        None
-    } else {
-        match coordinator.acquire(&keys).await {
-            Ok(lease) => Some(lease),
-            Err(err) => {
-                return CheckResult {
-                    check_id: check.id.clone(),
-                    kind: check.kind.clone(),
-                    outcome: VerificationOutcome::Failed,
-                    exit_code: None,
-                    duration_ms: started.elapsed().as_millis() as u64,
-                    stdout_tail: String::new(),
-                    stderr_tail: String::new(),
-                    error: Some(format!("resource coordination failed: {err}")),
-                    resource_wait_ms: 0,
-                    resources: keys.iter().map(|k| k.slot_key()).collect(),
-                    cached: false,
-                }
-            }
-        }
-    };
-    let resource_wait_ms = lease.as_ref().map(|l| l.wait_ms()).unwrap_or(0);
-    let resources = lease.as_ref().map(|l| l.keys().to_vec()).unwrap_or_default();
-    let mut spec = forge_environment::ProcessSpec::new(
-        check.program.clone(),
-        check.args.clone(),
-        cwd,
-        check.timeout_seconds.max(1),
-    );
-    if matches!(check.program.as_str(), "cargo" | "cargo-nextest")
-        && std::env::var_os("RUSTC_WRAPPER").is_none()
-        && !spec.env.contains_key("RUSTC_WRAPPER")
-    {
-        if let Some(sccache) = detected_sccache() {
-            spec.env.insert("RUSTC_WRAPPER".into(), sccache.to_string());
-        }
-    }
-    let outcome = supervisor.run(spec).await;
-    drop(lease);
-    let (outcome, exit_code, stdout_tail, stderr_tail, error) = match outcome {
-        Ok(output) => {
-            let passed = output.exit_code == Some(0);
-            (
-                if passed { VerificationOutcome::Passed } else { VerificationOutcome::Failed },
-                output.exit_code,
-                tail(&output.stdout),
-                tail(&output.stderr),
-                None,
-            )
-        }
-        Err(forge_environment::ProcessError::Timeout { seconds, .. }) => (
-            VerificationOutcome::Failed,
-            None,
-            String::new(),
-            String::new(),
-            Some(format!("timed out after {seconds}s")),
-        ),
-        Err(forge_environment::ProcessError::Spawn { program, message }) => (
-            VerificationOutcome::Failed,
-            None,
-            String::new(),
-            String::new(),
-            Some(format!("failed to run {program}: {message}")),
-        ),
-        Err(forge_environment::ProcessError::Io(err)) => (
-            VerificationOutcome::Failed,
-            None,
-            String::new(),
-            String::new(),
-            Some(format!("failed to run {}: {err}", check.program)),
-        ),
-    };
-    CheckResult {
-        check_id: check.id.clone(),
-        kind: check.kind.clone(),
-        outcome,
-        exit_code,
-        duration_ms: started.elapsed().as_millis() as u64,
-        stdout_tail,
-        stderr_tail,
-        error,
-        resource_wait_ms,
-        resources,
-        cached: false,
-    }
-}
-
-fn tail(text: &str) -> String {
-    const LIMIT: usize = 4000;
-    if text.len() <= LIMIT {
-        return text.to_string();
-    }
-    let mut start = text.len() - LIMIT;
-    while start < text.len() && !text.is_char_boundary(start) {
-        start += 1;
-    }
-    format!("…{}", &text[start..])
-}
-
 #[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
