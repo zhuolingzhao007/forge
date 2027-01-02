@@ -1,26 +1,24 @@
 use forge_application::Forge;
 use forge_domain::{ExecutionStrategy, RiskLevel, RunStatus};
 use forge_protocol::app::*;
-use forge_store::Storage;
 use std::sync::Arc;
 
 /// NSH bridge: converts the Application API to DTOs so NSH never touches Rust internals.
 #[derive(Clone)]
 pub struct NshBridge {
-    storage: Arc<Storage>,
     projects: Arc<forge_application::ProjectService>,
     runs: Arc<forge_application::RunService>,
 }
 
 impl NshBridge {
     pub fn new(forge: &Forge) -> Self {
-        Self { storage: forge.storage.clone(), projects: forge.projects.clone(), runs: forge.runs.clone() }
+        Self { projects: forge.projects.clone(), runs: forge.runs.clone() }
     }
 
     /// Snapshot cursor + rows read under one SQLite lock/transaction for consistency.
     pub fn snapshot(&self, run_limit: usize) -> Result<AppSnapshot, String> {
         let (cursor, projects, runs) = self
-            .storage
+            .runs
             .read_snapshot(run_limit)
             .map_err(|e| e.to_string())?;
         Ok(AppSnapshot {
@@ -46,7 +44,7 @@ impl NshBridge {
     }
 
     pub fn events_since(&self, cursor: i64, limit: usize) -> Result<Vec<EventDto>, String> {
-        let events = self.storage.list_events(None, cursor, limit).map_err(|e| e.to_string())?;
+        let events = self.runs.all_events(cursor, limit).map_err(|e| e.to_string())?;
         Ok(events
             .into_iter()
             .map(|e| EventDto {
@@ -74,7 +72,7 @@ impl NshBridge {
                     .map_err(|e| e.to_string())
             }
             AppCommand::CancelRun { run_id } => {
-                let run = self.storage.get_run(&run_id).map_err(|e| e.to_string());
+                let run = self.runs.get_run(&run_id).map_err(|e| e.to_string());
                 match run {
                     Ok(Some(mut run)) => self
                         .runs
@@ -86,7 +84,7 @@ impl NshBridge {
                 }
             }
             AppCommand::RecoverRun { run_id } | AppCommand::ResumeRun { run_id } => {
-                match self.storage.get_run(&run_id) {
+                match self.runs.get_run(&run_id) {
                     Ok(Some(mut run)) => {
                         if run.status.is_terminal() {
                             Err(format!("run {run_id} is already terminal ({})", run.status.as_str()))
@@ -120,7 +118,7 @@ mod tests {
 
     #[tokio::test]
     async fn bridge_snapshot_cursor_matches_events_and_dispatch_creates_run() {
-        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let storage = Arc::new(forge_store::Storage::open_in_memory().unwrap());
         let forge = Forge::with_storage(storage);
         let project = forge.projects.open_project(std::env::temp_dir()).unwrap();
         let bridge = NshBridge::new(&forge);

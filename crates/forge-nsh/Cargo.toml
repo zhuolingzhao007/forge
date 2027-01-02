@@ -8,8 +8,10 @@ license.workspace = true
 forge-application = { path = "../forge-application" }
 forge-domain = { path = "../forge-domain" }
 forge-protocol = { path = "../forge-protocol" }
-forge-store = { path = "../forge-store" }
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+forge-store = { path = "../forge-store" }

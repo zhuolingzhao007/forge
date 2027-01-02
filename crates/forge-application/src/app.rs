@@ -308,6 +308,25 @@ impl RunService {
     ) -> Result<Vec<forge_store::EventRecord>, ForgeError> {
         Ok(self.storage.list_events(Some(run_id), after_seq, limit)?)
     }
+
+    pub fn get_run(&self, run_id: &str) -> Result<Option<Run>, ForgeError> {
+        Ok(self.storage.get_run(run_id)?)
+    }
+
+    pub fn all_events(
+        &self,
+        after_seq: i64,
+        limit: usize,
+    ) -> Result<Vec<forge_store::EventRecord>, ForgeError> {
+        Ok(self.storage.list_events(None, after_seq, limit)?)
+    }
+
+    pub fn read_snapshot(
+        &self,
+        run_limit: usize,
+    ) -> Result<(i64, Vec<Project>, Vec<Run>), ForgeError> {
+        Ok(self.storage.read_snapshot(run_limit)?)
+    }
 }
 
 /// Default application data directory.

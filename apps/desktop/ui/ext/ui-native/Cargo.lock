@@ -507,7 +507,6 @@ dependencies = [
  "async-trait",
  "blake3",
  "forge-domain",
- "forge-store",
  "serde",
  "serde_json",
  "tokio",

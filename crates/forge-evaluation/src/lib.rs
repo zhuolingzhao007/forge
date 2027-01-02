@@ -1,8 +1,5 @@
-use forge_domain::now_millis;
-use forge_store::{EvaluationRunRecord, Storage};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::process::Command;
 
@@ -179,9 +176,9 @@ async fn run_command(cwd: &Path, program: &str, args: &[String], timeout: Durati
 }
 
 /// Run one variant in an isolated copy of the fixture repository, then run
-/// independent verification commands; persist the evaluation record.
+/// independent verification commands; optionally persist via an injected recorder.
 pub async fn run_variant(
-    storage: Option<Arc<Storage>>,
+    recorder: Option<&(dyn Fn(&VariantOutcome) -> Result<(), String> + Sync)>,
     fixture: &Fixture,
     variant: &VariantSpec,
 ) -> Result<VariantOutcome, String> {
@@ -224,18 +221,8 @@ pub async fn run_variant(
         checks,
         output_tail: output,
     };
-    if let Some(storage) = storage {
-        storage
-            .insert_evaluation_run(&EvaluationRunRecord {
-                id: outcome.id.clone(),
-                fixture_id: fixture.meta.id.clone(),
-                variant_id: variant.id.clone(),
-                success: outcome.success,
-                duration_ms: duration_ms as i64,
-                result_json: serde_json::to_string(&outcome).unwrap_or_default(),
-                created_at: now_millis(),
-            })
-            .map_err(|e| e.to_string())?;
+    if let Some(recorder) = recorder {
+        recorder(&outcome)?;
     }
     let _ = std::fs::remove_dir_all(&workdir);
     Ok(outcome)
@@ -269,8 +256,13 @@ mod tests {
     #[tokio::test]
     async fn passes_and_records_successful_variant() {
         let (dir, fixture, variant) = fixture_with_variant("echo ok > ok.txt");
-        let storage = Arc::new(Storage::open_in_memory().unwrap());
-        let outcome = run_variant(Some(storage.clone()), &fixture, &variant).await.unwrap();
+        let recorded = std::sync::Mutex::new(Vec::new());
+        let recorder = |outcome: &VariantOutcome| {
+            recorded.lock().unwrap().push(outcome.id.clone());
+            Ok(())
+        };
+        let outcome = run_variant(Some(&recorder), &fixture, &variant).await.unwrap();
+        assert_eq!(recorded.lock().unwrap().as_slice(), &[outcome.id.clone()]);
         assert!(outcome.success);
         assert_eq!(outcome.checks.len(), 1);
         assert!(outcome.checks[0].success);

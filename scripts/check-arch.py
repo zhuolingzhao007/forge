@@ -8,7 +8,7 @@ Checks:
    - `forge-store` must only depend on `forge-domain` among `forge-*` crates.
    - `forge-application` must not depend on outer shells (`forge-host`, `forge-nsh`,
      `forge-mission`, `forge-mission-runner`).
-   - Direct dependencies on `forge-store` are frozen to `scripts/arch-baseline.json`
+   - Production (`[dependencies]`) dependencies on `forge-store` are frozen to `scripts/arch-baseline.json`
      (`rust_store_deps`) so new modules depend on narrow traits/services instead.
 2. Frontend unidirectional layering and cycles (`apps/desktop/ui/src/`, `App.tsx`):
    - `components/**` and `App.tsx` must not runtime-import `api` or `state/**`.
@@ -221,7 +221,7 @@ def check_rust_layers(root: pathlib.Path, baseline: dict) -> tuple[list[str], li
             actual_store_deps.add(crate)
             if crate not in allowed_store_deps:
                 errors.append(
-                    f"[rust-store-boundary] {crate}/Cargo.toml adds a new direct dependency on `forge-store`. "
+                    f"[rust-store-boundary] {crate}/Cargo.toml adds a new production dependency on `forge-store`. "
                     f"Depend on a narrow trait/service interface instead of `forge-store` directly."
                 )
 

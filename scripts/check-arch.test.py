@@ -111,6 +111,18 @@ class CheckArchTests(unittest.TestCase):
             errors, _ = mod.run_checks(root, baseline)
             self.assertTrue(any("[ui-layer]" in e and "lib/bad.ts" in e for e in errors))
 
+    def test_dev_dependency_on_forge_store_is_allowed(self) -> None:
+        tmp, root = self.make_repo()
+        with tmp:
+            baseline = mod.build_baseline(root)
+            write(
+                root / "crates/forge-clean/Cargo.toml",
+                '[package]\nname = "forge-clean"\n[dependencies]\nforge-domain = { path = "../forge-domain" }\n[dev-dependencies]\nforge-store = { path = "../forge-store" }\n',
+            )
+            errors, warnings = mod.run_checks(root, baseline)
+            self.assertEqual(errors, [])
+            self.assertEqual(warnings, [])
+
     def test_ui_same_line_extension_and_app_imports_fail(self) -> None:
         tmp, root = self.make_repo()
         with tmp:

@@ -3,12 +3,9 @@
   "rust_store_deps": [
     "forge-application",
     "forge-artifacts",
-    "forge-evaluation",
-    "forge-host",
     "forge-knowledge",
     "forge-mission",
     "forge-mission-runner",
-    "forge-nsh",
     "forge-observability",
     "forge-project",
     "forge-tools",
@@ -72,21 +69,20 @@
     ]
   },
   "file_size": {
-    "apps/desktop/ui/src/types.ts": 1051,
     "crates/forge-application/src/agents.rs": 968,
     "crates/forge-application/src/evolution.rs": 1093,
     "crates/forge-application/src/evolution/auto.rs": 825,
-    "crates/forge-application/src/evolution/code_patch.rs": 1132,
+    "crates/forge-application/src/evolution/code_patch.rs": 1128,
     "crates/forge-application/src/lab.rs": 1194,
     "crates/forge-application/src/observations.rs": 953,
     "crates/forge-application/src/recovery.rs": 1020,
     "crates/forge-application/src/teams.rs": 917,
-    "crates/forge-mission-runner/src/runner/attempt.rs": 888,
+    "crates/forge-mission-runner/src/runner/attempt.rs": 804,
     "crates/forge-observability/src/lib.rs": 913,
     "crates/forge-store/src/resume.rs": 907,
-    "crates/forge-tools/src/lib.rs": 1039,
+    "crates/forge-tools/src/lib.rs": 1024,
     "crates/forge-tools/src/mcp.rs": 1056,
-    "crates/forge-tools/src/tools_read.rs": 828,
-    "crates/forge-verification/src/lib.rs": 922
+    "crates/forge-tools/src/tools_read.rs": 817,
+    "crates/forge-verification/src/lib.rs": 919
   }
 }

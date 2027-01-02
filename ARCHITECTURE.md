@@ -58,4 +58,4 @@ Rust 沿用现有 crate 分层，在需要隔离的领域/存储边界引入窄�
 
 上述清单覆盖整个架构目标。单条调用链、单轮 PR 或现有测试通过，均不代表整项目架构目标完成。
 
-当前仍有 13 个 Rust crate 的存量 `forge-store` 直连依赖和 16 个超过 800 行的基线文件；准确路径与上限见 `scripts/arch-baseline.json`，实时审查清单用 `python3 scripts/check-arch.py --size-report` 获取。后续先收敛其余共享状态和 Mission 存储/租约适配边界，再按这些归属治理长文件，并补公开入口与依赖无环检查。只隐藏对话 setter 尚不能证明所有嵌套数据不可变，也不能证明其余共享 core 已完成治理。
+当前仍有 10 个 Rust crate 的存量 `forge-store` 生产依赖（不含测试用 `[dev-dependencies]`）和 15 个超过 800 行的基线文件；前端共享类型已按领域拆到 `src/types/`（common/settings/chat/knowledge/fabric/graph/evolution/git/observability 及已有 mission/plugins/scope），`src/types.ts` 仅保留类型再导出；`forge-host` 与 `forge-evaluation` 不再依赖 `forge-store`，`forge-nsh` 通过 `RunService` 读取快照与事件，仅在测试中使用内存存储。准确路径与上限见 `scripts/arch-baseline.json`，实时审查清单用 `python3 scripts/check-arch.py --size-report` 获取。后续先收敛其余共享状态和 Mission 存储/租约适配边界，再按这些归属治理长文件，并补公开入口与依赖无环检查。只隐藏对话 setter 尚不能证明所有嵌套数据不可变，也不能证明其余共享 core 已完成治理。
