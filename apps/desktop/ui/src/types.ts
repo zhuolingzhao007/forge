@@ -64,7 +64,7 @@ export type ProviderActionResult = {
 
 export type UiSettings = {
   model: string;
-  projectId: string | null;
+  projectId: string | null; scope?: "minimal" | "team" | "full";
   theme: string | null;
   codeTheme?: string;
   language?: string;
@@ -300,7 +300,7 @@ export type RunPlan = {
   } | null;
 };
 
-export type * from "./types/mission"; export type * from "./types/plugins";
+export type * from "./types/mission"; export type * from "./types/plugins"; export type * from "./types/scope";
 
 export type RunDetail = {
   run: RunMeta | null;

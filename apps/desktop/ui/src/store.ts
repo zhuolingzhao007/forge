@@ -28,6 +28,7 @@ import { createSettings } from "./state/settings";
 import { createSkills } from "./state/skills";
 import { createVerification } from "./state/verification";
 import { createProjectRemoval } from "./state/projectRemoval";
+import { allowsNavPage, normalizeScope } from "./lib/scope";
 
 export type { NavPage };
 
@@ -77,6 +78,10 @@ export function createAppState() {
   }
 
   const selectNav = (id: NavPage) => {
+    if (!allowsNavPage(normalizeScope(core.settings().scope), id)) {
+      core.nav.set("chat");
+      return;
+    }
     core.nav.set(id);
     if (id === "chat" && core.selectedMissionId()) {
       mission.syncSideApprovalPanel();

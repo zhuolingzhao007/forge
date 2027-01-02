@@ -1,5 +1,4 @@
 use super::*;
-
 // ---------------------------------------------------------------------------
 // UI settings (remembered model, project, theme, context mode, thinking level)
 // ---------------------------------------------------------------------------
@@ -8,6 +7,7 @@ use super::*;
 pub(crate) struct UiSettings {
     pub(crate) model: Option<String>,
     pub(crate) project_id: Option<String>,
+    pub(crate) scope: Option<String>,
     pub(crate) theme: Option<String>,
     pub(crate) code_theme: Option<String>,
     pub(crate) language: Option<String>,
@@ -36,19 +36,15 @@ pub(crate) fn ui_settings_guard() -> std::sync::MutexGuard<'static, ()> {
 pub(crate) fn valid_approval_policy(v: &str) -> bool {
     matches!(v, "allow" | "ask" | "readonly")
 }
-
 pub(crate) fn valid_thinking_level(v: &str) -> bool {
     matches!(v, "off" | "minimal" | "low" | "medium" | "high" | "xhigh")
 }
-
 pub(crate) fn valid_language(v: &str) -> bool {
     matches!(v, "zh" | "en")
 }
-
 pub(crate) fn valid_sandbox_tier(v: &str) -> bool {
     matches!(v, "off" | "workspace" | "strict")
 }
-
 /// Code theme ids are lowercase slugs (`default`, `github`, `tokyo-night`, ...).
 pub(crate) fn valid_code_theme(v: &str) -> bool {
     !v.is_empty()
@@ -77,6 +73,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
     let mission_confirm_mode =
         s("missionConfirmMode").filter(|m| matches!(m.as_str(), "auto" | "key" | "strict"));
     let theme = s("theme").filter(|t| matches!(t.as_str(), "light" | "dark" | "system"));
+    let scope = crate::ui_settings_scope::scope_from_json(&v);
     let code_theme = s("codeTheme").filter(|t| valid_code_theme(t));
     let language = s("language").filter(|v| valid_language(v));
     let default_approval_policy = s("defaultApprovalPolicy").filter(|p| valid_approval_policy(p));
@@ -88,6 +85,7 @@ pub(crate) fn load_ui_settings(data_dir: &Path) -> UiSettings {
     UiSettings {
         model: s("model"),
         project_id: s("projectId"),
+        scope,
         theme,
         code_theme,
         language,
@@ -111,6 +109,7 @@ pub(crate) fn save_ui_settings(data_dir: &Path, settings: &UiSettings) -> Result
     if let Some(pid) = &settings.project_id {
         obj.insert("projectId".into(), Value::String(pid.clone()));
     }
+    crate::ui_settings_scope::write_scope(&mut obj, settings.scope.as_deref());
     if let Some(theme) = &settings.theme {
         obj.insert("theme".into(), Value::String(theme.clone()));
     }
@@ -165,6 +164,7 @@ pub(crate) fn settings_json(settings: &UiSettings, context_mode_enabled: bool) -
     json!({
         "model": settings.model.clone().unwrap_or_else(|| "auto".into()),
         "projectId": settings.project_id,
+        "scope": crate::ui_settings_scope::scope_json(settings.scope.as_deref()),
         "theme": settings.theme.clone().filter(|t| matches!(t.as_str(), "light" | "dark" | "system")),
         "codeTheme": settings.code_theme.clone().filter(|t| valid_code_theme(t)).unwrap_or_else(|| "default".into()),
         "language": settings.language.clone().filter(|v| valid_language(v)).unwrap_or_else(|| "zh".into()),

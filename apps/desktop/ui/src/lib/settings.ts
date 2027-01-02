@@ -1,5 +1,6 @@
 /** Settings information architecture and pure formatting/validation helpers. */
 import { CONFIRM_MODE_GUIDE } from "./teamConcepts";
+import { allowedSettingsSections } from "./scope";
 import { t, msgKey, type MessageKey } from "../i18n";
 
 export const SETTINGS_GROUP_ORDER = [msgKey("common.basics"), msgKey("settings.extensionsMemory"), msgKey("common.advanced"), msgKey("common.system")] as const;
@@ -125,11 +126,13 @@ export function isSettingsSectionId(value: string): value is SettingsSectionId {
   return SETTINGS_SECTIONS.some((s) => s.id === value);
 }
 
-/** Filters left-nav settings destinations by label, description or keywords. */
-export function filterSettingsSections(query: string): readonly SettingsSectionMeta[] {
+/** Filters left-nav settings destinations by scope stage, then label/description/keywords. */
+export function filterSettingsSections(query: string, scope: unknown = "full"): readonly SettingsSectionMeta[] {
+  const allowed = allowedSettingsSections(scope);
+  const scoped = SETTINGS_SECTIONS.filter((s) => allowed.includes(s.id));
   const q = query.trim().toLowerCase();
-  if (!q) return SETTINGS_SECTIONS;
-  return SETTINGS_SECTIONS.filter((s) =>
+  if (!q) return scoped;
+  return scoped.filter((s) =>
     `${t(s.label)} ${t(s.description)} ${s.keywords}`.toLowerCase().includes(q),
   );
 }

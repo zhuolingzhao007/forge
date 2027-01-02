@@ -126,7 +126,7 @@ export function SettingsDialog(props: { state: AppState }) {
 
               <Scroll class="flex-1" style={{ minHeight: 0 }}>
                 <SelectionTabs orientation="vertical" accessibilityLabel={t("settings.categories")} class="gap-1">
-                  <Each of={groupSettingsSections(filterSettingsSections(navQuery()))} key={(g) => g.group}>
+                  <Each of={groupSettingsSections(filterSettingsSections(navQuery(), s.settings().scope))} key={(g) => g.group}>
                     {(g) => (
                       <View class="flex-col gap-[2px]">
                         <View class="px-2 pt-1.5 pb-[2px]">
@@ -150,7 +150,7 @@ export function SettingsDialog(props: { state: AppState }) {
                       </View>
                     )}
                   </Each>
-                  <If when={filterSettingsSections(navQuery()).length === 0}>
+                  <If when={filterSettingsSections(navQuery(), s.settings().scope).length === 0}>
                     <Text class="px-2.5 py-3 text-[12px] text-faint">{t("settings.noMatchingSettings", { query: navQuery().trim() })}</Text>
                   </If>
                 </SelectionTabs>

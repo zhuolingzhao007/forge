@@ -7,7 +7,7 @@ import { AnimatedIcon, SwitchView } from "../../ui/MotionView";
 import { t } from "../../i18n";
 
 /** Execution plan submitted by the agent via submit_plan; can be handed off to a Mission. */
-export function PlanCard(props: { plan: () => RunPlan; disabled?: boolean; onRunTeam: () => void }) {
+export function PlanCard(props: { plan: () => RunPlan; disabled?: boolean; allowTeam?: boolean; onRunTeam: () => void }) {
   const open = signal(true);
   const tasks = () => (props.plan().plan?.tasks || []);
   const objective = () => props.plan().plan?.objective || "";
@@ -44,7 +44,7 @@ export function PlanCard(props: { plan: () => RunPlan; disabled?: boolean; onRun
         <Btn variant="icon-sm" onPress={() => open.update((value) => !value)} accessibilityLabel={open() ? t("action.collapsePlan") : t("action.expandExecutionPlan")} testID="plan-card-toggle">
           <AnimatedIcon name={open() ? "chevron-up" : "chevron-down"} identity={open()} size={13} />
         </Btn>
-        <If when={!props.plan().delegated}>
+        <If when={!props.plan().delegated && props.allowTeam !== false}>
           <Btn variant="primary" disabled={props.disabled} onPress={() => props.onRunTeam()} testID="plan-run-team">
             <Icon name="play" size={11} />
             <Text class="text-[12px] text-primary-foreground" style={{ fontWeight: 550 }}>{t("action.createTeamTask")}</Text>
