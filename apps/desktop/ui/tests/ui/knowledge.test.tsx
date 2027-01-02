@@ -170,7 +170,7 @@ describe("Memory Center", () => {
 
   test("late memory reads and saves cannot overwrite a reopened project", async () => {
     const { core } = createStateFixture();
-    core.project.set(PROJECT);
+    core.setProject(PROJECT);
     let release!: () => void;
     const pending = new Promise<void>((resolve) => { release = resolve; });
     const mock = createForgeMock({ routes: {
@@ -181,10 +181,10 @@ describe("Memory Center", () => {
     const reading = state.loadKnowledge();
     const saving = state.addKnowledge("note", "old", "content");
     state.resetKnowledge();
-    core.project.set({ id: "other", root: "/tmp/other", name: "Other" });
+    core.setProject({ id: "other", root: "/tmp/other", name: "Other" });
     expect(core.knowledgeBusy()).toBe(false);
     state.resetKnowledge();
-    core.project.set(PROJECT);
+    core.setProject(PROJECT);
     mock.set("/knowledge", { items: [], experiences: [], instructions: [], playbook: null, lastManifest: null });
     await state.loadKnowledge();
     release();

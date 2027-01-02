@@ -4,8 +4,9 @@
 //! `objects/b3/<first two hex>/<rest>` (BLAKE3). Metadata is kept in SQLite via
 //! `forge-store`; identical bytes share one immutable object file.
 
-use forge_domain::{now_millis, Artifact, ArtifactId, ArtifactKind, ForgeError};
-use forge_store::Storage;
+use forge_domain::{
+    now_millis, Artifact, ArtifactId, ArtifactKind, ArtifactRepository, ForgeError,
+};
 use serde_json::Value;
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Cursor, Read, Seek, SeekFrom, Write};
@@ -20,12 +21,12 @@ const COPY_BUFFER_BYTES: usize = 64 * 1024;
 
 pub struct ArtifactStore {
     root: PathBuf,
-    storage: Arc<Storage>,
+    storage: Arc<dyn ArtifactRepository>,
     max_bytes: u64,
 }
 
 impl ArtifactStore {
-    pub fn new(data_dir: impl AsRef<Path>, storage: Arc<Storage>) -> Self {
+    pub fn new(data_dir: impl AsRef<Path>, storage: Arc<dyn ArtifactRepository>) -> Self {
         Self {
             root: data_dir.as_ref().join("objects"),
             storage,
@@ -42,7 +43,7 @@ impl ArtifactStore {
         &self.root
     }
 
-    pub fn storage(&self) -> &Arc<Storage> {
+    pub fn storage(&self) -> &Arc<dyn ArtifactRepository> {
         &self.storage
     }
 
@@ -280,6 +281,7 @@ impl ArtifactStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use forge_store::Storage;
     use serde_json::json;
 
     fn setup(max_bytes: u64) -> (PathBuf, Arc<Storage>, ArtifactStore) {

@@ -1,45 +1,8 @@
 //! Immutable working-tree intents live as long as their submitted attempts.
-use crate::{ContentId, MissionLease, MissionRow, NewMissionEvent, Storage, StorageError};
+use crate::{
+    MissionLease, MissionMerge, MissionRow, NewMissionEvent, Storage, StorageError,
+};
 use rusqlite::{params, OptionalExtension, Transaction};
-use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MergeVersion {
-    pub content: ContentId,
-    pub mode: u32,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct MergeFile {
-    pub path: String,
-    pub before: Option<MergeVersion>,
-    pub after: Option<MergeVersion>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct WorkspaceMerge {
-    pub root: PathBuf,
-    pub root_identity: Option<(u64, u64)>,
-    pub files: Vec<MergeFile>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-pub struct MissionMerge {
-    pub mission_id: String,
-    pub attempt_id: String,
-    pub project_id: String,
-    pub generation: i64,
-    pub workspace: WorkspaceMerge,
-}
-
-impl MissionMerge {
-    pub fn id(&self) -> Result<ContentId, StorageError> {
-        let bytes =
-            serde_json::to_vec(self).map_err(|e| StorageError::InvalidValue(e.to_string()))?;
-        Ok(ContentId::from_bytes(&bytes))
-    }
-}
 
 impl Storage {
     pub fn mission_merge(
@@ -59,7 +22,11 @@ impl Storage {
             .map_err(|e| StorageError::InvalidValue(format!("invalid merge manifest: {e}")))?;
         if merge.mission_id != id
             || merge.attempt_id != attempt_id
-            || merge.id()?.to_hex() != digest
+            || merge
+                .id()
+                .map_err(|e| StorageError::InvalidValue(e.to_string()))?
+                .to_hex()
+                != digest
         {
             return Err(StorageError::InvalidValue(format!(
                 "merge identity mismatch: {id}/{attempt_id}"
@@ -78,7 +45,10 @@ pub(super) fn commit_merges(
 ) -> Result<(), StorageError> {
     if let Some(m) = merge {
         let generation = lease.map(|l| l.generation).unwrap_or_default();
-        let digest = m.id()?.to_hex();
+        let digest = m
+            .id()
+            .map_err(|e| StorageError::InvalidValue(e.to_string()))?
+            .to_hex();
         if m.mission_id != mission.id
             || m.project_id != mission.project_id
             || m.generation <= 0

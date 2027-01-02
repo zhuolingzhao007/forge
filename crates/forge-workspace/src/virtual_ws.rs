@@ -7,7 +7,6 @@
 
 use forge_artifacts::{diff_leaf_maps, ObjectStore};
 use forge_domain::*;
-use forge_store::Storage;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -23,7 +22,7 @@ pub struct WorkspaceWrite {
 }
 
 pub struct VirtualWorkspace {
-    storage: Arc<Storage>,
+    storage: Arc<dyn WorkspaceRepository>,
     objects: Arc<ObjectStore>,
     layer: WorkspaceLayer,
     base_snapshot: ProjectSnapshot,
@@ -42,13 +41,18 @@ fn validate_path(path: &str) -> Result<Vec<&str>, ForgeError> {
 }
 
 impl VirtualWorkspace {
-    pub fn fork(
-        storage: Arc<Storage>,
+    pub fn fork<R>(
+        storage: Arc<R>,
         data_dir: impl AsRef<Path>,
         base_snapshot_id: &str,
         owner: Option<&str>,
-    ) -> Result<Self, ForgeError> {
-        let objects = Arc::new(ObjectStore::new(data_dir, storage.clone()));
+    ) -> Result<Self, ForgeError>
+    where
+        R: WorkspaceRepository + ArtifactRepository + 'static,
+    {
+        let artifact_store: Arc<dyn ArtifactRepository> = storage.clone();
+        let storage: Arc<dyn WorkspaceRepository> = storage;
+        let objects = Arc::new(ObjectStore::new(data_dir, artifact_store));
         let base_snapshot = objects.get_snapshot(base_snapshot_id)?;
         let base_leaves = objects.flatten_tree(base_snapshot.root_tree)?;
         let now = now_millis();
@@ -68,15 +72,20 @@ impl VirtualWorkspace {
         Ok(Self { storage, objects, layer, base_snapshot, base_leaves })
     }
 
-    pub fn open(
-        storage: Arc<Storage>,
+    pub fn open<R>(
+        storage: Arc<R>,
         data_dir: impl AsRef<Path>,
         layer_id: &str,
-    ) -> Result<Self, ForgeError> {
+    ) -> Result<Self, ForgeError>
+    where
+        R: WorkspaceRepository + ArtifactRepository + 'static,
+    {
+        let artifact_store: Arc<dyn ArtifactRepository> = storage.clone();
+        let storage: Arc<dyn WorkspaceRepository> = storage;
         let layer = storage
             .get_workspace_layer(layer_id)?
             .ok_or_else(|| ForgeError::InvalidInput(format!("workspace layer not found: {layer_id}")))?;
-        let objects = Arc::new(ObjectStore::new(data_dir, storage.clone()));
+        let objects = Arc::new(ObjectStore::new(data_dir, artifact_store));
         let base_snapshot = objects.get_snapshot(layer.base_snapshot.as_str())?;
         let base_leaves = objects.flatten_tree(base_snapshot.root_tree)?;
         Ok(Self { storage, objects, layer, base_snapshot, base_leaves })
@@ -461,7 +470,7 @@ impl VirtualWorkspace {
         Ok(())
     }
 
-    pub fn storage(&self) -> &Arc<Storage> {
+    pub fn storage(&self) -> &Arc<dyn WorkspaceRepository> {
         &self.storage
     }
 

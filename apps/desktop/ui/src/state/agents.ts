@@ -5,7 +5,7 @@ import type { AgentInfo } from "../types";
 import type { StoreCore } from "./core";
 
 /** Agent presets available to the per-conversation agent selector. */
-export function createAgents(core: StoreCore) {
+export function createAgents(core: Pick<StoreCore, "setNotice">) {
   const agents = signal<AgentInfo[]>([]);
   const agentsLoaded = signal(false);
 

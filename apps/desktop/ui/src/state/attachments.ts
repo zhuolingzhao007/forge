@@ -1,8 +1,7 @@
 import { Clipboard, Picker } from "nsh";
 import { t } from "../i18n";
-import type { Signal } from "nsh";
 import type { AttachmentKind, ChatAttachment } from "../types";
-import type { StoreCore } from "./core";
+import type { StoreCommands, StoreCore } from "./core";
 import { MAX_ATTACHMENT_BYTES, buildTextPreview, isLargePastedText } from "../lib/attachments";
 
 const MAX_ATTACHMENTS = 5;
@@ -28,25 +27,27 @@ function revokePreview(previewUrl: string | undefined) {
 }
 
 export function createAttachments(
-  core: StoreCore,
-  target: Signal<ChatAttachment[]> = core.attachments,
+  core: Pick<StoreCore, "attachments" | "anyBusy" | "setNotice"> & {
+    commands: Pick<StoreCommands, "attachments">;
+  },
   guard: () => boolean = core.anyBusy,
 ) {
   const { setNotice } = core;
-  const attachments = target;
+  const attachments = core.attachments;
+  const attachmentCommands = core.commands.attachments;
   const anyBusy = guard;
 
   const totalSize = () => attachments().reduce((n, a) => n + a.size, 0);
 
   const clearAttachments = () => {
-    attachments.update((list) => {
+    attachmentCommands.update((list) => {
       for (const a of list) revokePreview(a.previewUrl);
       return [];
     });
   };
 
   const removeAttachment = (id: string) => {
-    attachments.update((list) => {
+    attachmentCommands.update((list) => {
       const hit = list.find((a) => a.id === id);
       if (hit) revokePreview(hit.previewUrl);
       return list.filter((a) => a.id !== id);
@@ -84,7 +85,7 @@ export function createAttachments(
     const previewUrl = kind === "image" ? URL.createObjectURL(file) : undefined;
     const id = ++attachmentSeq;
     const name = rawName || (kind === "image" ? `image-${id}.png` : `file-${id}`);
-    attachments.update((list) => [
+    attachmentCommands.update((list) => [
       ...list,
       {
         id: `att-${id}`,
@@ -107,7 +108,7 @@ export function createAttachments(
       return false;
     }
     const id = ++attachmentSeq;
-    attachments.update((list) => [
+    attachmentCommands.update((list) => [
       ...list,
       {
         id: `att-${id}`,
@@ -225,7 +226,7 @@ export function createAttachments(
         }
         const mime = res.headers.get("content-type") || "image/png";
         const id = ++attachmentSeq;
-        attachments.update((list) => [
+        attachmentCommands.update((list) => [
           ...list,
           {
             id: `att-${id}`,

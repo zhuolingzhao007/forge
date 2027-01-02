@@ -41,7 +41,7 @@ function parsePositiveOrDraft(text: string, fallback: number): number {
 }
 
 /** Organization template list, selected draft, validation and persistence actions. */
-export function createOrgTeams(core: StoreCore) {
+export function createOrgTeams(core: Pick<StoreCore, "project" | "missionConfirmMode">) {
   const orgTeams = signal<OrgTeamSummary[]>([]);
   const selectedOrgTeamId = signal<string | null>(null);
   const orgTeamDetail = signal<OrgTeamInfo | null>(null);

@@ -310,8 +310,8 @@ export function SkillsView(props: { state: AppState }) {
 
   const useInChat = (skill: SkillInfo) => {
     const cur = s.draft().trimStart();
-    s.draft.set(`/${skill.id} ${cur}`);
-    s.settingsOpen.set(false);
+    s.setDraft(`/${skill.id} ${cur}`);
+    s.closeSettings();
     s.selectNav("chat");
   };
 

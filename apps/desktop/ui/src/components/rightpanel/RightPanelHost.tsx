@@ -55,10 +55,7 @@ export function RightPanelHost(props: { state: AppState }) {
             <If when={kind() === "mission"}>
               <ApprovalDetailPanel
                 s={s}
-                onClose={() => {
-                  s.approvalSideDismissed.set(true);
-                  s.approvalDetailOpen.set(false);
-                }}
+                onClose={s.dismissApprovalSide}
               />
             </If>
             <If when={kind() === "git"}><GitCommitPanel state={s} /></If>

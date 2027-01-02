@@ -57,7 +57,7 @@ export function GitCommitPanel(props: { state: AppState }) {
             </Btn>
             <Textarea
               value={s.gitCommitMessage()}
-              onChange={(e) => s.gitCommitMessage.set(e.value)}
+              onChange={(e) => s.setGitCommitMessage(e.value)}
               placeholder={t("git.commitMessagePlaceholder")}
               accessibilityLabel={t("git.commitMessageLabel")}
               testID="git-commit-message"

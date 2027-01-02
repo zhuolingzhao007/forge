@@ -2,7 +2,7 @@ import { SwitchView } from "../../ui/MotionView";
 import { COLOR_MOTION_CLASS, DETAIL_IN } from "../../ui/motion";
 import { computed, signal, Text, View } from "nsh";
 import { Input } from "../../ui/input";
-import type { StoreCore } from "../../state/core";
+import type { AppState } from "../../store";
 import type { EvolutionState } from "../../state/evolution";
 import { EVOLUTION_LEVELS, type EvolutionLevelId } from "../../lib/evolutionLevels";
 import { Btn, Chip } from "../../ui/primitives";
@@ -10,7 +10,7 @@ import { t } from "../../i18n";
 
 const PENDING = ["proposed", "candidate", "experimenting", "eligible", "awaiting_approval"];
 
-export function LevelOverview(props: { state: EvolutionState & Pick<StoreCore, "settings"> }) {
+export function LevelOverview(props: { state: EvolutionState & Pick<AppState, "settings"> }) {
   const s = props.state;
   const providerModelDraft = signal("");
   const selectedLevel = computed<EvolutionLevelId | "all">(

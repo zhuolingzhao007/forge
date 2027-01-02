@@ -10,7 +10,7 @@ import { Btn } from "../../src/ui/primitives";
 const inbox = (id: string): MissionInboxItem => ({ id, kind: "tool_approval", blocking: true, payload: { tool: "edit_file", path: id + ".ts", summary: "修改 " + id }, status: "open", answer: null, createdAt: 1, answeredAt: null });
 
 function MotionWorkflow() {
-  const s = createAppState();
+  const s = { ...createAppState() };
   const mode = signal("review");
   const requests = signal(0);
   const mission = signal<MissionDetail>({

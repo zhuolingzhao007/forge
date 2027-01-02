@@ -446,7 +446,6 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "forge-domain",
- "forge-store",
  "serde",
  "serde_json",
  "thiserror",
@@ -563,7 +562,6 @@ dependencies = [
  "forge-plugins",
  "forge-protocol",
  "forge-runtime",
- "forge-store",
  "forge-tools",
  "forge-verification",
  "forge-workspace",
@@ -578,7 +576,6 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "forge-domain",
- "forge-store",
  "serde",
  "serde_json",
  "uuid",
@@ -599,7 +596,6 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "forge-domain",
- "forge-store",
  "serde",
  "serde_json",
  "toml",
@@ -694,7 +690,6 @@ dependencies = [
  "blake3",
  "forge-artifacts",
  "forge-domain",
- "forge-store",
  "serde",
  "serde_json",
  "tokio",

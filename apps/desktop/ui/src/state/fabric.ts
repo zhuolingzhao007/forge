@@ -2,6 +2,7 @@ import { signal } from "nsh";
 import { t } from "../i18n";
 import { api } from "../api";
 import type { ProjectContext } from "./core";
+import type { PublicState } from "./publicState";
 import type { FabricSnapshot, LayerDiffResponse, WorkspaceLayer } from "../types";
 
 export async function listSnapshots(projectId: string | undefined, limit: number): Promise<FabricSnapshot[]> {
@@ -134,4 +135,4 @@ export function createFabric(core: ProjectContext) {
   };
 }
 
-export type FabricState = Omit<ReturnType<typeof createFabric>, "resetFabric">;
+export type FabricState = PublicState<Omit<ReturnType<typeof createFabric>, "resetFabric">>;

@@ -58,14 +58,12 @@ export function SettingsDialog(props: { state: AppState }) {
   // SettingsDialog stays mounted in App.tsx, so Cmd+, / Ctrl+, works even while closed.
   // Bound in component body with scope:"app" (per nsh keymap docs, window-scoped bindings need window focus).
   keymap.bind("mod+,", () => {
-    s.clearSettingsSaveError();
-    s.settingsOpen.set(true);
+    s.openSettings();
   }, { scope: "app", when: "always" });
 
   const closeSettings = () => {
     navQuery.set("");
-    s.clearSettingsSaveError();
-    s.settingsOpen.set(false);
+    s.closeSettings();
   };
 
   return (
@@ -136,7 +134,7 @@ export function SettingsDialog(props: { state: AppState }) {
                           {(item) => (
                             <SelectionTab
                               selected={s.settingsSection() === item().id}
-                              onPress={() => s.settingsSection.set(item().id)}
+                              onPress={() => s.selectSettingsSection(item().id)}
                               class="w-full justify-start"
                               testID={"settings-tab-" + item().id}
                             >

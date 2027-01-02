@@ -60,7 +60,7 @@ export function OnboardingDialog(props: { state: AppState }) {
   effect(() => {
     if (!autoShown && s.dataDir() !== "" && s.projects().length === 0 && !s.settings().onboardingDone) {
       autoShown = true;
-      s.onboardingOpen.set(true);
+      s.openOnboarding();
     }
   });
   effect(() => {
@@ -71,8 +71,8 @@ export function OnboardingDialog(props: { state: AppState }) {
   const next = () => step.set(Math.min(2, step() + 1));
   const prev = () => step.set(Math.max(0, step() - 1));
   const openSettings = () => {
-    s.onboardingOpen.set(false);
-    s.settingsOpen.set(true);
+    s.closeOnboarding();
+    s.openSettings();
   };
   return (
     <Dialog
@@ -88,7 +88,7 @@ export function OnboardingDialog(props: { state: AppState }) {
       <View
         class="fixed inset-0"
         style={{ backgroundColor: "rgba(16,24,40,0.35)" }}
-        onPress={() => s.onboardingOpen.set(false)}
+        onPress={s.closeOnboarding}
       />
       <View class="fixed inset-0 items-center justify-center p-4" style={{ pointerEvents: "box-none" }}>
         <View

@@ -51,7 +51,7 @@ export function TeamTab(props: { s: AppState }) {
           label={t("mission.teamDefaultModelLabel")}
           description={t("settings.models.followDefaultLabel", { model: s.settings().model || "auto", level: s.settings().thinkingLevel || "medium" })}
         >
-          <Btn variant="pill" onPress={() => s.settingsSection.set("models")} testID="team-goto-models">
+          <Btn variant="pill" onPress={() => s.selectSettingsSection("models")} testID="team-goto-models">
             <Text class="text-[12px] text-foreground">{t("settings.models.goToModelSettings")}</Text>
           </Btn>
         </SettingRow>

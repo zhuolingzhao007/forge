@@ -66,7 +66,7 @@ function ProjectEditor(props: { state: ProjectSetup; target: ProjectRuleTarget }
         <DiffView patch={preview()?.diff || ""} layout="unified" inline="word" language={rules ? "markdown" : "toml"}
           fontSize={12} lineHeight={18} style={{ height: 180 }} testID="project-rule-diff" />
         <View class="flex-row gap-2 justify-end">
-          <Btn variant="pill" onPress={() => s.rulePreview.set(null)} testID="project-cancel-preview">
+          <Btn variant="pill" onPress={s.clearRulePreview} testID="project-cancel-preview">
             <Text class="text-[12px] text-foreground">{t("action.cancel")}</Text>
           </Btn>
           <Btn variant="primary" disabled={s.projectSaving()} onPress={() => void s.applyProjectRule()} testID="project-apply">
@@ -176,7 +176,7 @@ function GraphSettings(props: { state: ProjectSetup & Pick<AppState, "selectNav"
         </SettingRow>
         <SettingRow divided label={(data()?.activeProvider === "external" ? t("graph.externalCodeGraph") : t("graph.builtInGraph")) + " · " + t("common.revLabel", { rev: data()?.revision ?? 0 })}
           description={graphFreshnessLabel(data()?.freshness) + (data()?.currentPath ? " · " + t("status.analyzingPath", { path: data()?.currentPath }) : "")}>
-          <Btn variant="pill" testID="project-search" onPress={() => { s.projectPanel.set(null); s.selectNav("graph"); }}>
+          <Btn variant="pill" testID="project-search" onPress={() => { s.closeProjectPanel(); s.selectNav("graph"); }}>
             <Text class="text-[12px] text-foreground">{t("graph.mapTitle")}</Text>
           </Btn>
         </SettingRow>
@@ -211,7 +211,7 @@ function GraphSettings(props: { state: ProjectSetup & Pick<AppState, "selectNav"
 export function ProjectDialog(props: { state: ProjectSetup & Pick<AppState, "project" | "selectNav"> }) {
   const s = props.state;
   const data = s.projectOverview;
-  const close = () => s.projectPanel.set(null);
+  const close = s.closeProjectPanel;
   return (
     <Dialog open={s.projectPanel() !== null} role="dialog" accessibilityLabel={t("project.setupTitle")}
       style={{ flex: 1 }} onOpenChange={(e) => { if (!e.open) close(); }} onCancel={close}>

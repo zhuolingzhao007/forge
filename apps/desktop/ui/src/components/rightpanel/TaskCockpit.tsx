@@ -232,8 +232,7 @@ export function TaskCockpit(props: { state: AppState }) {
         <ApprovalDetailPanel
           s={s}
           onClose={() => {
-            s.approvalSideDismissed.set(true);
-            s.approvalDetailOpen.set(false);
+            s.dismissApprovalSide();
             s.selectInspectorTab("overview");
           }}
         />

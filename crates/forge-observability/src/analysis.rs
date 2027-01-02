@@ -1,5 +1,5 @@
 use super::{build_run_report, RunReport};
-use forge_store::Storage;
+use forge_domain::ObservabilityStore;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -15,7 +15,10 @@ pub struct ToolUsageRow {
     pub deduplicated: usize,
 }
 
-pub fn tool_usage(storage: &Storage, run_id: &str) -> Result<Vec<ToolUsageRow>, String> {
+pub fn tool_usage(
+    storage: &dyn ObservabilityStore,
+    run_id: &str,
+) -> Result<Vec<ToolUsageRow>, String> {
     let calls = storage.list_tool_calls(run_id).map_err(|e| e.to_string())?;
     let mut rows: BTreeMap<String, ToolUsageRow> = BTreeMap::new();
     for call in &calls {
@@ -69,7 +72,10 @@ fn session_task_id(session_id: &str) -> Option<String> {
     session_id.strip_prefix("task-").filter(|s| !s.is_empty()).map(|s| s.to_string())
 }
 
-pub fn task_performance(storage: &Storage, run_id: &str) -> Result<Vec<TaskPerformance>, String> {
+pub fn task_performance(
+    storage: &dyn ObservabilityStore,
+    run_id: &str,
+) -> Result<Vec<TaskPerformance>, String> {
     let statuses = storage.list_task_ids_by_status(run_id).map_err(|e| e.to_string())?;
     let spans = storage.list_spans(run_id).map_err(|e| e.to_string())?;
     let calls = storage.list_tool_calls(run_id).map_err(|e| e.to_string())?;
@@ -153,7 +159,10 @@ pub struct CriticalPathReport {
     pub estimated_total_ms: u64,
 }
 
-pub fn critical_path_report(storage: &Storage, run_id: &str) -> Result<CriticalPathReport, String> {
+pub fn critical_path_report(
+    storage: &dyn ObservabilityStore,
+    run_id: &str,
+) -> Result<CriticalPathReport, String> {
     let statuses = storage.list_task_ids_by_status(run_id).map_err(|e| e.to_string())?;
     let deps = storage.list_task_dependencies(run_id).map_err(|e| e.to_string())?;
     let per_task = task_performance(storage, run_id).map_err(|e| e.to_string())?;
@@ -247,7 +256,10 @@ pub struct WasteReport {
     pub estimated_waste_ms: u64,
 }
 
-pub fn analyze_waste(storage: &Storage, run_id: &str) -> Result<WasteReport, String> {
+pub fn analyze_waste(
+    storage: &dyn ObservabilityStore,
+    run_id: &str,
+) -> Result<WasteReport, String> {
     let calls = storage.list_tool_calls(run_id).map_err(|e| e.to_string())?;
     let spans = storage.list_spans(run_id).map_err(|e| e.to_string())?;
     let verification = storage.list_verification_results(run_id).map_err(|e| e.to_string())?;
@@ -475,7 +487,10 @@ pub struct RunProfile {
     pub waste: WasteReport,
 }
 
-pub fn build_run_profile(storage: &Storage, run_id: &str) -> Result<RunProfile, String> {
+pub fn build_run_profile(
+    storage: &dyn ObservabilityStore,
+    run_id: &str,
+) -> Result<RunProfile, String> {
     Ok(RunProfile {
         report: build_run_report(storage, run_id)?,
         tasks: task_performance(storage, run_id)?,
@@ -503,7 +518,11 @@ pub struct RunComparison {
 }
 
 /// Compare run `b` against baseline run `a` (delta = b - a; negative is improvement).
-pub fn compare_runs(storage: &Storage, run_a: &str, run_b: &str) -> Result<RunComparison, String> {
+pub fn compare_runs(
+    storage: &dyn ObservabilityStore,
+    run_a: &str,
+    run_b: &str,
+) -> Result<RunComparison, String> {
     let report_a = build_run_report(storage, run_a)?;
     let report_b = build_run_report(storage, run_b)?;
     let waste_a = analyze_waste(storage, run_a)?;

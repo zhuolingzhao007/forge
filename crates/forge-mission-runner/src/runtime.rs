@@ -3,17 +3,22 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use forge_domain::ObservabilityStore;
 use forge_protocol::runtime::{ModelRef, PromptImage};
 pub use forge_runtime::session::{LoopControl, SessionRunState, SessionSpec, TokenUsage};
 use forge_runtime::PiRuntime;
-use forge_store::Storage;
 use serde_json::Value;
 
 #[cfg(test)]
 #[path = "runtime_tests.rs"]
 mod tests;
 
-pub fn record_usage_span(storage: &Storage, run_id: &str, task_id: Option<&str>, params: &Value) {
+pub fn record_usage_span(
+    storage: &dyn ObservabilityStore,
+    run_id: &str,
+    task_id: Option<&str>,
+    params: &Value,
+) {
     let Some(timing) = params.get("timing").filter(|v| v.is_object()) else {
         return;
     };

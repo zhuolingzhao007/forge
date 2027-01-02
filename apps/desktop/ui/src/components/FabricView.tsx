@@ -3,14 +3,14 @@ import { CARD_IN, COLOR_MOTION_CLASS, DETAIL_IN } from "../ui/motion";
 import { signal, Text, View } from "nsh";
 import { Input, Textarea } from "../ui/input";
 import { Icon } from "ui-native";
-import type { StoreCore } from "../state/core";
+import type { AppState } from "../store";
 import type { FabricState } from "../state/fabric";
 import { relativeTime } from "../ui/format";
 import { Btn, Chip } from "../ui/primitives";
 import { InlineNotice, SettingsPage } from "./settings/parts";
 import { t } from "../i18n";
 
-export function FabricView(props: { state: FabricState & Pick<StoreCore, "notice" | "project"> }) {
+export function FabricView(props: { state: FabricState & Pick<AppState, "notice" | "project"> }) {
   const s = props.state;
   const layerPath = signal("src/notes.md");
   const layerContent = signal("");

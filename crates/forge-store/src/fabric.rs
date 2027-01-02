@@ -2,24 +2,6 @@ use super::{Storage, StorageError};
 use forge_domain::*;
 use rusqlite::{params, OptionalExtension};
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct CasObjectRecord {
-    pub content_id: ContentId,
-    pub object_kind: String,
-    pub size_bytes: u64,
-    pub storage_kind: String,
-    pub created_at: i64,
-    pub last_accessed_at: Option<i64>,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct CasReferenceRecord {
-    pub owner_kind: String,
-    pub owner_id: String,
-    pub content_id: ContentId,
-    pub created_at: i64,
-}
-
 fn parse_content_id(value: String) -> rusqlite::Result<ContentId> {
     ContentId::parse_hex(&value).ok_or_else(|| {
         rusqlite::Error::FromSqlConversionFailure(

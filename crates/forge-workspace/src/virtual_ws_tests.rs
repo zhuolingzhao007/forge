@@ -1,4 +1,5 @@
     use super::*;
+use forge_store::Storage;
     use forge_artifacts::CaptureOptions;
     use std::sync::Arc;
 

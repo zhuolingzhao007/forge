@@ -1,5 +1,5 @@
 use forge_domain::{AttemptId, RunId, TaskId};
-use forge_store::{SpanRecord, Storage};
+use forge_domain::{ObservabilityStore, SpanRecord};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,7 +101,7 @@ pub fn union_duration(mut intervals: Vec<(u64, u64)>) -> u64 {
 
 /// Record a finished tool span through the store; called by ToolGateway.
 pub fn record_tool_span(
-    storage: &Storage,
+    storage: &dyn ObservabilityStore,
     run_id: Option<&RunId>,
     task_id: Option<&TaskId>,
     attempt_id: Option<&AttemptId>,
@@ -152,7 +152,7 @@ pub fn make_span(run_id: &str, kind: SpanKind, started_at_ms: u64, finished_at_m
 /// model, firstTokenMs, generationMs, token counts, stopReason, toolCallCount and
 /// optional outputBreakdown; unavailable fields are omitted or null (never fabricated).
 pub fn record_model_span(
-    storage: &Storage,
+    storage: &dyn ObservabilityStore,
     run_id: &str,
     task_id: Option<&str>,
     started_at_ms: u64,

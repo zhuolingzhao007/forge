@@ -210,11 +210,11 @@ describe("Project initialization", () => {
       "/project/status": () => projectOverview(first, { generation: 10, configDraft: "incoming" }),
     } });
     const s = createProjectSetup(core, deps, mock.api);
-    core.project.set(first);
+    core.setProject(first);
     const a = s.activateProjectOverview(first);
-    core.project.set(second);
+    core.setProject(second);
     const b = s.activateProjectOverview(second);
-    core.project.set(first);
+    core.setProject(first);
     const current = s.activateProjectOverview(first);
     s.activateProjectOverview(first);
     expect(pending.length).toBe(3);
@@ -232,7 +232,7 @@ describe("Project initialization", () => {
 
   test("failed configuration writes keep the draft and require another preview", async () => {
     const { core } = createStateFixture();
-    core.project.set(second);
+    core.setProject(second);
     const mock = createForgeMock({ bootstrap, routes: {
       "/project/rules/preview": { diff: "changed", expectedHash: "previous" },
       "/project/rules/apply": () => { throw new Error("规则已改变"); },

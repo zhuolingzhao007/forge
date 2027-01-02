@@ -11,4 +11,6 @@ toml.workspace = true
 uuid.workspace = true
 blake3.workspace = true
 forge-domain = { path = "../forge-domain" }
+
+[dev-dependencies]
 forge-store = { path = "../forge-store" }

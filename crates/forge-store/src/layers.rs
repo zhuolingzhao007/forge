@@ -160,6 +160,54 @@ impl Storage {
     }
 }
 
+impl WorkspaceRepository for Storage {
+    fn insert_workspace_layer(&self, layer: &WorkspaceLayer) -> Result<(), ForgeError> {
+        Ok(Storage::insert_workspace_layer(self, layer)?)
+    }
+
+    fn get_workspace_layer(&self, id: &str) -> Result<Option<WorkspaceLayer>, ForgeError> {
+        Ok(Storage::get_workspace_layer(self, id)?)
+    }
+
+    fn update_workspace_layer(
+        &self,
+        id: &str,
+        expected_revision: u64,
+        overlay: &std::collections::BTreeMap<String, OverlayEntry>,
+        root_tree: Option<ContentId>,
+        status: LayerStatus,
+        updated_at: i64,
+    ) -> Result<bool, ForgeError> {
+        Ok(Storage::update_workspace_layer(
+            self,
+            id,
+            expected_revision,
+            overlay,
+            root_tree,
+            status,
+            updated_at,
+        )?)
+    }
+
+    fn set_workspace_layer_root_tree(
+        &self,
+        id: &str,
+        root_tree: &ContentId,
+        updated_at: i64,
+    ) -> Result<bool, ForgeError> {
+        Ok(Storage::set_workspace_layer_root_tree(
+            self,
+            id,
+            root_tree,
+            updated_at,
+        )?)
+    }
+
+    fn insert_project_snapshot(&self, snapshot: &ProjectSnapshot) -> Result<(), ForgeError> {
+        Ok(Storage::insert_project_snapshot(self, snapshot)?)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

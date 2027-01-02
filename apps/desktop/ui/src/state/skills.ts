@@ -5,7 +5,7 @@ import type { SkillInfo, SkillInput } from "../types";
 import type { StoreCore } from "./core";
 
 /** Skills management state: built-in skills merged with the data-dir overlay. */
-export function createSkills(core: StoreCore) {
+export function createSkills(core: Pick<StoreCore, "setNotice">) {
   const skills = signal<SkillInfo[]>([]);
   const skillsBusy = signal(false);
   const skillsSelectedId = signal<string | null>(null);

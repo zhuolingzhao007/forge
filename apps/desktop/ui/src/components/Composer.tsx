@@ -72,7 +72,8 @@ function HighlightedDraft(props: { text: () => string }) {
 /** Shared composer used by chat and team: attachments, per-conversation context footer, send/stop state. */
 export function Composer(props: {
   s: AppState;
-  draft: Signal<string>;
+  draft: () => string;
+  onDraftChange: (value: string) => void;
   inputRef: Signal<InputRef | undefined>;
   placeholder: string;
   submitLabel?: string;
@@ -144,7 +145,7 @@ export function Composer(props: {
     const value = props.draft();
     const insert = "@" + token + " ";
     const next = value.slice(0, ref.start) + insert + value.slice(ref.end);
-    props.draft.set(next);
+    props.onDraftChange(next);
     const pos = ref.start + insert.length;
     selection.set(pos);
     setTimeout(() => {
@@ -236,7 +237,7 @@ export function Composer(props: {
     const value = props.draft();
     const insert = token + " ";
     const next = value.slice(0, ref.start) + insert + value.slice(ref.end);
-    props.draft.set(next);
+    props.onDraftChange(next);
     const pos = ref.start + insert.length;
     selection.set(pos);
     slashDismissed.set(false);
@@ -304,7 +305,7 @@ export function Composer(props: {
   const insertPastedText = (text: string) => {
     const ref = props.inputRef();
     if (ref) ref.insertText(text);
-    else props.draft.update((v) => v + text);
+    else props.onDraftChange(props.draft() + text);
   };
 
   const onPaste = (e: PasteEvent) => {
@@ -446,7 +447,7 @@ export function Composer(props: {
               value={props.draft()}
               onChange={(e) => {
                 if (slashDismissed()) slashDismissed.set(false);
-                props.draft.set(e.value);
+                props.onDraftChange(e.value);
               }}
               onCompositionChange={(e) => composing.set(e.composing)}
               onSelectionChange={(e) => {

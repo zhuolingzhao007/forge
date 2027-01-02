@@ -7,9 +7,11 @@ license.workspace = true
 [dependencies]
 forge-domain = { path = "../forge-domain" }
 forge-artifacts = { path = "../forge-artifacts" }
-forge-store = { path = "../forge-store" }
 tokio.workspace = true
 uuid.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 blake3.workspace = true
+
+[dev-dependencies]
+forge-store = { path = "../forge-store" }

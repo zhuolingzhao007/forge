@@ -1,7 +1,8 @@
 import { Text, View, signal } from "nsh";
 import { Icon } from "ui-native";
 import type { CodeMapNode } from "../api/generated";
-import type { NavPage, StoreCore } from "../state/core";
+import type { NavPage } from "../state/core";
+import type { AppState } from "../store";
 import { fileMention } from "../lib/mentions";
 import { codeMapCardSummary } from "../lib/codeMapModel";
 import { t } from "../i18n";
@@ -15,7 +16,7 @@ import { CodeMapInspector } from "./graph/CodeMapInspector";
 import { CodeMapSearchPanel } from "./graph/CodeMapSearchPanel";
 
 export type CodeMapViewState = GraphPanelState
-  & Pick<StoreCore, "project" | "notice" | "draft">
+  & Pick<AppState, "project" | "notice" | "draft" | "updateDraft">
   & { selectNav: (id: NavPage) => void };
 
 /** Code Map page shell: header, unified search, map board and right-hand inspector. */
@@ -26,7 +27,7 @@ export function CodeMapView(props: { state: CodeMapViewState }) {
   const discussNode = (node: CodeMapNode) => {
     const files = node.kind === "file" ? [node.path] : node.top_files.slice(0, 3);
     const mentions = files.map((f) => "@" + fileMention(f)).join(" ");
-    s.draft.set((mentions ? mentions + " " : "") + s.draft());
+    s.updateDraft((draft) => (mentions ? mentions + " " : "") + draft);
     s.selectNav("chat");
   };
 

@@ -5,7 +5,7 @@ import type { ApprovalRules } from "../types";
 import type { StoreCore } from "./core";
 
 /** Per-conversation approval memory rules (command prefixes + remembered actions). */
-export function createApprovals(core: StoreCore) {
+export function createApprovals(core: Pick<StoreCore, "setNotice" | "threadId">) {
   const approvalRules = signal<ApprovalRules>({ commandPrefixes: [], actions: [] });
   const approvalRulesBusy = signal(false);
 

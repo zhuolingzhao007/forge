@@ -1,5 +1,6 @@
-use forge_domain::now_millis;
-use forge_store::{ComponentRecord, IndexUpdate, IndexedFileRecord, Storage, SymbolRecord};
+use forge_domain::{
+    now_millis, ComponentRecord, IndexUpdate, IndexedFileRecord, ProjectIndexStore, SymbolRecord,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -329,7 +330,11 @@ fn component_for(rel: &str, components: &[ComponentRecord]) -> Option<String> {
 }
 
 /// Incremental scan: only files whose blake3 hash changed are re-indexed (symbols replaced per path).
-pub fn index_project(root: &Path, project_id: &str, storage: &Storage) -> Result<IndexReport, String> {
+pub fn index_project(
+    root: &Path,
+    project_id: &str,
+    storage: &dyn ProjectIndexStore,
+) -> Result<IndexReport, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let root_str = root.to_str().ok_or("project path is not valid UTF-8")?;
     let (generation, published) = storage
@@ -424,6 +429,7 @@ pub fn index_project(root: &Path, project_id: &str, storage: &Storage) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use forge_store::Storage;
 
     #[cfg(unix)]
     #[test]
@@ -515,7 +521,11 @@ mod tests {
 
 
 /// Mark a file changed by an edit so the next index scan refreshes it promptly.
-pub fn invalidate_path(storage: &Storage, root: &Path, relative_path: &str) -> Result<(), String> {
+pub fn invalidate_path(
+    storage: &dyn ProjectIndexStore,
+    root: &Path,
+    relative_path: &str,
+) -> Result<(), String> {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let root_str = root.to_string_lossy().into_owned();
     if let Some(project) = storage.find_project_by_root(&root_str).map_err(|e| e.to_string())? {

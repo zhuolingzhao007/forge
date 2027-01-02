@@ -1,13 +1,20 @@
 import { signal } from "nsh";
 import { api } from "../api";
 import type { RoleInfo, RoleSaveInput } from "../types/agentTeam";
-import type { StoreCore } from "./core";
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+type RoleDraftPatch = Partial<{
+  name: string;
+  description: string;
+  instructions: string;
+  roleWrite: string;
+  outputKind: string;
+  thinkingLevel: string;
+  canDelegate: boolean;
+}>;
 
 /** Dialog lifecycle, form draft and CRUD actions for agent role definitions. */
 export function createRoleAdmin(
-  _core: StoreCore,
   deps: {
     loadAgents: () => Promise<void>;
     saveAgent?: (input: RoleSaveInput) => Promise<RoleInfo>;
@@ -101,6 +108,16 @@ export function createRoleAdmin(
     closeRoleEditor();
   };
 
+  const patchRoleDraft = (patch: RoleDraftPatch) => {
+    if (patch.name !== undefined) roleDraftName.set(patch.name);
+    if (patch.description !== undefined) roleDraftDescription.set(patch.description);
+    if (patch.instructions !== undefined) roleDraftInstructions.set(patch.instructions);
+    if (patch.roleWrite !== undefined) roleDraftRoleWrite.set(patch.roleWrite);
+    if (patch.outputKind !== undefined) roleDraftOutputKind.set(patch.outputKind);
+    if (patch.thinkingLevel !== undefined) roleDraftThinkingLevel.set(patch.thinkingLevel);
+    if (patch.canDelegate !== undefined) roleDraftCanDelegate.set(patch.canDelegate);
+  };
+
   return {
     roleEditorOpen,
     roleEditorAgentId,
@@ -120,5 +137,8 @@ export function createRoleAdmin(
     saveRole,
     duplicateRole,
     archiveRole,
+    patchRoleDraft,
+    setRoleEditorSaving: roleEditorSaving.set,
+    setRoleEditorError: roleEditorError.set,
   };
 }

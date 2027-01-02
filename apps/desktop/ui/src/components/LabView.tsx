@@ -2,7 +2,7 @@ import { EntryView, SwitchView } from "../ui/MotionView";
 import { CARD_IN, DETAIL_IN } from "../ui/motion";
 import { Text, View } from "nsh";
 import { Icon } from "ui-native";
-import type { StoreCore } from "../state/core";
+import type { AppState } from "../store";
 import type { LabState } from "../state/lab";
 import { relativeTime } from "../ui/format";
 import { Btn, Chip } from "../ui/primitives";
@@ -32,7 +32,7 @@ const statusTone = (status: string) =>
         ? "warning"
         : "default";
 
-export function LabView(props: { state: LabState & Pick<StoreCore, "notice"> }) {
+export function LabView(props: { state: LabState & Pick<AppState, "notice"> }) {
   const s = props.state;
   const activeRevision = (targetId: string) =>
     s.labActive().find((ptr) => ptr.target_id === targetId)?.active_revision;

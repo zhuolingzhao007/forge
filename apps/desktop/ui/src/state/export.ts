@@ -5,7 +5,7 @@ import type { ExportResult } from "../types";
 import type { StoreCore } from "./core";
 
 /** Task export dialog state: load Markdown/JSON content, save a copy into the data dir. */
-export function createExport(core: StoreCore) {
+export function createExport(core: Pick<StoreCore, "setNotice">) {
   const exportOpen = signal(false);
   const exportData = signal<ExportResult | null>(null);
   const exportBusy = signal(false);

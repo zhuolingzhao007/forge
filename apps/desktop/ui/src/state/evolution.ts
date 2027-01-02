@@ -11,6 +11,7 @@ import {
   type ScopeMode,
 } from "../lib/evolutionScope";
 import type { ProjectContext } from "./core";
+import type { PublicState } from "./publicState";
 import type {
   ActiveRevision,
   EvolutionEffectivenessRow,
@@ -667,6 +668,10 @@ export function createEvolution(core: ProjectContext) {
     }
   };
 
+  const setCodeNotice = (message: string) => {
+    codeNotice.set(message);
+  };
+
   return {
     opportunities, proposals, experiments, activeRevisions, promotions, evolutionBusy,
     effectiveness, experimentSamples, evolutionFilter, evolutionUseModel,
@@ -685,8 +690,9 @@ export function createEvolution(core: ProjectContext) {
     evolutionJobs, evolutionLevelFilter, codeActiveBundle, codeBundles, codeDesktopUiActive, defaultForgeRepo, defaultReplayFixtureDir, codeNotice,
     loadCodeBootstrap, trackEvolutionJob, startReplayExperiment, draftCodePatch, proposeCodePatch,
     startCodeBuildEval, startCodeAgentReplay, promoteCodeBundle, rollbackCodeBundle, proposeRuntimeConfig,
+    setCodeNotice,
     setEvolutionLevelFilter: (value: string) => evolutionLevelFilter.set(value),
   };
 }
 
-export type EvolutionState = ReturnType<typeof createEvolution>;
+export type EvolutionState = PublicState<ReturnType<typeof createEvolution>>;

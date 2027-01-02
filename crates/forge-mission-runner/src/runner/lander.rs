@@ -14,7 +14,7 @@ use forge_domain::OrgLandingPolicy;
 use forge_mission::decide::Command;
 use forge_mission::service::MissionService;
 use forge_mission::state::MissionState;
-use forge_store::{MissionMerge, WorkspaceMerge};
+use forge_domain::{MissionMerge, WorkspaceMerge};
 use forge_workspace::MergeWorkspace;
 use serde_json::{json, Value};
 

@@ -1,7 +1,7 @@
 import { api } from "../api";
 import { t } from "../i18n";
 import type { Project, VerificationItem } from "../types";
-import type { StoreCore } from "./core";
+import type { StoreCommands, StoreCore } from "./core";
 import type { TimelineCommands } from "./conversation";
 
 let latestVerifyToken = 0;
@@ -26,8 +26,11 @@ export async function verifyRun(project: Project, runId: string, level: string):
 
 /** Manual verification from a turn's own card: updates that turn and the right inspector, never navigates away. */
 type VerificationContext = Pick<StoreCore,
-  "project" | "turns" | "selectedRun" | "verifyBusy" | "verifyTurnId" | "verification" | "setNotice"
->;
+  "project" | "turns" | "selectedRun" | "verifyBusy" | "verifyTurnId" | "verification" |
+  "setNotice" | "appendVerification"
+> & {
+  commands: Pick<StoreCommands, "verifyBusy" | "verifyTurnId">;
+};
 
 export function createVerification(core: VerificationContext, viewVersion: () => number, conversation: Pick<TimelineCommands, "recordVerification">) {
   let verifyRequestSeq = 0;
@@ -40,20 +43,20 @@ export function createVerification(core: VerificationContext, viewVersion: () =>
     const token = nextVerifyToken();
     const stillMatches = () => viewVersion() === view && core.project()?.id === p.id && isLatestVerifyToken(token);
     const requestId = ++verifyRequestSeq;
-    core.verifyBusy.set(true);
-    core.verifyTurnId.set(turnId);
+    core.commands.verifyBusy.set(true);
+    core.commands.verifyTurnId.set(turnId);
     core.setNotice("");
     try {
       const item = await verifyRun(p, runId, level);
       if (!stillMatches()) return;
       conversation.recordVerification(turnId, runId, item);
-      core.verification.update((list) => [...list, item]);
+      core.appendVerification(item);
     } catch (err) {
       if (stillMatches()) core.setNotice(t("error.verificationFailed") + String(err));
     } finally {
       if (requestId === verifyRequestSeq) {
-        core.verifyBusy.set(false);
-        core.verifyTurnId.set(null);
+        core.commands.verifyBusy.set(false);
+        core.commands.verifyTurnId.set(null);
       }
     }
   };

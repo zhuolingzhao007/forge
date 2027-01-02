@@ -3,7 +3,7 @@ import { CARD_IN, COLOR_MOTION_CLASS, DETAIL_IN } from "../ui/motion";
 import { Scroll, Text, View } from "nsh";
 import { NativeInput } from "../ui/input";
 import { Icon } from "ui-native";
-import type { StoreCore } from "../state/core";
+import type { AppState } from "../store";
 import type { GitState } from "../state/git";
 import type { GitBranch, GitFileStatus } from "../types";
 import { diffStats } from "../lib/diff";
@@ -13,7 +13,7 @@ import { t } from "../i18n";
 import { DiffLines, commitTime, fileBadge, fileTone, severityLabel, severityTone } from "./git/presentation";
 
 /** Project Git panel: changes, branches, commit history, diffs, stage/discard and remote sync. */
-export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "notice" | "toggleRightPanel"> }) {
+export function GitView(props: { state: GitState & Pick<AppState, "project" | "notice" | "toggleRightPanel"> }) {
   const s = props.state;
   const files = () => (s.gitStatus() ? s.gitStatus()!.files : []);
   const stagedCount = () => files().filter((f) => f.staged).length;
@@ -243,7 +243,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
               <View class="flex-row items-center gap-1.5 border-b border-border px-2 py-1.5">
                 <NativeInput
                   value={s.gitNewBranch()}
-                  onChange={(e) => s.gitNewBranch.set(e.value)}
+                  onChange={(e) => s.setGitNewBranch(e.value)}
                   autoCorrect={false}
                   autoCapitalize="none"
                   placeholder={t("git.newBranchPlaceholder")}
@@ -277,7 +277,7 @@ export function GitView(props: { state: GitState & Pick<StoreCore, "project" | "
                         }
                         role="button"
                         accessibilityLabel={t("git.viewBranch", { name: branch().name })}
-                        onPress={() => s.gitSelectedBranch.set(branch().name)}
+                        onPress={() => s.setGitSelectedBranch(branch().name)}
                         testID={"git-branch-" + branch().name}
                       >
                         <View class="flex-row items-center gap-1.5">

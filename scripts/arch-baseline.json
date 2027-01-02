@@ -2,14 +2,9 @@
   "default_max_lines": 800,
   "rust_store_deps": [
     "forge-application",
-    "forge-artifacts",
     "forge-knowledge",
     "forge-mission",
-    "forge-mission-runner",
-    "forge-observability",
-    "forge-project",
-    "forge-tools",
-    "forge-workspace"
+    "forge-tools"
   ],
   "i18n_bare_cjk": {
     "components/evolution/LevelOverview.tsx": [

@@ -44,15 +44,15 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
 ### 桌面功能（纵向样板：`GraphView.tsx` → `state/graph.ts` → `/graph/search` → `engineering/graph.rs` → `EngineeringGraphService`）
 
 - **单向分层与复用。** `components/` 与 `App.tsx` 不运行时直连 `api` 或 `state/`（纯函数与常量放 `lib/`，加载动作经 `store.ts` 下发；`import type` 允许）；`state/` 不反引 `components/`、`ui/` 或 `store`；`lib/` 不引 `ui/` 或 `store`，`lib/` 与 `ui/` 不引 `state/`、`components/` 或 `api`；`src/` 与 `App.tsx` 的相对导入保持无环。页面先查 `src/ui/` 与 `theme.json`，领域组件放 `src/components/<领域>/`；组件只声明用到的状态和回调（参考 `components/graph/SymbolDetail.tsx`）。
-- **页面与状态。** 主导航在 `src/lib/navigation.ts`、`App.tsx` 注册；设置页在 `src/lib/settings.ts`、`SettingsDialog.tsx` 注册。`PageOutlet` 用 `load`/`reloadOn` 声明加载与刷新。局部草稿归组件，纯转换归 `src/lib/`，领域状态和异步动作归 `src/state/<领域>.ts` 的 `createXxx`，跨域信号放 `core.ts` 并由 `createAppState` 组装。
-  对话身份、执行状态、时间线及待发送队列由 `state/conversation.ts` 持有；`core` 仅接收无 setter 的视图，跨域写入使用组合入口注入的窄命令，禁止重新暴露可写信号。
+- **页面与状态。** 主导航在 `src/lib/navigation.ts`、`App.tsx` 注册；设置页在 `src/lib/settings.ts`、`SettingsDialog.tsx` 注册。`PageOutlet` 用 `load`/`reloadOn` 声明加载与刷新。局部草稿归组件，纯转换归 `src/lib/`，领域状态和异步动作归 `src/state/<领域>.ts` 的 `createXxx`，共享信号由 `state/owners/*.ts` 独占创建，`core.ts` 只组合只读视图和命令能力。
+  对话身份、执行状态、时间线及待发送队列由 `state/conversation.ts` 持有；`createAppState` 通过 `PublicState` 移除公开 setter，并剥离内部 owner 命令。slice 只声明实际需要的 view/命令 `Pick`；跨域写经 `core.ts` 的语义动作。禁止组件 `.set/.update`、完整可写 core 或两个状态模块写同一字段。
 - **国际化。** 新增或修改用户可见文案必须写入 `src/i18n/locales/zh/` 与 `en/` 对应命名空间（保持 key 对齐），代码里只用 `t(...)` / `msgKey(...)`，禁止新增裸中文或用中文原文做 key。
 - **动效与过渡（默认行为）。** 分段选择/Tab/开关切换、条件出现的工具栏或面板、展开收起、弹层进出、详情切换都必须有过渡，禁止无过渡硬切或颜色瞬跳。统一复用 `src/ui/motion.ts` 的 `MOTION` 时长常量与 `COLOR_MOTION_CLASS`/`CONTROL_MOTION_CLASS`、`src/ui/MotionView.tsx` 的 `EntryView`/`SwitchView`（如 `DETAIL_IN`/`CARD_IN`/`FADE_IN`）及 `src/ui/Disclosure.tsx`，不另写散落的 `duration-150` 或 `setTimeout` 假动画；内联 `style` 颜色/尺寸变化需显式给 `transitionProperty` 与 `transitionDuration`。所有动效必须支持 `reduceMotion()`（inline `transitionDuration: reduceMotion() ? 0 : ...` 或 `motion-reduce:transition-none`），只用 `opacity`/位移/颜色动画、不引起行高跳动，不阻塞点击且不丢失 `testID`。
 - **异步、路由与体量。** 请求前捕获项目/任务/选择标识，返回时核对标识与顺序；Mission 分离详情、事件、轨迹游标；`/live` 只请求活跃 ID 与已见版本，项目切换时在 `resetProjectState` 清理缓存。接口路径与类型放 `src/api/` 并同步 Rust 生成类型和 Mock。源文件超过 500 行审查职责边界，新增非测试源文件 ≤ 800 行；改动已超长基线文件时优先按职责拆分。
 
 ### Rust、运行时与数据
 
-- **模块边界。** `forge-domain` 零内部依赖，`forge-protocol`/`forge-store` 仅依赖 `forge-domain`，`forge-application` 不依赖 `forge-host`/`forge-nsh`/`forge-mission`/`forge-mission-runner`。**新增 crate 或业务模块不得新增对 `forge-store` 的直连依赖**，应依赖窄 trait 或服务接口。
+- **模块边界。** `forge-domain` 零内部依赖，`forge-protocol`/`forge-store` 仅依赖 `forge-domain`，`forge-application` 不依赖 `forge-host`/`forge-nsh`/`forge-mission`/`forge-mission-runner`。每个 workspace crate 的内部依赖受 `scripts/check-arch.py` 的显式 allowlist 约束；**新增 crate 或业务模块不得新增对 `forge-store` 的直连依赖**，应依赖 `forge-domain` 窄端口或注入服务。
 - **决策与会话。** 入口处理参数、错误和展示，业务规则下沉到所属 Rust 服务。普通对话经 `PreparedTurn::start` 取得 `RunExecution`，事务提交后再发终态。Mission 由 `MissionService` 决策并领取租约，写入核对事件序号与执行代次。桌面与 Mission 共用 `run_prompt_turn`，按 `sessionId`/`invocationId` 隔离事件并释放资源。
 - **工具、工程与存储。** 工具走 `ToolHandler` 与 `ToolGateway`，保留白名单、审批、写入范围、路径校验与 `expected_hash`；变更协议核对 Rust 与 Pi 两端，Pi stdout 只写 NDJSON。工程操作以 `project_for_workspace` 校验身份，隔离任务用 `slot_graph`。迁移只追加 `migrations/NNNN_*.sql` 并注册到 `MIGRATIONS`；状态与事件同事务提交；测试用临时数据目录。
 
@@ -65,9 +65,11 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
 | 规则 | 由什么强制 |
 |---|---|
 | Rust 分层（`domain` 零内部依赖、`protocol`/`store` 仅依赖 `domain`、`application` 不依赖壳层、`forge-store` 不新增直连方） | `python3 scripts/check-arch.py`（CI `changes` job + 本地提 PR 前） |
+| Rust workspace 内部依赖方向与无环 | `python3 scripts/check-arch.py` 的 `rust-layer`、`rust-cycle` 与 `ALLOWED_RUST_DEPS`；`check-arch.test.py` 正反例 |
 | 桌面端单向分层与导入无环（`components`/`App.tsx` 不运行时引 `api`/`state`，`state` 不引 `ui`/`store`，`lib` 不引 `ui`/`store`，相对导入无环） | `python3 scripts/check-arch.py` 的 `ui-layer`、`ui-cycle` 检查及反例回归（`import type` 与 `{ type X }` 不触发分层拦截，仍计入无环检查） |
+| 组件不直接写 store/state；每个泛化 owner 命令字段只有一个状态模块写入 | `python3 scripts/check-arch.py` 的 `ui-state-write`、`ui-state-owner` 检查及反例回归 |
 | 原生桥生产模块显式声明顶层导入，禁止父模块 wildcard 中转（NSH prelude 除外） | `python3 scripts/check-arch.py` 的 `native-import` 检查及反例回归 |
-| 对话视图不暴露 setter、时间线与队列数组只读、内部车道协调命令不导出给组件 | `nsh check`（`tests/support/stateContracts.ts` 类型反例） |
+| 公开 `AppState` 不暴露任何信号 setter 或内部 owner 命令；时间线与队列数组只读、内部车道协调命令不导出给组件 | `nsh check`（`tests/support/stateContracts.ts` 类型反例） |
 | 国际化词典 `zh`/`en` key 对齐且不新增裸中文 UI 文案 | `python3 scripts/check-arch.py`（存量记录在 `scripts/arch-baseline.json`） |
 | Rust crate、桌面入口/前端/原生桥与 Pi 源文件超过 500 行提醒，≤ 800 行硬限制，存量超长文件只减不增 | `python3 scripts/check-arch.py`（`file_size` 基线棘轮；`--size-report` 查看审查清单；排除独立测试、词典、生成文件和构建目录，计入内联测试、注释和空行） |
 

@@ -7,9 +7,11 @@ import type { StoreCore } from "./core";
 
 export type { ProjectRemovalMode };
 
+type ProjectRemovalContext = Pick<StoreCore, "project" | "setNotice" | "setProject">;
+
 /** Coordinates the "Remove project" confirmation dialog shared by the project switcher and home card. */
 export function createProjectRemoval(
-  core: StoreCore,
+  core: ProjectRemovalContext,
   deps: {
     resetProjectState: () => void;
     refreshBootstrap: () => Promise<void>;
@@ -48,7 +50,7 @@ export function createProjectRemoval(
     try {
       await api("/project/remove", { projectId: target.id, mode });
       if (core.project()?.id === target.id) {
-        core.project.set(null);
+        core.setProject(null);
         deps.resetProjectState();
         await deps.saveSettings({ projectId: "" });
       }

@@ -72,7 +72,7 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
   };
   const expanded = (key: string) => s.expandedTools()[key];
   const setExpanded = (key: string, value: boolean) => {
-    s.expandedTools.update((m) => ({ ...m, [key]: value }));
+    s.setExpandedTool(key, value);
   };
   const editing = signal(false);
   const editText = signal("");
@@ -186,7 +186,7 @@ export function ChatTurn(props: { s: AppState; turn: () => ChatTurnModel; animat
                 <Btn onPress={() => s.retry(prompt())}>
                   <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{t("action.retry")}</Text>
                 </Btn>
-                <Btn onPress={() => s.settingsOpen.set(true)}>
+                <Btn onPress={() => s.openSettings()}>
                   <Text class="text-[12px] text-foreground" style={{ fontWeight: 550 }}>{t("action.openSettings")}</Text>
                 </Btn>
               </View>

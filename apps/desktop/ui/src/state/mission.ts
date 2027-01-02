@@ -3,7 +3,8 @@ import { t } from "../i18n";
 import { batch, signal } from "nsh";
 import type { MissionDetail, MissionSummary, UiTool } from "../types";
 import type { ConfirmMode } from "../lib/timeline";
-import type { StoreCore } from "./core";
+import type { StoreCommands, StoreCore } from "./core";
+import type { ApprovalCommands } from "./owners/approval";
 import type { ProjectSelection } from "./settings";
 import { missionApprovalItems } from "../lib/approvalReview";
 
@@ -32,7 +33,25 @@ function summaryOf(m: MissionDetail): MissionSummary {
   };
 }
 
-export function createMission(core: StoreCore, deps: ProjectSelection, api = forgeApi) {
+type MissionContext = Pick<StoreCore,
+  "missions" | "missionDetail" | "missionEvents" | "missionTrace" | "selectedMissionId" |
+  "project" | "projects" | "nav" | "setNotice" | "model" | "thinkingLevel" | "approvalPolicy" |
+  "missionConfirmMode" | "missionAttemptTools" | "pendingDeleteMission" | "missionDeleteBusy" |
+  "missionDeleteError" | "approvalDetailOpen" | "approvalDetailItem" | "approvalSideDismissed" |
+  "taskAlerts" | "activeDelegation" | "busy" | "currentRun" | "draft" | "threadId" |
+  "navigate" | "setDraft" | "setMissionConfirmMode" | "removeTaskAlert"
+> & {
+  approval: ApprovalCommands;
+  commands: Pick<StoreCommands,
+    "missionDeleteBusy" | "missionDeleteError" | "missionAttemptTools" | "missionDetail" |
+    "missionEvents" | "missionTrace" | "missions" | "pendingDeleteMission" |
+    "selectedMissionId"
+  >;
+};
+
+export function createMission(core: MissionContext, deps: ProjectSelection, api = forgeApi) {
+  const commands = core.commands;
+  const approval = core.approval;
   const {
     missions,
     missionDetail,
@@ -48,8 +67,8 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     missionConfirmMode,
     missionAttemptTools,
     pendingDeleteMission,
-    deleteBusy,
-    deleteError,
+    missionDeleteBusy,
+    missionDeleteError,
     approvalDetailOpen,
     approvalDetailItem,
     approvalSideDismissed,
@@ -73,18 +92,17 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
   // Only explicit navigation can change the selection, including A → B → A.
   const selectMission = (id: string | null) => {
     selectedAt = ++requestSeq;
-    approvalSideDismissed.set(false);
-    approvalDetailOpen.set(false);
-    approvalDetailItem.set(null);
-    missionDetail.set(null);
-    missionEvents.set([]);
-    missionTrace.set([]);
+    approval.resetDismissed();
+    approval.clear();
+    commands.missionDetail.set(null);
+    commands.missionEvents.set([]);
+    commands.missionTrace.set([]);
     retryEvents.set(false);
     retryTrace.set(false);
     finalTracePending.set(false);
-    missionAttemptTools.set({});
+    commands.missionAttemptTools.set({});
     loadingAttempts.clear();
-    selectedMissionId.set(id);
+    commands.selectedMissionId.set(id);
     return selectedAt;
   };
 
@@ -98,7 +116,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
       if (selectedAt !== selection) return;
       const last = missionEvents().at(-1)?.seq || 0;
       const incoming = (res.events || []).filter((event) => event.seq > last);
-      if (incoming.length) missionEvents.update((list) => [...list, ...incoming]);
+      if (incoming.length) commands.missionEvents.update((list) => [...list, ...incoming]);
     } catch {
       // Keep the cursor until a successful read, including on terminal details.
     } finally {
@@ -126,7 +144,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
         const { trace = [] } = await api("/mission/trace", { id, since, limit });
         if (selectedAt !== selection) return;
         const items = trace.filter((item) => item.id > since);
-        if (items.length) missionTrace.update((list) => [...list, ...items].slice(-1200));
+        if (items.length) commands.missionTrace.update((list) => [...list, ...items].slice(-1200));
         if (items.length && trace.length === limit) traceAgain = true;
       } while (traceAgain);
       retryTrace.set(false);
@@ -151,10 +169,10 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
       m = { ...m, runId: current.runId, threadId: current.threadId };
     }
     if (m.threadId && (m.threadId !== core.threadId() || m.projectId !== project()?.id)) return false;
-    missionDetail.set(m);
+    commands.missionDetail.set(m);
     if (nav() === "chat") syncSideApprovalPanel();
     listSeq += 1;
-    missions.update((list) => [summaryOf(m), ...list.filter((x) => x.id !== m.id)]);
+    commands.missions.update((list) => [summaryOf(m), ...list.filter((x) => x.id !== m.id)]);
     return true;
   };
 
@@ -167,25 +185,23 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
   };
 
   const syncSideApprovalPanel = (dismissed = false) => {
-    if (dismissed) approvalSideDismissed.set(true);
+    if (dismissed) approval.dismiss();
     const m = missionDetail();
     const shouldShow = nav() === "chat" && m !== null && m.status === "running" && hasActionableApproval(m) && !approvalSideDismissed();
     if (!shouldShow) {
-      approvalDetailOpen.set(false);
-      approvalDetailItem.set(null);
+      approval.clear();
       return;
     }
     const list = importItems(m);
     const cur = list.find((i) => i.key === approvalDetailItem()?.key) || list[0];
-    approvalDetailItem.set(cur);
-    approvalDetailOpen.set(true);
+    approval.show(cur);
   };
 
   const refreshMissions = async () => {
     const seq = ++listSeq;
     try {
       const res = await api("/mission/list", {});
-      if (seq === listSeq) missions.set(res.missions || []);
+      if (seq === listSeq) commands.missions.set(res.missions || []);
     } catch (err) {
       if (seq === listSeq) setNotice(t("error.loadTeamTasksFailed") + String(err));
     }
@@ -215,7 +231,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
 
   const openMission = async (id: string) => {
     const request = selectMission(id);
-    nav.set("chat");
+    core.navigate("chat");
     try {
       const res = await api("/mission/detail", { id });
       if (request !== selectedAt) return;
@@ -340,7 +356,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
   };
 
   const setConfirmMode = async (mode: ConfirmMode) => {
-    missionConfirmMode.set(mode);
+    core.setMissionConfirmMode(mode);
     void saveConfirmMode(mode);
     if (missionDetail() && !terminal(missionDetail()!)) {
       const m = await action((id) => api("/mission/confirm-mode", { id, mode }));
@@ -368,7 +384,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
         diff: String(c.diff || ""),
         error: String(c.error || ""),
       }));
-      missionAttemptTools.update((map) => ({ ...map, [attemptId]: tools }));
+      commands.missionAttemptTools.update((map) => ({ ...map, [attemptId]: tools }));
     } catch {
       // best effort
     } finally {
@@ -404,7 +420,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     try {
       const res = await api("/mission/fork/adopt", { id });
       listSeq += 1;
-      missions.update((list) => list.filter((item) => item.id !== id));
+      commands.missions.update((list) => list.filter((item) => item.id !== id));
       if (selection !== selectedAt) return;
       showMission(res.mission);
       setNotice(t("mission.forkAdopted"));
@@ -420,7 +436,7 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     try {
       await api("/mission/archive", { id });
       listSeq += 1;
-      missions.update((list) => list.filter((x) => x.id !== id));
+      commands.missions.update((list) => list.filter((x) => x.id !== id));
       if (selection !== selectedAt) return;
       selectMission(null);
       setNotice(t("status.teamTaskArchived"));
@@ -434,17 +450,17 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
     if (!core.activeDelegation() || !text.trim()) return;
     const selection = selectedAt;
     const sent = await sendMessage(text);
-    if (sent && selection === selectedAt && core.draft() === text) core.draft.set("");
+    if (sent && selection === selectedAt && core.draft() === text) core.setDraft("");
   };
 
   const forgetDelegations = (thread: string) => {
     listSeq += 1;
-    missions.update((list) => list.filter((item) => item.threadId !== thread));
+    commands.missions.update((list) => list.filter((item) => item.threadId !== thread));
     if (missionDetail()?.threadId === thread) selectMission(null);
   };
 
   const askDeleteMission = (m: { id: string; title?: string; objective?: string; status?: string }) => {
-    deleteError.set("");
+    commands.missionDeleteError.set("");
     const summary: MissionSummary = {
       id: m.id,
       projectId: project()?.id || "",
@@ -460,39 +476,34 @@ export function createMission(core: StoreCore, deps: ProjectSelection, api = for
       updatedAt: 0,
       finishedAt: null,
     };
-    pendingDeleteMission.set(summary);
+    commands.pendingDeleteMission.set(summary);
   };
 
   const cancelDeleteMission = () => {
-    if (deleteBusy()) return;
-    pendingDeleteMission.set(null);
-    deleteError.set("");
+    if (missionDeleteBusy()) return;
+    commands.pendingDeleteMission.set(null);
+    commands.missionDeleteError.set("");
   };
 
   const confirmDeleteMission = async () => {
     const target = pendingDeleteMission();
-    if (!target || deleteBusy()) return;
-    deleteBusy.set(true);
-    deleteError.set("");
+    if (!target || missionDeleteBusy()) return;
+    commands.missionDeleteBusy.set(true);
+    commands.missionDeleteError.set("");
     try {
       await api("/mission/delete", { id: target.id });
       listSeq += 1;
-      missions.update((list) => list.filter((x) => x.id !== target.id));
-      taskAlerts.update((map) => {
-        if (!(target.id in map)) return map;
-        const next = { ...map };
-        delete next[target.id];
-        return next;
-      });
+      commands.missions.update((list) => list.filter((x) => x.id !== target.id));
+      core.removeTaskAlert(target.id);
       if (selectedMissionId() === target.id || missionDetail()?.id === target.id) {
         selectMission(null);
       }
-      pendingDeleteMission.set(null);
+      commands.pendingDeleteMission.set(null);
       setNotice(t("mission.teamTaskDeleted"));
     } catch (err) {
-      deleteError.set(String(err));
+      commands.missionDeleteError.set(String(err));
     } finally {
-      deleteBusy.set(false);
+      commands.missionDeleteBusy.set(false);
     }
   };
 
