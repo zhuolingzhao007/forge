@@ -20,7 +20,7 @@ git worktree add -b feat/task-name ../forge-task-name origin/master
 
 默认流程为本地修改代码和相关测试 → 本地通过静态门禁与受影响范围的构建和测试 → 提交并推送功能分支 → 创建 PR → CI 复核 → 用户要求合并后执行合并。
 
-`python3 scripts/delivery.py verify` 先同步远端引用、检查分支包含当前主线，再执行 `git diff --check`、架构门禁与受影响测试。测试范围复用 CI 分流规则，涉及脚本或 OMP 扩展时额外运行脚本回归。验证记录包含源码摘要、主线 SHA 和每条命令的日志，保存在 Git 公共目录的 `forge-delivery/` 下。**必须在本地 `verify` 通过后再提交、再推送，不能把 CI 当成第一轮测试**；禁止绕过验证记录直接 `git push` 或 `gh pr create`。源码或提交内容变化（含提交钩子改写文件）后重新验证，提交源码指纹与验证记录一致时可沿用。
+`python3 scripts/delivery.py verify` 先同步远端引用、检查分支包含当前主线，再执行 `git diff --check`、架构门禁与受影响测试。测试范围复用 CI 分流规则，涉及脚本或 `.omp/` 扩展时额外运行脚本回归。验证记录包含源码摘要、主线 SHA 和每条命令的日志，保存在 Git 公共目录的 `forge-delivery/` 下。**必须在本地 `verify` 通过后再提交、再推送，不能把 CI 当成第一轮测试**；禁止绕过验证记录直接 `git push` 或 `gh pr create`。源码或提交内容变化（含提交钩子改写文件）后重新验证，提交源码指纹与验证记录一致时可沿用。
 
 本地或 CI 失败时，先查看日志，在当前分支修复并通过本地验证后再推送。构建与测试命令见 [README](README.md#build--test) 和[桌面测试说明](apps/desktop/ui/README.md#tests)。同一仓库的 worktree 共用测试锁，依次运行 NSH 检查。需要提交的生成产物一并更新。
 
@@ -71,8 +71,6 @@ python3 scripts/delivery.py watch
 ```
 
 `publish` 核对当前源码与成功的本地验证记录，再推送固定提交并创建或复用 PR。`status` 读取进度，`watch` 每次等待最多 55 秒并返回状态，后续可继续调用。CI 状态按当前 PR 提交、工作流和重跑次数核对，失败时保存日志。
-
-OMP 自动加载 [.omp/extensions/forge-delivery.js](.omp/extensions/forge-delivery.js)，提供 `forge_delivery` 工具及 `/forge-delivery verify`、`/forge-delivery status`、`/forge-delivery watch`。验证与等待通过 OMP 后台任务执行，完成后由 `wait` 收取结果。已有会话通过 `/reload` 加载扩展。
 
 用户授权当前任务合并或清理后，分别用 `track --pr <number> --merge`、`track --pr <number> --cleanup` 记录。`watch` 在获准合并且门禁通过时执行合并。清理时从另一个 worktree 调用 `cleanup --pr <number>`，核对已合并状态、分支提交、工作区与占用进程后清理该任务的 worktree 和分支。
 
