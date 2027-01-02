@@ -157,6 +157,48 @@ class CheckArchTests(unittest.TestCase):
             code = mod.main(["--root", str(root)])
             self.assertEqual(code, 1)
 
+    def test_file_size_covers_native_runtime_and_desktop_entrypoint(self) -> None:
+        tmp, root = self.make_repo()
+        with tmp:
+            baseline = mod.build_baseline(root, max_lines=50)
+            paths = (
+                "apps/desktop/ui/ext/ui-native/src/bridge.rs",
+                "runtime/pi/src/runtime.ts",
+                "apps/desktop/ui/App.tsx",
+            )
+            for path in paths:
+                write(root / path, "// source\n" * 51)
+            errors, _ = mod.check_file_sizes(root, baseline)
+            for path in paths:
+                with self.subTest(path=path):
+                    self.assertTrue(any(path in error for error in errors), errors)
+
+    def test_file_size_ignores_tests_generated_sources_and_build_outputs(self) -> None:
+        tmp, root = self.make_repo()
+        with tmp:
+            baseline = mod.build_baseline(root, max_lines=50)
+            for path in (
+                "crates/forge-clean/target/debug/build/output.rs",
+                "crates/forge-clean/src/tests.rs",
+                "apps/desktop/ui/ext/ui-native/src/bridge_tests.rs",
+                "runtime/pi/src/runtime.test.ts",
+                "apps/desktop/ui/src/api/generated.ts",
+            ):
+                write(root / path, "// excluded\n" * 801)
+            self.assertEqual(mod.check_file_sizes(root, baseline), ([], []))
+
+    def test_file_size_review_warns_at_501_without_rejecting(self) -> None:
+        tmp, root = self.make_repo()
+        with tmp:
+            baseline = mod.build_baseline(root)
+            path = "crates/forge-clean/src/review.rs"
+            write(root / path, "// source\n" * 500)
+            self.assertEqual(mod.check_file_sizes(root, baseline), ([], []))
+            write(root / path, "// source\n" * 501)
+            errors, warnings = mod.check_file_sizes(root, baseline)
+            self.assertEqual(errors, [])
+            self.assertTrue(any("[file-size-review]" in warning and path in warning for warning in warnings))
+
 
 class AgentRulesTests(unittest.TestCase):
     def setUp(self) -> None:

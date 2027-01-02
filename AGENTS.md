@@ -22,6 +22,8 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
      - 同一类机械改动重复 ≥ 3 处且非简单单行替换时，先做 1 个样板，再写可复跑脚本/codemod 批量执行与校验。
 2. **确定验收行为与定位实现。** 从用户实际入口写清触发动作、预期结果和要保留的行为，以代码与测试断言为事实来源。先看 `git status --short` 和相关 diff，按下表读相邻实现与测试样板。改动共享符号前用 `codegraph explore <符号>` 查调用方和测试，索引缺失时用 `rg` 核对。
 3. **沿一条调用链完成改动。** 保持单向依赖（`components → state → api → 原生桥 → service → store`）。每份状态只有一个写入方，规则在拥有它的模块实现一次，再接通调用方；同步类型、序列化、旧数据读取和测试桩。同一绕路出现第 2 次时，停下回到根机制重新设计，并优先固化成会失败的检查。
+   - **按职责划界。** 入口组装、领域决策、查询缓存、持久化映射与协议转发分别归属明确模块；纯转换可复用，状态写入与事务边界集中。新模块显式声明依赖，仅接收实际需要的接口；Rust 私有模块与最小可见性、TS 窄类型守住边界，不为缩短文件暴露内部状态或增加转发层。
+   - **检查左移。** 动手前和每次模块边界调整后运行 `scripts/agent-test.sh run arch`；新增可静态判断的边界规则时，先补能复现违规的门禁回归，再实现检查。完整交付仍走 `delivery.py verify`。
 4. **编写行为测试并在本地验证，再由 CI 复核。** 编写或更新能暴露问题的用例（不删断言、不跳过、不弱化校验），覆盖关键路径与失败分支。重试、取消、乱序、断连或部分失败会改变状态时，覆盖对应分支与持久化结果。本地通过后推送并跟进 PR CI，失败按日志修复、验证再推送。
 5. **复核交付。** 跑通 `git diff --check` 和 `python3 scripts/check-arch.py`，说明行为变化、实际验证和未覆盖项。提交时按任务路径或差异块暂存，检查 `git diff --cached`，沿用 `type(scope): summary`，保留其他在途修改。
 
@@ -44,7 +46,7 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
 - **页面与状态。** 主导航在 `src/lib/navigation.ts`、`App.tsx` 注册；设置页在 `src/lib/settings.ts`、`SettingsDialog.tsx` 注册。`PageOutlet` 用 `load`/`reloadOn` 声明加载与刷新。局部草稿归组件，纯转换归 `src/lib/`，领域状态和异步动作归 `src/state/<领域>.ts` 的 `createXxx`，跨域信号放 `core.ts` 并由 `createAppState` 组装。
 - **国际化。** 新增或修改用户可见文案必须写入 `src/i18n/locales/zh/` 与 `en/` 对应命名空间（保持 key 对齐），代码里只用 `t(...)` / `msgKey(...)`，禁止新增裸中文或用中文原文做 key。
 - **动效与过渡（默认行为）。** 分段选择/Tab/开关切换、条件出现的工具栏或面板、展开收起、弹层进出、详情切换都必须有过渡，禁止无过渡硬切或颜色瞬跳。统一复用 `src/ui/motion.ts` 的 `MOTION` 时长常量与 `COLOR_MOTION_CLASS`/`CONTROL_MOTION_CLASS`、`src/ui/MotionView.tsx` 的 `EntryView`/`SwitchView`（如 `DETAIL_IN`/`CARD_IN`/`FADE_IN`）及 `src/ui/Disclosure.tsx`，不另写散落的 `duration-150` 或 `setTimeout` 假动画；内联 `style` 颜色/尺寸变化需显式给 `transitionProperty` 与 `transitionDuration`。所有动效必须支持 `reduceMotion()`（inline `transitionDuration: reduceMotion() ? 0 : ...` 或 `motion-reduce:transition-none`），只用 `opacity`/位移/颜色动画、不引起行高跳动，不阻塞点击且不丢失 `testID`。
-- **异步、路由与体量。** 请求前捕获项目/任务/选择标识，返回时核对标识与顺序；Mission 分离详情、事件、轨迹游标；`/live` 只请求活跃 ID 与已见版本，项目切换时在 `resetProjectState` 清理缓存。接口路径与类型放 `src/api/` 并同步 Rust 生成类型和 Mock。新增非测试源文件保持内聚（≤ 800 行）；改动已超长基线文件时优先按职责拆分。
+- **异步、路由与体量。** 请求前捕获项目/任务/选择标识，返回时核对标识与顺序；Mission 分离详情、事件、轨迹游标；`/live` 只请求活跃 ID 与已见版本，项目切换时在 `resetProjectState` 清理缓存。接口路径与类型放 `src/api/` 并同步 Rust 生成类型和 Mock。源文件超过 500 行审查职责边界，新增非测试源文件 ≤ 800 行；改动已超长基线文件时优先按职责拆分。
 
 ### Rust、运行时与数据
 
@@ -63,7 +65,7 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
 | Rust 分层（`domain` 零内部依赖、`protocol`/`store` 仅依赖 `domain`、`application` 不依赖壳层、`forge-store` 不新增直连方） | `python3 scripts/check-arch.py`（CI `changes` job + 本地提 PR 前） |
 | 桌面端单向分层（`components` 不直连 `api`、`state` 不反引 `components`、`lib`/`ui` 保持纯净） | `python3 scripts/check-arch.py`（拦截运行时导入，`import type` 允许） |
 | 国际化词典 `zh`/`en` key 对齐且不新增裸中文 UI 文案 | `python3 scripts/check-arch.py`（存量记录在 `scripts/arch-baseline.json`） |
-| 非测试源文件 ≤ 800 行，存量超长文件只减不增 | `python3 scripts/check-arch.py`（`file_size` 基线棘轮） |
+| Rust crate、桌面入口/前端/原生桥与 Pi 源文件超过 500 行提醒，≤ 800 行硬限制，存量超长文件只减不增 | `python3 scripts/check-arch.py`（`file_size` 基线棘轮；`--size-report` 查看审查清单；排除独立测试、词典、生成文件和构建目录，计入内联测试、注释和空行） |
 
 新增违规必须修复结构或边界，禁止随意扩大 `scripts/arch-baseline.json` 掩盖新问题；消除存量债后顺手收紧基线。
 
@@ -73,6 +75,7 @@ OMP 会自动加载项目根目录的本文件。新建 worktree 或恢复任务
 
 | 影响范围 | 命令 | 覆盖 |
 |---|---|---|
+| 开始修改与模块边界调整 | `scripts/agent-test.sh run arch` | 快速架构、依赖、国际化和文件体量检查 |
 | 测试脚本与架构门禁 | `scripts/agent-test.sh run scripts` | 测试入口、CI 分流、打包、架构、规则与交付流程回归 |
 | Rust、迁移 | `scripts/agent-test.sh run rust` | 根 Cargo 工作区，可先用 `cargo test -p <crate>` 定位 |
 | 桌面 TSX 或原生桥 | `scripts/agent-test.sh run ui` | 依次运行 `nsh check` 和 `nsh test`（同一时间只跑一个 NSH 运行器） |

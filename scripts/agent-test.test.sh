@@ -23,7 +23,7 @@ check_status() {
 }
 
 check_status 0 "$entry" list
-for scope in rust ui runtime full scripts; do
+for scope in arch rust ui runtime full scripts; do
   [[ "$output" == *"$scope: "* ]]
 done
 [[ "$output" != *'@crates/'* ]]

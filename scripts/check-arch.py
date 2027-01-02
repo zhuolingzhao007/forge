@@ -20,6 +20,7 @@ Checks:
    - Outside `i18n/`, new bare CJK literals are blocked against `i18n_bare_cjk` baseline.
 4. Source file size ratchet:
    - Non-test, non-generated `.rs`/`.ts`/`.tsx` files must stay <= `DEFAULT_MAX_LINES` (800).
+   - Review files over 500 lines; cover Rust crates, desktop entry/state/native bridge, and Pi.
    - Existing oversized files are frozen at their recorded line ceiling in `file_size`.
 
 Existing debt is tracked by exact location in `scripts/arch-baseline.json` (never by count).
@@ -30,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import sys
@@ -38,6 +40,14 @@ import tomllib
 from agent_rules import check_rules
 
 DEFAULT_MAX_LINES = 800
+REVIEW_LINES = 500
+SOURCE_ROOTS = (
+    "crates",
+    "apps/desktop/ui/src",
+    "apps/desktop/ui/ext/ui-native/src",
+    "runtime/pi/src",
+)
+BUILD_DIRS = {"target", "node_modules", "dist", ".nsh", ".git"}
 BASELINE_REL = pathlib.Path("scripts/arch-baseline.json")
 
 FORBIDDEN_RUST_DEPS: dict[str, set[str] | None] = {
@@ -269,18 +279,20 @@ def count_lines(path: pathlib.Path) -> int:
 
 def collect_oversized_files(root: pathlib.Path, max_lines: int) -> dict[str, int]:
     found: dict[str, int] = {}
-    for base in (root / "crates", root / "apps/desktop/ui/src"):
-        if not base.is_dir():
+    paths = [root / "apps/desktop/ui/App.tsx"]
+    for source_root in SOURCE_ROOTS:
+        for directory, dirs, names in os.walk(root / source_root):
+            dirs[:] = sorted(name for name in dirs if name not in BUILD_DIRS)
+            paths.extend(pathlib.Path(directory) / name for name in sorted(names))
+    for path in paths:
+        if not path.is_file() or path.suffix not in (".rs", ".ts", ".tsx"):
             continue
-        for path in sorted(base.rglob("*")):
-            if not path.is_file() or path.suffix not in (".rs", ".ts", ".tsx"):
-                continue
-            rel = path.relative_to(root).as_posix()
-            if is_ignored_source_for_size(rel):
-                continue
-            line_count = count_lines(path)
-            if line_count > max_lines:
-                found[rel] = line_count
+        rel = path.relative_to(root).as_posix()
+        if is_ignored_source_for_size(rel):
+            continue
+        line_count = count_lines(path)
+        if line_count > max_lines:
+            found[rel] = line_count
     return found
 
 
@@ -292,6 +304,14 @@ def check_file_sizes(root: pathlib.Path, baseline: dict) -> tuple[list[str], lis
         rel: int(val) for rel, val in baseline.get("file_size", {}).items()
     }
     actual = collect_oversized_files(root, max_lines)
+    review = collect_oversized_files(root, REVIEW_LINES)
+    if review:
+        largest = sorted(review.items(), key=lambda item: (-item[1], item[0]))[:5]
+        sample = ", ".join(f"{path} ({lines})" for path, lines in largest)
+        warnings.append(
+            f"[file-size-review] {len(review)} source file(s) exceed {REVIEW_LINES} lines. "
+            f"Review responsibility boundaries; use --size-report for the full list. Largest: {sample}."
+        )
 
     for rel, line_count in sorted(actual.items()):
         ceiling = ceilings.get(rel, max_lines)
@@ -369,6 +389,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1])
     parser.add_argument("--write-baseline", action="store_true", help="Write current violations to baseline file")
     parser.add_argument("--max-lines", type=int, default=DEFAULT_MAX_LINES)
+    parser.add_argument("--size-report", action="store_true", help="List source files over the 500-line review threshold")
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
@@ -391,6 +412,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+    if args.size_report:
+        for path, lines in sorted(collect_oversized_files(root, REVIEW_LINES).items()):
+            print(f"{lines:5d} {path}")
     errors, warnings = run_checks(root, baseline)
     errors.extend(check_rules(root))
 
@@ -407,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
         f"(baselined: {len(baseline.get('rust_store_deps', []))} rust_store_deps, "
         f"{sum(len(v) for v in baseline.get('i18n_bare_cjk', {}).values())} bare CJK lines, "
         f"{len(baseline.get('file_size', {}))} oversized files; "
-        f"{len(warnings)} stale note(s))."
+        f"{len(warnings)} review/stale note(s))."
     )
     return 0
 

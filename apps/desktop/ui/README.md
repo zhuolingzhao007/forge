@@ -12,6 +12,10 @@ nsh run .
 
 `App.tsx` registers pages. `src/store.ts` composes feature state from `src/state/`. `src/api.ts` sends JSON through `ForgeApi.request` to the Rust bridge in `ext/ui-native/src/lib.rs`. The bridge is a path dependency in `nsh.json`. NSH generates declarations in `.nsh/types` and builds the native module separately from the root Cargo workspace.
 
+The native entry registers the API and controls; `routes.rs` dispatches requests, `host_runtime.rs` owns host/runtime lifetimes and resource discovery, and `icons.rs` renders native icons. Git branch, history and remote operations live in private `git/` modules and reuse the existing validated command helpers. Code proposal drafting, evaluation and replay live in `evolution_code/` and share one build lock and baseline builder. Preserve these owners when adding a route.
+
+Run `scripts/agent-test.sh run arch` from the repository root before a change and after adjusting module boundaries. It checks layering and reports files over the 500-line review threshold; 800 lines remains the hard limit for new non-test source files, including the native bridge and Pi. `python3 scripts/check-arch.py --size-report` lists the files to review.
+
 Run one NSH command at a time. The development host reloads TSX and rebuilds Rust in place. `scripts/restart-ui.sh` from the repository root triggers a rebuild on the existing host or launches one. Use `--force` only to recover a stuck host.
 
 Business views use the controls in `src/ui/`, based on `nsh-shadcn`. Shared inputs, overlays, disclosures and motion own their styling, lifecycle and reduced-motion behavior there. Native adapters preserve capabilities absent from the current shadcn API, including editor selection/IME/paste, searchable selects and retained height reveals. See [component boundaries and motion acceptance](DESIGN.md) before extending a control.

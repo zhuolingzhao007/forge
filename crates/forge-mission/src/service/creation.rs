@@ -1,4 +1,10 @@
-use super::*;
+use super::commands::reconcile;
+use super::projections::{event_rows, projections_from_state, row_from_state};
+use super::{MissionService, lock_for, new_mission_id};
+use crate::decide::{Command, decide};
+use crate::state::{MissionState, reduce};
+use forge_store::MissionProjections;
+use serde_json::{Value, json};
 
 impl MissionService {
     pub fn create(
@@ -145,23 +151,7 @@ impl MissionService {
                 }
             }
         }
-        let new_events: Vec<NewMissionEvent> = events
-            .iter()
-            .enumerate()
-            .map(|(i, event)| NewMissionEvent {
-                ts,
-                actor: actor.to_string(),
-                event_type: event.event_type().to_string(),
-                payload: serde_json::to_value(event).unwrap_or(Value::Null),
-                causation: None,
-                correlation: idem_key.map(str::to_string),
-                idem_key: if i == 0 {
-                    idem_key.map(str::to_string)
-                } else {
-                    None
-                },
-            })
-            .collect();
+        let new_events = event_rows(&events, actor, ts, None, idem_key);
         let row = row_from_state(&state, None);
         let stored = match delegation {
             Some(link) => self.storage().commit_delegation(
